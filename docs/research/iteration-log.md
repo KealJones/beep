@@ -2,6 +2,34 @@
 
 One entry per idea tried by the hourly packet R&D loop. Newest run first. Numbers are dev unless marked held-out. Backlog: [prefetch-ideas-ranked.md](prefetch-ideas-ranked.md).
 
+## Own-chat sweep: 2026-11-29, 11:30 AM to noon Arizona
+
+Keal's own chats (180 answerable questions written from 20 of his chats; the chats and questions stay private, only totals here), split by chat into half A (87, tuned on) and half B (93, held out), plus the LongMemEval_S dev slice (47) with the should-be-empty tiers. "Quotes found" counts questions whose every answering quote is in the packet text; it is fairer than "all evidence" for long replies. All runs free, no model calls.
+
+### Bigger units and whole exchanges: the big lever, kept as profile options (not yet the default)
+
+- **Changed:** `exchangeCap` profile option (`packages/core/src/segments.ts`): past `segmentTokens` a unit closes only before a user turn, up to `exchangeCap`, so a question keeps its whole reply. `segmentTokens` sweep 200 to 3000.
+- **Why:** his questions often ask what Claude said; at 400 tokens a long reply is split and the half with the answer loses its question's words.
+- **Numbers (quotes found, A / B held-out, mean tokens; LongMemEval all evidence, tier-1 empty):**
+  - claude today: 46/87, 56/93, ~3.4K; 37/47, 52.5%.
+  - x400/2000 (exchangeCap 2000): 51/87, 64/93, ~5K; 35/47, 46%.
+  - x800/2000 + 16K budget: 56/87, 73/93, ~7.1K; 37/47, 42%.
+  - seg2000 + 16K budget: 61/87, 70/93, ~8.4K; 37/47, 40.5%.
+  - seg2000 + 16K budget + refitted gate: 62/87, 72/93, ~8.9K; 38/47 (gate partly fitted on LongMemEval dev, so in-sample), 36%.
+- **Cost:** about twice the tokens, and fewer empty packets on off-history prompts (52.5% to 36-42%). At the 8K budget, bigger units lose 2-3 LongMemEval questions because fewer units fit (two multi-evidence questions at about 7.6K tokens).
+- **Not kept as default:** the token and abstention trade-off is Keal's call.
+
+### Joint gate refit on LongMemEval plus own half A: small gain, kept as a script
+
+- `evals/loop/refit-gate.ts`. Own-chat AUROC 0.822 to 0.862 in sample, LongMemEval 0.949 to 0.946. Alone: +1 quote on A, +6 on B, LongMemEval 37/47 held, but false inclusions up (tier-1 3.88 to 6.93).
+
+### Not kept
+
+- **Sentence pieces scored as max or max-rank in the gate, pieces off, embedding over pieces:** no own-chat gain, LongMemEval false inclusions up.
+- **Gate off, minConfidence 0, minScore 0.08, answer-follows, loosening everything:** +2 to +13 quotes on A but LongMemEval tier-1 false inclusions up to 19.9 and empty rate down to 8% (loosening everything); minScore 0.08 alone drops tier-1 empty to 19.5%.
+- **Fill by gate order instead of search order:** +1, noise.
+- **Smaller units (200):** worse everywhere.
+
 ## Note: 2026-11-27, 2:30 PM Arizona: entry points must match
 
 From now on the eval harness, the CLI and the web chat must run the same packet code with the same options, and a change counts as kept only once every entry point runs it. Today they don't match: the web chat (apps/web/src/chat.ts) calls the builder without the embedder, so the embedding veto kept in run 11 and the search tool's low-confidence marks from run 13 run only in the harness. Either the web chat gets the veto (the embedder is plain TypeScript, so it can run in the browser once the model file is served there) or the harness drops it; the web chat's thread decides. Until then those two results are "kept in core, waiting on web wiring".
