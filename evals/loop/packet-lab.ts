@@ -21,11 +21,12 @@ export interface Variant {
   profile?: Partial<Profile>;
 }
 
-/** Stable half of a chat: A or B by a string hash of its first session id. */
-export function halfOf(q: Question): "A" | "B" {
+/** Stable half: A or B by a string hash of a key (the chat's own id, so all of one chat's questions land together). */
+export function halfOf(key: string): "A" | "B" {
   let h = 2166136261;
-  for (const c of q.sessions[0]?.id ?? q.id) h = Math.imul(h ^ c.charCodeAt(0), 16777619);
-  return (h >>> 0) % 2 ? "B" : "A";
+  for (const c of key) h = Math.imul(h ^ c.charCodeAt(0), 16777619);
+  // The low bit of an FNV product only tracks the parity of the characters, so the half comes from a high bit.
+  return h >>> 31 ? "B" : "A";
 }
 
 export interface LabRow {
@@ -88,13 +89,15 @@ if (import.meta.url === pathToFileURL(process.argv[1]!).href) {
   const { values } = parseArgs({
     options: { data: { type: "string" }, half: { type: "string", default: "all" }, variants: { type: "string" }, tiers: { type: "boolean", default: false }, json: { type: "string" }, "tier1-histories": { type: "string", default: "8" } },
   });
-  const raw = values.data ? JSON.parse(readFileSync(values.data, "utf8")) as { question_id: string; beep_kind?: string }[] : undefined;
+  const raw = values.data ? JSON.parse(readFileSync(values.data, "utf8")) as { question_id: string; beep_kind?: string; haystack_session_ids: string[] }[] : undefined;
   let questions = values.data ? loadLongMemEval(values.data) : devQuestions(loadLongMemEval(DATA));
   if (raw) {
     const kinds = new Map(raw.map((r) => [r.question_id, r.beep_kind]));
     for (const q of questions) (q as Question & { kind?: string }).kind = kinds.get(q.id) ?? q.type;
   }
-  if (values.half !== "all") questions = questions.filter((q) => halfOf(q) === values.half);
+  // Loaded sessions get opaque ids, so a chat's own id comes from the raw file; LongMemEval questions split by question id.
+  const chatOf = new Map(raw?.map((r) => [r.question_id, r.haystack_session_ids[0]!]));
+  if (values.half !== "all") questions = questions.filter((q) => halfOf(chatOf.get(q.id) ?? q.id) === values.half);
   const variants: Variant[] = values.variants ? JSON.parse(readFileSync(values.variants, "utf8")) : [{ name: "claude" }];
   const probes = values.tiers ? buildProbes(questions, loadTier1(), { tier1Histories: Number(values["tier1-histories"]) }) : undefined;
   const rows: LabRow[] = [];
