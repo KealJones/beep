@@ -85,6 +85,7 @@ test("gistView shows an exchange's gist in place of its turns, keeps indices, an
   assert.equal(gistView(s, undefined, "show").turns[2]!.content, "- User said cool.");
   assert.ok(gistView(s).turns.every((t) => !t.gist), "no mode: raw turns, gists dropped");
   assert.equal(gistView(s, undefined, "key"), s);
+  assert.equal(splitIntoSegments(s, 1000)[0]!.turns[0]!.gist, "- User picked the blue sofa.", "units keep the notes so search can use them");
 });
 
 test("gistKeeps needs every number, link, quote and mid-sentence name", () => {

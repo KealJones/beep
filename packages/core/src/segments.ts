@@ -54,7 +54,7 @@ export function gistKeeps(text: string, gist: string): boolean {
 // exchangeCap above maxTokens keeps an exchange whole: past maxTokens a unit only closes before a user turn, until exchangeCap.
 export function splitIntoSegments(session: Session, maxTokens: number, exchangeCap = maxTokens): Segment[] {
   const pieces = session.turns.flatMap((turn, index) =>
-    splitTurn(turn.content, exchangeCap).map((content, _, all) => ({ index, turn: { role: turn.role, content }, partial: all.length > 1 })),
+    splitTurn(turn.content, exchangeCap).map((content, i, all) => ({ index, turn: { role: turn.role, content, ...(turn.gist && i === 0 ? { gist: turn.gist } : {}) }, partial: all.length > 1 })),
   );
   const segments: Segment[] = [];
   let current: typeof pieces = [];
