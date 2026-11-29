@@ -12,6 +12,7 @@ for flag, default in [("--server", "llama-server"), ("--model", None), ("--in", 
     ap.add_argument(flag, default=default)
 ap.add_argument("--parallel", type=int, default=1)
 ap.add_argument("--limit", type=int, default=0)
+ap.add_argument("--shot", action="store_true", help="add the one worked example (small models copy it into their notes)")
 ap.add_argument("--think-off", action="store_true", help="prefill an empty think block (LFM3)")
 a = ap.parse_args()
 
@@ -48,8 +49,8 @@ for _ in range(600):
     except Exception: time.sleep(1)
 
 def ask(text):
-    messages = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": "Exchange:\n\n" + SHOT_IN}, {"role": "assistant", "content": SHOT_OUT},
-                {"role": "user", "content": "Exchange:\n\n" + text}]
+    shot = [{"role": "user", "content": "Exchange:\n\n" + SHOT_IN}, {"role": "assistant", "content": SHOT_OUT}] if a.shot else []
+    messages = [{"role": "system", "content": SYSTEM}, *shot, {"role": "user", "content": "Exchange:\n\n" + text}]
     prompt = post("/apply-template", {"messages": messages})["prompt"]
     if a.think_off: prompt += "<think>\n\n</think>\n\n"
     r = post("/completion", {"prompt": prompt, "temperature": 0, "n_predict": 1024, "cache_prompt": True})
