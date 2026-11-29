@@ -1,9 +1,9 @@
-// Pain miner (evals/README.md, "Pain-mined"): finds the moments in a real Claude.ai export where memory failed or a
+// Pain miner (evals/README.md, "Pain-mined"): finds the moments in real chat exports where memory failed or a
 // follow-up leaned on what was just said, and writes them out for labeling. Free, no model calls.
 //
-//   node --experimental-strip-types evals/loop/pain-mine.ts path/to/conversations.json [--out evals/data/pain/candidates.jsonl]
+//   node --experimental-strip-types evals/loop/pain-mine.ts evals/data/exports/*.json [--out evals/data/pain/candidates.jsonl]
 //
-// Get the export from claude.ai: Settings, Privacy, Export data. It arrives by email as a zip; conversations.json is in it.
+// Takes Claude.ai and ChatGPT exports (see ../src/exports.ts for which files and where to get them).
 // The output goes under evals/data/, which git ignores, since it's real chats.
 //
 // Kinds:
@@ -15,25 +15,16 @@
 //   update    "actually it's the 24th": the label is the fact it replaces
 //   rule      "from now on always…": the label is the rule and its scope
 
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { parseArgs } from "node:util";
 import { extractRules } from "@beep/core";
 import { isAck, isBundle } from "../../packages/core/src/registers.ts";
+import { readExports, type ExportChat } from "../src/exports.ts";
 
-interface ExportMessage {
-  sender: "human" | "assistant";
-  text?: string;
-  content?: { type: string; text?: string }[];
-  created_at?: string;
-}
-interface ExportChat {
-  uuid: string;
-  name?: string;
-  chat_messages?: ExportMessage[];
-}
 export interface Candidate {
   kind: string;
+  source: ExportChat["source"];
   chat: string;
   title: string;
   index: number;
@@ -49,7 +40,6 @@ const RESULT = /\b(?:multipl\w*|times|divide\w*|double|triple|halve|plus|minus|p
 const ORDINAL = /\b(?:first|second|third|fourth|fifth|last|other) (?:one|option|item|choice|idea)\b/i;
 const UPDATE = /^\s*(?:actually|correction|scratch that|update:|en realidad)\b/i;
 
-const textOf = (m: ExportMessage) => m.text?.trim() || (m.content ?? []).map((c) => c.text ?? "").join("\n").trim();
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
 export function kindsOf(message: string): string[] {
@@ -67,13 +57,11 @@ export function kindsOf(message: string): string[] {
 export function mine(chats: ExportChat[]): Candidate[] {
   const out: Candidate[] = [];
   for (const chat of chats) {
-    const messages = chat.chat_messages ?? [];
-    messages.forEach((m, index) => {
-      if (m.sender !== "human") return;
-      const message = textOf(m);
-      const before = [...messages.slice(0, index)].reverse().find((p) => p.sender === "assistant");
-      for (const kind of kindsOf(message)) {
-        out.push({ kind, chat: chat.uuid, title: chat.name ?? "", index, date: m.created_at, message: clip(message, 600), before: before ? clip(textOf(before), 1200) : "" });
+    chat.turns.forEach((t, index) => {
+      if (t.role !== "user") return;
+      const before = chat.turns[index - 1]?.role === "assistant" ? chat.turns[index - 1]!.content : "";
+      for (const kind of kindsOf(t.content)) {
+        out.push({ kind, source: chat.source, chat: chat.id, title: chat.title, index, date: t.time, message: clip(t.content, 600), before: clip(before, 1200) });
       }
     });
   }
@@ -82,15 +70,15 @@ export function mine(chats: ExportChat[]): Candidate[] {
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const { values, positionals } = parseArgs({ allowPositionals: true, options: { out: { type: "string", default: "evals/data/pain/candidates.jsonl" } } });
-  if (!positionals[0]) {
-    console.error("usage: pain-mine.ts path/to/conversations.json [--out file]");
+  if (!positionals.length) {
+    console.error("usage: pain-mine.ts export.json... [--out file]");
     process.exit(1);
   }
-  const found = mine(JSON.parse(readFileSync(positionals[0], "utf8")) as ExportChat[]);
+  const found = mine(readExports(positionals).chats);
   mkdirSync(dirname(values.out!), { recursive: true });
   writeFileSync(values.out!, found.map((c) => JSON.stringify(c)).join("\n") + "\n");
   const tally = new Map<string, number>();
-  for (const c of found) tally.set(c.kind, (tally.get(c.kind) ?? 0) + 1);
-  const counts = [...tally].map(([k, n]) => `${k} ${n}`);
-  console.log(`${found.length} candidates (${counts.join(", ")}) → ${values.out}`);
+  for (const c of found) tally.set(`${c.source} ${c.kind}`, (tally.get(`${c.source} ${c.kind}`) ?? 0) + 1);
+  console.log(`${found.length} candidates → ${values.out}`);
+  for (const [k, n] of [...tally].sort()) console.log(`  ${k}: ${n}`);
 }

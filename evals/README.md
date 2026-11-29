@@ -50,6 +50,9 @@ The full list we aim to track. The harness computes only what [What the harness 
 ## Test sets
 
 1. **Pain-mined (primary).** Search a real chat export for moments like "look at our past chats", "you forgot", "reread" and "we already decided". Each hit is a real memory failure, and the thing that was forgotten is the right answer. Replay up to that moment through each arm and check whether it would have held.
+   - Exports go in `evals/data/exports/` (git-ignored): Claude.ai's `conversations.json` and `claude_code_cloud/channels/messages.json` (Settings, Privacy, Export data), and ChatGPT's `conversations-NNN.json` (Settings, Data controls, Export). `src/exports.ts` reads all three into the same turns.
+   - `loop/pain-mine.ts evals/data/exports/*.json` lists the follow-ups and failures to label.
+   - `loop/pick-chats.ts evals/data/exports/*.json` picks the chats to replay against compaction: ones where you said the chat lost context, and ones that passed the context window (200K tokens by default, tool calls included). Each is written whole to `evals/data/picked/`, with the turn where the window first filled.
 2. **Interleaved export.** Take real past chats and interleave them into one fake endless stream, then score how well the sorter splits them back. Those chats were sorted by hand when they happened, so the labels come free. Make it harder: strip each chat's opening turn and the assistant's topic restatements, shuffle at turn level rather than by timestamp (chats rarely overlap in time), and splice sentences from two chats into single messages. Ground truth is imperfect, since several chats can be one project and one chat can drift.
 3. **Canaries.** Known facts planted in real conversations on purpose. See [canaries/](canaries).
 4. **Real labels.** After a week of real use, hand-label about 200 Beep turns at span level.
