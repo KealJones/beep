@@ -1,0 +1,108 @@
+// Packet lab: many builder variants on one question set, one line each, free (no model calls). Each variant is the claude
+// profile with some fields overridden, so whatever wins is already a profile setting the web chat and CLI run too.
+//
+//   node --experimental-strip-types evals/loop/packet-lab.ts [--data file] [--half A|B|all] [--variants variants.json] [--tiers] [--json out.json]
+//
+// --data defaults to the LongMemEval_S dev slice; any other file (an own-chat set from chat-questions.ts) runs whole.
+// --half splits an own-chat set by chat, so settings tuned on A can be checked on B. --tiers also runs the should-be-empty
+// probes (empty-rate.ts) and reports false inclusions: the "rather nothing than wrong" side.
+
+import { readFileSync, writeFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+import { parseArgs } from "node:util";
+import { buildPacket, PROFILES, type Profile } from "@beep/core";
+import { embedderFor } from "../src/embedder.ts";
+import { loadLongMemEval, type Question } from "../src/longmemeval.ts";
+import { packetRecall } from "../src/recall.ts";
+import { buildProbes, DATA, devQuestions, loadTier1, runProbe, summarize } from "./empty-rate.ts";
+
+export interface Variant {
+  name: string;
+  profile?: Partial<Profile>;
+}
+
+/** Stable half of a chat: A or B by a string hash of its first session id. */
+export function halfOf(q: Question): "A" | "B" {
+  let h = 2166136261;
+  for (const c of q.sessions[0]?.id ?? q.id) h = Math.imul(h ^ c.charCodeAt(0), 16777619);
+  return (h >>> 0) % 2 ? "B" : "A";
+}
+
+export interface LabRow {
+  name: string;
+  questions: number;
+  complete: number;
+  withPointers: number;
+  meanTokens: number;
+  byKind: Record<string, [number, number]>;
+  /** Mean non-evidence units per probe, by tier; only with --tiers. */
+  fi?: Record<string, number>;
+  /** Share of off-history prompts (tier 1) with nothing retrieved. */
+  tier1Empty?: number;
+}
+
+export function runVariant(questions: Question[], v: Variant, probes?: ReturnType<typeof buildProbes>): LabRow {
+  const profile: Profile = { ...PROFILES.claude, ...v.profile, name: v.name } as Profile;
+  const embed = embedderFor(profile);
+  const answerable = questions.filter((q) => !q.abstention);
+  let complete = 0, withPointers = 0, tokens = 0;
+  const byKind: Record<string, [number, number]> = {};
+  for (const q of answerable) {
+    const packet = buildPacket({ history: q.sessions, message: q.question, profile, embed });
+    const r = packetRecall(q, packet, profile.segmentTokens);
+    complete += +r.complete;
+    withPointers += +r.completeWithPointers;
+    tokens += packet.tokens;
+    const kind = (q as Question & { kind?: string }).kind ?? q.type;
+    const k = (byKind[kind] ??= [0, 0]);
+    k[0] += +r.complete;
+    k[1]++;
+  }
+  const row: LabRow = { name: v.name, questions: answerable.length, complete, withPointers, meanTokens: Math.round(tokens / (answerable.length || 1)), byKind };
+  if (probes) {
+    const tiers = summarize(probes.map((p) => runProbe(p, profile)));
+    row.fi = Object.fromEntries(tiers.filter((t) => t.tier !== "answerable").map((t) => [t.tier, Number(t.falseInclusions.toFixed(2))]));
+    row.tier1Empty = tiers.find((t) => t.tier === "tier1-off-history")?.emptyRate;
+  }
+  return row;
+}
+
+const pct = (a: number, n: number) => `${((100 * a) / (n || 1)).toFixed(1)}%`;
+
+export function formatRows(rows: LabRow[]): string {
+  const tiers = [...new Set(rows.flatMap((r) => Object.keys(r.fi ?? {})))];
+  const short = (t: string) => t.replace(/-.*/, "");
+  const head = ["variant", "all evidence", "+pointers", "mean tokens", ...tiers.map((t) => `FI ${short(t)}`), ...(rows[0]?.tier1Empty !== undefined ? ["tier1 empty"] : [])];
+  const lines = [`| ${head.join(" | ")} |`, `| ${head.map(() => "---").join(" | ")} |`];
+  for (const r of rows) {
+    const cells = [r.name, `${r.complete}/${r.questions} ${pct(r.complete, r.questions)}`, pct(r.withPointers, r.questions), String(r.meanTokens), ...tiers.map((t) => String(r.fi?.[t] ?? "")), ...(r.tier1Empty !== undefined ? [pct(r.tier1Empty, 1)] : [])];
+    lines.push(`| ${cells.join(" | ")} |`);
+  }
+  const kinds = [...new Set(rows.flatMap((r) => Object.keys(r.byKind)))].sort();
+  lines.push("", `| variant | ${kinds.join(" | ")} |`, `| --- | ${kinds.map(() => "---").join(" | ")} |`);
+  for (const r of rows) lines.push(`| ${r.name} | ${kinds.map((k) => (r.byKind[k] ? `${r.byKind[k]![0]}/${r.byKind[k]![1]}` : "")).join(" | ")} |`);
+  return lines.join("\n");
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1]!).href) {
+  const { values } = parseArgs({
+    options: { data: { type: "string" }, half: { type: "string", default: "all" }, variants: { type: "string" }, tiers: { type: "boolean", default: false }, json: { type: "string" }, "tier1-histories": { type: "string", default: "8" } },
+  });
+  const raw = values.data ? JSON.parse(readFileSync(values.data, "utf8")) as { question_id: string; beep_kind?: string }[] : undefined;
+  let questions = values.data ? loadLongMemEval(values.data) : devQuestions(loadLongMemEval(DATA));
+  if (raw) {
+    const kinds = new Map(raw.map((r) => [r.question_id, r.beep_kind]));
+    for (const q of questions) (q as Question & { kind?: string }).kind = kinds.get(q.id) ?? q.type;
+  }
+  if (values.half !== "all") questions = questions.filter((q) => halfOf(q) === values.half);
+  const variants: Variant[] = values.variants ? JSON.parse(readFileSync(values.variants, "utf8")) : [{ name: "claude" }];
+  const probes = values.tiers ? buildProbes(questions, loadTier1(), { tier1Histories: Number(values["tier1-histories"]) }) : undefined;
+  const rows: LabRow[] = [];
+  for (const v of variants) {
+    const t = Date.now();
+    rows.push(runVariant(questions, v, probes));
+    console.error(`${v.name}: ${rows.at(-1)!.complete}/${rows.at(-1)!.questions} in ${((Date.now() - t) / 1000).toFixed(0)}s`);
+  }
+  if (values.json) writeFileSync(values.json, JSON.stringify(rows, null, 2));
+  console.log(formatRows(rows));
+}
