@@ -48,8 +48,20 @@ test("gate keys score the denoised text but leave the ranking alone", () => {
   const gated = run("boilerplate+fulllen");
   assert.deepEqual(gated.map((h) => h.hit.item.sessionId), plain.map((h) => h.hit.item.sessionId), "same ranking");
   const score = (hits: typeof plain, id: string) => hits.find((h) => h.hit.item.sessionId === id)!.score;
-  // b's only match is "tips" in a stock opener, so the gate stops seeing it; c's "tips" is in the user's own words.
+  // b's only match is "tips" in a stock opener: the denoised key drops it, though the sentence still scores as a piece.
   assert.ok(score(plain, "b") > 0);
-  assert.equal(score(gated, "b"), 0);
+  assert.ok(score(gated, "b") <= score(plain, "b"));
   assert.ok(score(gated, "c") > 0);
+});
+
+test("a reply counts piece by piece: one matching sentence ranks like the user's own words", () => {
+  const chat = (id: string, user: string, assistant: string): Session => ({ id, turns: [{ role: "user", content: user }, { role: "assistant", content: assistant }] });
+  const filler = "The weather was fine and nothing else happened that day at all. ".repeat(30);
+  const history = [
+    chat("a", "ok", `${filler}The deploy key lives in the vault under ops.`),
+    chat("b", "what about lunch", "Tacos sound good."),
+  ];
+  const hits = searchUnits(history, "where is the deploy key", 4000).hits;
+  assert.equal(hits[0]!.hit.item.sessionId, "a");
+  assert.ok(hits[0]!.features[4]! > 0, "the reply's sentence ranks in the piece index");
 });

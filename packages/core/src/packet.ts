@@ -5,7 +5,7 @@ import type { Session, Turn, TurnRef } from "./chat.ts";
 import { Bm25, type Hit } from "./bm25.ts";
 import { buildRegisters, isAck, isSmallTalk, refKey, type Registers } from "./registers.ts";
 import { resolve, type Resolution } from "./resolver.ts";
-import { segmentKey, splitIntoSegments, type KeyDenoise, type Segment } from "./segments.ts";
+import { segmentKey, sentencesOf, splitIntoSegments, type KeyDenoise, type Segment } from "./segments.ts";
 import { extractNotes, groupNotes, groupWords, renderGroup, type Note } from "./notes.ts";
 import type { PointerPick, Profile } from "./profiles.ts";
 import { isTallyQuestion, SEG_GATE, tallySearch } from "./tally.ts";
@@ -278,9 +278,11 @@ export function pickPointers(units: { rank: number; p: number; sim?: number }[],
  * the most any unit could score on the query: absolute, so a weak best match shows as weak. Features feed the unit gate (gate.ts).
  */
 export function searchUnits(history: Session[], query: string, segmentTokens: number, currentId?: string, recentStart = 0, stemmer: Stemmer = "suffix", gateKey: KeyDenoise = "") {
-  // Each unit is indexed two ways, all its words and the user's words alone, then the rankings are fused.
+  // Each unit is indexed two ways, then the rankings are fused: all its words, and piece by piece, where a piece is a
+  // user turn or one sentence of an assistant turn, so a reply counts as much as the user's words without its length
+  // drowning out a short side remark. A unit ranks by its best piece.
   const all = new Bm25<Segment>();
-  const user = new Bm25<Segment>();
+  const pieces = new Bm25<Segment>();
   // P26 gate keys: with gateKey set, a third all-words index on the denoised text feeds the absolute score (the minScore
   // bar and the gate's absolute features) while ranking stays on the full text.
   const key = gateKey ? new Bm25<Segment>() : all;
@@ -293,15 +295,16 @@ export function searchUnits(history: Session[], query: string, segmentTokens: nu
       length.set(seg, words.length);
       all.add(seg, words);
       if (key !== all) key.add(seg, contentWords(segmentKey(session, seg, gateKey, (t) => contentWords(t, stemmer)), stemmer), gateKey.includes("fulllen") ? words.length : undefined);
-      user.add(seg, contentWords(seg.turns.filter((t) => t.role === "user").map((t) => t.content).join("\n"), stemmer));
+      for (const t of seg.turns) for (const piece of t.role === "user" ? [t.content] : sentencesOf(t.content)) pieces.add(seg, contentWords(piece, stemmer));
     }
   }
   const words = contentWords(query, stemmer);
   const terms = [...new Set(words)];
-  const lists = [all.search(words), user.search(words)];
-  const ceilings = [key.ceiling(words), user.ceiling(words)];
+  const seenUnit = new Set<Segment>();
+  const lists = [all.search(words), pieces.search(words).filter((h) => !seenUnit.has(h.item) && seenUnit.add(h.item))];
+  const ceilings = [key.ceiling(words), pieces.ceiling(words)];
   const keyHits = key === all ? undefined : new Map(key.search(words).map((h) => [h.item, h]));
-  // "+matched" also takes the matched-share features from the denoised key (plus the user index).
+  // "+matched" also takes the matched-share features from the denoised key (plus the piece index).
   const userMatched = new Map(lists[1]!.map((h) => [h.item, h.matched]));
   const gateMatched = (hit: Hit<Segment>) =>
     keyHits && gateKey.includes("matched") ? [...new Set([...(keyHits.get(hit.item)?.matched ?? []), ...(userMatched.get(hit.item) ?? [])])] : hit.matched;

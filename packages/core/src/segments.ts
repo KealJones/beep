@@ -62,7 +62,7 @@ export type KeyDenoise = string;
 const BOILERPLATE =
   /^\W*(?:certainly|sure|of course|absolutely|great question|(?:what|that's|that is) (?:a |an )?(?:lovely|great|wonderful|fantastic|thoughtful|critical|excellent|interesting|exciting)\b|you're welcome|i'd be (?:happy|glad|delighted) to|i'm (?:glad|happy|so sorry)|i hope|hope (?:this|that|these)|remember(?:,| to | that )|what do you think|do any of these|\d+\.?$|good luck|happy \w+!|enjoy|have (?:a |an )?(?:great|good|nice|wonderful)|take care|safe travels|feel free|don't hesitate|if you have any|let me know|do you have any other|is there anything else|as an ai|i (?:cannot|can't|do not|don't) (?:hold|have) (?:personal )?(?:opinions|beliefs)|here (?:are|is) (?:some|a few|a list of) |best regards|sincerely|dear \[|\[your name\]|these are just a few|by following these|ultimately,|in conclusion|overall,|i hope you)/i;
 
-const sentencesOf = (text: string) => text.split(/(?<=[.!?:])\s+|\n+/).filter((s) => s.trim());
+export const sentencesOf = (text: string) => text.split(/(?<=[.!?:])\s+|\n+/).filter((s) => s.trim());
 
 /** The text a unit is indexed by under a denoise mode; "" or "none" indexes the turns as they are. */
 export function segmentKey(session: Session, seg: Segment, mode: KeyDenoise, words: (text: string) => string[]): string {
