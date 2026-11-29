@@ -121,7 +121,7 @@ export function buildPacket({ history, message, profile, currentSessionId, code,
 
   if (gateOpen) {
     const seen = new Set<string>();
-    const { hits, idf } = searchUnits(history, resolution.query, profile.segmentTokens, current?.id, recentStart, profile.stemmer, profile.gateKey);
+    const { hits, idf } = searchUnits(history, resolution.query, profile.segmentTokens, current?.id, recentStart, profile.stemmer, profile.gateKey, profile.pieces);
     idfOf = idf;
     // Embedding gate: the message's cosine to a unit (whole, or its best turn) vetoes units under embedFloor and, when the
     // weights carry one more entry than the search's features, is one more unit-gate feature.
@@ -277,7 +277,7 @@ export function pickPointers(units: { rank: number; p: number; sim?: number }[],
  * in either ranking, so it says how close a unit comes to the best match. Score is its best score as a share of
  * the most any unit could score on the query: absolute, so a weak best match shows as weak. Features feed the unit gate (gate.ts).
  */
-export function searchUnits(history: Session[], query: string, segmentTokens: number, currentId?: string, recentStart = 0, stemmer: Stemmer = "suffix", gateKey: KeyDenoise = "") {
+export function searchUnits(history: Session[], query: string, segmentTokens: number, currentId?: string, recentStart = 0, stemmer: Stemmer = "suffix", gateKey: KeyDenoise = "", piecesMode: Profile["pieces"] = "fuse") {
   // Each unit is indexed three ways, then the rankings are fused: all its words, the user's words alone, and piece by
   // piece, where a piece is a user turn or one sentence of an assistant turn, so a reply counts in the ranking without its
   // length drowning out a short side remark (a unit ranks by its best piece). The gate's features read the first two only,
@@ -298,7 +298,7 @@ export function searchUnits(history: Session[], query: string, segmentTokens: nu
       all.add(seg, words);
       if (key !== all) key.add(seg, contentWords(segmentKey(session, seg, gateKey, (t) => contentWords(t, stemmer)), stemmer), gateKey.includes("fulllen") ? words.length : undefined);
       user.add(seg, contentWords(seg.turns.filter((t) => t.role === "user").map((t) => t.content).join("\n"), stemmer));
-      for (const t of seg.turns) for (const piece of t.role === "user" ? [t.content] : sentencesOf(t.content)) pieces.add(seg, contentWords(piece, stemmer));
+      if (piecesMode !== "off") for (const piece of piecesOf(seg)) pieces.add(seg, contentWords(piece, stemmer));
     }
   }
   const words = contentWords(query, stemmer);
@@ -315,24 +315,29 @@ export function searchUnits(history: Session[], query: string, segmentTokens: nu
   const share = new Map<Segment, number>();
   const absolute = new Map<Segment, number>();
   const ranks = lists.map((list) => new Map(list.map((h, r) => [h.item, r])));
-  lists.forEach((list, i) => {
+  // "max": a unit's best piece also counts toward its share and absolute score, as a third ranking.
+  const scored = piecesMode === "max" || piecesMode === "maxrank" ? [...lists, byPiece] : lists;
+  const scoreCeilings = [...ceilings, pieces.ceiling(words)];
+  scored.forEach((list, i) => {
     for (const h of list) {
       share.set(h.item, Math.max(share.get(h.item) ?? 0, h.score / list[0]!.score));
       const score = i === 0 && keyHits ? (keyHits.get(h.item)?.score ?? 0) : h.score;
-      absolute.set(h.item, Math.max(absolute.get(h.item) ?? 0, score / ceilings[i]!));
+      absolute.set(h.item, Math.max(absolute.get(h.item) ?? 0, score / scoreCeilings[i]!));
     }
   });
+  const pieceRank = new Map(byPiece.map((h, r) => [h.item, r]));
   const topAbsolute = Math.max(0, ...absolute.values());
   const top5 = lists.map((l) => new Set(l.slice(0, 5).map((h) => h.item)));
   const agreement = [...top5[0]!].filter((x) => top5[1]!.has(x)).length / 5;
   const idfAll = terms.reduce((a, t) => a + all.idf(t), 0) || 1;
   const hits = fuse(...lists, byPiece).map((hit) => {
     const rank = (i: number) => (ranks[i]!.has(hit.item) ? 1 / (1 + ranks[i]!.get(hit.item)!) : 0);
+    const byPieceRank = pieceRank.has(hit.item) ? 1 / (1 + pieceRank.get(hit.item)!) : 0;
     const features = [
-      absolute.get(hit.item)!,
+      absolute.get(hit.item) ?? 0,
       topAbsolute,
-      share.get(hit.item)!,
-      rank(0),
+      share.get(hit.item) ?? 0,
+      piecesMode === "maxrank" ? Math.max(rank(0), byPieceRank) : rank(0),
       rank(1),
       agreement,
       gateMatched(hit).reduce((a, t) => a + all.idf(t), 0) / idfAll,
@@ -340,19 +345,27 @@ export function searchUnits(history: Session[], query: string, segmentTokens: nu
       Math.log(1 + (length.get(hit.item) ?? 0)),
       Math.log(1 + terms.length),
     ];
-    return { hit, confidence: share.get(hit.item)!, score: absolute.get(hit.item)!, features };
+    return { hit, confidence: share.get(hit.item) ?? 0, score: absolute.get(hit.item) ?? 0, features };
   });
   return { hits, idf: (w: string) => all.idf(w) };
 }
 
+/** A unit's pieces: each user turn whole, each assistant turn sentence by sentence. */
+function piecesOf(seg: Segment): string[] {
+  return seg.turns.flatMap((t) => (t.role === "user" ? [t.content] : sentencesOf(t.content)));
+}
+
 /** The message's cosine to a unit, memoized per unit: the whole unit's text, or its best turn's ("maxsim"). */
-export function unitSimilarity(embed: Embed, query: string, mode: "segment" | "maxsim") {
+export function unitSimilarity(embed: Embed, query: string, mode: NonNullable<Profile["embedSim"]>) {
   const q = embed(query);
   const memo = new Map<Segment, number>();
   return (seg: Segment): number => {
     let s = memo.get(seg);
     if (s === undefined) {
-      s = mode === "maxsim" ? Math.max(...seg.turns.map((t) => cosine(q, embed(t.content)))) : cosine(q, embed(seg.turns.map((t) => t.content).join("\n")));
+      s =
+        mode === "segment"
+          ? cosine(q, embed(seg.turns.map((t) => t.content).join("\n")))
+          : Math.max(...(mode === "pieces" ? piecesOf(seg) : seg.turns.map((t) => t.content)).map((text) => cosine(q, embed(text))));
       memo.set(seg, s);
     }
     return s;
@@ -389,7 +402,7 @@ export function searchHistory(history: Session[], query: string, profile: Profil
 
 /** The units search_history returns, best first, with their marks. */
 export function searchResults(history: Session[], query: string, profile: Profile, embed?: Embed): SearchResult[] {
-  const { hits } = searchUnits(history, query, profile.segmentTokens, undefined, 0, profile.stemmer, profile.gateKey);
+  const { hits } = searchUnits(history, query, profile.segmentTokens, undefined, 0, profile.stemmer, profile.gateKey, profile.pieces);
   return markResults(hits, profile, embed && profile.embedSim ? unitSimilarity(embed, query, profile.embedSim) : undefined);
 }
 

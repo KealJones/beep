@@ -72,7 +72,13 @@ export interface Profile {
   /** The model2vec model the embedding gate was tuned with; the caller loads it and passes `embed` to buildPacket. */
   embedModel?: string;
   /** Which cosine the embedding gate uses when the caller passes an embedder: the whole unit's, or its best turn's. Absent: off. */
-  embedSim?: "segment" | "maxsim";
+  embedSim?: "segment" | "maxsim" | "pieces";
+  /**
+   * How a reply counts in search, piece by piece (a piece is a user turn or one assistant sentence): "off" leaves pieces
+   * out, "fuse" (the default) adds the piece ranking to the fused order only, "max" also lets a unit's best piece lift its
+   * score share and absolute score, and "maxrank" its all-words rank feature too, so the bars and the gate see replies.
+   */
+  pieces?: "off" | "fuse" | "max" | "maxrank";
   /** Embedding veto: a unit the gate kept stays out when its cosine to the message is under this. 0 or absent: off. */
   embedFloor?: number;
   /** How many of the model's own latest answers in this chat go in the registers. */
