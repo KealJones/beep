@@ -514,3 +514,49 @@ P31 interest notes (rule noter first, free), P19 empty-packet line, P03 logistic
 ### Next ideas for the loop
 
 P02 absolute relevance gate and P03 logistic gate (need the dataset), P05 contextual prefix, P06 tally mode, P07 event-date index. Without the dataset: rebuild the URL set from real pages (P21), P20 working set plus depth-2 tree.
+
+## Small note-writer models: 2026-11-29, 2:15 to 3:40 PM Arizona
+
+**Question:** can a small model, run at temperature 0 after each exchange (in a GitHub Action on CPU, or in the browser), write clean standalone notes that either replace the exchange in the packet or help find it? Shortlist and prior art: [note-writer-models.md](note-writer-models.md).
+
+**Setup:** llama.cpp b12847, Q4_K_M (Q8_0 for 350M), temperature 0, `evals/loop/note-writer.py`, plain-bullet prompt (Extract models: their JSON schema). Notes were written once per exchange (keyed by the exchange text) and attached as `Turn.gist`. Graded with `packet-lab --gists` on his held-out half B (93 answerable questions, 420 exchanges) and on the first 12 LongMemEval dev questions (2,908 exchanges). Three ways to use the notes, from the profile's `gists`: **key** (search the notes too, show the raw exchange), **show** (the notes replace the exchange), **checked** (show the notes only when every number, link, quote and mid-sentence name survived, else raw).
+
+**Bug fixed on the way:** `splitIntoSegments` copied turns without their notes, so key mode searched nothing new. Fixed in ecfd437 (units keep a turn's notes); all numbers below are after the fix.
+
+**How much exact detail the notes keep (half B):**
+
+| model | keeps every exact detail | notes size vs exchange | GPU s / exchange (T4, 8-16 at once) | CPU s / exchange (4 threads, one at a time) |
+|---|---|---|---|---|
+| LFM2.5-1.2B-Instruct | 7.4% | 0.35x | 5.2 | 23.6 (LongMemEval exchanges, max 54) |
+| LFM2-1.2B-Extract | 37.9% | 1.22x | 14.0 | 32.6 (8 exchanges, max 65; long JSON output) |
+| LFM2-350M-Extract | 28.3% | 1.59x | 13.0 | 19.3 (7 exchanges, max 28) |
+
+The Extract models write long JSON lists that mostly copy the source; LFM2.5 writes short paraphrases that drop most numbers and names.
+
+**Recall, half B (answer words = 75% of the gold answer's content words appear in the packet):**
+
+| variant | all evidence | evidence units | answer words | mean tokens | FI tier 2 | tier 1 empty |
+|---|---|---|---|---|---|---|
+| claude (raw) | 34.4% | 67.7% | 69.9% | 3,416 | 2.44 | 92% |
+| claude + LFM2.5 notes, show | 0% | 25.8% | 10.8% | 708 | | |
+| claude + Extract 1.2B, show | 2.2% | 34.4% | 44.1% | 3,496 | | |
+| claude + Extract 350M, show | 0% | 28.0% | 33.3% | 3,140 | | |
+| claude + Extract 1.2B, key | 35.5% | 72.0% | 75.3% | 4,299 | 5.94 | 92% |
+| claude + Extract 350M, key | 36.6% | 72.0% | 74.2% | 3,990 | 5.95 | 96% |
+| claude + Extract 1.2B, checked | 24.7% | 66.7% | 71.0% | 3,777 | | |
+| x800/2000+b16k (raw) | 77.4% | 82.8% | 81.7% | 7,479 | 3.27 | 96% |
+| b16k + LFM2.5 notes, key | 78.5% | 84.9% | 81.7% | 8,049 | 4.05 | 96% |
+| b16k + Extract 1.2B, key | 80.6% | 87.1% | 83.9% | 7,876 | 4.77 | 92% |
+| b16k + Extract 350M, key | 81.7% | 88.2% | 86.0% | 8,124 | 4.29 | 88% |
+| b16k + Extract 1.2B, checked | 58.1% | 77.4% | 80.6% | 8,124 | | |
+
+**LongMemEval, first 12 dev questions, LFM2.5 notes:** raw 10/12 evidence, 8/12 answer words for both profiles; key and checked identical to raw; show 0/12 evidence, 5/12 answer words. Too few questions to separate key from raw; the Extract models could not finish this set in the time box (350M ran at about 0.5 exchanges/s with 32 at once).
+
+**Verdict:**
+
+- **Notes in place of the chat (show): rejected.** Every model loses answers: 11-48% answer words against 70-82% raw. This matches the prior art (extracted memories lose information).
+- **Checked: rejected as is.** The exact-detail check passes too rarely to save tokens and the fallback order costs evidence.
+- **Notes as an extra search key: small, real gain, with a precision cost.** Best: LFM2-350M-Extract with x800/2000+b16k, evidence 77.4 -> 81.7%, units 82.8 -> 88.2%, answer words 81.7 -> 86.0%, +645 tokens. But cross-history false inclusions rose (3.27 -> 4.29 per prompt) and tier-1 empty fell (96 -> 88%). With the small claude profile the gain is similar and tier-2 false inclusions more than double.
+- **Cost:** on a 4-core runner, one exchange at a time: about 19 s for 350M Extract, 24 s for LFM2.5, 33 s for 1.2B Extract (it writes long output). A few seconds each on a GPU. The 350M model is the only one small enough to consider in the browser.
+
+**Next:** keep notes as a key only if the precision cost can be bought back (for example, notes count toward the gate's evidence only when the raw unit also matches); try a prompt that asks for one line per fact with exact values copied, on the 350M Extract model; finish the LongMemEval set before deciding. Nothing changed in the default profile.
