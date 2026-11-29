@@ -83,8 +83,9 @@ export interface Profile {
   fillOrder?: "search" | "gate";
   /** Units grow past segmentTokens up to this to keep a user turn with its whole reply (default segmentTokens: off). */
   exchangeCap?: number;
-  /** Search and show an exchange's gist (Turn.gist, notes a small model wrote) in place of its raw turns, where it has one. */
-  gists?: boolean;
+  /** Exchanges' gists (Turn.gist, notes a small model wrote): searched beside the raw turns ("key"), shown in their place
+   * ("show"), or shown in their place only when they kept every exact value ("checked"). Absent: ignored. */
+  gists?: "key" | "show" | "checked";
   /** Embedding veto: a unit the gate kept stays out when its cosine to the message is under this. 0 or absent: off. */
   embedFloor?: number;
   /** How many of the model's own latest answers in this chat go in the registers. */

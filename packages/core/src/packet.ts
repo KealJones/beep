@@ -122,7 +122,7 @@ export function buildPacket({ history, message, profile, currentSessionId, code,
   if (gateOpen) {
     const seen = new Set<string>();
     // Recent turns ride along raw, so only exchanges before them show as gists.
-    const gisted = profile.gists ? history.map((s) => gistView(s, s.id === current?.id ? recentStart : undefined)) : history;
+    const gisted = history.map((s) => gistView(s, s.id === current?.id ? recentStart : undefined, profile.gists));
     const { hits, idf } = searchUnits(gisted, resolution.query, profile.segmentTokens, current?.id, recentStart, profile.stemmer, profile.gateKey, profile.pieces, profile.exchangeCap);
     idfOf = idf;
     // Embedding gate: the message's cosine to a unit (whole, or its best turn) vetoes units under embedFloor and, when the
@@ -297,11 +297,11 @@ export function searchUnits(history: Session[], query: string, segmentTokens: nu
     // Turns already riding along raw don't need retrieving, but every turn before them does, so the cut comes before segmenting.
     const searchable = session.id === currentId ? { ...session, turns: session.turns.slice(0, recentStart) } : session;
     for (const seg of splitIntoSegments(searchable, segmentTokens, exchangeCap)) {
-      const words = contentWords(seg.turns.map((t) => t.content).join("\n"), stemmer);
+      const words = contentWords(seg.turns.map(searchText).join("\n"), stemmer);
       length.set(seg, words.length);
       all.add(seg, words);
       if (key !== all) key.add(seg, contentWords(segmentKey(session, seg, gateKey, (t) => contentWords(t, stemmer)), stemmer), gateKey.includes("fulllen") ? words.length : undefined);
-      user.add(seg, contentWords(seg.turns.filter((t) => t.role === "user").map((t) => t.content).join("\n"), stemmer));
+      user.add(seg, contentWords(seg.turns.filter((t) => t.role === "user").map(searchText).join("\n"), stemmer));
       if (piecesMode !== "off") for (const piece of piecesOf(seg)) pieces.add(seg, contentWords(piece, stemmer));
     }
   }
@@ -355,8 +355,12 @@ export function searchUnits(history: Session[], query: string, segmentTokens: nu
 }
 
 /** A unit's pieces: each user turn whole, each assistant turn sentence by sentence. */
+/** A turn's searched text: its content, plus its gist when the gist is a key beside the raw turn (gists "key"). */
+const searchText = (t: Turn) => (t.gist && t.gist !== t.content ? `${t.content}\n${t.gist}` : t.content);
+
 function piecesOf(seg: Segment): string[] {
-  return seg.turns.flatMap((t) => (t.role === "user" ? [t.content] : sentencesOf(t.content)));
+  // A gist kept as a key adds each of its notes as a piece of its own.
+  return seg.turns.flatMap((t) => [...(t.role === "user" ? [t.content] : sentencesOf(t.content)), ...(t.gist && t.gist !== t.content ? t.gist.split("\n").filter((l) => l.trim()) : [])]);
 }
 
 /** The message's cosine to a unit, memoized per unit: the whole unit's text, or its best turn's ("maxsim"). */
@@ -406,7 +410,7 @@ export function searchHistory(history: Session[], query: string, profile: Profil
 
 /** The units search_history returns, best first, with their marks. */
 export function searchResults(history: Session[], query: string, profile: Profile, embed?: Embed): SearchResult[] {
-  const { hits } = searchUnits(profile.gists ? history.map((s) => gistView(s)) : history, query, profile.segmentTokens, undefined, 0, profile.stemmer, profile.gateKey, profile.pieces, profile.exchangeCap);
+  const { hits } = searchUnits(history.map((s) => gistView(s, undefined, profile.gists)), query, profile.segmentTokens, undefined, 0, profile.stemmer, profile.gateKey, profile.pieces, profile.exchangeCap);
   return markResults(hits, profile, embed && profile.embedSim ? unitSimilarity(embed, query, profile.embedSim) : undefined);
 }
 
@@ -484,7 +488,7 @@ function renderSegment(seg: Segment, registers: Pick<Registers, "rejected" | "up
   ];
   seg.turns.forEach((turn, i) => {
     if (!turn.content) return;
-    if (turn.gist) return void lines.push(`notes: ${turn.content}`);
+    if (turn.gist === turn.content) return void lines.push(`notes: ${turn.content}`);
     const key = refKey({ sessionId: seg.sessionId, turn: seg.start + i });
     const update = registers.updates.get(key);
     const later = update ? ` [changed later (${label(history, update.from)}): "${update.text}"]` : "";

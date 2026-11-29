@@ -16,15 +16,38 @@ export interface Segment {
   partial?: boolean;
 }
 
-/** The session with each exchange before `upTo` that has a gist shown as its gist alone: turn indices stay, replies go empty. */
-export function gistView(session: Session, upTo = session.turns.length): Session {
-  let inGist = false;
+/**
+ * How exchanges with a gist (Turn.gist) are searched and shown, before `upTo`. No mode: raw turns, gists ignored. "key": raw
+ * turns shown, the gist searched too. "show": the gist alone, replies go empty (turn indices stay). "checked": like show,
+ * but only when the gist kept every number, link, quote and mid-sentence capitalized word of the exchange; else raw.
+ */
+export function gistView(session: Session, upTo = session.turns.length, mode?: "key" | "show" | "checked"): Session {
+  if (mode === "key") return session;
+  let replace = false;
   const turns = session.turns.map((t, i): Turn => {
-    if (t.role === "user") inGist = i < upTo && !!t.gist;
-    if (!inGist) return t;
-    return t.role === "user" ? { ...t, content: t.gist! } : { ...t, content: "" };
+    if (t.role === "user") replace = !!mode && i < upTo && !!t.gist && (mode === "show" || gistKeeps(exchangeText(session.turns, i), t.gist));
+    if (!replace) return t.gist ? { role: t.role, content: t.content, ...(t.time ? { time: t.time } : {}) } : t;
+    return t.role === "user" ? { ...t, content: t.gist! } : { role: t.role, content: "" };
   });
   return { ...session, turns };
+}
+
+function exchangeText(turns: Turn[], start: number): string {
+  let end = start + 1;
+  while (end < turns.length && turns[end]!.role !== "user") end++;
+  return turns.slice(start, end).map((t) => t.content).join("\n");
+}
+
+/** The exact-value check behind "checked": every number, link, quoted string and mid-sentence capitalized word survives. */
+export function gistKeeps(text: string, gist: string): boolean {
+  const g = gist.toLowerCase().replace(/(\d),(\d)/g, "$1$2");
+  const must = [
+    ...(text.replace(/(\d),(\d)/g, "$1$2").match(/\d+(?:[.:/]\d+)*/g) ?? []),
+    ...(text.match(/https?:\/\/[^\s)\]>"']+/g) ?? []),
+    ...[...text.matchAll(/["“]([^"”\n]{2,60})["”]/g)].map((m) => m[1]!),
+    ...[...text.matchAll(/[a-z,;:]\s+([A-Z][a-zA-Z]+)/g)].map((m) => m[1]!),
+  ];
+  return must.every((w) => g.includes(w.toLowerCase()));
 }
 
 // shortcut: splits on size, not topic. The planned online topic splitter replaces this once the sorter exists.

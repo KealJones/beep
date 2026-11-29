@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { searchUnits } from "../src/packet.ts";
-import { gistView, segmentKey, splitIntoSegments } from "../src/segments.ts";
+import { gistKeeps, gistView, segmentKey, splitIntoSegments } from "../src/segments.ts";
 import { contentWords } from "../src/text.ts";
 import type { Session } from "../src/chat.ts";
 
@@ -80,7 +80,15 @@ test("gistView shows an exchange's gist in place of its turns, keeps indices, an
     { role: "user", content: "cool", gist: "- User said cool." },
     { role: "assistant", content: "Great!" },
   ] };
-  const v = gistView(s, 2);
+  const v = gistView(s, 2, "show");
   assert.deepEqual(v.turns.map((t) => t.content), ["- User picked the blue sofa.", "", "cool", "Great!"]);
-  assert.equal(gistView(s).turns[2]!.content, "- User said cool.");
+  assert.equal(gistView(s, undefined, "show").turns[2]!.content, "- User said cool.");
+  assert.ok(gistView(s).turns.every((t) => !t.gist), "no mode: raw turns, gists dropped");
+  assert.equal(gistView(s, undefined, "key"), s);
+});
+
+test("gistKeeps needs every number, link, quote and mid-sentence name", () => {
+  const text = 'User: the cabin is $1,140 for Nov 3, see https://x.co/a and Maya said "bring snacks"';
+  assert.ok(gistKeeps(text, '- User says the cabin costs $1140 for Nov 3 (https://x.co/a); Maya said "bring snacks".'));
+  assert.ok(!gistKeeps(text, "- User says the cabin is pricey; Maya wants snacks."));
 });
