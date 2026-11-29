@@ -36,7 +36,8 @@ Options:
   --arms <list>        Arms for estimate/run (default ${DEFAULT_ARMS.join(",")}; also ${ARMS.filter((a) => !DEFAULT_ARMS.includes(a)).join(",")})
   --reader <model>     Reader model (default claude-haiku-5-5)
   --judge <model>      Judge model (default claude-opus-5-5)
-  --split <name>       dev (default, the 50 tuning questions) or held-out (the rest minus any that share evidence with dev: 437, for headline numbers)
+  --split <name>       dev (default, the 50 tuning questions), held-out (the rest minus any that share evidence with dev: 437, for headline numbers),
+                       or all (every question in --data, for a set of our own such as evals/loop/chat-questions.ts writes)
   --limit <n>          A smaller stratified pick of the split
   --repeats <n>        Run every question n times; intervals then cover run-to-run noise (default 1)
   --backend <name>     subagent (default) or api
@@ -79,8 +80,8 @@ export async function main(argv: string[]): Promise<number> {
   }
 
   console.error("Loading LongMemEval_S...");
-  if (!["dev", "held-out"].includes(values.split)) {
-    console.error(`Unknown split ${values.split}: use dev or held-out.`);
+  if (!["dev", "held-out", "all"].includes(values.split)) {
+    console.error(`Unknown split ${values.split}: use dev, held-out or all.`);
     return 1;
   }
   if (values.split === "held-out" && command === "recall") {
@@ -88,7 +89,7 @@ export async function main(argv: string[]): Promise<number> {
     return 1;
   }
   const all = loadLongMemEval(values.data);
-  let dev = devSlice(all);
+  let dev = values.split === "all" ? all : devSlice(all);
   if (values.split === "held-out") {
     // Held-out shares no evidence with dev (siblings and identical chats are grouped), so tuning on dev can't leak into it.
     const { heldOut, excluded } = heldOutSplit(all, dev);
@@ -109,7 +110,7 @@ export async function main(argv: string[]): Promise<number> {
     const profiles = picked ? [picked] : Object.values(PROFILES);
     const { report, chart } = recallReport(dev, profiles);
     // Only the full dev slice with every profile is the committed report; anything narrower just prints.
-    if (!picked && !values.limit) {
+    if (!picked && !values.limit && values.split === "dev") {
       mkdirSync(RESULTS, { recursive: true });
       writeFileSync(join(RESULTS, "longmemeval-s-dev50-recall.md"), report);
       writeFileSync(join(RESULTS, "longmemeval-s-dev50-recall.svg"), chart);
