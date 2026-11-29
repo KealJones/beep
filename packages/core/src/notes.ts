@@ -86,7 +86,7 @@ export function extractNotes(history: Session[], skip: (ref: TurnRef) => boolean
   for (const session of history) {
     session.turns.forEach((turn, i) => {
       const from = { sessionId: session.id, turn: i };
-      if (turn.role === "user" && !skip(from)) out.push(...notesFromTurn(turn.content, from, session.date));
+      if (turn.role === "user" && !skip(from)) out.push(...notesFromTurn(turn.content, from, turn.time ?? session.date));
     });
   }
   return out;

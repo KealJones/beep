@@ -33,7 +33,7 @@ test("a thread hangs off its message, keeps its own turns, and searches the main
   await sendThreadTurn(t, history, [t], "Let's do olive.", { apiKey: "k", model: "m", now, fetch: api.fetch });
   // The thread's own turns go word for word; the main chat's today turns are only found through the packet.
   const msgs = api.bodies[1].messages.map((m: { content: string }) => m.content);
-  assert.deepEqual(msgs.slice(-3), ["What was the garage door code again?", "Sage or olive.", "Let's do olive."]);
+  assert.deepEqual(msgs.slice(-3), ["What was the garage door code again?", "Sage or olive.", "Current date: 2026/11/27 (Fri) 12:00\n\nLet's do olive."]);
   assert.ok(!msgs.includes("Should I repaint the garage?"));
   assert.equal(t.turns.length, 4);
   assert.equal(history[1]!.turns.length, 2, "the main chat is untouched");
@@ -79,7 +79,7 @@ test("attachments go to the model as image and document blocks, and the saved tu
   assert.deepEqual(api.bodies[0].messages.at(-1).content, [
     { type: "image", source: { type: "base64", media_type: "image/jpeg", data: "AAA" } },
     { type: "document", source: { type: "base64", media_type: "application/pdf", data: "BBB" }, title: "menu.pdf" },
-    { type: "text", text: "what is this?" },
+    { type: "text", text: "Current date: 2026/11/27 (Fri) 12:00\n\nwhat is this?" },
   ]);
   assert.equal(history[0]!.turns[0]!.content, "what is this?\n\n[Attached: cat.jpg, menu.pdf]");
 });

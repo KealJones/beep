@@ -500,7 +500,8 @@ function topicStart(turns: Turn[], start: number, maxTokens: number, stemmer: St
 }
 
 function label(history: Session[], ref: TurnRef): string {
-  const date = history.find((s) => s.id === ref.sessionId)?.date;
+  const session = history.find((s) => s.id === ref.sessionId);
+  const date = session?.turns[ref.turn]?.time ?? session?.date;
   return date ? `said ${date}` : `chat ${ref.sessionId}`;
 }
 

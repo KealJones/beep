@@ -26,6 +26,9 @@ export function dayLabel(now: Date): string {
   return `${now.getFullYear()}/${pad(now.getMonth() + 1)}/${pad(now.getDate())} (${weekday})`;
 }
 
+/** The day label plus the local clock time, "2026/11/29 (Sun) 09:56": what every turn is stamped with. */
+export const timeLabel = (now: Date) => `${dayLabel(now)} ${now.toTimeString().slice(0, 5)}`;
+
 export interface TurnOptions {
   apiKey: string;
   model: string;
@@ -96,13 +99,14 @@ export interface TurnResult {
 
 /** Sends one message. Only changes `history` once the answer is back, so a failed call loses nothing. */
 export async function sendTurn(history: Session[], message: string, opts: TurnOptions): Promise<TurnResult> {
-  const today = dayLabel(opts.now ?? new Date());
+  const sentAt = opts.now ?? new Date();
+  const today = dayLabel(sentAt);
   // Always a packet, even on a short chat (the profile's switchAt would send it whole), since seeing it is the point.
   const profile = { ...PROFILE, rawTurns: opts.rawTurns ?? PROFILE.rawTurns };
   const searchable = opts.extraSessions?.length ? [...history, ...opts.extraSessions] : history;
   // core's messagePrompt, the code the evals run: a packet that found nothing older isn't sent at all.
   const system = `${SYSTEM}${opts.voice ? `\n\n${VOICE_NOTE}` : ""}\n\nToday is ${today}.`;
-  const { packet, sent, prompt } = messagePrompt({ system, history: searchable, message, profile, currentSessionId: today, embed: opts.embed, note: opts.note, mutedRules: opts.mutedRules });
+  const { packet, sent, prompt } = messagePrompt({ system, history: searchable, message, now: timeLabel(sentAt), profile, currentSessionId: today, embed: opts.embed, note: opts.note, mutedRules: opts.mutedRules });
   const messages: unknown[] = [...prompt.messages];
   withAttachments(messages, opts.attachments);
   const { answer, steps, calls } = await runModel(prompt.system, messages, opts, { history: searchable, profile, store: opts.store, fetch: opts.fetch, embed: opts.embed });
@@ -111,7 +115,7 @@ export async function sendTurn(history: Session[], message: string, opts: TurnOp
 
   let session = history.find((s) => s.id === today);
   if (!session) history.push((session = { id: today, date: today, turns: [] }));
-  session.turns.push({ role: "user", content: message + attachedNote(opts.attachments) }, { role: "assistant", content: answer });
+  session.turns.push({ role: "user", content: message + attachedNote(opts.attachments), time: timeLabel(sentAt) }, { role: "assistant", content: answer, time: timeLabel(opts.now ?? new Date()) });
   return { answer, packet: sent, packetTokens: sent ? packet.tokens : 0, rawTurns: packet.recentTurns.length, sessionId: today, turn: session.turns.length - 2, steps, calls, context };
 }
 

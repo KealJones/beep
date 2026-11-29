@@ -5,6 +5,8 @@
 export interface Turn {
   role: "user" | "assistant";
   content: string;
+  /** When it was sent, written like Session.date ("2026/11/29 (Sun) 09:56") so it sorts as text. Shown with retrieved history. */
+  time?: string;
 }
 
 export interface Session {

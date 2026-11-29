@@ -40,7 +40,7 @@ test("a turn sends system, packet, then the message, and saves both turns", asyn
   assert.match(body.messages[0].content, /^<packet>[\s\S]*Biscuit[\s\S]*<\/packet>$/);
   assert.deepEqual(body.tools.map((t: { name: string }) => t.name), ["bash", "search_history", "web_search", "web_fetch"]);
   assert.doesNotMatch(body.messages[0].content, /kitchen/, "unrelated days stay out");
-  assert.deepEqual(body.messages.at(-1), { role: "user", content: "Does Biscuit still hate the vacuum?" });
+  assert.deepEqual(body.messages.at(-1), { role: "user", content: "Current date: 2026/11/26 (Thu) 12:00\n\nDoes Biscuit still hate the vacuum?" });
 
   assert.equal(result.answer, "Probably, yes.");
   assert.equal(result.sessionId, "2026/11/26 (Thu)");
@@ -49,8 +49,8 @@ test("a turn sends system, packet, then the message, and saves both turns", asyn
   assert.doesNotMatch(result.packet, /best guess/);
   assert.equal(result.rawTurns, 0);
   assert.deepEqual(history.at(-1)!.turns, [
-    { role: "user", content: "Does Biscuit still hate the vacuum?" },
-    { role: "assistant", content: "Probably, yes." },
+    { role: "user", content: "Does Biscuit still hate the vacuum?", time: "2026/11/26 (Thu) 12:00" },
+    { role: "assistant", content: "Probably, yes.", time: "2026/11/26 (Thu) 12:00" },
   ]);
 });
 
@@ -60,7 +60,8 @@ test("with nothing older to find, no packet is sent, only today's turns raw", as
   const api = fakeApi("ok");
   const result = await sendTurn(history, "again", { apiKey: "k", model: "m", now, fetch: api.fetch });
   const { messages } = JSON.parse(String(api.calls[0]!.init.body));
-  assert.deepEqual(messages.map((m: { content: string }) => m.content), ["hi", "hello", "again"]);
+  assert.deepEqual(messages.map((m: { content: string }) => m.content), ["hi", "hello", "Current date: 2026/11/26 (Thu) 12:00\n\nagain"]);
+  assert.ok(messages.every((m: object) => !("time" in m)), "a turn's time stays out of the API call");
   assert.equal(result.packet, "");
   assert.equal(result.packetTokens, 0);
   assert.equal(result.rawTurns, 2);

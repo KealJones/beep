@@ -26,6 +26,7 @@ test("questions become LongMemEval entries the harness loads, haystack cut where
   assert.equal(a!.sessions[0]!.turns.length, 3);
   assert.deepEqual(a!.evidence, { sessions: ["chat-1"], turns: ["chat-1#0"] });
   assert.equal(a!.date, "2026/11/01 (Sun) 20:30", "asked at the first turn past the cut, Phoenix time");
+  assert.equal(a!.sessions[0]!.turns[1]!.time, "2026/11/01 (Sun) 10:01", "each turn keeps its time");
   assert.equal(b!.abstention, true);
   assert.equal(lmeDate("2026-11-01T17:00:00Z"), "2026/11/01 (Sun) 10:00");
 });

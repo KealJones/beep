@@ -103,7 +103,7 @@ export function tallySearch(
     seen.add(key);
     const whole = session.turns[turn]!.content;
     const content = estimateTokens(whole) <= WHOLE_TURN_TOKENS ? whole : all.slice(Math.max(0, at - 1), at + 2).join(" ");
-    const unit: Segment = { sessionId: session.id, date: session.date, start: turn, end: turn, turns: [{ role: "user", content }], ...(content !== whole ? { partial: true } : {}) };
+    const unit: Segment = { sessionId: session.id, date: session.turns[turn]!.time ?? session.date, start: turn, end: turn, turns: [{ role: "user", content }], ...(content !== whole ? { partial: true } : {}) };
     const seg = unitOf.get(key);
     const features = [
       h.score / ceiling,

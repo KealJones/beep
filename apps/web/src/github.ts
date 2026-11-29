@@ -225,7 +225,7 @@ export function changedFiles(history: Session[], packets: Packets, synced: Recor
     for (let i = done - (done % 2); i < s.turns.length; i += 2) {
       const user = s.turns[i]!;
       const p = packets[keyOf(s.id, i)];
-      const turn = { day: s.id, turn: i / 2 + 1, model: p?.model, message: user.content, packet: p?.text, packetTokens: p?.tokens, rawTurns: p?.raw, steps: p?.steps ?? [], answer: s.turns[i + 1]?.content, ...(p?.calls ? { calls: p.calls, context: p.context } : {}) };
+      const turn = { day: s.id, turn: i / 2 + 1, model: p?.model, message: user.content, time: user.time, answerTime: s.turns[i + 1]?.time, packet: p?.text, packetTokens: p?.tokens, rawTurns: p?.raw, steps: p?.steps ?? [], answer: s.turns[i + 1]?.content, ...(p?.calls ? { calls: p.calls, context: p.context } : {}) };
       files[`turns/${slug(s.id)}/${String(i / 2 + 1).padStart(3, "0")}.json`] = JSON.stringify(turn, null, 2) + "\n";
     }
   }
@@ -304,7 +304,7 @@ export const SKIP_KEY = "beep:github-skip";
 const PULLED_KEY = "beep:github-pulled";
 export const skipDays = (env: Env, ids: string[]) => write(env, SKIP_KEY, [...new Set([...(read<string[]>(env, SKIP_KEY) ?? []), ...ids])]);
 
-interface SavedTurn { day: string; message: string; answer?: string; model?: string; packet?: string; packetTokens?: number; rawTurns?: number; steps?: Step[]; calls?: CostCall[]; context?: number }
+interface SavedTurn { day: string; message: string; time?: string; answer?: string; answerTime?: string; model?: string; packet?: string; packetTokens?: number; rawTurns?: number; steps?: Step[]; calls?: CostCall[]; context?: number }
 
 /** Brings in turns saved from another browser (the phone, say), merging them into `history` and `packets` in place.
  * A day the repo has more of, or different turns of, becomes the repo's turns followed by any turns only this browser has.
@@ -350,8 +350,8 @@ export async function pull(env: Env, history: Session[], packets: Packets, canMe
     const dayPackets: Packets = {};
     for (const t of saved) {
       if (t.packet !== undefined) dayPackets[keyOf(id, turns.length)] = { text: t.packet, tokens: t.packetTokens ?? 0, model: t.model, raw: t.rawTurns, ...(t.steps?.length ? { steps: t.steps } : {}), ...(t.calls ? { calls: t.calls, context: t.context } : {}) };
-      turns.push({ role: "user", content: t.message });
-      if (t.answer !== undefined) turns.push({ role: "assistant", content: t.answer });
+      turns.push({ role: "user", content: t.message, ...(t.time ? { time: t.time } : {}) });
+      if (t.answer !== undefined) turns.push({ role: "assistant", content: t.answer, ...(t.answerTime ? { time: t.answerTime } : {}) });
     }
     const inRepo = turns.length;
     // Turns only this browser has go after the repo's, keeping their packets.

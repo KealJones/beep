@@ -3,7 +3,7 @@
 // tool, so `compaction` stays the classic approach and `compaction-search` is the fair comparison.
 
 import type Anthropic from "@anthropic-ai/sdk";
-import { assemblePrompt, buildPacket, messagePrompt, searchHistory, estimateTokens, HISTORY_NOTICE, SEARCH_TOOL as CORE_SEARCH_TOOL, type Packet, type Profile, type Session } from "@beep/core";
+import { assemblePrompt, buildPacket, messagePrompt, withNow, searchHistory, estimateTokens, HISTORY_NOTICE, SEARCH_TOOL as CORE_SEARCH_TOOL, type Packet, type Profile, type Session } from "@beep/core";
 import { embedderFor } from "./embedder.ts";
 import type { Question } from "./longmemeval.ts";
 import { BilledError, costOf, type ModelClient, type ModelRequest } from "./model.ts";
@@ -60,7 +60,7 @@ export const SEARCH_TOOL: Anthropic.Tool = CORE_SEARCH_TOOL;
 export const SUMMARY_NOTE = (canSearch: boolean) =>
   `Earlier chat history was summarized to fit, and the summary may leave details out.${canSearch ? " The search_history tool can reach all of it." : ""}`;
 
-const ask = (q: Question) => `Current date: ${q.date}\n\n${q.question}`;
+const ask = (q: Question) => withNow(q.question, q.date);
 
 /** The reader's first message for an arm, exactly as sent. Compaction needs the model, so it isn't here. */
 export function firstMessages(arm: Exclude<ArmName, "compaction" | "compaction-search">, q: Question, profile: Profile): { messages: Anthropic.MessageParam[]; contextTokens: number } {
@@ -73,7 +73,7 @@ export function firstMessages(arm: Exclude<ArmName, "compaction" | "compaction-s
       // Below the profile's switch point the chat is still short enough to send whole.
       if (estimateTokens(renderChats(q.sessions)) <= profile.switchAt) return firstMessages("full", q, profile);
       // core's messagePrompt, the code the web chat runs: a packet that found nothing older isn't sent.
-      const { packet, sent, prompt } = messagePrompt({ system: SYSTEM, history: q.sessions, message: q.question, sendAs: ask(q), profile, embed: embedderFor(profile) });
+      const { packet, sent, prompt } = messagePrompt({ system: SYSTEM, history: q.sessions, message: q.question, now: q.date, profile, embed: embedderFor(profile) });
       return { messages: prompt.messages, contextTokens: sent ? packet.tokens : 0 };
     }
     // Ablations: the same packet with one part of its head left out. The builder drops it, so the freed tokens go back to the budget.
@@ -252,5 +252,5 @@ async function compact(sessions: Session[], cfg: ArmConfig, calls: Call[]): Prom
 
 
 const renderEach = (sessions: Session[]) =>
-  sessions.map((s) => `### Chat on ${s.date ?? "an unknown date"}\n${s.turns.map((t) => `${t.role}: ${t.content}`).join("\n")}`);
+  sessions.map((s) => `### Chat on ${s.date ?? "an unknown date"}\n${s.turns.map((t) => `${t.time ? `[${t.time}] ` : ""}${t.role}: ${t.content}`).join("\n")}`);
 const renderChats = (sessions: Session[]) => renderEach(sessions).join("\n\n");

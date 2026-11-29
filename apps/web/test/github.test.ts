@@ -136,7 +136,7 @@ test("pulls turns another browser saved, keeps this browser's own, and skips del
   const saved = (d: string, n: number, message: string, answer?: string) => ({ day: d, turn: n, message, answer, packet: `P${n}`, packetTokens: 3 });
   const blobs: Record<string, unknown> = {
     s1: saved(day, 1, "hi", "hey!"),
-    s2: saved(day, 2, "from the phone", "phone answer"),
+    s2: { ...saved(day, 2, "from the phone", "phone answer"), time: "2026/11/27 (Fri) 08:00", answerTime: "2026/11/27 (Fri) 08:01" },
     s3: saved(other, 1, "old day", "old answer"),
   };
   let gets = 0;
@@ -161,6 +161,7 @@ test("pulls turns another browser saved, keeps this browser's own, and skips del
   assert.equal(await GH.pull(env, h, p), 2);
   assert.deepEqual(h.map((s) => s.id), [other, day]);
   assert.deepEqual(h[1]!.turns.map((t) => t.content), ["hi", "hey!", "from the phone", "phone answer", "desktop only", "desk answer"]);
+  assert.deepEqual([h[1]!.turns[2]!.time, h[1]!.turns[3]!.time], ["2026/11/27 (Fri) 08:00", "2026/11/27 (Fri) 08:01"], "message times come along");
   assert.equal(p[`${day}#2`]!.text, "P2");
   assert.equal(p[`${day}#4`]!.text, "DESK");
   // Only the desktop's own turn is left to send.

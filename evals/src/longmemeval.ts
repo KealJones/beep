@@ -23,6 +23,8 @@ export interface Question {
 interface RawTurn {
   role: "user" | "assistant";
   content: string;
+  /** Not in LongMemEval itself; our own chats' sets carry it. */
+  time?: string;
   has_answer?: boolean;
 }
 
@@ -53,7 +55,7 @@ export function loadLongMemEval(path: string): Question[] {
       const id = `chat-${n + 1}`;
       opaque.set(q.haystack_session_ids[i]!, id);
       chat.forEach((t, j) => t.has_answer && turns.push(turnKey(id, j)));
-      return { id, date: q.haystack_dates[i], turns: chat.map(({ role, content }) => ({ role, content })) };
+      return { id, date: q.haystack_dates[i], turns: chat.map(({ role, content, time }) => ({ role, content, ...(time ? { time } : {}) })) };
     });
     return {
       id: q.question_id,

@@ -20,9 +20,13 @@ export function assemblePrompt({ system, packet, recentTurns, message }: PromptP
   // Back-to-back turns from the same role are fine: the API joins them into one.
   return {
     system,
-    messages: [{ role: "user", content: `<packet>\n${packet}\n</packet>` }, ...recentTurns, { role: "user", content: message }],
+    // Only role and content go to the API; a turn's time is for the packet.
+    messages: [{ role: "user", content: `<packet>\n${packet}\n</packet>` }, ...recentTurns.map(({ role, content }) => ({ role, content })), { role: "user", content: message }],
   };
 }
+
+/** The message as the model gets it: the current time first, when there is one. Every entry point sends it this way. */
+export const withNow = (message: string, now?: string) => (now ? `Current date: ${now}\n\n${message}` : message);
 
 /** A packet that found nothing older is only its one-line notice. */
 export const packetEmpty = (text: string) => !text.includes("\n");
@@ -36,8 +40,8 @@ export const SEARCH_TOOL = {
 
 export interface MessagePromptInput extends BuildPacketInput {
   system: string;
-  /** The text the model gets for the message, when it isn't the message itself (the evals add the question's date). */
-  sendAs?: string;
+  /** When the message is sent, written like Turn.time. The model gets it ahead of the message, so it can tell how long ago retrieved turns were. */
+  now?: string;
   /** A note added to the end of the packet, like the web chat's list of open side threads. */
   note?: string;
 }
@@ -46,10 +50,10 @@ export interface MessagePromptInput extends BuildPacketInput {
  * One message's prompt, the same code for every entry point: build the packet, leave it out when it found nothing
  * older, then the recent turns and the message. `sent` is the packet text the model saw ("" for none).
  */
-export function messagePrompt({ system, sendAs, note, ...input }: MessagePromptInput): { packet: Packet; sent: string; prompt: AssembledPrompt } {
+export function messagePrompt({ system, now, note, ...input }: MessagePromptInput): { packet: Packet; sent: string; prompt: AssembledPrompt } {
   const packet = buildPacket(input);
   const sent = [packetEmpty(packet.text) ? "" : packet.text, note ?? ""].filter(Boolean).join("\n\n");
-  const prompt = assemblePrompt({ system, packet: sent, recentTurns: packet.recentTurns, message: sendAs ?? input.message });
+  const prompt = assemblePrompt({ system, packet: sent, recentTurns: packet.recentTurns, message: withNow(input.message, now) });
   if (!sent) prompt.messages.shift();
   return { packet, sent, prompt };
 }

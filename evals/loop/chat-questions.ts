@@ -79,7 +79,7 @@ export function toLongMemEval(questions: ChatQuestion[], chats: Map<string, Pick
       answer_session_ids: q.abstention ? [] : [q.chat],
       haystack_dates: [lmeDate(chat.created)],
       haystack_session_ids: [q.chat],
-      haystack_sessions: [chat.turns.slice(0, cut).map((t, i) => ({ role: t.role, content: t.content, ...(q.evidence.includes(i) ? { has_answer: true } : {}) }))],
+      haystack_sessions: [chat.turns.slice(0, cut).map((t, i) => ({ role: t.role, content: t.content, ...(t.time ? { time: lmeDate(t.time) } : {}), ...(q.evidence.includes(i) ? { has_answer: true } : {}) }))],
       beep_kind: q.kind,
     };
   });

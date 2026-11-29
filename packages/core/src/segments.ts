@@ -28,7 +28,8 @@ export function splitIntoSegments(session: Session, maxTokens: number): Segment[
     if (!current.length) return;
     segments.push({
       sessionId: session.id,
-      date: session.date,
+      // A unit shows when its first turn was sent, or its session's date when turns carry no time.
+      date: session.turns[current[0]!.index]!.time ?? session.date,
       start: current[0]!.index,
       end: current.at(-1)!.index,
       turns: current.map((p) => p.turn),
