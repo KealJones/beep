@@ -81,6 +81,8 @@ export function toLongMemEval(questions: ChatQuestion[], chats: Map<string, Pick
       haystack_session_ids: [q.chat],
       haystack_sessions: [chat.turns.slice(0, cut).map((t, i) => ({ role: t.role, content: t.content, ...(t.time ? { time: lmeDate(t.time) } : {}), ...(q.evidence.includes(i) ? { has_answer: true } : {}) }))],
       beep_kind: q.kind,
+      // The words that answer it, for a quote check that doesn't need a whole long reply in the packet.
+      beep_quotes: q.quotes.map((x) => x.text),
     };
   });
 }
