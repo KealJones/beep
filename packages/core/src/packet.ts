@@ -163,7 +163,9 @@ export function buildPacket({ history, message, profile, currentSessionId, code,
     const gate = tally ? profile.tallyGate : profile.unitGate;
     const probability = (f: number[]) =>
       !tally ? unitProbability(f, profile.unitWeights) : profile.tallyWeights ? unitProbability(f, profile.tallyWeights) : f[SEG_GATE]!;
-    for (const { hit, confidence, features } of ranked) {
+    // fillOrder "gate": the budget goes to the likeliest units first, not the best-ranked ones.
+    const order = !tally && profile.fillOrder === "gate" && gate > 0 ? ranked.map((r) => ({ r, p: r.features ? probability(r.features) : 1 })).sort((a, b) => b.p - a.p).map((x) => x.r) : ranked;
+    for (const { hit, confidence, features } of order) {
       // The budget is a ceiling, not a target: weak matches stay out even when there's room.
       if (confidence < profile.minConfidence) continue;
       const p = features && gate > 0 ? probability(features) : 1;

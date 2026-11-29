@@ -79,6 +79,8 @@ export interface Profile {
    * score share and absolute score, and "maxrank" its all-words rank feature too, so the bars and the gate see replies.
    */
   pieces?: "off" | "fuse" | "max" | "maxrank";
+  /** Order units take the budget in: the fused search order (default) or the unit gate's probability, highest first. */
+  fillOrder?: "search" | "gate";
   /** Embedding veto: a unit the gate kept stays out when its cosine to the message is under this. 0 or absent: off. */
   embedFloor?: number;
   /** How many of the model's own latest answers in this chat go in the registers. */
