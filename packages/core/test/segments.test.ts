@@ -48,9 +48,9 @@ test("gate keys score the denoised text but leave the ranking alone", () => {
   const gated = run("boilerplate+fulllen");
   assert.deepEqual(gated.map((h) => h.hit.item.sessionId), plain.map((h) => h.hit.item.sessionId), "same ranking");
   const score = (hits: typeof plain, id: string) => hits.find((h) => h.hit.item.sessionId === id)!.score;
-  // b's only match is "tips" in a stock opener: the denoised key drops it, though the sentence still scores as a piece.
+  // b's only match is "tips" in a stock opener: the denoised key drops it.
   assert.ok(score(plain, "b") > 0);
-  assert.ok(score(gated, "b") <= score(plain, "b"));
+  assert.equal(score(gated, "b"), 0);
   assert.ok(score(gated, "c") > 0);
 });
 
@@ -63,5 +63,4 @@ test("a reply counts piece by piece: one matching sentence ranks like the user's
   ];
   const hits = searchUnits(history, "where is the deploy key", 4000).hits;
   assert.equal(hits[0]!.hit.item.sessionId, "a");
-  assert.ok(hits[0]!.features[4]! > 0, "the reply's sentence ranks in the piece index");
 });

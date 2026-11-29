@@ -8,7 +8,7 @@ export const UNIT_FEATURES = [
   "topAbsolute", // the best unit's absolute score for this query (P02's bar, as a feature)
   "relative", // the unit's score as a share of the top score in either ranking
   "rankAll", // 1 / (1 + rank) in the all-words ranking, 0 when absent
-  "rankUser", // 1 / (1 + rank) in the piece ranking (a user turn or one assistant sentence), 0 when absent
+  "rankUser", // 1 / (1 + rank) in the user-words ranking, 0 when absent
   "agreement", // overlap of the two rankings' top 5, over 5
   "idfCoverage", // IDF of the matched query words over IDF of all query words
   "matchedShare", // matched query words over query words
