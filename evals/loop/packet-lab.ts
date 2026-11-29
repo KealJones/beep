@@ -10,7 +10,8 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-import { buildPacket, PROFILES, type Profile } from "@beep/core";
+import { buildPacket, contentWords, PROFILES, type Profile } from "@beep/core";
+import { attachGists } from "../src/gists.ts";
 import { embedderFor } from "../src/embedder.ts";
 import { loadLongMemEval, type Question } from "../src/longmemeval.ts";
 import { packetRecall } from "../src/recall.ts";
@@ -38,19 +39,24 @@ export interface LabRow {
   byKind: Record<string, [number, number]>;
   /** Own chats only: questions whose every quote (the words that answer it) is in the packet text. */
   quotes?: number;
+  /** Every evidence turn lies inside a retrieved unit, whatever the unit shows (raw turns or notes). */
+  units: number;
+  /** At least ANSWER_SHARE of the gold answer's content words are in the packet text: the check that works for notes too. */
+  answers: number;
   /** Mean non-evidence units per probe, by tier; only with --tiers. */
   fi?: Record<string, number>;
   /** Share of off-history prompts (tier 1) with nothing retrieved. */
   tier1Empty?: number;
 }
 
+const ANSWER_SHARE = 0.75;
 const squash = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
 
 export function runVariant(questions: Question[], v: Variant, probes?: ReturnType<typeof buildProbes>, quotes?: Map<string, string[]>): LabRow {
   const profile: Profile = { ...PROFILES.claude, ...v.profile, name: v.name } as Profile;
   const embed = embedderFor(profile);
   const answerable = questions.filter((q) => !q.abstention);
-  let complete = 0, withPointers = 0, tokens = 0, quoted = 0;
+  let complete = 0, withPointers = 0, tokens = 0, quoted = 0, units = 0, answers = 0;
   const byKind: Record<string, [number, number]> = {};
   for (const q of answerable) {
     const packet = buildPacket({ history: q.sessions, message: q.question, profile, embed });
@@ -58,6 +64,13 @@ export function runVariant(questions: Question[], v: Variant, probes?: ReturnTyp
     complete += +r.complete;
     withPointers += +r.completeWithPointers;
     tokens += packet.tokens;
+    units += +q.evidence.turns.every((key) => {
+      const at = key.lastIndexOf("#"), sid = key.slice(0, at), t = Number(key.slice(at + 1));
+      return packet.segments.some((s) => s.sessionId === sid && t >= s.start && t <= s.end);
+    });
+    const want = new Set(contentWords(q.answer));
+    const have = new Set(contentWords(packet.text));
+    answers += +(want.size > 0 && [...want].filter((w) => have.has(w)).length >= ANSWER_SHARE * want.size);
     const qs = quotes?.get(q.id);
     if (qs?.length) {
       const text = squash(packet.text);
@@ -68,7 +81,7 @@ export function runVariant(questions: Question[], v: Variant, probes?: ReturnTyp
     k[0] += +r.complete;
     k[1]++;
   }
-  const row: LabRow = { name: v.name, questions: answerable.length, complete, withPointers, meanTokens: Math.round(tokens / (answerable.length || 1)), byKind, ...(quotes ? { quotes: quoted } : {}) };
+  const row: LabRow = { name: v.name, questions: answerable.length, complete, withPointers, units, answers, meanTokens: Math.round(tokens / (answerable.length || 1)), byKind, ...(quotes ? { quotes: quoted } : {}) };
   if (probes) {
     const tiers = summarize(probes.map((p) => runProbe(p, profile)));
     row.fi = Object.fromEntries(tiers.filter((t) => t.tier !== "answerable").map((t) => [t.tier, Number(t.falseInclusions.toFixed(2))]));
@@ -83,10 +96,10 @@ export function formatRows(rows: LabRow[]): string {
   const tiers = [...new Set(rows.flatMap((r) => Object.keys(r.fi ?? {})))];
   const short = (t: string) => t.replace(/-.*/, "");
   const quoteCol = rows[0]?.quotes !== undefined;
-  const head = ["variant", "all evidence", ...(quoteCol ? ["quotes found"] : []), "+pointers", "mean tokens", ...tiers.map((t) => `FI ${short(t)}`), ...(rows[0]?.tier1Empty !== undefined ? ["tier1 empty"] : [])];
+  const head = ["variant", "all evidence", ...(quoteCol ? ["quotes found"] : []), "evidence units", "answer words", "+pointers", "mean tokens", ...tiers.map((t) => `FI ${short(t)}`), ...(rows[0]?.tier1Empty !== undefined ? ["tier1 empty"] : [])];
   const lines = [`| ${head.join(" | ")} |`, `| ${head.map(() => "---").join(" | ")} |`];
   for (const r of rows) {
-    const cells = [r.name, `${r.complete}/${r.questions} ${pct(r.complete, r.questions)}`, ...(quoteCol ? [`${r.quotes}/${r.questions} ${pct(r.quotes!, r.questions)}`] : []), pct(r.withPointers, r.questions), String(r.meanTokens), ...tiers.map((t) => String(r.fi?.[t] ?? "")), ...(r.tier1Empty !== undefined ? [pct(r.tier1Empty, 1)] : [])];
+    const cells = [r.name, `${r.complete}/${r.questions} ${pct(r.complete, r.questions)}`, ...(quoteCol ? [`${r.quotes}/${r.questions} ${pct(r.quotes!, r.questions)}`] : []), `${r.units} ${pct(r.units, r.questions)}`, `${r.answers} ${pct(r.answers, r.questions)}`, pct(r.withPointers, r.questions), String(r.meanTokens), ...tiers.map((t) => String(r.fi?.[t] ?? "")), ...(r.tier1Empty !== undefined ? [pct(r.tier1Empty, 1)] : [])];
     lines.push(`| ${cells.join(" | ")} |`);
   }
   const kinds = [...new Set(rows.flatMap((r) => Object.keys(r.byKind)))].sort();
@@ -97,7 +110,7 @@ export function formatRows(rows: LabRow[]): string {
 
 if (import.meta.url === pathToFileURL(process.argv[1]!).href) {
   const { values } = parseArgs({
-    options: { data: { type: "string" }, half: { type: "string", default: "all" }, variants: { type: "string" }, tiers: { type: "boolean", default: false }, json: { type: "string" }, "tier1-histories": { type: "string", default: "8" } },
+    options: { data: { type: "string" }, half: { type: "string", default: "all" }, variants: { type: "string" }, tiers: { type: "boolean", default: false }, json: { type: "string" }, gists: { type: "string" }, "tier1-histories": { type: "string", default: "8" } },
   });
   const raw = values.data ? JSON.parse(readFileSync(values.data, "utf8")) as { question_id: string; beep_kind?: string; beep_quotes?: string[]; haystack_session_ids: string[] }[] : undefined;
   let questions = values.data ? loadLongMemEval(values.data) : devQuestions(loadLongMemEval(DATA));
@@ -108,6 +121,10 @@ if (import.meta.url === pathToFileURL(process.argv[1]!).href) {
   // Loaded sessions get opaque ids, so a chat's own id comes from the raw file; LongMemEval questions split by question id.
   const chatOf = new Map(raw?.map((r) => [r.question_id, r.haystack_session_ids[0]!]));
   if (values.half !== "all") questions = questions.filter((q) => halfOf(chatOf.get(q.id) ?? q.id) === values.half);
+  if (values.gists) {
+    const notes = new Map(readFileSync(values.gists, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as { id: string; notes: string }).map((n) => [n.id, n.notes]));
+    console.error(`gists attached to ${questions.reduce((a, q) => a + attachGists(q.sessions, notes), 0)} exchanges`);
+  }
   const quotes = raw?.some((r) => r.beep_quotes) ? new Map(raw.map((r) => [r.question_id, r.beep_quotes ?? []])) : undefined;
   const variants: Variant[] = values.variants ? JSON.parse(readFileSync(values.variants, "utf8")) : [{ name: "claude" }];
   const probes = values.tiers ? buildProbes(questions, loadTier1(), { tier1Histories: Number(values["tier1-histories"]) }) : undefined;

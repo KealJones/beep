@@ -5,7 +5,7 @@ import type { Session, Turn, TurnRef } from "./chat.ts";
 import { Bm25, type Hit } from "./bm25.ts";
 import { buildRegisters, isAck, isSmallTalk, refKey, type Registers } from "./registers.ts";
 import { resolve, type Resolution } from "./resolver.ts";
-import { segmentKey, sentencesOf, splitIntoSegments, type KeyDenoise, type Segment } from "./segments.ts";
+import { gistView, segmentKey, sentencesOf, splitIntoSegments, type KeyDenoise, type Segment } from "./segments.ts";
 import { extractNotes, groupNotes, groupWords, renderGroup, type Note } from "./notes.ts";
 import type { PointerPick, Profile } from "./profiles.ts";
 import { isTallyQuestion, SEG_GATE, tallySearch } from "./tally.ts";
@@ -121,7 +121,9 @@ export function buildPacket({ history, message, profile, currentSessionId, code,
 
   if (gateOpen) {
     const seen = new Set<string>();
-    const { hits, idf } = searchUnits(history, resolution.query, profile.segmentTokens, current?.id, recentStart, profile.stemmer, profile.gateKey, profile.pieces, profile.exchangeCap);
+    // Recent turns ride along raw, so only exchanges before them show as gists.
+    const gisted = profile.gists ? history.map((s) => gistView(s, s.id === current?.id ? recentStart : undefined)) : history;
+    const { hits, idf } = searchUnits(gisted, resolution.query, profile.segmentTokens, current?.id, recentStart, profile.stemmer, profile.gateKey, profile.pieces, profile.exchangeCap);
     idfOf = idf;
     // Embedding gate: the message's cosine to a unit (whole, or its best turn) vetoes units under embedFloor and, when the
     // weights carry one more entry than the search's features, is one more unit-gate feature.
@@ -157,7 +159,7 @@ export function buildPacket({ history, message, profile, currentSessionId, code,
     const ranked: { hit: Hit<Segment>; confidence: number; features?: number[] }[] = !found
       ? []
       : tally
-        ? tallySearch(history, resolution.query, current?.id, recentStart, hits, profile.unitWeights, profile.stemmer).slice(0, profile.tallyPieces)
+        ? tallySearch(gisted, resolution.query, current?.id, recentStart, hits, profile.unitWeights, profile.stemmer).slice(0, profile.tallyPieces)
         : hits;
     // A tally piece is judged by the best unit-gate probability of a segment holding its turn (or by an eval's logistic).
     const gate = tally ? profile.tallyGate : profile.unitGate;
@@ -189,7 +191,7 @@ export function buildPacket({ history, message, profile, currentSessionId, code,
     // Tally mode wants one piece per turn, not the long answers, so it skips this.
     for (const c of tally || !profile.answerFollows ? [] : [...chosen]) {
       if (c.segment.turns.at(-1)?.role !== "user") continue;
-      const session = history.find((s) => s.id === c.segment.sessionId)!;
+      const session = gisted.find((s) => s.id === c.segment.sessionId)!;
       const searchable = session.id === current?.id ? { ...session, turns: session.turns.slice(0, recentStart) } : session;
       const next = splitIntoSegments(searchable, profile.segmentTokens, profile.exchangeCap).find((s) => s.start === c.segment.end + 1 && s.turns[0]?.role === "assistant");
       if (!next) continue;
@@ -404,7 +406,7 @@ export function searchHistory(history: Session[], query: string, profile: Profil
 
 /** The units search_history returns, best first, with their marks. */
 export function searchResults(history: Session[], query: string, profile: Profile, embed?: Embed): SearchResult[] {
-  const { hits } = searchUnits(history, query, profile.segmentTokens, undefined, 0, profile.stemmer, profile.gateKey, profile.pieces, profile.exchangeCap);
+  const { hits } = searchUnits(profile.gists ? history.map((s) => gistView(s)) : history, query, profile.segmentTokens, undefined, 0, profile.stemmer, profile.gateKey, profile.pieces, profile.exchangeCap);
   return markResults(hits, profile, embed && profile.embedSim ? unitSimilarity(embed, query, profile.embedSim) : undefined);
 }
 
@@ -481,6 +483,8 @@ function renderSegment(seg: Segment, registers: Pick<Registers, "rejected" | "up
     `### ${seg.date ?? "undated"} · confidence ${round(confidence)} · matched ${matched.slice(0, 3).join(", ")}${seg.partial ? " · part of a longer turn" : ""}${stale ? " · prices, versions or availability you gave then may have changed: check before repeating" : ""}`,
   ];
   seg.turns.forEach((turn, i) => {
+    if (!turn.content) return;
+    if (turn.gist) return void lines.push(`notes: ${turn.content}`);
     const key = refKey({ sessionId: seg.sessionId, turn: seg.start + i });
     const update = registers.updates.get(key);
     const later = update ? ` [changed later (${label(history, update.from)}): "${update.text}"]` : "";

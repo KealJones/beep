@@ -4,7 +4,7 @@ export { buildPacket, pickPointers, searchHistory, searchResults, markResults, s
 export { assemblePrompt, messagePrompt, packetEmpty, withNow, SEARCH_TOOL, type AssembledPrompt, type PromptParts, type MessagePromptInput } from "./prompt.ts";
 export { PROFILES, profileByName, type PointerPick, type Profile } from "./profiles.ts";
 export { Bm25, type Hit } from "./bm25.ts";
-export { splitIntoSegments, splitTurn, type Segment } from "./segments.ts";
+export { gistView, splitIntoSegments, splitTurn, type Segment } from "./segments.ts";
 export { contentWords, estimateTokens } from "./text.ts";
 export type { Resolution } from "./resolver.ts";
 export { extractRules } from "./registers.ts";

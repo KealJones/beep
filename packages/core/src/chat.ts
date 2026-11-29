@@ -7,6 +7,8 @@ export interface Turn {
   content: string;
   /** When it was sent, written like Session.date ("2026/11/29 (Sun) 09:56") so it sorts as text. Shown with retrieved history. */
   time?: string;
+  /** Notes a small model wrote for the exchange this user turn starts (this turn and the replies after it). The turns stay as they are. */
+  gist?: string;
 }
 
 export interface Session {

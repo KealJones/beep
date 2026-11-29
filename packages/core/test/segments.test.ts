@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { searchUnits } from "../src/packet.ts";
-import { segmentKey, splitIntoSegments } from "../src/segments.ts";
+import { gistView, segmentKey, splitIntoSegments } from "../src/segments.ts";
 import { contentWords } from "../src/text.ts";
 import type { Session } from "../src/chat.ts";
 
@@ -71,4 +71,16 @@ test("exchangeCap keeps a user turn with its whole reply, closing units only bef
   assert.ok(splitIntoSegments(s, 100).length > 2, "by size the reply splits");
   const units = splitIntoSegments(s, 100, 2000);
   assert.deepEqual(units.map((u) => [u.start, u.end]), [[0, 1], [2, 2]]);
+});
+
+test("gistView shows an exchange's gist in place of its turns, keeps indices, and leaves exchanges from upTo on raw", () => {
+  const s: Session = { id: "g", turns: [
+    { role: "user", content: "can u remind me what we picked", gist: "- User picked the blue sofa." },
+    { role: "assistant", content: "You picked the blue one." },
+    { role: "user", content: "cool", gist: "- User said cool." },
+    { role: "assistant", content: "Great!" },
+  ] };
+  const v = gistView(s, 2);
+  assert.deepEqual(v.turns.map((t) => t.content), ["- User picked the blue sofa.", "", "cool", "Great!"]);
+  assert.equal(gistView(s).turns[2]!.content, "- User said cool.");
 });

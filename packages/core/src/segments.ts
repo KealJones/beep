@@ -16,6 +16,17 @@ export interface Segment {
   partial?: boolean;
 }
 
+/** The session with each exchange before `upTo` that has a gist shown as its gist alone: turn indices stay, replies go empty. */
+export function gistView(session: Session, upTo = session.turns.length): Session {
+  let inGist = false;
+  const turns = session.turns.map((t, i): Turn => {
+    if (t.role === "user") inGist = i < upTo && !!t.gist;
+    if (!inGist) return t;
+    return t.role === "user" ? { ...t, content: t.gist! } : { ...t, content: "" };
+  });
+  return { ...session, turns };
+}
+
 // shortcut: splits on size, not topic. The planned online topic splitter replaces this once the sorter exists.
 // exchangeCap above maxTokens keeps an exchange whole: past maxTokens a unit only closes before a user turn, until exchangeCap.
 export function splitIntoSegments(session: Session, maxTokens: number, exchangeCap = maxTokens): Segment[] {
