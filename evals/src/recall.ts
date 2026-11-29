@@ -49,11 +49,11 @@ function foundTurns(question: Question, packet: Pick<Packet, "segments" | "text"
   });
 }
 
-type SearchProfile = Pick<Profile, "segmentTokens" | "stemmer" | "gateKey" | "pieces" | "searchResults" | "maxToolRounds">;
+type SearchProfile = Pick<Profile, "segmentTokens" | "stemmer" | "gateKey" | "pieces" | "exchangeCap" | "searchResults" | "maxToolRounds">;
 
 /** Does the pointer's query bring its unit back in the search_history tool's top results? Same search path as the tool. */
 export function pointerOpens(question: Pick<Question, "sessions">, p: PacketPointer, profile: SearchProfile): boolean {
-  const { hits } = searchUnits(question.sessions, p.query, profile.segmentTokens, undefined, 0, profile.stemmer, profile.gateKey, profile.pieces);
+  const { hits } = searchUnits(question.sessions, p.query, profile.segmentTokens, undefined, 0, profile.stemmer, profile.gateKey, profile.pieces, profile.exchangeCap);
   return hits.slice(0, profile.searchResults).some(({ hit }) => hit.item.sessionId === p.sessionId && hit.item.start === p.start && hit.item.end === p.end);
 }
 

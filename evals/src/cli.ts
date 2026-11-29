@@ -264,7 +264,7 @@ function recallRuns(questions: Question[], profile: Profile): RecallRun[] {
 function bm25Runs(questions: Question[], profile: Profile): RecallRun[] {
   return questions.map((q) => {
     const index = new Bm25<Segment>();
-    for (const s of q.sessions) for (const seg of splitIntoSegments(s, profile.segmentTokens)) index.add(seg, contentWords(seg.turns.map((t) => t.content).join("\n"), profile.stemmer));
+    for (const s of q.sessions) for (const seg of splitIntoSegments(s, profile.segmentTokens, profile.exchangeCap)) index.add(seg, contentWords(seg.turns.map((t) => t.content).join("\n"), profile.stemmer));
     const picked: Segment[] = [];
     const texts: string[] = [];
     let tokens = 0;

@@ -64,3 +64,11 @@ test("a reply counts piece by piece: one matching sentence ranks like the user's
   const hits = searchUnits(history, "where is the deploy key", 4000).hits;
   assert.equal(hits[0]!.hit.item.sessionId, "a");
 });
+
+test("exchangeCap keeps a user turn with its whole reply, closing units only before a user turn", () => {
+  const long = Array.from({ length: 40 }, (_, i) => `Paragraph ${i} about the trip plan and gear.`).join("\n\n");
+  const s: Session = { id: "x", turns: [{ role: "user", content: "Plan my trip?" }, { role: "assistant", content: long }, { role: "user", content: "Thanks, and food?" }] };
+  assert.ok(splitIntoSegments(s, 100).length > 2, "by size the reply splits");
+  const units = splitIntoSegments(s, 100, 2000);
+  assert.deepEqual(units.map((u) => [u.start, u.end]), [[0, 1], [2, 2]]);
+});

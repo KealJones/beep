@@ -121,7 +121,7 @@ export function buildPacket({ history, message, profile, currentSessionId, code,
 
   if (gateOpen) {
     const seen = new Set<string>();
-    const { hits, idf } = searchUnits(history, resolution.query, profile.segmentTokens, current?.id, recentStart, profile.stemmer, profile.gateKey, profile.pieces);
+    const { hits, idf } = searchUnits(history, resolution.query, profile.segmentTokens, current?.id, recentStart, profile.stemmer, profile.gateKey, profile.pieces, profile.exchangeCap);
     idfOf = idf;
     // Embedding gate: the message's cosine to a unit (whole, or its best turn) vetoes units under embedFloor and, when the
     // weights carry one more entry than the search's features, is one more unit-gate feature.
@@ -191,7 +191,7 @@ export function buildPacket({ history, message, profile, currentSessionId, code,
       if (c.segment.turns.at(-1)?.role !== "user") continue;
       const session = history.find((s) => s.id === c.segment.sessionId)!;
       const searchable = session.id === current?.id ? { ...session, turns: session.turns.slice(0, recentStart) } : session;
-      const next = splitIntoSegments(searchable, profile.segmentTokens).find((s) => s.start === c.segment.end + 1 && s.turns[0]?.role === "assistant");
+      const next = splitIntoSegments(searchable, profile.segmentTokens, profile.exchangeCap).find((s) => s.start === c.segment.end + 1 && s.turns[0]?.role === "assistant");
       if (!next) continue;
       const text = next.turns.map((t) => t.content).join("\n");
       const cost = estimateTokens("\n" + renderSegment(next, registers, c.confidence, c.hit.matched, history));
@@ -279,7 +279,7 @@ export function pickPointers(units: { rank: number; p: number; sim?: number }[],
  * in either ranking, so it says how close a unit comes to the best match. Score is its best score as a share of
  * the most any unit could score on the query: absolute, so a weak best match shows as weak. Features feed the unit gate (gate.ts).
  */
-export function searchUnits(history: Session[], query: string, segmentTokens: number, currentId?: string, recentStart = 0, stemmer: Stemmer = "suffix", gateKey: KeyDenoise = "", piecesMode: Profile["pieces"] = "fuse") {
+export function searchUnits(history: Session[], query: string, segmentTokens: number, currentId?: string, recentStart = 0, stemmer: Stemmer = "suffix", gateKey: KeyDenoise = "", piecesMode: Profile["pieces"] = "fuse", exchangeCap = segmentTokens) {
   // Each unit is indexed three ways, then the rankings are fused: all its words, the user's words alone, and piece by
   // piece, where a piece is a user turn or one sentence of an assistant turn, so a reply counts in the ranking without its
   // length drowning out a short side remark (a unit ranks by its best piece). The gate's features read the first two only,
@@ -294,7 +294,7 @@ export function searchUnits(history: Session[], query: string, segmentTokens: nu
   for (const session of history) {
     // Turns already riding along raw don't need retrieving, but every turn before them does, so the cut comes before segmenting.
     const searchable = session.id === currentId ? { ...session, turns: session.turns.slice(0, recentStart) } : session;
-    for (const seg of splitIntoSegments(searchable, segmentTokens)) {
+    for (const seg of splitIntoSegments(searchable, segmentTokens, exchangeCap)) {
       const words = contentWords(seg.turns.map((t) => t.content).join("\n"), stemmer);
       length.set(seg, words.length);
       all.add(seg, words);
@@ -404,7 +404,7 @@ export function searchHistory(history: Session[], query: string, profile: Profil
 
 /** The units search_history returns, best first, with their marks. */
 export function searchResults(history: Session[], query: string, profile: Profile, embed?: Embed): SearchResult[] {
-  const { hits } = searchUnits(history, query, profile.segmentTokens, undefined, 0, profile.stemmer, profile.gateKey, profile.pieces);
+  const { hits } = searchUnits(history, query, profile.segmentTokens, undefined, 0, profile.stemmer, profile.gateKey, profile.pieces, profile.exchangeCap);
   return markResults(hits, profile, embed && profile.embedSim ? unitSimilarity(embed, query, profile.embedSim) : undefined);
 }
 

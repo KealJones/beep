@@ -17,9 +17,10 @@ export interface Segment {
 }
 
 // shortcut: splits on size, not topic. The planned online topic splitter replaces this once the sorter exists.
-export function splitIntoSegments(session: Session, maxTokens: number): Segment[] {
+// exchangeCap above maxTokens keeps an exchange whole: past maxTokens a unit only closes before a user turn, until exchangeCap.
+export function splitIntoSegments(session: Session, maxTokens: number, exchangeCap = maxTokens): Segment[] {
   const pieces = session.turns.flatMap((turn, index) =>
-    splitTurn(turn.content, maxTokens).map((content, _, all) => ({ index, turn: { role: turn.role, content }, partial: all.length > 1 })),
+    splitTurn(turn.content, exchangeCap).map((content, _, all) => ({ index, turn: { role: turn.role, content }, partial: all.length > 1 })),
   );
   const segments: Segment[] = [];
   let current: typeof pieces = [];
@@ -40,7 +41,7 @@ export function splitIntoSegments(session: Session, maxTokens: number): Segment[
   };
   for (const piece of pieces) {
     const tokens = estimateTokens(piece.turn.content);
-    if (current.length && size + tokens > maxTokens) flush();
+    if (current.length && size + tokens > maxTokens && (piece.turn.role === "user" || size + tokens > exchangeCap)) flush();
     current.push(piece);
     size += tokens;
   }
