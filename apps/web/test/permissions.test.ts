@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Session } from "@beep/core";
 import { sendTurn, type Ask } from "../src/chat.ts";
-import { costOf, decide, DEFAULT_PERMISSIONS, offeredTools, risky, siteOf, spentLastHour, type Permissions } from "../src/permissions.ts";
+import { costOf, decide, DEFAULT_PERMISSIONS, githubRule, offeredTools, risky, siteOf, spentLastHour, type Permissions } from "../src/permissions.ts";
 import { toolDefs } from "../src/tools.ts";
 
 const perms = (over: Partial<Permissions> = {}): Permissions => ({ ...DEFAULT_PERMISSIONS, ...over });
@@ -19,6 +19,19 @@ test("presets, then tool overrides, then sites, with a block anywhere winning", 
   assert.equal(decide(perms({ preset: "risky" }), "bash", { command: "rm a" }), "ask");
   assert.equal(decide(perms({ preset: "risky" }), "bash", { command: "ls" }), "allow");
   assert.equal(decide(perms({ preset: "ask", tools: { bash: "allow" } }), "bash", { command: "rm a" }), "allow");
+  // GitHub writes (a push that isn't to agent/, a merge) ask under every preset until "Always allow".
+  assert.equal(decide(perms({ preset: "auto" }), "github_write"), "ask");
+  assert.equal(decide(perms({ preset: "auto", tools: { github_write: "allow" } }), "github_write"), "allow");
+});
+
+test("Always allow on a GitHub write covers that one repo + branch (or action); workflow pushes always ask", () => {
+  const p = perms({ preset: "auto", grants: ["push k/demo main", "merge k/demo"] });
+  assert.equal(githubRule(p, { grant: "push k/demo main" }), "allow");
+  assert.equal(githubRule(p, { grant: "push k/demo release" }), "ask", "another branch");
+  assert.equal(githubRule(p, { grant: "push k/other main" }), "ask", "another repo");
+  assert.equal(githubRule(p, { grant: "merge k/demo and delete-branch" }), "ask", "another action");
+  assert.equal(githubRule(p, { fresh: true }), "ask");
+  assert.equal(githubRule(perms({ tools: { github_write: "deny" }, grants: ["push k/demo main"] }), { grant: "push k/demo main" }), "deny");
   assert.equal(decide(perms({ preset: "auto", tools: { web_fetch: "deny" }, sites: { "example.com": "allow" } }), "web_fetch", { url: "https://example.com" }), "deny");
   assert.equal(decide(perms({ preset: "auto", sites: { "example.com": "ask" } }), "web_fetch", { url: "https://docs.example.com/a" }), "ask");
   assert.equal(decide(perms({ preset: "ask", sites: { "example.com": "allow" } }), "web_fetch", { url: "https://www.example.com/" }), "allow");

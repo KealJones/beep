@@ -6,7 +6,7 @@
 // Threads never wrapped up are listed in every main-chat packet as loose ends.
 
 import { messagePrompt, type Session, type Turn } from "@beep/core";
-import { attachedNote, dayLabel, PROFILE, runModel, SYSTEM, turnProfile, withAttachments, type TurnOptions, type Step } from "./chat.ts";
+import { attachedNote, dayLabel, PROFILE, runModel, SYSTEM, trimSteps, turnProfile, withAttachments, type TurnOptions, type Step } from "./chat.ts";
 import { codeIndex } from "./tools.ts";
 
 export interface Thread {
@@ -76,18 +76,19 @@ export async function sendThreadTurn(thread: Thread, history: Session[], others:
   const searchable = [...history, ...threadSessions(others.filter((o) => o.id !== thread.id))];
   // No session is "current", so the whole main chat is searchable; the thread's own turns go word for word instead.
   const profile = turnProfile(opts, 0);
-  const { sent, prompt, search, code } = messagePrompt({ system: threadSystem(thread, today, history), history: searchable, message, profile, embed: opts.embed, mutedRules: opts.mutedRules, code: codeIndex(opts.store) });
+  const { sent, prompt, search, code } = messagePrompt({ system: threadSystem(thread, today, history), history: searchable, message, profile, embed: opts.embed, mutedRules: opts.mutedRules, code: await codeIndex(opts.disk, opts.store) });
   // With no current session the packet sends no recent turns; the thread's own go in ahead of the message instead.
   const messages: unknown[] = [...prompt.messages.slice(0, -1), ...thread.turns, prompt.messages.at(-1)];
   withAttachments(messages, opts.attachments);
   messages.push(...prompt.prefetch);
-  const { answer, steps } = await runModel(prompt.system, messages, opts, { history: searchable, profile, store: opts.store, fetch: opts.fetch, embed: opts.embed, search, code });
+  const { answer, steps } = await runModel(prompt.system, messages, opts, { history: searchable, profile, store: opts.store, disk: opts.disk, fetch: opts.fetch, embed: opts.embed, search, code });
   if (!thread.title) thread.title = clip(message.replace(/\s+/g, " "), 60);
   // Talking again in a wrapped thread reopens it; the next wrap-up writes a new record.
   delete thread.wrap;
   delete thread.after;
   thread.turns.push({ role: "user", content: message + attachedNote(opts.attachments) }, { role: "assistant", content: answer });
-  if (steps.length) (thread.steps ??= {})[thread.turns.length - 2] = steps;
+  // The thread keeps trimmed copies; the caller saves the whole records (Files.saveSteps) for GitHub.
+  if (steps.length) (thread.steps ??= {})[thread.turns.length - 2] = trimSteps(steps);
   return { answer, packet: sent, steps };
 }
 

@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import fs from "node:fs";
+import path from "node:path";
 import type { Session } from "@beep/core";
 import { PREFETCH_ID } from "@beep/core";
-import { dayLabel, sendTurn } from "../src/chat.ts";
+import { dayLabel, sendTurn, trimSteps } from "../src/chat.ts";
 import { DEFAULT_PERMISSIONS } from "../src/permissions.ts";
+import { tempDisk } from "./disk.ts";
 
 function fakeApi(answer: string, status = 200) {
   const calls: { url: string; init: RequestInit }[] = [];
@@ -92,11 +95,12 @@ test("tool calls run and go back until the model answers", async () => {
     sent.push(JSON.parse(String(init.body)));
     return new Response(JSON.stringify(replies[sent.length - 1]), { status: 200 });
   }) as unknown as typeof globalThis.fetch;
+  const disk = tempDisk();
   const store = new Map<string, string>();
   const history: Session[] = [];
   const seen: string[] = [];
   const result = await sendTurn(history, "what's 6 times 7?", {
-    apiKey: "k", model: "claude-sonnet-5-5", now, fetch,
+    apiKey: "k", model: "claude-sonnet-5-5", now, fetch, disk,
     store: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => void store.set(k, v) },
     onStep: (steps) => seen.push(steps.map((s) => `${s.label}${s.running ? " (running)" : ""}`).join(" | ")),
   });
@@ -111,8 +115,9 @@ test("tool calls run and go back until the model answers", async () => {
   // Each call shows up as it starts, then settles with its output; the count goes up live.
   const bashLabel = "$ echo 6*7 | bc > /home/n.txt; cat /home/n.txt";
   assert.deepEqual(seen, [`${bashLabel} (running)`, bashLabel, `${bashLabel} | searched the web for “answer”`]);
-  assert.deepEqual(result.steps[0], { label: bashLabel, output: "42\n" });
-  assert.deepEqual(JSON.parse(store.get("beep:files")!), { "/home/n.txt": "42\n" });
+  assert.deepEqual(result.steps[0], { tool: "bash", id: "t1", input: { command: "echo 6*7 | bc > /home/n.txt; cat /home/n.txt" }, label: bashLabel, output: "42\n" });
+  assert.deepEqual(result.steps[1], { tool: "web_search", id: "s1", input: { query: "answer" }, label: "searched the web for “answer”" });
+  assert.equal(fs.readFileSync(path.join(disk.root, "home/n.txt"), "utf8"), "42\n");
   // Only the question and the final answer join the history.
   assert.deepEqual(history[0]!.turns.map((t) => t.content), ["what's 6 times 7?", "It's 42."]);
 });
@@ -161,8 +166,9 @@ test("with 0 raw turns, today's earlier turns come back through the packet's sea
 });
 
 test("code saved in /home comes back as a find_code call, and the model's own find_code agrees", async () => {
-  const files = { "/home/boiler.ts": "export function scheduleRepair(day: string): boolean {\n  return day === \"Friday\";\n}\n" };
-  const store = new Map<string, string>([["beep:files", JSON.stringify(files)]]);
+  const disk = tempDisk();
+  fs.mkdirSync(path.join(disk.root, "home"), { recursive: true });
+  fs.writeFileSync(path.join(disk.root, "home/boiler.ts"), "export function scheduleRepair(day: string): boolean {\n  return day === \"Friday\";\n}\n");
   const replies = [
     { content: [{ type: "tool_use", id: "t1", name: "find_code", input: { query: "Should scheduleRepair take a Date?" } }], stop_reason: "tool_use" },
     { content: [{ type: "text", text: "Probably." }], stop_reason: "end_turn" },
@@ -172,9 +178,45 @@ test("code saved in /home comes back as a find_code call, and the model's own fi
     sent.push(JSON.parse(String(init.body)));
     return new Response(JSON.stringify(replies[sent.length - 1]), { status: 200 });
   }) as unknown as typeof globalThis.fetch;
-  await sendTurn([], "Should scheduleRepair take a Date?", { apiKey: "k", model: "m", now, fetch, store: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => void store.set(k, v) } });
+  await sendTurn([], "Should scheduleRepair take a Date?", { apiKey: "k", model: "m", now, fetch, disk });
   const [call, result] = sent[0]!.messages.slice(-2);
   assert.deepEqual(call!.content.map((b) => b.name), ["find_code"]);
   assert.match(result!.content[0]!.content!, /\/home\/boiler\.ts:1/);
   assert.equal(sent[1]!.messages.at(-1)!.content[0]!.content, result!.content[0]!.content);
+});
+
+test("a tool that throws keeps its command and is marked an error; server tools keep their input and result", async () => {
+  const replies = [
+    {
+      content: [
+        { type: "server_tool_use", id: "s1", name: "web_fetch", input: { url: "https://example.com" } },
+        { type: "web_fetch_tool_result", tool_use_id: "s1", content: { type: "web_fetch_result", url: "https://example.com", content: { type: "document", title: "Example", source: { type: "text", data: "Example Domain" } } } },
+        { type: "server_tool_use", id: "s2", name: "bash_code_execution", input: { command: "python3 -c 'print(2+2)'" } },
+        { type: "bash_code_execution_tool_result", tool_use_id: "s2", content: { type: "bash_code_execution_result", stdout: "4\n", stderr: "", return_code: 0 } },
+        { type: "tool_use", id: "t1", name: "bash", input: { command: "ls /home" } },
+      ],
+      stop_reason: "tool_use",
+    },
+    { content: [{ type: "text", text: "ok" }], stop_reason: "end_turn" },
+  ];
+  let n = 0;
+  const fetch = (async () => new Response(JSON.stringify(replies[n++]), { status: 200 })) as unknown as typeof globalThis.fetch;
+  const broken = { getItem: () => { throw new Error("storage is gone"); }, setItem: () => {} };
+  const result = await sendTurn([], "go", { apiKey: "k", model: "m", now, fetch, store: broken, disk: tempDisk() });
+  const [page, code, shell] = result.steps;
+  assert.deepEqual(page, { tool: "web_fetch", id: "s1", input: { url: "https://example.com" }, label: "read https://example.com", output: "https://example.com\n\nExample\n\nExample Domain" });
+  assert.equal(code!.label, "$ python3 -c 'print(2+2)' (Anthropic's sandbox)");
+  assert.equal(code!.output, "4\n");
+  // The failed call keeps its command and says why, instead of turning into a bare "bash".
+  assert.equal(shell!.label, "$ ls /home");
+  assert.deepEqual(shell!.input, { command: "ls /home" });
+  assert.equal(shell!.isError, true);
+  assert.match(shell!.output!, /storage is gone/);
+});
+
+test("trimSteps cuts long outputs for this browser and marks them", () => {
+  const [long, short] = trimSteps([{ label: "a", output: "x".repeat(5000) }, { label: "b", output: "ok" }]);
+  assert.equal(long!.truncated, true);
+  assert.equal(long!.output!.length, 4002);
+  assert.deepEqual(short, { label: "b", output: "ok" });
 });
