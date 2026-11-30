@@ -24,23 +24,23 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
       - run: npm ci
 
       # Both fetches try huggingface.co first and fall back to this repo's releases; the caches mean that's once.
       - name: Cache LongMemEval_S
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: evals/data/longmemeval
           key: longmemeval-s-d6f21ea9d60a0d56
       - name: Cache embedders
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: evals/data/models
           key: embedders-${{ hashFiles('evals/scripts/embedders.sha256') }}
@@ -115,7 +115,7 @@ jobs:
 
       - name: Upload reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: recall-pr-${{ github.event.pull_request.number }}
           path: |
