@@ -49,8 +49,9 @@ test("a turn sends system, packet, the message, then the packet's search as a se
   const found = body.messages.at(-1).content[0];
   assert.equal(found.tool_use_id, PREFETCH_ID);
   assert.match(found.content, /Biscuit hates the vacuum/);
-  // The packet shown under the message holds the call and its result.
-  assert.ok(result.packet.includes(found.content));
+  // The turn keeps the block and the calls apart, each call with the parameters it was made with and its result.
+  assert.doesNotMatch(result.packet, /Biscuit hates the vacuum/);
+  assert.deepEqual(result.prefetch, [{ tool: "search_history", id: PREFETCH_ID, input: { query: "Does Biscuit still hate the vacuum?" }, label: "searched past chats for “Does Biscuit still hate the vacuum?”", output: found.content }]);
 
   assert.equal(result.answer, "Probably, yes.");
   assert.equal(result.sessionId, "2026/11/26 (Thu)");

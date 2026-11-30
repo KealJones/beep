@@ -458,8 +458,10 @@ function saveToGitHub(loud = false) {
       }
       const full: Record<string, Step[]> = {};
       for (const k of GH.unsyncedKeys(ghEnv, history)) {
-        const steps = await Files.loadSteps(k).catch(() => undefined);
-        if (steps) full[k] = steps;
+        for (const key of [k, `${k}:prefetch`]) {
+          const steps = await Files.loadSteps(key).catch(() => undefined);
+          if (steps) full[key] = steps;
+        }
       }
       await GH.sync(ghEnv, history, packets, new Date(), sending, full);
       for (const k of Object.keys(sending)) delete unsavedFiles[k];
@@ -707,7 +709,16 @@ function addTurn(sessionId: string, turn: number, role: "user" | "assistant", co
   if (ATTACHED.test(content)) showSavedFiles(row, row.dataset.key);
   const packet = packets[keyOf(sessionId, role === "user" ? turn : turn - 1)];
   if (packet && role === "user") {
-    row.append(...peek(`<path d="M21 16V8l-9-5-9 5v8l9 5 9-5zM3.3 7L12 12l8.7-5M12 22V12"/>`, GH.packetLabel(packet), packet.text || "Nothing older matched, so no packet went to the model, only today's latest turns and your message."));
+    const empty = "Nothing older matched, so no packet went to the model, only today's latest turns and your message.";
+    const parts = peek(`<path d="M21 16V8l-9-5-9 5v8l9 5 9-5zM3.3 7L12 12l8.7-5M12 22V12"/>`, GH.packetLabel(packet), packet.text || (packet.prefetch?.length ? "" : empty));
+    // The calls made for the model before it saw the message, one row each with its query and result, under the block.
+    if (packet.prefetch?.length) {
+      const [chip, box] = parts as [HTMLElement, HTMLElement];
+      const calls = toolCalls(packet.prefetch).parts[1]!;
+      if (!packet.text) box.remove();
+      chip.addEventListener("click", () => (calls.hidden = chip.getAttribute("aria-expanded") !== "true"));
+      row.append(chip, ...(packet.text ? [box] : []), calls);
+    } else row.append(...parts);
   }
   if (packet?.steps?.length && role === "assistant") row.append(...toolCalls(packet.steps).parts);
   // A rule the packet will pin from now on says so under the message, with undo, so a stray "always" can't stick unseen.
@@ -745,6 +756,8 @@ function fullInput(s: Step): string {
   const command = typeof s.input?.command === "string" ? s.input.command : "";
   if ((s.tool === "bash" || s.tool === "bash_code_execution") && command && !s.label.includes(command)) return `$ ${command}`;
   if (s.tool === "code_execution" && typeof s.input?.code === "string") return s.input.code;
+  // Any other call shows the exact parameters it was made with.
+  if (s.tool && s.tool !== "bash" && s.input && Object.keys(s.input).length) return `${s.tool} ${JSON.stringify(s.input)}`;
   return "";
 }
 
@@ -941,7 +954,8 @@ async function reply(message: string, files: Attachment[], voice: boolean, apiKe
     if (files.length) await keepFiles(keyOf(result.sessionId, result.turn), files, result.sessionId, result.turn);
     // Whole tool records go to IndexedDB (and from there to GitHub); this browser's packets keep trimmed copies.
     if (result.steps.length) await Files.saveSteps(keyOf(result.sessionId, result.turn), result.steps).catch(() => {});
-    packets[keyOf(result.sessionId, result.turn)] = { text: result.packet, tokens: result.packetTokens, model, raw: result.rawTurns, ...(result.steps.length ? { steps: trimSteps(result.steps) } : {}), calls: result.calls, context: result.context };
+    if (result.prefetch.length) await Files.saveSteps(`${keyOf(result.sessionId, result.turn)}:prefetch`, result.prefetch).catch(() => {});
+    packets[keyOf(result.sessionId, result.turn)] = { text: result.packet, tokens: result.packetTokens, model, raw: result.rawTurns, ...(result.prefetch.length ? { prefetch: trimSteps(result.prefetch) } : {}), ...(result.steps.length ? { steps: trimSteps(result.steps) } : {}), calls: result.calls, context: result.context };
     saveChat();
     if (!voice) saveToGitHub(); // A call saves once the reply has been spoken.
     pending.remove();
