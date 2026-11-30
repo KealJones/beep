@@ -66,7 +66,7 @@ function assertValidRequest(sent: Anthropic.MessageParam[]) {
 
 test("packet: the packet's search is a real search_history call after the question, and running it again gives the same text", () => {
   const packet = buildPacket({ history: question.sessions, message: question.question, profile });
-  const { messages, contextTokens, search } = firstMessages("packet", question, profile);
+  const { messages, contextTokens, lookups } = firstMessages("packet", question, profile);
   assertValidRequest(messages);
   assert.deepEqual(messages.map((m) => m.role), ["user", "user", "assistant", "user"]);
   const [head, asked, call, result] = messages;
@@ -79,7 +79,7 @@ test("packet: the packet's search is a real search_history call after the questi
   const output = ((result!.content as Anthropic.ContentBlockParam[])[0] as Anthropic.ToolResultBlockParam).content;
   assert.match(String(output), /Denver/);
   // The reader's own call with the same query gets the same text, from the same search the plain tool runs.
-  assert.equal(search!(question.question), output);
+  assert.equal(lookups!.search(question.question), output);
   assert.equal(searchHistory(question.sessions, question.question, profile, embedderFor(profile)), output);
   assert.ok(contextTokens > 0);
 });

@@ -113,7 +113,9 @@ The packet is a head start, never the only path. Anything the builder can look u
 | Memory and facts | Search memory and facts |
 | Files | Find, read and edit files |
 
-Which of these tools a model gets is set in its profile, since a small model can drown in a long tool list.
+Built so far: `search_history` (chat history), `find_code` (files), `read_registers` (standing rules, open offers and questions with when they were made, the numbers in recent replies, rejected answers and updated facts, the model's latest answers) and `resolve_reference` (what a follow-up like "go" or "it" points at, and why, or that it's unclear). Each runs the same function, on the same view of the turn, that the packet builder uses for that source, so the tool and the packet agree. The rest of the table has no tool yet.
+
+Which of these tools a model gets is meant to be set in its profile, since a small model can drown in a long tool list. Today every profile with tool rounds gets them all.
 
 Every packet carries a short fixed notice, one or two lines, saying that earlier chat history exists but was left out to fit the context, how far back it goes (since the log's first turn, so the line stays cacheable), and that the search tools can reach it.
 

@@ -1,9 +1,9 @@
 // The arms. Each answers one question from the same past chats, seeing them a different way.
-// Every arm gets the same system prompt and question. Every arm but plain `compaction` gets the same search
-// tool, so `compaction` stays the classic approach and `compaction-search` is the fair comparison.
+// Every arm gets the same system prompt and question. Every arm but plain `compaction` gets the same lookup tools
+// (core's LOOKUP_TOOLS), so `compaction` stays the classic approach and `compaction-search` is the fair comparison.
 
 import type Anthropic from "@anthropic-ai/sdk";
-import { LAST_ROUND_NOTE, messagePrompt, searchHistory, withNote, estimateTokens, HISTORY_NOTICE, SEARCH_TOOL as CORE_SEARCH_TOOL, type Profile, type Session } from "@beep/core";
+import { LAST_ROUND_NOTE, LOOKUP_TOOLS as CORE_LOOKUP_TOOLS, messagePrompt, runLookup, turnLookups, withNote, estimateTokens, HISTORY_NOTICE, type Profile, type Session, type TurnLookups } from "@beep/core";
 import { embedderFor } from "./embedder.ts";
 import type { Question } from "./longmemeval.ts";
 import { BilledError, costOf, type ModelClient, type ModelRequest } from "./model.ts";
@@ -54,8 +54,8 @@ export interface ArmResult {
 export const SYSTEM =
   "You are a helpful assistant in a long-running chat with the user. Use what you know from your past chats with them to answer. If the past chats don't say, say so instead of guessing.";
 
-/** core's definition, the one the web chat offers. */
-export const SEARCH_TOOL: Anthropic.Tool = CORE_SEARCH_TOOL;
+/** core's lookup tools, the ones the web chat offers (find_code aside: LongMemEval has no files). */
+export const LOOKUP_TOOLS: Anthropic.Tool[] = CORE_LOOKUP_TOOLS;
 
 export const SUMMARY_NOTE = (canSearch: boolean) =>
   `Earlier chat history was summarized to fit, and the summary may leave details out.${canSearch ? " The search_history tool can reach all of it." : ""}`;
@@ -63,14 +63,14 @@ export const SUMMARY_NOTE = (canSearch: boolean) =>
 const ask = (q: Question) => `Current date: ${q.date}\n\n${q.question}`;
 
 /**
- * The reader's first message for an arm, exactly as sent. Compaction needs the model, so it isn't here. `search` is the
- * arm's search_history for the question, when messagePrompt made one, so a prefetched call and the reader's own agree.
+ * The reader's first message for an arm, exactly as sent. Compaction needs the model, so it isn't here. `lookups` are the
+ * arm's lookup tools for the question, when messagePrompt made them, so a prefetched call and the reader's own agree.
  */
 export function firstMessages(
   arm: Exclude<ArmName, "compaction" | "compaction-search">,
   q: Question,
   profile: Profile,
-): { messages: Anthropic.MessageParam[]; contextTokens: number; search?: (query: string) => string } {
+): { messages: Anthropic.MessageParam[]; contextTokens: number; lookups?: TurnLookups } {
   switch (arm) {
     case "full": {
       const context = renderChats(q.sessions);
@@ -79,8 +79,9 @@ export function firstMessages(
     case "packet": {
       // core's messagePrompt with the profile as is: exactly what the web chat sends, which builds a packet on every
       // message (no switchAt fallback to the whole chat) and makes its lookups real tool calls.
-      const { tokens, prompt, search } = messagePrompt({ system: SYSTEM, history: q.sessions, message: q.question, sendAs: ask(q), profile, embed: embedderFor(profile) });
-      return { messages: [...prompt.messages, ...prompt.prefetch] as Anthropic.MessageParam[], contextTokens: tokens, search };
+      const lookups = messagePrompt({ system: SYSTEM, history: q.sessions, message: q.question, sendAs: ask(q), profile, embed: embedderFor(profile) });
+      const { tokens, prompt } = lookups;
+      return { messages: [...prompt.messages, ...prompt.prefetch] as Anthropic.MessageParam[], contextTokens: tokens, lookups };
     }
     // Ablations: the same packet with one part of its head left out. The builder drops it, so the freed tokens go back to the budget.
     case "packet-notrust":
@@ -111,8 +112,8 @@ export async function runArm(arm: ArmName, q: Question, cfg: ArmConfig): Promise
       const note = SUMMARY_NOTE(reader.profile.maxToolRounds > 0);
       return await readerLoop(reader, calls, [{ role: "user", content: `${note}\n\n${context}\n\n${ask(q)}` }], estimateTokens(`${note}\n\n${context}`), q);
     }
-    const { messages, contextTokens, search } = firstMessages(arm, q, cfg.profile);
-    return await readerLoop(cfg, calls, messages, contextTokens, q, search);
+    const { messages, contextTokens, lookups } = firstMessages(arm, q, cfg.profile);
+    return await readerLoop(cfg, calls, messages, contextTokens, q, lookups);
   } catch (err) {
     // Calls made before the failure were still paid for, so they go with the error. A new error each time,
     // since a shared summary's failure reaches two arms.
@@ -145,8 +146,11 @@ function summarize(q: Question, cfg: ArmConfig): Promise<{ context: string; call
   return made;
 }
 
-async function readerLoop(cfg: ArmConfig, calls: Call[], messages: Anthropic.MessageParam[], contextTokens: number, q: Question, search?: (query: string) => string): Promise<ArmResult> {
+async function readerLoop(cfg: ArmConfig, calls: Call[], messages: Anthropic.MessageParam[], contextTokens: number, q: Question, lookups?: TurnLookups): Promise<ArmResult> {
   const { maxToolRounds } = cfg.profile;
+  // Arms without a packet get the same lookups for the question, with no current chat (core's turnLookups), made on first use.
+  const lookup = (name: string, input: Record<string, unknown>) =>
+    runLookup(name, input, (lookups ??= turnLookups({ history: q.sessions, message: q.question, profile: cfg.profile, embed: embedderFor(cfg.profile) }))) ?? `No tool named ${name}.`;
   let toolCalls = 0;
   let retried = false;
   for (let round = 0; ; round++) {
@@ -155,7 +159,7 @@ async function readerLoop(cfg: ArmConfig, calls: Call[], messages: Anthropic.Mes
     // Once searches run out the tool stays defined, since earlier turns use it, but the model can only answer.
     // A tool_use already in the messages (a prefetched lookup) needs the tool defined even with no searches left.
     const defined = maxToolRounds > 0 || messages.some((m) => typeof m.content !== "string" && m.content.some((b) => b.type === "tool_use"));
-    const tools = defined ? { tools: [SEARCH_TOOL], toolChoice: canSearch ? ("auto" as const) : ("none" as const) } : {};
+    const tools = defined ? { tools: LOOKUP_TOOLS, toolChoice: canSearch ? ("auto" as const) : ("none" as const) } : {};
     const sent = defined && !canSearch ? withNote(messages, LAST_ROUND_NOTE) : messages;
     const res = await call(cfg, calls, { model: cfg.reader, system: SYSTEM, messages: sent, maxTokens: MAX_OUTPUT, purpose: "reader", ...tools });
     if (!res.text.trim() && !res.toolCalls.length && defined && !retried) {
@@ -172,7 +176,7 @@ async function readerLoop(cfg: ArmConfig, calls: Call[], messages: Anthropic.Mes
         content: res.toolCalls.map((tc) => ({
           type: "tool_result" as const,
           tool_use_id: tc.id,
-          content: (search ?? ((query: string) => searchHistory(q.sessions, query, cfg.profile, embedderFor(cfg.profile))))(String(tc.input.query ?? "")),
+          content: lookup(tc.name, tc.input),
         })),
       },
     ];

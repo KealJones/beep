@@ -3,8 +3,8 @@ import { test } from "node:test";
 import fs from "node:fs";
 import path from "node:path";
 import type { Session } from "@beep/core";
-import { PREFETCH_ID } from "@beep/core";
-import { dayLabel, sendTurn, trimSteps } from "../src/chat.ts";
+import { PREFETCH_ID, turnLookups } from "@beep/core";
+import { dayLabel, PROFILE, sendTurn, trimSteps } from "../src/chat.ts";
 import { DEFAULT_PERMISSIONS } from "../src/permissions.ts";
 import { tempDisk } from "./disk.ts";
 
@@ -43,7 +43,7 @@ test("a turn sends system, packet, the message, then the packet's search as a se
   assert.equal(body.model, "claude-sonnet-5-5");
   assert.match(body.system[0].text, /Today is 2026\/11\/26 \(Thu\)/);
   assert.match(body.messages[0].content, /^<packet>[\s\S]*already ran tool calls[\s\S]*<\/packet>$/);
-  assert.deepEqual(body.tools.map((t: { name: string }) => t.name), ["bash", "search_history", "find_code", "web_search", "web_fetch"]);
+  assert.deepEqual(body.tools.map((t: { name: string }) => t.name), ["bash", "search_history", "read_registers", "resolve_reference", "find_code", "web_search", "web_fetch"]);
   assert.deepEqual(body.messages.at(-3), { role: "user", content: "Does Biscuit still hate the vacuum?" });
   assert.deepEqual(body.messages.at(-2), { role: "assistant", content: [{ type: "tool_use", id: PREFETCH_ID, name: "search_history", input: { query: "Does Biscuit still hate the vacuum?" } }] });
   const found = body.messages.at(-1).content[0];
@@ -83,6 +83,35 @@ test("a failed call leaves history untouched and surfaces the API's message", as
   const history: Session[] = [];
   await assert.rejects(sendTurn(history, "hi", { apiKey: "bad", model: "m", now, fetch: fakeApi("", 401).fetch }), /invalid x-api-key/);
   assert.deepEqual(history, []);
+});
+
+test("read_registers and resolve_reference answer from the turn's own view, the one the packet read", async () => {
+  const id = dayLabel(now);
+  const turns = [
+    { role: "user" as const, content: "From now on, always answer in metric units." },
+    { role: "assistant" as const, content: "Got it. Want me to convert your old recipes too?" },
+  ];
+  const history: Session[] = [{ id, date: id, turns: [...turns] }];
+  const replies = [
+    { content: [{ type: "tool_use", id: "r1", name: "read_registers", input: { kind: "offers" } }, { type: "tool_use", id: "r2", name: "resolve_reference", input: {} }], stop_reason: "tool_use" },
+    { content: [{ type: "text", text: "On it." }], stop_reason: "end_turn" },
+  ];
+  const sent: { messages: { role: string; content: unknown }[] }[] = [];
+  const fetch = (async (_url: string, init: RequestInit) => {
+    sent.push(JSON.parse(String(init.body)));
+    return new Response(JSON.stringify(replies[sent.length - 1]), { status: 200 });
+  }) as unknown as typeof globalThis.fetch;
+  const result = await sendTurn(history, "go", { apiKey: "k", model: "claude-sonnet-5-5", now, fetch, disk: tempDisk() });
+  const view = turnLookups({ history: [{ id, date: id, turns }], message: "go", profile: PROFILE, currentSessionId: id });
+  assert.deepEqual(sent[1]!.messages.at(-1), {
+    role: "user",
+    content: [
+      { type: "tool_result", tool_use_id: "r1", content: view.registers("offers") },
+      { type: "tool_result", tool_use_id: "r2", content: view.resolve() },
+    ],
+  });
+  assert.match(view.resolve(), /^Reference resolved: 'go' takes up your offer: "Want me to convert your old recipes too\?"/);
+  assert.deepEqual(result.steps.map((s) => s.label), ["read the offers register", "checked what the message points at"]);
 });
 
 test("tool calls run and go back until the model answers", async () => {

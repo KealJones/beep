@@ -2,7 +2,8 @@
 // system prompt and tools, then the packet, then the recent turns, then the new message.
 
 import type { Turn } from "./chat.ts";
-import { buildPacket, searchHistory, type BuildPacketInput, type Packet, type SearchSkip } from "./packet.ts";
+import { readRegisters, REGISTERS_TOOL, RESOLVE_TOOL, resolveReference } from "./lookups.ts";
+import { buildPacket, searchHistory, turnView, type BuildPacketInput, type Packet, type TurnView } from "./packet.ts";
 import type { Profile } from "./profiles.ts";
 import { lookupSymbols, type SymbolIndex, type SymbolItem, type SymbolLookup } from "./symbols.ts";
 import { estimateTokens } from "./text.ts";
@@ -91,7 +92,54 @@ export function findCode(index: SymbolIndex, query: string, profile: Profile): S
   return lookupSymbols(query, index, { blockTokens: 0, packetTokens: profile.packetTokens, shape: "signature" });
 }
 
-export interface MessagePromptResult {
+/** The lookup tools every entry point offers the model, besides find_code (which needs the user's files). */
+export const LOOKUP_TOOLS = [SEARCH_TOOL, REGISTERS_TOOL, RESOLVE_TOOL];
+
+/** This turn's lookup tools. Each reads the same turn the packet builder read, so a rerun in the same turn returns identical text. */
+export interface TurnLookups {
+  /**
+   * search_history. The prefetched call came from it, so the model running the same query again gets the same text.
+   * It leaves out the turns that ride along raw, since the model already has them word for word.
+   */
+  search: (query: string) => string;
+  /** read_registers: this turn's registers, as the packet builder holds them. */
+  registers: (kind?: string) => string;
+  /** resolve_reference: what the resolver makes of a message (the current one by default), as the packet's line says it. */
+  resolve: (message?: string) => string;
+  /** find_code, when there's a code index. */
+  code?: (query: string) => string;
+}
+
+/**
+ * The lookups for one message, from the view the packet builder reads (turnView). messagePrompt hands these back; an
+ * entry point with no packet (the evals' bare arm) calls this directly.
+ */
+export function turnLookups(input: BuildPacketInput): TurnLookups {
+  let view: TurnView | undefined;
+  const at = () => (view ??= turnView(input));
+  const index = input.code;
+  return {
+    search: (query) => {
+      const { current, recentStart } = at();
+      return searchHistory(input.history, query, input.profile, input.embed, current && { sessionId: current.id, from: recentStart });
+    },
+    registers: (kind) => readRegisters(at(), input.history, kind),
+    resolve: (message) => resolveReference(at(), message ?? input.message),
+    code: index && ((query) => findCode(index, query, input.profile).text || NO_CODE),
+  };
+}
+
+/** Runs one lookup tool call by name; undefined when the name isn't a lookup this turn has. */
+export function runLookup(name: string, input: Record<string, unknown>, lookups: Partial<TurnLookups>): string | undefined {
+  const text = (key: string) => (typeof input[key] === "string" && input[key] ? (input[key] as string) : undefined);
+  if (name === SEARCH_TOOL.name) return lookups.search?.(text("query") ?? "");
+  if (name === REGISTERS_TOOL.name) return lookups.registers?.(text("kind"));
+  if (name === RESOLVE_TOOL.name) return lookups.resolve?.(text("message"));
+  if (name === CODE_TOOL.name) return lookups.code ? lookups.code(text("query") ?? "") : undefined;
+  return undefined;
+}
+
+export interface MessagePromptResult extends TurnLookups {
   packet: Packet;
   /** Everything the model was handed in place of the history, as text ("" for nothing), for showing and saving. */
   sent: string;
@@ -102,13 +150,6 @@ export interface MessagePromptResult {
   /** The tool calls made for the model before it saw the message (packetAs "tools"), exactly as sent: name, input, result. */
   prefetched: { id: string; name: string; input: { query: string }; result: string }[];
   prompt: AssembledPrompt;
-  /**
-   * The search_history tool for this turn. The prefetched call came from it, so the model running the same query again
-   * gets the same text. It leaves out the turns that ride along raw, since the model already has them word for word.
-   */
-  search: (query: string) => string;
-  /** The find_code tool for this turn, when there's a code index. */
-  code?: (query: string) => string;
   /** Definitions the model was handed, in the block or through find_code. */
   codeItems: SymbolItem[];
 }
@@ -123,23 +164,22 @@ export function messagePrompt({ system, sendAs, note, ...input }: MessagePromptI
   // In tools mode the code lookup is its own call, so the block gets no Code section.
   const packet = buildPacket(tools ? { ...input, code: undefined } : input);
   const current = input.history.find((s) => s.id === input.currentSessionId);
-  const skip: SearchSkip | undefined = current && { sessionId: current.id, from: current.turns.length - packet.recentTurns.length };
-  const search = (query: string) => searchHistory(input.history, query, input.profile, input.embed, skip);
+  const lookups = turnLookups(input);
+  const { search } = lookups;
   const index = input.code;
-  const code = index && ((query: string) => findCode(index, query, input.profile).text || NO_CODE);
   const message = sendAs ?? input.message;
 
   if (!tools) {
     const sent = [packetEmpty(packet.text) ? "" : packet.text, note ?? ""].filter(Boolean).join("\n\n");
     const prompt = assemblePrompt({ system, packet: sent, recentTurns: packet.recentTurns, message });
     if (!sent) prompt.messages.shift();
-    return { packet, sent, tokens: sent ? packet.tokens : 0, block: sent, prefetched: [], prompt, search, code, codeItems: packet.code };
+    return { ...lookups, packet, sent, tokens: sent ? packet.tokens : 0, block: sent, prefetched: [], prompt, codeItems: packet.code };
   }
 
   const calls: { id: string; name: string; query: string; result: string }[] = [];
   // Search runs whenever the packet would have searched and there's older history to search: an empty result is the
   // tool's own "No matches.", which tells the model as much as the block's not-found line did.
-  const older = (skip?.from ?? 0) > 0 || input.history.some((s) => s.id !== current?.id && s.turns.length);
+  const older = packet.recentTurns.length < (current?.turns.length ?? 0) || input.history.some((s) => s.id !== current?.id && s.turns.length);
   if (packet.retrieved && older) calls.push({ id: PREFETCH_ID, name: SEARCH_TOOL.name, query: packet.resolution.query, result: search(packet.resolution.query) });
   // Code, like the block's Code section, sits behind no history bar, and only comes along when the message names something defined.
   const lookup = index ? findCode(index, input.message, input.profile) : undefined;
@@ -156,5 +196,5 @@ export function messagePrompt({ system, sendAs, note, ...input }: MessagePromptI
     ];
   const sent = [block, ...calls.map((c) => `${c.name} "${c.query}" returned:\n${c.result}`)].filter(Boolean).join("\n\n");
   const prefetched = calls.map((c) => ({ id: c.id, name: c.name, input: { query: c.query }, result: c.result }));
-  return { packet, sent, tokens: estimateTokens(sent), block, prefetched, prompt, search, code, codeItems: lookup?.items ?? [] };
+  return { ...lookups, packet, sent, tokens: estimateTokens(sent), block, prefetched, prompt, codeItems: lookup?.items ?? [] };
 }

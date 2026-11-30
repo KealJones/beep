@@ -1,11 +1,12 @@
 // The model's tools, after Squiggle's (github.com/KealJones/squiggle, app/src/tools/bash.js): one `bash` tool on
 // just-bash (a bash interpreter in TypeScript), with custom commands for what a shell in a browser can't do on its
-// own. Plus search_history (core's search, the one the packet uses) and Anthropic's own web search and fetch.
+// own. Plus core's lookups (search_history, read_registers, resolve_reference, find_code: the ones the packet uses) and
+// Anthropic's own web search and fetch.
 //
 // Files (workspace.ts): /home and /repos (git clones) are kept in this browser (IndexedDB) between chats; /tmp and
 // the rest live for the page. git and gh are Squiggle's (gitcli.js, ghcli.js) on isomorphic-git and Beep's GitHub sign-in.
 
-import { CODE_TOOL, findCode, languageOf, NO_CODE, SEARCH_TOOL, searchHistory, SymbolIndex, type Embed, type Profile, type Session } from "@beep/core";
+import { CODE_TOOL, findCode, languageOf, LOOKUP_TOOLS, NO_CODE, runLookup, searchHistory, SymbolIndex, type Embed, type Profile, type Session, type TurnLookups } from "@beep/core";
 import { calculate } from "./calc.ts";
 import * as GH from "./github.ts";
 import { runGit } from "./gitcli.js";
@@ -84,7 +85,7 @@ export function toolDefs(model: string) {
         required: ["command"],
       },
     },
-    SEARCH_TOOL,
+    ...LOOKUP_TOOLS,
     CODE_TOOL,
     { type: basic ? "web_search_20250305" : "web_search_20260209", name: "web_search", max_uses: 5 },
     { type: basic ? "web_fetch_20250910" : "web_fetch_20260209", name: "web_fetch", max_uses: 5 },
@@ -106,6 +107,9 @@ export interface ToolContext {
   search?: (query: string) => string;
   /** This turn's find_code, the same way. */
   code?: (query: string) => string;
+  /** This turn's read_registers and resolve_reference (core's messagePrompt), so they read what the packet read. */
+  registers?: TurnLookups["registers"];
+  resolve?: TurnLookups["resolve"];
 }
 
 /**
@@ -141,6 +145,12 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
     const index = ctx.code ? undefined : await codeIndex(ctx.disk, ctx.store);
     const output = ctx.code ? ctx.code(query) : index ? findCode(index, query, ctx.profile).text || NO_CODE : NO_CODE;
     return { output, isError: false, label: `looked up code for “${query.replace(/\s+/g, " ").slice(0, 60)}”` };
+  }
+  // read_registers and resolve_reference, through core's dispatch, the way the evals run them.
+  const looked = runLookup(name, input, { registers: ctx.registers, resolve: ctx.resolve });
+  if (looked !== undefined) {
+    const label = name === "read_registers" ? (input.kind ? `read the ${input.kind} register` : "read the registers") : `checked what ${input.message ? `“${input.message}”` : "the message"} points at`;
+    return { output: looked, isError: false, label };
   }
   if (name === "bash") return bash(String(input.command ?? "").trim(), ctx);
   return { output: `No tool named ${name}.`, isError: true, label: name };
