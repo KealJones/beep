@@ -29,8 +29,38 @@ only merges near-identical names:
 | topic sorter / topic sort eval | 0.698 |
 | home / house | 0.653 |
 
-So 0.85 won't take 73 threads down to a sensible count on its own. Not measured yet: the thread count after merging on
-that same Haiku run, and how often the model reuses a name it was offered.
+### Merging the Haiku run's names
+
+`evals/loop/topic-merge.ts <folder>` runs core's `topicTree` over that run's labels (every name on every turn, so 78
+threads where the first-name count above says 73) and prints counts only. A merged thread holds several names; it's a
+wrong merge when its turns come from more than one source chat. The last column is the share of same-thread turn pairs
+that come from one chat (higher is cleaner; exact names start at 85.6%, since a few names were reused across chats). The rows marked "not in core" are candidate rules, measured here only.
+
+| merge | areas | threads | merged threads | merged threads mixing chats | same-thread turn pairs from one chat |
+|---|---|---|---|---|---|
+| exact names only | 7 | 78 | 0 | 0 | 85.6% of 209 |
+| cosine 0.85 | 7 | 78 | 0 | 0 | 85.6% of 209 |
+| cosine 0.8 | 7 | 78 | 0 | 0 | 85.6% of 209 |
+| cosine 0.75 | 7 | 78 | 0 | 0 | 85.6% of 209 |
+| cosine 0.7 | 7 | 78 | 0 | 0 | 85.6% of 209 |
+| cosine 0.6 | 7 | 77 | 1 | 1 | 84.2% of 215 |
+| cosine 0.5 | 7 | 75 | 3 | 2 | 80.1% of 251 |
+| first word (not in core) | 7 | 76 | 1 | 1 | 83.9% of 218 |
+| any word (not in core) | 7 | 49 | 9 | 1 | 37.3% of 1545 |
+| new name after same area joins it (not in core) | 7 | 23 | 14 | 6 | 52.9% of 1395 |
+
+- **No cosine bar works.** From 0.85 down to 0.70 not one thread merges: the 78 aren't look-alike names, they're
+  differently worded pieces of work (about 10 per chat for 20 turns). The first merge comes at 0.6, and it's a wrong one. The default stays 0.85: it's harmless here and still catches true near-duplicates.
+- **Name rules don't either.** Joining threads on the same first word saves 2 threads, wrongly. Joining on any shared
+  word chains most of one area into a single thread across 5 chats (78 to 49, but only 37% of same-thread pairs from one chat).
+  Joining a new name to the area's previous thread gets 23 threads but 53%, since in an interleaved stream the turn
+  before is often another chat in the same project.
+- The run already showed the model the list of names so far, so offering names alone didn't stop the splitting.
+
+Next steps, cheapest first: ask for coarser threads at the source (a thread is a piece of work that lasts days, like
+a PR or a feature, not one question) and re-run the same Haiku test on a Claude plan; then, if still too fine, merge
+threads within an area by their turns' content (centroid cosine of the turns and replies, like the filing eval below)
+rather than by their names.
 
 ## Filing unnamed turns: research, not shipped
 
