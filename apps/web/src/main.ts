@@ -128,7 +128,7 @@ const slot = (what: "key" | "model" | "base") => (preset().id === "anthropic" ? 
 const modelValue = () => (preset().models.length ? modelSelect.value : modelName.value.trim());
 const currentProfile = () => profileOf(profileSelect.value, modelValue());
 /** What the model call needs, as sendTurn takes it. */
-const connection = () => ({ apiKey: keyInput.value.trim(), model: modelValue(), provider: providerOf(preset(), keyInput.value.trim(), baseInput.value.trim(), modelValue()), profile: currentProfile() });
+const connection = () => ({ apiKey: keyInput.value.trim(), model: modelValue(), provider: providerOf(preset(), keyInput.value.trim(), baseInput.value.trim(), modelValue(), currentProfile().name), profile: currentProfile() });
 /** Whether the on-device model's file is all in this browser; undefined until checked (a send then says if it isn't). */
 let localReady: boolean | undefined;
 /** What's still missing before a message can go, or "" when nothing is. */

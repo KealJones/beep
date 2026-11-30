@@ -49,8 +49,8 @@ export const hostOf = (url: string) => {
 };
 
 /** The provider for a preset and what's filled in. */
-export const providerOf = (p: Preset, key: string, baseUrl: string, model = ""): Provider =>
-  p.kind === "anthropic" ? anthropicProvider(key) : p.kind === "local" ? localProviderOf(model) : openAIProvider({ name: p.short, baseUrl, key });
+export const providerOf = (p: Preset, key: string, baseUrl: string, model = "", profile?: string): Provider =>
+  p.kind === "anthropic" ? anthropicProvider(key) : p.kind === "local" ? localProviderOf(model, profile) : openAIProvider({ name: p.short, baseUrl, key });
 
 /** The profile picked in settings: "auto" goes by the model (core's profileFor). */
 export const profileOf = (choice: string, model: string): Profile =>

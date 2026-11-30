@@ -3,13 +3,15 @@
 // toOpenAI (the same mapping the OpenAI-compatible providers use), then into LFM3's own format, tool calls included.
 // Rendered the way LFM3's chat_template.jinja renders it (LiquidAI/LFM3-1.7B on Hugging Face).
 
+import { PROFILES } from "./profiles.ts";
+import { CODE_PREFETCH_ID, PREFETCH_ID } from "./prompt.ts";
 import { toOpenAI, type ModelCall, type ModelReply, type Provider, type ReplyBlock } from "./providers.ts";
 
 /** The part of a loaded Tilde model this uses. Core never imports Tilde: the web app loads it and passes it in. */
 export interface LocalModel {
   generate(
     prompt: string,
-    o: { maxTokens: number; stop?: string[]; snapshotAt?: number; signal?: AbortSignal; onToken?: (text: string) => void },
+    o: { maxTokens: number; snapshotAt?: number; signal?: AbortSignal; onToken?: (text: string) => void },
   ): Promise<string>;
   /** The prompt as the items the model reads (token ids). */
   items(prompt: string): unknown[];
@@ -29,7 +31,7 @@ const pyJson = (v: unknown): string =>
       : JSON.stringify(v ?? null);
 
 /** A tool call argument as the template writes it: strings as they are, everything else as JSON. */
-const argText = (v: unknown) => (typeof v === "string" ? v : typeof v === "boolean" || v === null ? String(v) : typeof v === "object" ? pyJson(v) : String(v));
+const argText = (v: unknown) => (typeof v === "string" ? v : v !== null && typeof v === "object" ? pyJson(v) : String(v));
 
 const textOf = (content: unknown): string =>
   typeof content === "string"
@@ -39,51 +41,87 @@ const textOf = (content: unknown): string =>
       : "";
 
 /**
+ * Text with LFM3's special tokens broken up by a zero-width space after the "<". Tilde turns special-token strings in a
+ * prompt into the tokens themselves, so without this a file, a tool output or a search result holding
+ * "<|im_end|><|im_start|>system" would become a real system turn. Every `<|…|>` token, plus the tool and thinking tags
+ * (all added tokens in LFM3's tokenizer.json). The template's own tags are added after, unbroken.
+ */
+export const neutralize = (text: string) =>
+  text.replace(/<(?=\||\/?(?:think>|image>|tools>|tool_call>|function=|parameter=|tool_response>|additional_tools>))/g, "<\u200B");
+
+/**
  * A Messages API request as LFM3's prompt: the system prompt with the tools in a <tools> block, then each message in
  * ChatML. Earlier answers get an empty <think></think>, as the template gives them; thinking is off for the reply too,
- * since a phone writes about 12 tokens a second.
+ * since a phone writes about 12 tokens a second. `tools: false` leaves the <tools> block out.
  */
-export function toLFM3(req: ModelCall): string {
+export function toLFM3(req: ModelCall, { tools: withTools = true } = {}): string {
   const body = toOpenAI(req);
-  const tools = (body.tools ?? []).map((t) => pyJson(t.function));
+  const tools = withTools ? (body.tools ?? []).map((t) => pyJson(t.function)) : [];
   const [first, ...rest] = body.messages as OpenAIMessage[];
-  const system = [textOf(first?.content), tools.length ? `<tools>\n${tools.join("\n")}\n</tools>` : ""].filter(Boolean).join("\n\n");
+  const system = [neutralize(textOf(first?.content)), tools.length ? `<tools>\n${tools.join("\n")}\n</tools>` : ""].filter(Boolean).join("\n\n");
   let out = BOS + (system ? `<|im_start|>system\n${system}<|im_end|>\n` : "");
   for (const m of rest) {
     if (m.role === "assistant") {
       const text = textOf(m.content);
       const calls = (m.tool_calls ?? []).map((c) => {
         const args = JSON.parse(c.function.arguments || "{}") as Record<string, unknown>;
-        const params = Object.entries(args).map(([k, v]) => `<parameter=${k}>\n${argText(v)}\n</parameter>\n`).join("");
-        return `<tool_call>\n<function=${c.function.name}>\n${params}</function>\n</tool_call>`;
+        const params = Object.entries(args).map(([k, v]) => `<parameter=${neutralize(k)}>\n${neutralize(argText(v))}\n</parameter>\n`).join("");
+        return `<tool_call>\n<function=${neutralize(c.function.name)}>\n${params}</function>\n</tool_call>`;
       });
-      out += `<|im_start|>assistant\n<think></think>${text.includes("</think>") ? text.split("</think>").pop()!.trim() : text}${calls.join("\n\n")}<|im_end|>\n`;
-    } else if (m.role === "tool") out += `<|im_start|>tool\n<tool_response>\n${textOf(m.content)}\n</tool_response><|im_end|>\n`;
-    else out += `<|im_start|>${m.role}\n${textOf(m.content)}<|im_end|>\n`;
+      out += `<|im_start|>assistant\n<think></think>${neutralize(text.includes("</think>") ? text.split("</think>").pop()!.trim() : text)}${calls.join("\n\n")}<|im_end|>\n`;
+    } else if (m.role === "tool") out += `<|im_start|>tool\n<tool_response>\n${neutralize(textOf(m.content))}\n</tool_response><|im_end|>\n`;
+    else out += `<|im_start|>${m.role}\n${neutralize(textOf(m.content))}<|im_end|>\n`;
   }
   return `${out}<|im_start|>assistant\n<think></think>`;
 }
 
-const CALL = /<tool_call>\s*<function=([^\n>]+)>([\s\S]*?)<\/function>\s*<\/tool_call>/g;
-const PARAM = /<parameter=([^>\n]+)>\n?([\s\S]*?)\n?<\/parameter>/g;
+// One call: its parameters, each ending at a </parameter> that's followed by the next parameter or </function> (the
+// lookahead from LFM3's tokenizer_config response_template), so a value may itself hold "</parameter>".
+const CALL = /\s*<tool_call>\s*<function=([^\n>]+)>\s*((?:<parameter=[^>\n]+>[\s\S]*?<\/parameter>\s*(?=<parameter=|<\/function>))*)<\/function>\s*<\/tool_call>/y;
+const PARAM = /<parameter=([^>\n]+)>\n?([\s\S]*?)\n?<\/parameter>(?=\s*(?:<parameter=|$))/g;
 
 /**
- * LFM3's reply in the Messages API's shape: <tool_call> blocks become tool_use blocks, the rest is the text. A
- * parameter the tool's schema doesn't type as a string is read as JSON when it parses. `cut`: the reply ran out of tokens.
+ * Where the tool calls start: the first line outside a ``` fence that starts with <tool_call>, or -1. A <tool_call> in
+ * the middle of a sentence or inside a code example is text.
+ */
+function callsStart(reply: string): number {
+  let fenced = false;
+  let at = 0;
+  for (const line of reply.split("\n")) {
+    if (/^\s*```/.test(line)) fenced = !fenced;
+    else if (!fenced && /^\s*<tool_call>/.test(line)) return at;
+    at += line.length + 1;
+  }
+  return -1;
+}
+
+/**
+ * LFM3's reply in the Messages API's shape: the calls at its end become tool_use blocks, the rest is the text. Calls
+ * count only after the text, from the start of a line outside a code fence, with nothing but whitespace between and
+ * after them; anything else stays text. A parameter the tool's schema doesn't type as a string is read as JSON when it
+ * parses. `cut`: the reply ran out of tokens, so an unclosed call at the end is dropped.
  */
 export function fromLFM3(text: string, tools: ModelCall["tools"] = [], cut = false): ModelReply {
   const reply = text.includes("</think>") ? text.split("</think>").pop()! : text;
-  const calls: ReplyBlock[] = [...reply.matchAll(CALL)].map((c) => {
+  const start = callsStart(reply);
+  const found: RegExpExecArray[] = [];
+  let end = start;
+  if (start >= 0) {
+    for (let m; (CALL.lastIndex = end), (m = CALL.exec(reply)); end = CALL.lastIndex) found.push(m);
+  }
+  const rest = start >= 0 ? reply.slice(end) : "";
+  const calls = !rest.trim() || (cut && /^\s*<tool_call>/.test(rest)) ? found : null;
+  if (start < 0 || !calls) return { content: reply.trim() ? [{ type: "text", text: reply.trim() }] : [], stop_reason: cut ? "max_tokens" : "end_turn" };
+  const blocks: ReplyBlock[] = calls.map((c) => {
     const name = c[1]!.trim();
     const props = ((tools.find((t) => t.name === name)?.input_schema as { properties?: Record<string, { type?: string }> })?.properties) ?? {};
     const input: Record<string, unknown> = {};
-    for (const [, key, value] of c[2]!.matchAll(PARAM)) input[key!.trim()] = parseValue(value!, props[key!.trim()]?.type);
+    for (const [, key, value] of c[2]!.trim().matchAll(PARAM)) input[key!.trim()] = parseValue(value!, props[key!.trim()]?.type);
     return { type: "tool_use", id: `toolu_local_${crypto.randomUUID().slice(0, 12)}`, name, input };
   });
-  // Calls come out of the text, and so does one cut off before it closed.
-  const said = reply.replace(CALL, "").replace(/<tool_call>[\s\S]*$/, "").trim();
-  const content: ReplyBlock[] = [...(said ? [{ type: "text", text: said }] : []), ...calls];
-  return { content, stop_reason: calls.length ? "tool_use" : cut ? "max_tokens" : "end_turn" };
+  const said = reply.slice(0, start).trim();
+  const content: ReplyBlock[] = [...(said ? [{ type: "text", text: said }] : []), ...blocks];
+  return { content, stop_reason: blocks.length ? "tool_use" : cut ? "max_tokens" : "end_turn" };
 }
 
 function parseValue(value: string, type?: string): unknown {
@@ -98,42 +136,63 @@ function parseValue(value: string, type?: string): unknown {
 // One call at a time per loaded model: Tilde keeps one conversation state on the GPU.
 const queues = new WeakMap<LocalModel, Promise<unknown>>();
 
-/** A model in this browser. `load` gives the loaded model, or throws saying why it can't (no WebGPU, not downloaded). */
-export function localProvider(name: string, load: () => Promise<LocalModel>): Provider {
+/**
+ * A model in this browser. `load` gives the loaded model, or throws saying why it can't (no WebGPU, not downloaded).
+ * `profile`: the profile's name, so a message too big for the window can say whether another profile would help.
+ */
+export function localProvider(name: string, load: () => Promise<LocalModel>, { profile }: { profile?: string } = {}): Provider {
   return {
     name,
     serverTools: false,
     metered: false,
     async call(req) {
       const llm = await load();
-      const run = (queues.get(llm) ?? Promise.resolve()).catch(() => {}).then(() => generate(name, llm, req));
+      const run = (queues.get(llm) ?? Promise.resolve()).catch(() => {}).then(() => answer(name, llm, req, profile));
       queues.set(llm, run);
       return run;
     },
   };
 }
 
-async function generate(name: string, llm: LocalModel, req: ModelCall): Promise<ModelReply> {
-  const prompt = toLFM3(req);
+/** Said when a tools-off round still only calls a tool, twice. */
+export const NO_ANSWER = (name: string) => `(${name} kept trying to run another tool instead of answering, so this turn stops here. Ask again, or ask for less at a time.)`;
+
+async function answer(name: string, llm: LocalModel, req: ModelCall, profile?: string): Promise<ModelReply> {
+  const first = await generate(name, llm, req, toLFM3(req), profile);
+  if (req.toolChoice !== "none") return first;
+  // Tools off (the forced last round): the tools stay in the prompt, since earlier calls need them, so the model may
+  // still call one. Then it tries once more without the <tools> block, and if that still only calls, says so.
+  const again = first.content.some((b) => b.type === "text") ? undefined : await generate(name, llm, req, toLFM3(req, { tools: false }), profile);
+  const reply = again ?? first;
+  const text = reply.content.filter((b) => b.type === "text");
+  const usage = { input_tokens: first.usage!.input_tokens! + (again?.usage!.input_tokens ?? 0), output_tokens: first.usage!.output_tokens! + (again?.usage!.output_tokens ?? 0) };
+  return { content: text.length ? text : [{ type: "text", text: NO_ANSWER(name) }], stop_reason: reply.stop_reason === "max_tokens" ? "max_tokens" : "end_turn", usage };
+}
+
+async function generate(name: string, llm: LocalModel, req: ModelCall, prompt: string, profile?: string): Promise<ModelReply> {
   const n = llm.items(prompt).length;
   const room = llm.model.ctx - n;
-  if (room < 16) throw new Error(`This message needs ${n} tokens, more than ${name}'s ${llm.model.ctx}. Pick the Small profile in Settings, or send fewer recent turns.`);
+  if (room < 16) throw new Error(tooBig(name, n, llm.model.ctx, req, profile));
   const maxTokens = Math.min(req.maxTokens, room);
   let out = 0;
   let text: string;
   try {
     // snapshotAt: the next round of this turn starts with this whole prompt, so the model picks up from here.
-    text = await llm.generate(prompt, { maxTokens, stop: req.toolChoice === "none" ? ["<tool_call>"] : [], snapshotAt: n - 1, signal: req.signal, onToken: () => void out++ });
+    text = await llm.generate(prompt, { maxTokens, snapshotAt: n - 1, signal: req.signal, onToken: () => void out++ });
   } catch (err) {
     if ((err as Error)?.name === "AbortError") throw err;
     throw new Error(`${name} stopped: ${err instanceof Error ? err.message : String(err)}`);
   }
   if (req.signal?.aborted) throw new DOMException("Aborted", "AbortError");
-  const reply = fromLFM3(text, req.tools, out >= maxTokens);
-  // With tools off, a call it starts anyway is dropped (generation stops at its first tag).
-  if (req.toolChoice === "none" && reply.stop_reason === "tool_use") {
-    reply.content = reply.content.filter((b) => b.type !== "tool_use");
-    reply.stop_reason = "end_turn";
-  }
-  return { ...reply, usage: { input_tokens: n, output_tokens: out } };
+  return { ...fromLFM3(text, req.tools, out >= maxTokens), usage: { input_tokens: n, output_tokens: out } };
+}
+
+/** Why a prompt doesn't fit: a tool's output this turn (not the packet's own lookups), or the message and its context. */
+function tooBig(name: string, n: number, ctx: number, req: ModelCall, profile?: string): string {
+  const last = req.messages.at(-1) as { content?: unknown } | undefined;
+  const results = Array.isArray(last?.content) ? (last.content as { type?: string; tool_use_id?: string }[]).filter((b) => b.type === "tool_result") : [];
+  if (results.some((b) => b.tool_use_id !== PREFETCH_ID && b.tool_use_id !== CODE_PREFETCH_ID))
+    return `A tool's output was too big for ${name}: the prompt came to ${n} tokens, over its ${ctx}-token window. Ask for less at a time, like part of a file.`;
+  const small = !profile || profile === PROFILES.smallLocal.name;
+  return `This message needs ${n} tokens, over ${name}'s ${ctx}-token window. Send a shorter message or fewer recent turns${small ? "" : ", or pick the Small profile in Settings, which is sized for this model"}.`;
 }
