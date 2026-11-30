@@ -25,7 +25,8 @@ class FakeRec {
   }
 }
 (globalThis as { SpeechRecognition?: unknown }).SpeechRecognition = FakeRec;
-const { dictate, pauseMs } = await import("../src/voice.ts");
+const { dictate, listen, pauseMs } = await import("../src/voice.ts");
+const tick = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 test("dictation keeps going when Safari ends its own session mid-sentence, and keeps what it heard", async () => {
   const seen: string[] = [];
@@ -48,4 +49,28 @@ test("a call waits longer after a word a sentence rarely ends on, or an um", () 
   assert.equal(pauseMs("it was um", false), 3500);
   assert.equal(pauseMs("I'm gonna play Switch Sports with Dash", true), 2200);
   assert.equal(pauseMs("My time zone is Phoenix time", false), 1200);
+  assert.equal(pauseMs("My time zone is Phoenix time", false, 1.6), 1920);
+  assert.equal(pauseMs("it was um", false, 0.6), 2100);
+});
+
+test("a call keeps listening after a turn goes: more words come through whole, rewording and late results don't", async () => {
+  const shown: string[] = [];
+  const call = new AbortController();
+  const heard = listen(call.signal, (t) => shown.push(t), 0.01);
+  const rec = sessions.at(-1)!;
+  rec.say(["Can you check the weather", true]);
+  assert.equal(await heard.pause(), "Can you check the weather");
+  let more = false;
+  void heard.more().then(() => (more = true));
+  rec.say(["can you check the weather", true]); // the recognizer tidying up what it already heard
+  await tick(30);
+  assert.ok(!more);
+  rec.say(["can you check the weather", true], ["in Phoenix tomorrow", false]);
+  await tick(0);
+  assert.ok(more);
+  assert.equal(await heard.pause(), "can you check the weather in Phoenix tomorrow");
+  heard.stop();
+  rec.say(["can you check the weather in Phoenix tomorrow", true]); // Safari's last word after stop
+  assert.deepEqual(shown, ["Can you check the weather", "can you check the weather in Phoenix tomorrow"]);
+  call.abort();
 });
