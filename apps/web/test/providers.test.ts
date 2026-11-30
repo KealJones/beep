@@ -1,0 +1,111 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { openAIProvider, PREFETCH_ID, PROFILES, type Session } from "@beep/core";
+import { dayLabel, sendTurn, SYSTEM_NO_WEB } from "../src/chat.ts";
+import { DEFAULT_PERMISSIONS } from "../src/permissions.ts";
+import { presetById, PRESETS, profileOf, providerOf } from "../src/presets.ts";
+import relay from "../relay/workers-ai.ts";
+
+const now = new Date(2026, 10, 26, 12);
+const day = (d: number, user: string, assistant: string): Session => {
+  const id = dayLabel(new Date(2026, 10, d, 12));
+  return { id, date: id, turns: [{ role: "user", content: user }, { role: "assistant", content: assistant }] };
+};
+
+test("a turn on an OpenAI-compatible provider sends the packet's search as a function call and runs the model's own", async () => {
+  const replies = [
+    { choices: [{ message: { content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "search_history", arguments: '{"query":"kitchen paint"}' } }] }, finish_reason: "tool_calls" }] },
+    { choices: [{ message: { content: "Still does, and the kitchen's going sage." }, finish_reason: "stop" }], usage: { prompt_tokens: 900, completion_tokens: 12 } },
+  ];
+  const sent: { url: string; body: Record<string, any> }[] = [];
+  const fetch = (async (url: string, init: RequestInit) => {
+    sent.push({ url, body: JSON.parse(String(init.body)) });
+    return new Response(JSON.stringify(replies.shift()));
+  }) as unknown as typeof globalThis.fetch;
+  const history = [day(18, "Thinking about repainting the kitchen green.", "Sage green works well with wood."), day(20, "My dog Biscuit hates the vacuum.", "Poor Biscuit.")];
+  const spent: unknown[] = [];
+  const result = await sendTurn(history, "Does Biscuit still hate the vacuum?", {
+    apiKey: "",
+    model: "openai/gpt-oss-120b",
+    provider: openAIProvider({ name: "Groq", baseUrl: "https://api.groq.com/openai/v1", key: "gsk" }),
+    now,
+    fetch,
+    // Web search set to ask: no stand-in is offered either, since there's nothing to turn on.
+    permissions: { ...DEFAULT_PERMISSIONS, tools: { web_search: "ask", web_fetch: "ask" }, capPerHour: Infinity },
+    spend: { log: [], record: (s) => spent.push(s) },
+  });
+
+  assert.equal(sent.length, 2);
+  assert.equal(sent[0]!.url, "https://api.groq.com/openai/v1/chat/completions");
+  const first = sent[0]!.body;
+  assert.equal(first.model, "openai/gpt-oss-120b");
+  assert.equal(first.max_tokens, PROFILES.claude.answerTokens);
+  assert.equal(first.messages[0].role, "system");
+  assert.ok(first.messages[0].content.startsWith(SYSTEM_NO_WEB));
+  // Back-to-back user messages (the packet, then the message, with no turns today) go as one.
+  assert.equal(first.messages.length, 4);
+  assert.match(first.messages[1].content, /^<packet>[\s\S]*already ran tool calls[\s\S]*<\/packet>\n\nDoes Biscuit still hate the vacuum\?$/);
+  assert.deepEqual(first.tools.map((t: { function: { name: string } }) => t.function.name), ["bash", "search_history", "find_code"]);
+  // The packet's lookup arrives as a real call and its result, after the message.
+  assert.deepEqual(first.messages.at(-2), { role: "assistant", content: null, tool_calls: [{ id: PREFETCH_ID, type: "function", function: { name: "search_history", arguments: JSON.stringify({ query: "Does Biscuit still hate the vacuum?" }) } }] });
+  assert.equal(first.messages.at(-1).role, "tool");
+  assert.equal(first.messages.at(-1).tool_call_id, PREFETCH_ID);
+  assert.match(first.messages.at(-1).content, /Biscuit hates the vacuum/);
+  // The model's own call ran, and went back as a tool message.
+  const second = sent[1]!.body;
+  assert.deepEqual(second.messages.at(-2), { role: "assistant", content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "search_history", arguments: '{"query":"kitchen paint"}' } }] });
+  assert.equal(second.messages.at(-1).tool_call_id, "c1");
+  assert.match(second.messages.at(-1).content, /Sage green/);
+  assert.deepEqual(result.steps.map((s) => [s.tool, s.input]), [["search_history", { query: "kitchen paint" }]]);
+  assert.equal(result.answer, "Still does, and the kitchen's going sage.");
+  // Unknown prices: nothing metered, nothing counted toward the cap.
+  assert.deepEqual(result.calls, []);
+  assert.deepEqual(spent, []);
+});
+
+test("the profile in the turn options sets the packet and the answer length", async () => {
+  const sent: Record<string, any>[] = [];
+  const fetch = (async (_url: string, init: RequestInit) => {
+    sent.push(JSON.parse(String(init.body)));
+    return new Response(JSON.stringify({ choices: [{ message: { content: "ok" }, finish_reason: "stop" }] }));
+  }) as unknown as typeof globalThis.fetch;
+  const history: Session[] = [{ id: dayLabel(now), date: dayLabel(now), turns: Array.from({ length: 8 }, (_, i) => ({ role: i % 2 ? "assistant" as const : "user" as const, content: `turn ${i}` })) }];
+  const result = await sendTurn(history, "and?", { apiKey: "", model: "liquid/lfm-3-1.7b:free", provider: openAIProvider({ name: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", key: "k" }), profile: PROFILES.smallLocal, now, fetch });
+  assert.equal(sent[0]!.max_tokens, PROFILES.smallLocal.answerTokens);
+  assert.equal(result.rawTurns, PROFILES.smallLocal.rawTurns);
+});
+
+test("presets: Claude stays the default, keys go to each preset's own URL, and Auto picks the profile by model", () => {
+  assert.equal(presetById(null).id, "anthropic");
+  assert.equal(presetById("nope").id, "anthropic");
+  for (const p of PRESETS) assert.ok(p.kind === "anthropic" || p.note.includes("Claude-only"), `${p.id} says web tools are Claude-only`);
+  assert.equal(providerOf(presetById("anthropic"), "k", "").serverTools, true);
+  const groq = providerOf(presetById("groq"), "k", presetById("groq").baseUrl);
+  assert.equal(groq.name, "Groq");
+  assert.equal(groq.serverTools, false);
+  assert.equal(profileOf("auto", "liquid/lfm-3-1.7b:free"), PROFILES.smallLocal);
+  assert.equal(profileOf("auto", "claude-opus-5-5"), PROFILES.claude);
+  assert.equal(profileOf("claude", "liquid/lfm-3-1.7b:free"), PROFILES.claude);
+  assert.equal(profileOf("small-local", "claude-opus-5-5"), PROFILES.smallLocal);
+});
+
+test("the Workers AI relay passes chat completions through with CORS, and nothing else", async () => {
+  const path = "/client/v4/accounts/0123456789abcdef0123456789abcdef/ai/v1/chat/completions";
+  const seen: { url: string; init: RequestInit }[] = [];
+  const doFetch = (async (url: string, init: RequestInit) => {
+    seen.push({ url, init });
+    return new Response('{"choices":[]}', { status: 200, headers: { "content-type": "application/json" } });
+  }) as unknown as typeof fetch;
+  const pre = await relay.fetch(new Request(`https://r.example${path}`, { method: "OPTIONS" }), undefined, undefined, doFetch);
+  assert.equal(pre.status, 204);
+  assert.equal(pre.headers.get("access-control-allow-origin"), "*");
+  const res = await relay.fetch(new Request(`https://r.example${path}`, { method: "POST", headers: { authorization: "Bearer t" }, body: '{"model":"m"}' }), undefined, undefined, doFetch);
+  assert.equal(res.status, 200);
+  assert.equal(await res.text(), '{"choices":[]}');
+  assert.equal(seen[0]!.url, `https://api.cloudflare.com${path}`);
+  assert.equal((seen[0]!.init.headers as Record<string, string>).authorization, "Bearer t");
+  assert.equal(seen[0]!.init.body, '{"model":"m"}');
+  const other = await relay.fetch(new Request("https://r.example/client/v4/user/tokens/verify", { method: "POST" }), undefined, undefined, doFetch);
+  assert.equal(other.status, 404);
+  assert.equal(seen.length, 1);
+});

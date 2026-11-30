@@ -33,5 +33,5 @@ Notes from mid-November 2026. Nothing here is verified against official pages ye
 
 - OpenRouter's sign-in flow.
 - Groq and Gemini free-tier terms, including training on inputs.
-- Which providers allow calls straight from a browser.
+- ~~Which providers allow calls straight from a browser.~~ Checked 2026-11-30 with a CORS preflight to each chat-completions URL: Groq, Gemini's OpenAI-compatible endpoint, OpenRouter and Cerebras allow it; Cloudflare's API (`api.cloudflare.com`) doesn't, so Workers AI needs a relay.
 - Anthropic's terms on third-party app sign-in.

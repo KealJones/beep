@@ -1,7 +1,7 @@
-// One chat turn: build the packet from history, send it to Claude, and add both turns to history.
+// One chat turn: build the packet from history, send it to the model, and add both turns to history.
 // No DOM here, so the test can run it in Node with a fake fetch.
 
-import { estimateTokens, LAST_ROUND_NOTE, messagePrompt, PROFILES, withNote, type CostCall, type Embed, type Profile, type Session } from "@beep/core";
+import { anthropicProvider, estimateTokens, LAST_ROUND_NOTE, messagePrompt, PROFILES, withNote, type CostCall, type Embed, type ModelReply, type Profile, type Provider, type Session } from "@beep/core";
 import { costOf, usageOf, decide, DEFAULT_PERMISSIONS, githubRule, offeredTools, siteOf, spentLastHour, type Permissions, type Spend, type Usage } from "./permissions.ts";
 import { codeIndex, runTool, toolDefs, type ToolContext } from "./tools.ts";
 
@@ -9,18 +9,25 @@ import { codeIndex, runTool, toolDefs, type ToolContext } from "./tools.ts";
 // The same profile the evals use, so every entry point runs the same packet.
 export const PROFILE = PROFILES.claude;
 /**
- * The profile a turn runs: the claude profile the evals run, whose packet lookups arrive as real tool calls the model
- * can judge and run again. When the user's settings block search_history or find_code, a call to it can't be sent, so
- * the lookups go back in the packet block.
+ * The profile a turn runs: the one picked in settings (claude when none), the same profile the evals run, whose packet
+ * lookups arrive as real tool calls the model can judge and run again. When the user's settings block search_history
+ * or find_code, a call to it can't be sent, so the lookups go back in the packet block.
  */
-export function turnProfile(opts: Pick<TurnOptions, "permissions">, rawTurns = PROFILE.rawTurns): Profile {
+export function turnProfile(opts: Pick<TurnOptions, "permissions" | "profile">, rawTurns?: number): Profile {
+  const base = opts.profile ?? PROFILE;
   const blocked = opts.permissions && ["search_history", "find_code"].some((t) => decide(opts.permissions!, t) === "deny");
-  return { ...PROFILE, rawTurns, ...(blocked ? { packetAs: "block" as const } : {}) };
+  return { ...base, rawTurns: rawTurns ?? base.rawTurns, ...(blocked ? { packetAs: "block" as const } : {}) };
 }
 
 
-export const SYSTEM =
-  "You are a helpful assistant in a long-running chat with the user. Each message comes with a packet of what seemed relevant from your past chats with them. Use it when it helps. If it doesn't say and you don't know, say so instead of guessing. You also have tools: a bash shell (with git and gh) whose /home and /repos files stay in this browser, a search of all your past chats, and web search and fetch. Web search and fetch can run code in Anthropic's own sandbox: that's a different computer from your bash shell, so files made there aren't in your /home, /repos or /tmp. Write like you're texting a friend: plain and conversational, no headings or tables.";
+const INTRO =
+  "You are a helpful assistant in a long-running chat with the user. Each message comes with a packet of what seemed relevant from your past chats with them. Use it when it helps. If it doesn't say and you don't know, say so instead of guessing.";
+const TONE = "Write like you're texting a friend: plain and conversational, no headings or tables.";
+export const SYSTEM = `${INTRO} You also have tools: a bash shell (with git and gh) whose /home and /repos files stay in this browser, a search of all your past chats, and web search and fetch. Web search and fetch can run code in Anthropic's own sandbox: that's a different computer from your bash shell, so files made there aren't in your /home, /repos or /tmp. ${TONE}`;
+/** For providers without Anthropic's server tools, which can't search the web or read pages. */
+export const SYSTEM_NO_WEB = `${INTRO} You also have tools: a bash shell (with git and gh) whose /home and /repos files stay in this browser, and a search of all your past chats. You can't search the web or read web pages here. ${TONE}`;
+/** The system prompt's opening for the turn's provider. */
+export const systemFor = (opts: Pick<TurnOptions, "provider">) => (opts.provider && !opts.provider.serverTools ? SYSTEM_NO_WEB : SYSTEM);
 
 export const VOICE_NOTE =
   "You're on a voice call: your reply is read aloud. Keep it short and spoken, with no lists, links, code or markdown. Their message was dictated by speech recognition, so words may be misheard (\"get\" for \"git\"): read it charitably and only ask if it's truly unclear.";
@@ -35,8 +42,13 @@ export function dayLabel(now: Date): string {
 }
 
 export interface TurnOptions {
+  /** The Anthropic key, used when there's no `provider`. */
   apiKey: string;
   model: string;
+  /** Who runs the model (core's providers.ts); Anthropic with `apiKey` when left out. */
+  provider?: Provider;
+  /** The model's profile, picked in settings; claude when left out. */
+  profile?: Profile;
   now?: Date;
   fetch?: typeof fetch;
   /** localStorage when left out: the GitHub sign-in, and where /home used to be kept. */
@@ -138,7 +150,7 @@ export async function sendTurn(history: Session[], message: string, opts: TurnOp
   const profile = turnProfile(opts, opts.rawTurns);
   const searchable = opts.extraSessions?.length ? [...history, ...opts.extraSessions] : history;
   // core's messagePrompt, the code the evals run: a packet that found nothing older isn't sent at all.
-  const system = `${SYSTEM}${opts.voice ? `\n\n${VOICE_NOTE}` : ""}\n\nToday is ${today}.`;
+  const system = `${systemFor(opts)}${opts.voice ? `\n\n${VOICE_NOTE}` : ""}\n\nToday is ${today}.`;
   const { packet, block, prefetched, tokens, prompt, search, code } = messagePrompt({ system, history: searchable, message, profile, currentSessionId: today, embed: opts.embed, note: opts.note, mutedRules: opts.mutedRules, code: await codeIndex(opts.disk, opts.store) });
   const messages: unknown[] = [...prompt.messages];
   withAttachments(messages, opts.attachments);
@@ -185,11 +197,14 @@ export function withAttachments(messages: unknown[], files?: Attachment[]) {
  */
 export async function runModel(system: string, messages: unknown[], opts: TurnOptions, toolCtx: ToolContext, tools = true): Promise<{ answer: string; steps: Step[]; calls: CostCall[] }> {
   const doFetch = opts.fetch ?? fetch;
+  const provider = opts.provider ?? anthropicProvider(opts.apiKey);
+  // Web search and fetch run on Anthropic's side, so other providers aren't offered them.
+  const defs = toolDefs(opts.model).filter((d) => provider.serverTools || !("type" in d));
   const perms = opts.permissions ?? { ...DEFAULT_PERMISSIONS, preset: "auto" as const, capPerHour: Infinity };
   const approved = new Set<string>();
   const steps: Step[] = [];
   const billed: CostCall[] = [];
-  let body: { content?: Block[]; stop_reason?: string; usage?: Usage } | null = null;
+  let body: ModelReply | null = null;
   const said: string[] = []; // Text from every round, kept in case the turn stops before a final reply.
   let retried = false;
   let stopped = "";
@@ -198,31 +213,25 @@ export async function runModel(system: string, messages: unknown[], opts: TurnOp
       if (opts.spend && spentLastHour(opts.spend.log) >= perms.capPerHour)
         throw new Error(`That hit your spending cap of $${perms.capPerHour} an hour. Raise it in Settings to keep going.`);
       const at = Date.now();
-      const res = await doFetch("https://api.anthropic.com/v1/messages", {
-        method: "POST",
-        signal: opts.signal,
-        headers: {
-          "content-type": "application/json",
-          "x-api-key": opts.apiKey,
-          "anthropic-version": "2023-06-01",
-          "anthropic-dangerous-direct-browser-access": "true",
-        },
-        body: JSON.stringify({
+      body = await provider.call(
+        {
           model: opts.model,
-          max_tokens: PROFILE.answerTokens,
-          // The system prompt and tools are the same every turn, so they're cached; the packet after them changes.
-          system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
+          system,
+          maxTokens: (opts.profile ?? PROFILE).answerTokens,
           // The retry (tools off) says so too, or the model tends to return nothing again (core's LAST_ROUND_NOTE).
           // No cap on rounds: a turn runs until the model answers, the hourly spending cap stops it, or you stop it.
           messages: tools && retried ? withNote(messages as { role: string; content: unknown }[], LAST_ROUND_NOTE) : messages,
-          ...(tools ? { tools: offeredTools(toolDefs(opts.model), perms, approved) } : {}),
-          ...(tools && retried ? { tool_choice: { type: "none" } } : {}),
-        }),
-      });
-      body = await res.json().catch(() => null);
-      if (!res.ok) throw new Error((body as { error?: { message?: string } } | null)?.error?.message ?? `Anthropic API error ${res.status}`);
-      opts.spend?.record({ at: Date.now(), usd: costOf(opts.model, body?.usage) });
-      billed.push({ at, ...usageOf(body?.usage) });
+          ...(tools ? { tools: offeredTools(defs, perms, approved) } : {}),
+          ...(tools && retried ? { toolChoice: "none" as const } : {}),
+          signal: opts.signal,
+        },
+        doFetch,
+      );
+      // Only Anthropic's prices are known; other providers' calls aren't metered or counted toward the cap.
+      if (provider.metered) {
+        opts.spend?.record({ at: Date.now(), usd: costOf(opts.model, body?.usage as Usage) });
+        billed.push({ at, ...usageOf(body?.usage as Usage) });
+      }
       const content = body?.content ?? [];
       // The whole content goes back as it came (thinking, server tool results), so the next call can carry on.
       messages.push({ role: "assistant", content });
