@@ -1,0 +1,147 @@
+# Topic sort
+
+What ships: the reply model names each user message's topics as `area / thread` on a hidden last line, core's
+`topicTree` merges look-alike names with Potion and fades threads by time (packages/core/src/topics.ts). Turns without
+names stay untagged. This file is the evidence for that, newest first.
+
+## Nested names, not flat ones
+
+A Haiku run on 160 real user turns from 8 chats, interleaved into one stream, naming each turn's topics with the list
+of names so far. Numbers only; the chats are private, and the script and its outputs aren't in this repo.
+
+| names | what came out |
+|---|---|
+| flat (closed PR #5) | 47 names, about 8 per chat, 12 of them spanning chats: fragmented and mixed |
+| `area / thread` | 7 areas, matching the real projects; a clean project landed in one area 20 of 20 times. But 73 threads, far too fine |
+
+The instruction that worked is core's `TOPICS_NOTE`. The threads need a merge step, so `topicTree` treats names Potion
+(potion-base-8M) reads as the same at cosine 0.85 or above as one thread within an area, and areas likewise. That bar
+only merges near-identical names:
+
+| pair | cosine |
+|---|---|
+| kernel crash / kernel crash fix | 0.903 |
+| squiggle / squiggle agent | 0.891 |
+| tilde / tilde engine | 0.867 |
+| beep / beep app | 0.845 |
+| sidebar ui / sidebar design | 0.772 |
+| nested topics / topic nesting | 0.718 |
+| topic sorter / topic sort eval | 0.698 |
+| home / house | 0.653 |
+
+So 0.85 won't take 73 threads down to a sensible count on its own. Not measured yet: the thread count after merging on
+that same Haiku run, and how often the model reuses a name it was offered.
+
+## Filing unnamed turns: research, not shipped
+
+`evals/loop/topic-sort.ts`, potion-base-8M. Some labeled user turns get their true topic as their name, standing in for
+the reply model; the rest are filed under the thread whose named turns' centroid is closest. `route` is the cosine a
+turn needs to be filed at all; `reply` mixes in the assistant turn being answered. Closed PR #5 shipped this for old,
+unnamed turns at reply 3, route 0.5. The app no longer does it.
+
+The honest split is `--split late`: it names only each thread's later half and scores the earlier half, so every scored
+run starts right after another thread's turns. `--split alternate` (#5's) names every other turn, so the turn before an
+unnamed one always carries its true topic, which leaks the answer.
+
+LongMemEval, 20 dev haystacks, sessions glued in threes, a session standing in for a thread. `--split late` (2,250 turns scored):
+
+| reply | route | right | wrong | unlabeled | right when filed |
+|---|---|---|---|---|---|
+| 0 | 0 | 73.0% | 26.9% | 0.1% | 73.1% |
+| 0 | 0.3 | 72.4% | 24.7% | 2.9% | 74.6% |
+| 0 | 0.5 | 62.4% | 15.5% | 22.1% | 80.1% |
+| 0 | 0.6 | 44.8% | 6.8% | 48.4% | 86.8% |
+| 3 | 0 | 63.9% | 36.0% | 0.1% | 63.9% |
+| 3 | 0.3 | 63.8% | 35.9% | 0.3% | 64.0% |
+| 3 | 0.5 | 62.0% | 34.0% | 4.0% | 64.6% |
+| 3 | 0.6 | 56.4% | 28.9% | 14.7% | 66.1% |
+
+`--split alternate`, for comparison (2,382 turns scored):
+
+| reply | route | right | wrong | unlabeled | right when filed |
+|---|---|---|---|---|---|
+| 0 | 0 | 84.3% | 15.6% | 0.1% | 84.4% |
+| 0 | 0.3 | 83.5% | 14.3% | 2.2% | 85.4% |
+| 0 | 0.5 | 76.5% | 8.8% | 14.7% | 89.7% |
+| 0 | 0.6 | 62.5% | 4.9% | 32.6% | 92.8% |
+| 3 | 0 | 79.8% | 20.1% | 0.1% | 79.9% |
+| 3 | 0.3 | 79.8% | 20.0% | 0.1% | 79.9% |
+| 3 | 0.5 | 79.1% | 18.8% | 2.1% | 80.8% |
+| 3 | 0.6 | 77.0% | 17.0% | 6.0% | 81.9% |
+
+Both tables match #6's numbers for the same settings, so the port to nested labels changed nothing about filing.
+
+- The leak was worth about 17 points: 79.1% right at the shipped setting with alternate, 62.0% with late.
+- Real chats are worse. With #5's alternate split, 58.0% of 118 hand-labeled turns were filed right; with the leak
+  fixed it's about 40%. Those hand labels are private and not in the dataset yet (`topic-sort/gold-labels.json`), so
+  that run isn't repeated here; `--chats evals/data/picked --gold FILE` runs it, with an area column, once they are.
+- That's why old turns stay untagged: a label that's wrong more often than right is worse than none.
+
+### Stay margin: tried, left off (#6)
+
+Keeping an unnamed turn on the topic of the user turn before it unless another topic beats that by a margin won the
+thread-sorting probe ([sorter-probe.md](sorter-probe.md)), but only cost on LongMemEval filing. The port drops it; #6's runs:
+
+LongMemEval, reply 3:
+
+| split | route | stay | right | wrong | unlabeled | right when filed |
+|---|---|---|---|---|---|---|
+| alternate | 0.5 | 0 | 79.1% | 18.8% | 2.1% | 80.8% |
+| late | 0.5 | **0** | **62.0%** | 34.0% | 4.0% | 64.6% |
+| late | 0.5 | 0.05 | 62.0% | 34.4% | 3.6% | 64.4% |
+| late | 0.5 | 0.1 | 61.6% | 35.1% | 3.4% | 63.7% |
+| late | 0.5 | 0.2 | 59.4% | 37.4% | 3.2% | 61.4% |
+| late | 0.5 | 0.3 | 55.9% | 41.3% | 2.8% | 57.5% |
+| late | 0.3 | 0 | 63.8% | 35.9% | 0.3% | 64.0% |
+| late | 0.3 | 0.2 | 60.8% | 38.9% | 0.3% | 61.0% |
+
+## Before: Potion finding topics on its own
+
+`git show dd773ab:evals/loop/topic-sort.ts` (on the closed `topic-names` branch), potion-base-8M. Short version: Potion alone sorts LongMemEval's long, tidy turns fine and
+real casual chat badly. Every setting tried on real chats either splits them into hundreds of fragments or pulls most
+turns into a few huge topics named after filler words.
+
+### Real chats (hand labels)
+
+20 of the longest real chats (`evals/data/picked`, 2,858 user turns, 320 sessions after 30-minute gap splits). In 3 of
+them, 236 user turns were hand-labeled with 19 topics (`--gold`). Pairwise scores are over those turns only, while
+the sorter sees all 20 chats.
+
+| reply | join | stay | side | precision | recall | F1 | topics | extra labels |
+|---|---|---|---|---|---|---|---|---|
+| 0 | 0.65 | 0.2 | 0.6 | 0.443 | 0.043 | 0.079 | 973 | 18.5% |
+| 0 | 0.4 | 0.5 | 0.6 | 0.337 | 0.364 | 0.350 | 56 | 12.5% |
+| 1 | 0.5 | 0.5 | 0.6 | 0.446 | 0.353 | 0.394 | 90 | 10.6% |
+| 2 | 0.5 | 0.3 | 0.6 | 0.426 | 0.493 | 0.457 | 99 | 11.6% |
+| **3** | **0.5** | **0.4** | **0.7** | **0.508** | **0.427** | **0.464** | **94** | **2.1%** |
+| 3 | 0.5 | 0.5 | 0.8 | 0.443 | 0.469 | 0.456 | 94 | 0.0% |
+
+`reply` mixes the assistant turn being answered into the turn's vector. It's the only change that helped much, since
+real turns ("merge 19", "it's not loading") barely name their topic. Scored with each chat as its topic instead of hand
+labels, it moves F1 from 0.22 to 0.37 at the bold setting.
+
+The F1 flatters it. At the bold setting the chats are dominated by four topics of about 400 to 800 turns each, named
+after the most common filler words, plus a tail of tiny ones. Dropping `reply` and raising `join` only trades that
+for hundreds of small topics with the same kind of names. Subtracting the history's mean vector first (centering)
+peaked at F1 0.39.
+
+The hand labels come from one labeler, cover 3 chats, and were also used to pick the setting, so 0.46 is optimistic.
+
+### LongMemEval
+
+The first 20 dev haystacks, sessions glued in threes so the topic changes mid-session. A session stands in for a topic.
+
+| reply | join | stay | side | precision | recall | F1 | topics/session | false extras | mixed hits |
+|---|---|---|---|---|---|---|---|---|---|
+| 0 | 0.65 | 0.2 | 0.7 | 0.720 | 0.695 | 0.707 | 1.65 | 0.6% | 24/120 |
+| 0 | 0.65 | 0.4 | 0.7 | 0.470 | 0.913 | 0.621 | 0.88 | 0.4% | 22/120 |
+| 3 | 0.65 | 0.2 | 0.7 | 0.480 | 0.763 | 0.590 | 0.89 | 0.3% | 31/120 |
+| 3 | 0.5 | 0.4 | 0.7 | 0.154 | 0.974 | 0.265 | 0.28 | 0.0% | 16/120 |
+
+The setting that is best on real chats merges nearly everything here: LongMemEval's long, formal turns sit closer
+together, so one cosine cutoff can't fit both kinds of writing.
+
+### What it would take
+
+Finding topics needs something that can read casual speech: the reply model naming the topic as part of its turn (the
+plan's "tagging rides on the reply call"), with Potion only matching each turn to topics that already have names.

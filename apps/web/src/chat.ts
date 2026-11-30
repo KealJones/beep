@@ -1,7 +1,7 @@
 // One chat turn: build the packet from history, send it to Claude, and add both turns to history.
 // No DOM here, so the test can run it in Node with a fake fetch.
 
-import { estimateTokens, LAST_ROUND_NOTE, messagePrompt, PROFILES, withNote, type CostCall, type Embed, type Profile, type Session } from "@beep/core";
+import { estimateTokens, LAST_ROUND_NOTE, messagePrompt, PROFILES, splitTopics, withNote, type CostCall, type Embed, type Profile, type Session, type TopicMark, type TopicSettings } from "@beep/core";
 import { costOf, usageOf, decide, DEFAULT_PERMISSIONS, githubRule, offeredTools, siteOf, spentLastHour, type Permissions, type Spend, type Usage } from "./permissions.ts";
 import { codeIndex, runTool, toolDefs, type ToolContext } from "./tools.ts";
 
@@ -67,6 +67,10 @@ export interface TurnOptions {
   mutedRules?: string[];
   /** Cancels the turn: the call throws and history is left as it was. */
   signal?: AbortSignal;
+  /** Threads the user marked done or reopened from the sidebar, for the packet's topic list. */
+  topicMarks?: TopicMark[];
+  /** When threads go quiet and get archived; core's TOPIC_SETTINGS when left out. */
+  topicSettings?: Partial<TopicSettings>;
 }
 
 /** A file sent with a message: base64 data, as the Messages API takes it. */
@@ -139,17 +143,21 @@ export async function sendTurn(history: Session[], message: string, opts: TurnOp
   const searchable = opts.extraSessions?.length ? [...history, ...opts.extraSessions] : history;
   // core's messagePrompt, the code the evals run: a packet that found nothing older isn't sent at all.
   const system = `${SYSTEM}${opts.voice ? `\n\n${VOICE_NOTE}` : ""}\n\nToday is ${today}.`;
-  const { packet, block, prefetched, tokens, prompt, search, code } = messagePrompt({ system, history: searchable, message, profile, currentSessionId: today, embed: opts.embed, note: opts.note, mutedRules: opts.mutedRules, code: await codeIndex(opts.disk, opts.store) });
+  const topics = { marks: opts.topicMarks, settings: opts.topicSettings, now: (opts.now ?? new Date()).getTime() };
+  const { packet, block, prefetched, tokens, prompt, search, code } = messagePrompt({ system, history: searchable, message, profile, currentSessionId: today, embed: opts.embed, note: opts.note, mutedRules: opts.mutedRules, code: await codeIndex(opts.disk, opts.store), topics });
   const messages: unknown[] = [...prompt.messages];
   withAttachments(messages, opts.attachments);
   messages.push(...prompt.prefetch);
-  const { answer, steps, calls } = await runModel(prompt.system, messages, opts, { history: searchable, profile, store: opts.store, disk: opts.disk, fetch: opts.fetch, embed: opts.embed, search, code });
+  const run = await runModel(prompt.system, messages, opts, { history: searchable, profile, store: opts.store, disk: opts.disk, fetch: opts.fetch, embed: opts.embed, search, code });
+  const { steps, calls } = run;
+  // The hidden topics line comes off before the reply is shown, saved, synced or read aloud; its names go on the user turn.
+  const { reply: answer, topics: named } = splitTopics(run.answer);
   // What stood in for the history: the packet and the turns sent raw (the cost meter takes these out for a classic chat).
   const context = tokens + packet.recentTurns.reduce((n, t) => n + estimateTokens(t.content), 0);
 
   let session = history.find((s) => s.id === today);
   if (!session) history.push((session = { id: today, date: today, turns: [] }));
-  session.turns.push({ role: "user", content: message + attachedNote(opts.attachments) }, { role: "assistant", content: answer });
+  session.turns.push({ role: "user", content: message + attachedNote(opts.attachments), ...(named && { topics: named }) }, { role: "assistant", content: answer });
   return { answer, packet: block, prefetch: prefetchSteps(prefetched), packetTokens: tokens, rawTurns: packet.recentTurns.length, sessionId: today, turn: session.turns.length - 2, steps, calls, context };
 }
 
@@ -226,7 +234,8 @@ export async function runModel(system: string, messages: unknown[], opts: TurnOp
       const content = body?.content ?? [];
       // The whole content goes back as it came (thinking, server tool results), so the next call can carry on.
       messages.push({ role: "assistant", content });
-      if (textOf(content)) said.push(textOf(content));
+      // Earlier rounds' text is kept for a turn that stops early, so a topics line in it comes off here.
+      if (textOf(content)) said.push(splitTopics(textOf(content)).reply);
       // Server tools (web search and fetch, and the code execution they run) ran on Anthropic's side: their calls and
       // results both come back in this reply.
       for (const b of content) {
@@ -239,7 +248,8 @@ export async function runModel(system: string, messages: unknown[], opts: TurnOp
       if (body?.stop_reason !== "tool_use" || !calls.length) {
         // A reply sometimes ends with no text, most often right after tool results (every turn ends with the packet's
         // prefetched ones): ask once more with tools off and the last-round note, so it has to say something.
-        if (tools && !textOf(content) && !retried) {
+        // A reply that's only the hidden topics line counts as empty too (the evals' reader loop does the same).
+        if (tools && !splitTopics(textOf(content)).reply.trim() && !retried) {
           messages.pop();
           retried = true;
           continue;
@@ -267,7 +277,7 @@ export async function runModel(system: string, messages: unknown[], opts: TurnOp
     stopped = err instanceof Error ? err.message : String(err);
   }
   const final = stopped ? "" : textOf(body?.content ?? []);
-  if (final) return { answer: final, steps, calls: billed };
+  if (splitTopics(final).reply.trim()) return { answer: final, steps, calls: billed };
   if (!steps.length) throw new Error(`No text in the answer (stop reason: ${body?.stop_reason ?? "unknown"})`);
   const ran = steps.map((s) => s.label ?? s.tool).join("; ");
   const note = `(Stopped before finishing${stopped ? `: ${stopped}` : " without a final reply"}. Tools it ran: ${ran}.)`;

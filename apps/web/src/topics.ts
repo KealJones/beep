@@ -1,27 +1,34 @@
-// What the user talks about most, as plain words, for the sidebar.
-// shortcut: word counts over the user's turns; swap for core's multi-label topics once they exist.
+// The sidebar's topics: core's topicTree (areas with their threads, each active, quiet or archived), plus the user's
+// done and reopen marks, which live in this browser. No DOM here, so it tests in Node.
 
-import { contentWords, type Session } from "@beep/core";
+import { TOPIC_SETTINGS, type TopicArea, type TopicMark, type TopicSettings, type TopicThread, type TopicTree } from "@beep/core";
 
-export function topics(history: Session[], limit = 24): { word: string; count: number }[] {
-  // Counted by stem so "dog" and "dogs" add up, shown as the form used most.
-  const byStem = new Map<string, { count: number; forms: Map<string, number> }>();
-  for (const s of history)
-    for (const t of s.turns) {
-      if (t.role !== "user") continue;
-      for (const raw of t.content.toLowerCase().match(/[a-z][a-z0-9']{2,}/g) ?? []) {
-        const stem = contentWords(raw)[0];
-        if (!stem) continue;
-        const entry = byStem.get(stem) ?? { count: 0, forms: new Map() };
-        entry.count++;
-        entry.forms.set(raw, (entry.forms.get(raw) ?? 0) + 1);
-        byStem.set(stem, entry);
-      }
-    }
-  return [...byStem.values()]
-    .map(({ count, forms }) => ({ word: [...forms].sort((a, b) => b[1] - a[1])[0]![0], count }))
-    .sort((a, b) => b.count - a.count || a.word.localeCompare(b.word))
-    .slice(0, limit);
+/** What the sidebar shows: archived areas and threads only with the toggle on. */
+export function visibleTopics(tree: TopicTree, showArchived: boolean): { area: TopicArea; threads: TopicThread[] }[] {
+  return tree.areas
+    .map((area) => ({ area, threads: area.threads.filter((t) => showArchived || t.state !== "archived") }))
+    .filter(({ area, threads }) => threads.length && (showArchived || area.state !== "archived"));
+}
+
+/** A thread's badge: done, or its state. */
+export const badge = (t: Pick<TopicThread, "state" | "done">) => (t.done ? "done" : t.state);
+
+/**
+ * The marks with this thread marked done (or reopened), replacing any earlier mark on it. `session` is the current
+ * session and its length, so a mention later in it still counts as after the mark.
+ */
+export function markThread(marks: TopicMark[], area: TopicArea, thread: TopicThread, done: boolean, at: number, session?: { id: string; turns: number }): TopicMark[] {
+  const names = new Set(area.names.flatMap((a) => thread.names.map((t) => `${a} / ${t}`)));
+  return [...marks.filter((m) => !names.has(m.topic)), { topic: `${area.name} / ${thread.name}`, done, at, ...(session && { sessionId: session.id, turns: session.turns }) }];
+}
+
+/** The time settings as saved in this browser, core's defaults where unset or unreadable. */
+export function topicSettings(store: Pick<Storage, "getItem">): TopicSettings {
+  const read = (key: string, fallback: number) => {
+    const n = Number(store.getItem(key));
+    return n > 0 ? n : fallback;
+  };
+  return { quietDays: read("beep:topic-quiet", TOPIC_SETTINGS.quietDays), archiveDays: read("beep:topic-archive", TOPIC_SETTINGS.archiveDays) };
 }
 
 /** "Today", "Yesterday", or "Wed, Nov 25" for a session id like "2026/11/25 (Wed)". */

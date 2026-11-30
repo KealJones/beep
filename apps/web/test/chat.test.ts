@@ -3,7 +3,7 @@ import { test } from "node:test";
 import fs from "node:fs";
 import path from "node:path";
 import type { Session } from "@beep/core";
-import { PREFETCH_ID } from "@beep/core";
+import { PREFETCH_ID, TOPICS_NOTE } from "@beep/core";
 import { dayLabel, sendTurn, trimSteps } from "../src/chat.ts";
 import { DEFAULT_PERMISSIONS } from "../src/permissions.ts";
 import { tempDisk } from "./disk.ts";
@@ -63,6 +63,38 @@ test("a turn sends system, packet, the message, then the packet's search as a se
     { role: "user", content: "Does Biscuit still hate the vacuum?" },
     { role: "assistant", content: "Probably, yes." },
   ]);
+});
+
+test("the reply's hidden topics line is taken off, saved on the user turn, and its names offered back next time", async () => {
+  const history: Session[] = [];
+  const first = await sendTurn(history, "the tilde kernel crashed again", { apiKey: "k", model: "m", now, fetch: fakeApi("Ugh, again?\n<topics>tilde / kernel crash</topics>").fetch });
+  assert.equal(first.answer, "Ugh, again?");
+  assert.deepEqual(history[0]!.turns, [
+    { role: "user", content: "the tilde kernel crashed again", topics: ["tilde / kernel crash"] },
+    { role: "assistant", content: "Ugh, again?" },
+  ]);
+  const api = fakeApi("ok");
+  await sendTurn(history, "fixed it", { apiKey: "k", model: "m", now, fetch: api.fetch });
+  const body = JSON.parse(String(api.calls[0]!.init.body));
+  assert.ok(body.system[0].text.includes(TOPICS_NOTE));
+  assert.match(body.messages[0].content, /^<packet>[\s\S]*Recent: tilde \/ kernel crash[\s\S]*<\/packet>$/);
+  assert.deepEqual(body.messages[1], { role: "user", content: "the tilde kernel crashed again" }, "saved turns go out as role and content only");
+  assert.deepEqual(history[0]!.turns[2], { role: "user", content: "fixed it" }, "no line, no names");
+  // A thread marked done in the sidebar leaves the list.
+  const marked = fakeApi("ok");
+  await sendTurn(history, "anything else?", { apiKey: "k", model: "m", now, fetch: marked.fetch, topicMarks: [{ topic: "tilde / kernel crash", done: true, at: now.getTime(), sessionId: history[0]!.id, turns: 4 }] });
+  assert.match(JSON.parse(String(marked.calls[0]!.init.body)).messages[0].content, /Other areas: tilde/);
+});
+
+test("a reply that's only the topics line is retried once like an empty one, and its names still come from the answer", async () => {
+  const answers = ["<topics>beep / docs</topics>", "Here you go.\n<topics>beep / docs</topics>"];
+  let n = 0;
+  const fetch = (async () => new Response(JSON.stringify({ content: [{ type: "text", text: answers[n++] }], stop_reason: "end_turn" }), { status: 200 })) as unknown as typeof globalThis.fetch;
+  const history: Session[] = [];
+  const r = await sendTurn(history, "write the docs", { apiKey: "k", model: "m", now, fetch });
+  assert.equal(n, 2);
+  assert.equal(r.answer, "Here you go.");
+  assert.deepEqual(history[0]!.turns[0], { role: "user", content: "write the docs", topics: ["beep / docs"] });
 });
 
 test("with nothing older to find, no packet is sent, only today's turns raw", async () => {

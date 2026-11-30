@@ -3,7 +3,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { Bm25, buildPacket, contentWords, estimateTokens, PROFILES, profileByName, searchHistory, splitIntoSegments, type Profile, type Segment } from "@beep/core";
+import { Bm25, buildPacket, contentWords, estimateTokens, PROFILES, profileByName, searchHistory, splitIntoSegments, topicSystem, type Profile, type Segment } from "@beep/core";
 import { ARMS, DEFAULT_ARMS, firstMessages, SEARCH_TOOL, SYSTEM, type ArmName } from "./arms.ts";
 import { recallChart, type Series } from "./chart.ts";
 import { EstimatingModel } from "./estimate.ts";
@@ -285,7 +285,7 @@ function readerInput(q: Question, profile: Profile): { first: number; withSearch
   const { messages } = firstMessages("packet", q, profile);
   const text = messages.map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content))).join("\n");
   const tool = profile.maxToolRounds > 0 ? JSON.stringify(SEARCH_TOOL) : "";
-  const first = estimateTokens(SYSTEM + tool + text);
+  const first = estimateTokens(topicSystem(SYSTEM, profile) + tool + text);
   const search = profile.maxToolRounds > 0 ? estimateTokens(searchHistory(q.sessions, q.question, profile, embedderFor(profile))) + 50 : 0;
   return { first, withSearch: first + search };
 }

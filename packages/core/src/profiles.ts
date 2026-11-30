@@ -98,6 +98,11 @@ export interface Profile {
   answerTokens: number;
   /** The compaction baseline folds history into a summary once the transcript passes this. */
   compactAt: number;
+  /**
+   * The reply names each message's topics as `area / thread` on a hidden last line, and the packet lists the names in
+   * use (topics.ts). Off when absent.
+   */
+  topics?: boolean;
 }
 
 export const PROFILES = {
@@ -156,6 +161,7 @@ export const PROFILES = {
     searchResults: 3,
     answerTokens: 4000,
     compactAt: 30_000,
+    topics: true,
   },
   // LFM3 1.7B in the browser, with about 6K tokens of context to spend.
   smallLocal: {
@@ -203,6 +209,7 @@ export const PROFILES = {
     searchResults: 1,
     answerTokens: 600,
     compactAt: 2500,
+    // Off: a 1.7B model writing the hidden line is untested, and the list would spend its small budget.
   },
 } satisfies Record<string, Profile>;
 

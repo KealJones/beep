@@ -10,6 +10,7 @@ export type { Resolution } from "./resolver.ts";
 export { extractRules } from "./registers.ts";
 export { SymbolIndex, indexSource, identifiersIn, languageOf, lookupSymbols, type SymbolDef, type SymbolItem, type SymbolKind, type SymbolLookup, type SymbolBudget, type SourceFile } from "./symbols.ts";
 export { UNIT_FEATURES, UNIT_WEIGHTS, unitProbability } from "./gate.ts";
+export { formatTopic, parseTopic, sessionTime, splitTopics, topicList, topicSystem, topicTree, SAME_TOPIC, TOPIC_LIST, TOPIC_SETTINGS, TOPICS_NOTE, type TopicArea, type TopicMark, type TopicName, type TopicOptions, type TopicSettings, type TopicState, type TopicThread, type TopicTree } from "./topics.ts";
 export { staticEmbedder, fileEmbedder, embedModelOf, EMBED_FILES, wordPiece, readSafetensors, cosine, type Embed } from "./embed.ts";
 export { isTallyQuestion, tallySearch, TALLY_FEATURES } from "./tally.ts";
 export { compareCost, costOf, priceOf, promptTokens, PRICES, MINUTE, type CostCall, type CostTurn, type CostTotals, type Usage } from "./cost.ts";

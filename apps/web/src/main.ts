@@ -1,6 +1,6 @@
 // The page: a texting-style chat, a settings dialog, and a sidebar for topics and your data.
 
-import { compareCost, MINUTE, priceOf, type CostTurn, type Session } from "@beep/core";
+import { compareCost, MINUTE, priceOf, topicTree, type CostTurn, type Session, type TopicMark, type TurnRef } from "@beep/core";
 import { attachedNote, dayLabel, MODELS, PROFILE, sendTurn, trimSteps, type Ask, type Attachment, type Step } from "./chat.ts";
 import * as Files from "./files.ts";
 import * as P from "./permissions.ts";
@@ -9,7 +9,7 @@ import { extractRules } from "@beep/core";
 import * as Voice from "./voice.ts";
 import * as GH from "./github.ts";
 import { clearFiles, FILES_KEY, homeFiles, replaceHome, warmShell } from "./tools.ts";
-import { dayName, topics } from "./topics.ts";
+import { badge, dayName, markThread, topicSettings, visibleTopics } from "./topics.ts";
 import { loadEmbedder } from "./embedder.ts";
 import type { Embed } from "@beep/core";
 
@@ -20,7 +20,12 @@ const embedder = () =>
     embedReady = null;
     throw new Error(`Couldn't load the search model: ${err instanceof Error ? err.message : err}`);
   }));
-embedder().catch(() => {});
+// The sidebar merges look-alike topic names with it once it's here, so opening the sidebar never waits.
+let embedLoaded: Embed | undefined;
+embedder().then((e) => {
+  embedLoaded = e;
+  if (app.classList.contains("side-open")) renderSidebar();
+}, () => {});
 // The shell's code loads now, while this deploy's files are still there, not on the first bash call hours later.
 setTimeout(warmShell, 1500);
 
@@ -97,6 +102,8 @@ const perms: P.Permissions = { ...P.DEFAULT_PERMISSIONS, ...load<Partial<P.Permi
 // shortcut: undone rules live in this browser only; sync them with the chat if undo on one device should hold on all.
 const mutedRules: string[] = load("beep:muted-rules", []);
 const saveMuted = () => localStorage.setItem("beep:muted-rules", JSON.stringify(mutedRules));
+// shortcut: like undone rules, topics marked done or reopened in the sidebar live in this browser only.
+let topicMarks: TopicMark[] = load("beep:topic-marks", []);
 const savePerms = () => localStorage.setItem("beep:permissions", JSON.stringify(perms));
 const spendLog: P.Spend[] = load<P.Spend[]>("beep:spend", []).filter((s) => Date.now() - s.at < 3_600_000);
 const spend = { log: spendLog, record: (s: P.Spend) => (spendLog.push(s), localStorage.setItem("beep:spend", JSON.stringify(spendLog)), renderSpent()) };
@@ -117,6 +124,16 @@ const rawSelect = $<HTMLSelectElement>("raw-turns");
 for (let n = 0; n <= PROFILE.rawTurns; n++) rawSelect.append(new Option(n === PROFILE.rawTurns ? `${n} (default)` : String(n), String(n)));
 rawSelect.value = localStorage.getItem("beep:raw-turns") ?? String(PROFILE.rawTurns);
 rawSelect.addEventListener("change", () => localStorage.setItem("beep:raw-turns", rawSelect.value));
+// When topics go quiet and get archived (core's topicTree), counted in days since a topic last came up.
+for (const [id, days, fallback] of [["topic-quiet", [3, 7, 14], topicSettings(localStorage).quietDays], ["topic-archive", [14, 30, 60, 90], topicSettings(localStorage).archiveDays]] as const) {
+  const sel = $<HTMLSelectElement>(id);
+  for (const n of new Set([...days, fallback])) sel.append(new Option(`${n} days`, String(n)));
+  sel.value = String(fallback);
+  sel.addEventListener("change", () => {
+    localStorage.setItem(`beep:${id}`, sel.value);
+    if (app.classList.contains("side-open")) renderSidebar();
+  });
+}
 
 // Permissions: a preset, per-tool and per-site overrides, and the hourly spending cap.
 const RULES: Record<P.Rule, string> = { allow: "Allow", ask: "Ask", deny: "Block" };
@@ -501,19 +518,7 @@ for (const tab of ["topics", "data"]) {
 }
 
 function renderSidebar() {
-  // Topics
-  const chips = $("topics");
-  const found = topics(history);
-  chips.replaceChildren(...found.map(({ word, count }) => {
-    const b = btn("", word);
-    b.append(el("span", "", String(count)));
-    b.addEventListener("click", () => {
-      search.value = word;
-      renderResults();
-    });
-    return b;
-  }));
-  if (!found.length) chips.append(el("p", "hint", "Topics show up here once you've chatted a bit."));
+  renderTopics();
   renderResults();
 
   // Data
@@ -543,6 +548,44 @@ function renderSidebar() {
     li.append(go, del);
     return li;
   }));
+}
+
+// Topics: areas with their threads nested under them, newest first, each with its state. Archived ones show only with
+// the toggle on. Tapping a thread lists its turns; Done archives it at once, Reopen makes it active again.
+$("show-archived").addEventListener("change", () => renderTopics());
+function renderTopics() {
+  const box = $("topics");
+  const showArchived = $<HTMLInputElement>("show-archived");
+  const tree = topicTree([...history, ...T.threadSessions(threads)], { embed: embedLoaded, marks: topicMarks, now: Date.now(), settings: topicSettings(localStorage) });
+  const shown = visibleTopics(tree, showArchived.checked);
+  box.replaceChildren(...shown.map(({ area, threads: list }) => {
+    const div = el("div", "area");
+    const head = el("div", "area-head", area.name);
+    head.append(el("span", `badge ${area.state}`, area.state));
+    const ul = el("ul");
+    for (const t of list) {
+      const li = el("li");
+      const name = btn("name", t.name);
+      name.append(el("small", "", String(t.turns.length)));
+      name.addEventListener("click", () => {
+        search.value = "";
+        renderResults(t.turns);
+      });
+      const mark = btn("mark", t.done ? "Reopen" : "Done");
+      mark.setAttribute("aria-label", `${t.done ? "Reopen" : "Mark done"}: ${area.name} / ${t.name}`);
+      mark.addEventListener("click", () => {
+        const today = history.find((s) => s.id === dayLabel(new Date()));
+        topicMarks = markThread(topicMarks, area, t, !t.done, Date.now(), today && { id: today.id, turns: today.turns.length });
+        localStorage.setItem("beep:topic-marks", JSON.stringify(topicMarks));
+        renderTopics();
+      });
+      li.append(name, el("span", `badge ${badge(t)}`, badge(t)), mark);
+      ul.append(li);
+    }
+    div.append(head, ul);
+    return div;
+  }));
+  if (!shown.length) box.append(el("p", "hint", tree.areas.length ? "Nothing active. Show archived to see older topics." : "Topics show up here once you've chatted a bit."));
 }
 
 /** Beep's real bill since the meter started, next to a classic chat that resends everything, at both cache lifetimes. */
@@ -581,24 +624,28 @@ const stat = (value: string | number, label: string) => {
   return d;
 };
 
-function renderResults() {
+/** Turns matching the search box, or a topic's turns when one is given. */
+function renderResults(topicTurns?: TurnRef[]) {
   const q = search.value.trim().toLowerCase();
   const list = $("results");
   list.replaceChildren();
-  if (!q) return;
+  if (!q && !topicTurns) return;
   const hits: { key: string; day: string; text: string }[] = [];
-  for (const s of history) s.turns.forEach((t, i) => t.content.toLowerCase().includes(q) && hits.push({ key: keyOf(s.id, i), day: `${dayName(s.id)} · ${t.role === "user" ? "you" : "Beep"}`, text: t.content }));
+  const hit = (s: Session, i: number) => hits.push({ key: keyOf(s.id, i), day: `${dayName(s.id)} · ${s.turns[i]!.role === "user" ? "you" : "Beep"}`, text: s.turns[i]!.content });
+  // A topic's turns in side threads aren't in the main chat to jump to, so only the main chat's are listed.
+  if (topicTurns) for (const r of topicTurns) { const s = history.find((x) => x.id === r.sessionId); if (s?.turns[r.turn]) hit(s, r.turn); }
+  else for (const s of history) s.turns.forEach((t, i) => t.content.toLowerCase().includes(q) && hit(s, i));
   if (!hits.length) list.append(el("li", "hint", "Nothing yet."));
   for (const h of hits.slice(-30).reverse()) {
     const b = btn();
-    b.append(el("small", "", h.day), snippet(h.text, q));
+    b.append(el("small", "", h.day), q ? snippet(h.text, q) : el("span", "", h.text.length > 140 ? `${h.text.slice(0, 140)}…` : h.text));
     b.addEventListener("click", () => jumpTo(h.key));
     const li = el("li");
     li.append(b);
     list.append(li);
   }
 }
-search.addEventListener("input", renderResults);
+search.addEventListener("input", () => renderResults());
 
 function snippet(text: string, q: string) {
   const at = text.toLowerCase().indexOf(q);
@@ -949,7 +996,7 @@ async function reply(message: string, files: Attachment[], voice: boolean, apiKe
       apiKey, model, voice, rawTurns: Number(rawSelect.value), onStep, embed: await embedder(),
       permissions: perms, approve: approver(log, signal), spend,
       extraSessions: T.threadSessions(threads), note: T.threadsNote(threads, today),
-      attachments: files, mutedRules, signal,
+      attachments: files, mutedRules, signal, topicMarks, topicSettings: topicSettings(localStorage),
     });
     if (files.length) await keepFiles(keyOf(result.sessionId, result.turn), files, result.sessionId, result.turn);
     // Whole tool records go to IndexedDB (and from there to GitHub); this browser's packets keep trimmed copies.
@@ -1150,6 +1197,7 @@ async function threadReply(t: T.Thread, message: string, files: Attachment[], ap
     const wasWrapped = !!t.wrap;
     const { steps } = await T.sendThreadTurn(t, history, threads, message, {
       apiKey, model: modelSelect.value, permissions: perms, approve: approver(threadLog), spend, attachments: files, mutedRules, embed: await embedder(),
+      topicMarks, topicSettings: topicSettings(localStorage),
       onStep: (steps) => live.update(steps),
     });
     if (steps.length) await Files.saveSteps(`${t.id}#${t.turns.length - 2}`, steps).catch(() => {});

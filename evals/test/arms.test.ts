@@ -3,9 +3,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type Anthropic from "@anthropic-ai/sdk";
-import { buildPacket, PREFETCH_ID, PREFETCH_NOTE, PROFILES, searchHistory, TRUST_NOTE, type Session } from "@beep/core";
+import { buildPacket, messagePrompt, PREFETCH_ID, PREFETCH_NOTE, PROFILES, searchHistory, sessionTime, topicSystem, TRUST_NOTE, type Session } from "@beep/core";
 import type { Question } from "../src/longmemeval.ts";
-import { firstMessages } from "../src/arms.ts";
+import { firstMessages, SYSTEM } from "../src/arms.ts";
 import { embedderFor } from "../src/embedder.ts";
 import { EstimatingModel } from "../src/estimate.ts";
 import type { ModelRequest, ModelResponse } from "../src/model.ts";
@@ -154,4 +154,33 @@ test("the eval reader retries an empty answer once with tools off and the last-r
   assert.equal(readers.length, 2);
   assert.equal(readers[1]!.toolChoice, "none");
   assert.match(JSON.stringify(readers[1]!.messages.at(-1)), /No more tool calls this turn/);
+});
+
+class Tags extends EstimatingModel {
+  reqs: ModelRequest[] = [];
+  override async complete(req: ModelRequest): Promise<ModelResponse> {
+    this.reqs.push(req);
+    const res = await super.complete(req);
+    if (req.purpose !== "reader") return res;
+    const text = "Denver.\n<topics>family / sister move</topics>";
+    return { ...res, text, toolCalls: [], content: [{ type: "text", text }] };
+  }
+}
+
+test("the eval reader gets the app's topics note and topic list, and its topics line comes off before judging", async () => {
+  // A history whose user turns were tagged, as the web chat saves them.
+  const tagged: Question = { ...question, sessions: question.sessions.map((s) => (s.id === "a" ? { ...s, turns: [{ ...s.turns[0]!, topics: ["family / sister move"] }, s.turns[1]!] } : s)) };
+  const model = new Tags(false);
+  const [answer] = await runEval([tagged], { model, arms: ["packet", "bare"], reader: "claude-haiku-5-5", judgeModel: "claude-opus-5-5", profile, concurrency: 1 });
+  assert.ok(!answer!.error, answer!.error);
+  assert.equal(answer!.answer, "Denver.");
+  const readers = model.reqs.filter((r) => r.purpose === "reader");
+  for (const r of readers) assert.equal(r.system, topicSystem(SYSTEM, profile), "every arm, the same system prompt");
+  assert.match(text(readers[0]!.messages[0]!), /Topic list \(area \/ thread\):\nOther areas: family/);
+  // The judge reads the stripped answer.
+  const judge = model.reqs.find((r) => r.purpose === "judge")!;
+  assert.doesNotMatch(JSON.stringify(judge.messages), /<topics>/);
+  // The same list the web chat would send for this history at the question's date.
+  const app = messagePrompt({ system: SYSTEM, history: tagged.sessions, message: tagged.question, profile, embed: embedderFor(profile), topics: { now: sessionTime({ id: tagged.date }) } });
+  assert.equal(text(readers[0]!.messages[0]!), text(app.prompt.messages[0]!));
 });

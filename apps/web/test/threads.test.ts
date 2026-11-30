@@ -62,6 +62,16 @@ test("open threads ride on the main chat's packet as loose ends, wrapped ones as
   assert.match(r.packet, /Garage colors/);
 });
 
+test("a thread's reply loses its topics line, the names go on its user turn, and its turns go out as role and content", async () => {
+  const t = newThread(`${day}#1`, "assistant", "Sure.", now);
+  const api = fakeApi("Olive.\n<topics>home / garage paint</topics>", "Done.");
+  const first = await sendThreadTurn(t, [], [t], "Which green?", { apiKey: "k", model: "m", now, fetch: api.fetch });
+  assert.equal(first.answer, "Olive.");
+  assert.deepEqual(t.turns, [{ role: "user", content: "Which green?", topics: ["home / garage paint"] }, { role: "assistant", content: "Olive." }]);
+  await sendThreadTurn(t, [], [t], "ok", { apiKey: "k", model: "m", now, fetch: api.fetch });
+  assert.ok(api.bodies[1].messages.every((m: object) => !("topics" in m)));
+});
+
 test("talking again in a wrapped thread reopens it", async () => {
   const t = newThread(`${day}#0`, "user", "x", now);
   t.title = "x";

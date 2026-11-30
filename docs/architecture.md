@@ -58,7 +58,7 @@ The evals sweep the window and the threshold for each model, so the defaults com
 - **Pick, don't invent.** The sorter pulls a few candidate threads and must choose one of them, NEW, or the unsorted inbox, quoting its evidence. Unsure beats wrong.
 - **State files and status lines are a cache.** Every claim in them points back at a span, so drift can be caught. Thread state keeps a timeline: what was decided, what got rejected or replaced, and what you changed your mind to, each with a date and a pointer, so it knows where you landed and not just what you once said.
 - **Registers.** Open loops, results, lists, rules and the model's own recent answers are tagged when a turn is written, so "go", "yes" or "now do all that" resolve deterministically, and the model stays consistent with what it already said.
-- **Multi-label topics.** A message can carry several topic labels, since one message often touches more than one subject.
+- **Multi-label topics.** A message can carry several topic labels, since one message often touches more than one subject. Built as nested `area / thread` names the reply model writes on a hidden last line (core's `topics.ts`): look-alike names merge, and each thread goes active, quiet, then archived by time since it last came up, or archives at once when marked done. Turns from before that stay untagged.
 - **Negative replies.** "No", "that didn't work" and "not that one" mark the idea or answer they reply to as rejected or superseded. The packet leaves it out, so shot-down ideas don't come back as false memories.
 - **Cheap tagging.** Labels come from the reply call's structured output or a tiny classifier, never a separate model call per message. They stay only if they beat plain retrieval in the evals.
 

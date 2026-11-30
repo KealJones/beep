@@ -137,7 +137,7 @@ test("pulls turns another browser saved, keeps this browser's own, and skips del
   const saved = (d: string, n: number, message: string, answer?: string) => ({ day: d, turn: n, message, answer, packet: `P${n}`, packetTokens: 3 });
   const blobs: Record<string, unknown> = {
     s1: saved(day, 1, "hi", "hey!"),
-    s2: { ...saved(day, 2, "from the phone", "phone answer"), steps: [{ tool: "bash", input: { command: "cat big.txt" }, label: "$ cat big.txt", output: "y".repeat(5000) }] },
+    s2: { ...saved(day, 2, "from the phone", "phone answer"), topics: ["beep / phone sync", 7], steps: [{ tool: "bash", input: { command: "cat big.txt" }, label: "$ cat big.txt", output: "y".repeat(5000) }] },
     s3: saved(other, 1, "old day", "old answer"),
   };
   let gets = 0;
@@ -167,6 +167,7 @@ test("pulls turns another browser saved, keeps this browser's own, and skips del
   assert.ok(p[`${day}#2`]!.steps![0]!.output!.length < 4100);
   assert.deepEqual(h.map((s) => s.id), [other, day]);
   assert.deepEqual(h[1]!.turns.map((t) => t.content), ["hi", "hey!", "from the phone", "phone answer", "desktop only", "desk answer"]);
+  assert.deepEqual(h[1]!.turns[2], { role: "user", content: "from the phone", topics: ["beep / phone sync"] }, "topics come back, strings only");
   assert.equal(p[`${day}#2`]!.text, "P2");
   assert.equal(p[`${day}#4`]!.text, "DESK");
   // Only the desktop's own turn is left to send.
@@ -207,4 +208,11 @@ test("a turn's prefetched calls go up as structured records, whole, and come bac
   assert.deepEqual(JSON.parse(files["turns/2026-11-27/001.json"]!).prefetch, [call]);
   assert.match(files["days/2026-11-27.md"]!, /search_history \{"query":"boiler"\}/);
   assert.equal(GH.packetLabel(p[`${day}#0`]!), "packet · 9 tokens · 1 tool call");
+});
+
+test("a turn's topics go up with it", () => {
+  const h = history();
+  h[0]!.turns[0]!.topics = ["beep / nested topics"];
+  assert.deepEqual(JSON.parse(GH.changedFiles(h, {}, {})["turns/2026-11-27/001.json"]!).topics, ["beep / nested topics"]);
+  assert.equal(JSON.parse(GH.changedFiles(history(), {}, {})["turns/2026-11-27/001.json"]!).topics, undefined);
 });

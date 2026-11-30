@@ -24,8 +24,11 @@
         <section id="panel-topics" role="tabpanel" aria-labelledby="tab-topics">
           <input id="search" type="search" placeholder="Search everything you've said" aria-label="Search the chat" />
           <ol id="results" class="results"></ol>
-          <h2>What you talk about</h2>
-          <div id="topics" class="chips"></div>
+          <div class="topics-head">
+            <h2>Topics</h2>
+            <label class="toggle"><input type="checkbox" id="show-archived" /> Show archived</label>
+          </div>
+          <div id="topics" class="topic-tree"></div>
         </section>
 
         <section id="panel-data" role="tabpanel" aria-labelledby="tab-data" hidden>
@@ -137,6 +140,9 @@
         <label>Model <select id="model"></select></label>
         <label>Recent turns sent word for word <select id="raw-turns"></select></label>
         <p class="hint">The packet searches everything else, so 0 tests the packet alone.</p>
+        <label>Topics go quiet after <select id="topic-quiet"></select></label>
+        <label>Topics are archived after <select id="topic-archive"></select></label>
+        <p class="hint">Counted from the last time a topic came up. Archived topics leave the sidebar and the topic list the model sees, and come back when they come up again. Nothing is deleted.</p>
         <label>Call voice <select id="voice"></select></label>
         <p class="hint">Voices run in this browser and download once, about 90 MB. Talk over a reply to stop it.</p>
         <label>Speaking speed <select id="speed"></select></label>

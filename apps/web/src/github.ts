@@ -255,7 +255,7 @@ export function changedFiles(history: Session[], packets: Packets, synced: Recor
     for (let i = done - (done % 2); i < s.turns.length; i += 2) {
       const user = s.turns[i]!;
       const p = packets[keyOf(s.id, i)];
-      const turn = { day: s.id, turn: i / 2 + 1, model: p?.model, message: user.content, packet: p?.text, packetTokens: p?.tokens, rawTurns: p?.raw, ...(p?.prefetch?.length ? { prefetch: full[`${keyOf(s.id, i)}:prefetch`] ?? p.prefetch } : {}), steps: full[keyOf(s.id, i)] ?? p?.steps ?? [], answer: s.turns[i + 1]?.content, ...(p?.calls ? { calls: p.calls, context: p.context } : {}) };
+      const turn = { day: s.id, turn: i / 2 + 1, model: p?.model, message: user.content, ...(user.topics?.length ? { topics: user.topics } : {}), packet: p?.text, packetTokens: p?.tokens, rawTurns: p?.raw, ...(p?.prefetch?.length ? { prefetch: full[`${keyOf(s.id, i)}:prefetch`] ?? p.prefetch } : {}), steps: full[keyOf(s.id, i)] ?? p?.steps ?? [], answer: s.turns[i + 1]?.content, ...(p?.calls ? { calls: p.calls, context: p.context } : {}) };
       files[`turns/${slug(s.id)}/${String(i / 2 + 1).padStart(3, "0")}.json`] = JSON.stringify(turn, null, 2) + "\n";
     }
   }
@@ -338,7 +338,7 @@ export const SKIP_KEY = "beep:github-skip";
 const PULLED_KEY = "beep:github-pulled";
 export const skipDays = (env: Env, ids: string[]) => write(env, SKIP_KEY, [...new Set([...(read<string[]>(env, SKIP_KEY) ?? []), ...ids])]);
 
-interface SavedTurn { day: string; message: string; answer?: string; model?: string; packet?: string; packetTokens?: number; rawTurns?: number; prefetch?: Step[]; steps?: Step[]; calls?: CostCall[]; context?: number }
+interface SavedTurn { day: string; message: string; topics?: unknown[]; answer?: string; model?: string; packet?: string; packetTokens?: number; rawTurns?: number; prefetch?: Step[]; steps?: Step[]; calls?: CostCall[]; context?: number }
 
 /** Brings in turns saved from another browser (the phone, say), merging them into `history` and `packets` in place.
  * A day the repo has more of, or different turns of, becomes the repo's turns followed by any turns only this browser has.
@@ -387,7 +387,7 @@ export async function pull(env: Env, history: Session[], packets: Packets, canMe
       if (t.steps?.length) keepFull?.(keyOf(id, turns.length), t.steps);
       if (t.prefetch?.length) keepFull?.(`${keyOf(id, turns.length)}:prefetch`, t.prefetch);
       if (t.packet !== undefined) dayPackets[keyOf(id, turns.length)] = { text: t.packet, tokens: t.packetTokens ?? 0, model: t.model, raw: t.rawTurns, ...(t.prefetch?.length ? { prefetch: trimSteps(t.prefetch) } : {}), ...(t.steps?.length ? { steps: trimSteps(t.steps) } : {}), ...(t.calls ? { calls: t.calls, context: t.context } : {}) };
-      turns.push({ role: "user", content: t.message });
+      turns.push({ role: "user", content: t.message, ...(Array.isArray(t.topics) && t.topics.length ? { topics: t.topics.filter((x): x is string => typeof x === "string") } : {}) });
       if (t.answer !== undefined) turns.push({ role: "assistant", content: t.answer });
     }
     const inRepo = turns.length;

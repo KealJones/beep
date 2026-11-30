@@ -6,6 +6,7 @@ import { buildPacket, searchHistory, type BuildPacketInput, type Packet, type Se
 import type { Profile } from "./profiles.ts";
 import { lookupSymbols, type SymbolIndex, type SymbolItem, type SymbolLookup } from "./symbols.ts";
 import { estimateTokens } from "./text.ts";
+import { topicList, topicSystem, topicTree, type TopicOptions } from "./topics.ts";
 
 export interface PromptParts {
   system: string;
@@ -37,7 +38,8 @@ export function assemblePrompt({ system, packet, recentTurns, message }: PromptP
   // Back-to-back turns from the same role are fine: the API joins them into one.
   return {
     system,
-    messages: [{ role: "user", content: `<packet>\n${packet}\n</packet>` }, ...recentTurns, { role: "user", content: message }],
+    // Only role and content: saved turns carry fields (like topics) the API refuses.
+    messages: [{ role: "user", content: `<packet>\n${packet}\n</packet>` }, ...recentTurns.map(({ role, content }) => ({ role, content })), { role: "user", content: message }],
     prefetch: [],
   };
 }
@@ -58,6 +60,8 @@ export interface MessagePromptInput extends BuildPacketInput {
   sendAs?: string;
   /** A note added to the end of the packet, like the web chat's list of open side threads. */
   note?: string;
+  /** For the topic list, when the profile names topics: the user's done marks, the time and the settings (topics.ts). */
+  topics?: Omit<TopicOptions, "embed">;
 }
 
 /** Said on a forced last round (tools off), so the model reports where it got to instead of returning nothing. */
@@ -118,7 +122,11 @@ export interface MessagePromptResult {
  * older, then the recent turns and the message. With profile.packetAs "tools", the packet's lookups are real tool
  * calls in `prompt.prefetch` (search_history, and find_code when the message names code) instead of sections of the block.
  */
-export function messagePrompt({ system, sendAs, note, ...input }: MessagePromptInput): MessagePromptResult {
+export function messagePrompt({ system: base, sendAs, note: extra, topics, ...input }: MessagePromptInput): MessagePromptResult {
+  // With profile.topics the model names each message's topics on a hidden last line, reusing the packet's list.
+  const system = topicSystem(base, input.profile);
+  const list = input.profile.topics ? topicList(topicTree(input.history, { ...topics, embed: input.embed })) : "";
+  const note = [extra, list].filter(Boolean).join("\n\n") || undefined;
   const tools = input.profile.packetAs === "tools" && input.profile.maxToolRounds > 0;
   // In tools mode the code lookup is its own call, so the block gets no Code section.
   const packet = buildPacket(tools ? { ...input, code: undefined } : input);
