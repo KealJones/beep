@@ -30,6 +30,7 @@ const { values } = parseArgs({
     stay: { type: "string", default: "0,0.1,0.2,0.3" },
     side: { type: "string", default: "0.6" },
     merge: { type: "string", default: "3" },
+    reply: { type: "string", default: "0" },
     chats: { type: "string" },
     gold: { type: "string" },
   },
@@ -118,18 +119,17 @@ function score(history: Session[], truth: Map<string, string>, o: LabelOptions) 
 if (values.chats) {
   const { history, truth } = realChats(values.chats, values.gold);
   const rows: string[] = [];
-  for (const join of list(values.join!))
-    for (const stay of list(values.stay!))
-      for (const side of list(values.side!)) {
-        const r = score(history, truth, { join, stay, side });
-        const P = r.tp / (r.tp + r.fp), R = r.tp / (r.tp + r.fn), F = (2 * P * R) / (P + R);
-        rows.push(`| ${join} | ${stay} | ${side} | ${P.toFixed(3)} | ${R.toFixed(3)} | ${F.toFixed(3)} | ${r.topics} | ${((100 * r.extras) / r.judged).toFixed(1)}% |`);
-        console.error(rows.at(-1));
-      }
+  const grid = list(values.reply!).flatMap((reply) => list(values.join!).flatMap((join) => list(values.stay!).flatMap((stay) => list(values.side!).map((side) => ({ reply, join, stay, side })))));
+  for (const o of grid) {
+    const r = score(history, truth, o);
+    const P = r.tp / (r.tp + r.fp), R = r.tp / (r.tp + r.fn), F = (2 * P * R) / (P + R);
+    rows.push(`| ${o.reply} | ${o.join} | ${o.stay} | ${o.side} | ${P.toFixed(3)} | ${R.toFixed(3)} | ${F.toFixed(3)} | ${r.topics} | ${((100 * r.extras) / r.judged).toFixed(1)}% |`);
+    console.error(rows.at(-1));
+  }
   const r = score(history, truth, {});
   console.log(`Topic sort on ${history.length} sessions of real chats, ${values.model}; ${r.scored} turns scored against ${r.truths} ${values.gold ? "hand-labeled topics" : "chats"}\n`);
-  console.log("| join | stay | side | precision | recall | F1 | topics | extra labels |");
-  console.log("|---|---|---|---|---|---|---|---|");
+  console.log("| reply | join | stay | side | precision | recall | F1 | topics | extra labels |");
+  console.log("|---|---|---|---|---|---|---|---|---|");
   console.log(rows.join("\n"));
   process.exit(0);
 }

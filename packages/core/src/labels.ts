@@ -32,9 +32,14 @@ export interface LabelOptions {
   side?: number;
   /** Turns and sentences with fewer content words than this aren't judged. */
   minWords?: number;
+  /**
+   * How much of the assistant turn just before is mixed into a turn's vector. Short replies like "merge 19, it's not
+   * loading" only name their topic through what they answer. 0: the turn alone.
+   */
+  reply?: number;
 }
 
-const DEFAULTS: Required<LabelOptions> = { join: 0.65, stay: 0.2, side: 0.6, minWords: 3 };
+const DEFAULTS: Required<LabelOptions> = { join: 0.65, stay: 0.2, side: 0.6, minWords: 3, reply: 0 };
 
 const sentencesOf = (text: string) => text.split(/(?<=[.!?])\s+|\n+/).filter((s) => s.trim());
 
@@ -80,7 +85,8 @@ export function labelTopics(history: Session[], embed: Embed, options: LabelOpti
         of.set(`${session.id}#${i}`, prev);
         return;
       }
-      const v = embed(turn.content);
+      const before = session.turns[i - 1];
+      const v = before?.role === "assistant" && o.reply ? mix(embed(turn.content), embed(before.content), o.reply) : embed(turn.content);
       let { best, score } = closest(v, prev);
       if (score < o.join) {
         best = sums.length;
@@ -105,6 +111,13 @@ export function labelTopics(history: Session[], embed: Embed, options: LabelOpti
   }
 
   return { topics: name(history, of, turns).sort((a, b) => last[b.id]! - last[a.id]!), of };
+}
+
+/** a + w·b, normalized. */
+function mix(a: Float32Array, b: Float32Array, w: number): Float32Array {
+  const out = a.map((x, j) => x + w * b[j]!);
+  const n = Math.hypot(...out);
+  return n ? out.map((x) => x / n) : out;
 }
 
 // Names each topic by its words weighted by how few other topics use them (tf-idf over topics), shown in their most
