@@ -1,5 +1,6 @@
 // Ported from Squiggle (github.com/KealJones/squiggle, app/src/tools/ghcli.js) with only its names changed;
-// plain JS, typed by ghcli.d.ts. env.approve resolves 'once' or 'deny' here (tools.ts makes it).
+// plain JS, typed by ghcli.d.ts. env.approve resolves 'once' or 'deny' here (tools.ts makes it); each ask names a
+// `grant` (an action on one repo) that "Always allow" remembers, like Squiggle's per repo + branch push grants.
 //
 // `gh` in the bash tool, behaving like GitHub's CLI (its non-interactive output, --json/--jq, -R) so models can
 // use what they know: pull requests, issues, Actions runs, releases, `gh api`.
@@ -238,7 +239,7 @@ pr.comment = async (env, o) => {
 pr.close = async (env, o) => {
   const r = repoOf(env, o);
   const p = await findPr(env, r, o._[0]);
-  if (o['delete-branch'] || o.d) await ask(env, { title: `Delete branch ${p.head.ref} on GitHub (${r.full})`, details: [`Closing PR #${p.number}: ${p.title}`] });
+  if (o['delete-branch'] || o.d) await ask(env, { title: `Delete branch ${p.head.ref} on GitHub (${r.full})`, details: [`Closing PR #${p.number}: ${p.title}`], grant: `delete-branch ${r.full.toLowerCase()}` });
   if (o.c || o.comment) await env.gh(`${r.path}/issues/${p.number}/comments`, { method: 'POST', body: { body: o.c || o.comment } });
   await env.gh(`${r.path}/pulls/${p.number}`, { method: 'PATCH', body: { state: 'closed' } });
   if (o['delete-branch'] || o.d) await env.gh(`${r.path}/git/refs/heads/${p.head.ref.split('/').map(enc).join('/')}`, { method: 'DELETE' });
@@ -258,7 +259,7 @@ pr.merge = async (env, o) => {
   const p = await findPr(env, r, o._[0]);
   if (p.merged_at) return ok(`! Pull request ${r.full}#${p.number} was already merged`);
   const method = o.s || o.squash ? 'squash' : o.r || o.rebase ? 'rebase' : 'merge';
-  await ask(env, { title: `Merge PR #${p.number} into ${p.base.ref} in ${r.full}`, details: [p.title, `${p.head.ref} → ${p.base.ref} (${method})`, ...(o.d || o['delete-branch'] ? [`then delete ${p.head.ref} on GitHub`] : [])] });
+  await ask(env, { title: `Merge PR #${p.number} into ${p.base.ref} in ${r.full}`, details: [p.title, `${p.head.ref} → ${p.base.ref} (${method})`, ...(o.d || o['delete-branch'] ? [`then delete ${p.head.ref} on GitHub`] : [])], grant: `merge ${r.full.toLowerCase()}${o.d || o['delete-branch'] ? ' and delete-branch' : ''}` });
   const body = {};
   body.merge_method = method;
   if (o.t || o.subject) body.commit_title = o.t || o.subject;
@@ -646,7 +647,8 @@ async function api(env, argv) {
   if ((env.storageName && said.includes(env.storageName.toLowerCase())) || /^\/repositories\//.test(path)) return fail('gh: that would reach your Beep chats repo (or a repo by id), which isn\'t available to commands');
   if (method === 'GET' && body && !graphql) { path += (path.includes('?') ? '&' : '?') + new URLSearchParams(Object.entries(body).map(([k, v]) => [k, String(v)])); body = undefined; }
   const read = method === 'GET' || (graphql && !/\bmutation\b/.test(String(body && body.query || '')));
-  if (!read) await ask(env, { title: `${method} ${path} on GitHub`, details: body ? [JSON.stringify(body).slice(0, 300)] : [] });
+  // A remembered OK covers this method on this one REST path; a GraphQL mutation can be anything, so it always asks.
+  if (!read) await ask(env, { title: `${method} ${path} on GitHub`, details: body ? [JSON.stringify(body).slice(0, 300)] : [], ...(graphql ? {} : { grant: `api ${method} ${path.split('?')[0].toLowerCase()}` }) });
   let data;
   if (o.paginate && method === 'GET' && !graphql) {
     data = [];

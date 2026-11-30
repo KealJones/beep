@@ -2,7 +2,7 @@
 // No DOM here, so the test can run it in Node with a fake fetch.
 
 import { estimateTokens, messagePrompt, PROFILES, type CostCall, type Embed, type Session } from "@beep/core";
-import { costOf, usageOf, decide, DEFAULT_PERMISSIONS, offeredTools, siteOf, spentLastHour, type Permissions, type Spend, type Usage } from "./permissions.ts";
+import { costOf, usageOf, decide, DEFAULT_PERMISSIONS, githubRule, offeredTools, siteOf, spentLastHour, type Permissions, type Spend, type Usage } from "./permissions.ts";
 import { runTool, toolDefs, type ToolContext } from "./tools.ts";
 
 // The "best guess" trust note is off here: the R&D loop's 50-question run found it about tripled searches and doubled tokens with no accuracy gain.
@@ -72,6 +72,10 @@ export interface Ask {
   label: string;
   detail: string;
   site?: string;
+  /** What "Always allow" remembers for a GitHub write (Permissions.grants). */
+  grant?: string;
+  /** Ask every time: no "Always allow". */
+  fresh?: boolean;
 }
 
 /** One tool call in a turn, as the chat shows it. */
@@ -212,11 +216,10 @@ async function gated(name: string, input: Record<string, unknown>, perms: Permis
   if (rule === "ask" && !(await opts.approve?.({ tool: name, label: name === "bash" ? "Run this command?" : "Search your past chats?", detail: name === "bash" ? String(input.command ?? "") : String(input.query ?? "") })))
     return { output: "The user said no to this.", isError: true, label };
   // A push or GitHub write inside the command asks on its own; `fresh` (workflow changes) asks even after "Always allow".
-  // shortcut: "Always allow" covers every repo and branch (Squiggle remembers one repo + branch); narrow it if that's too broad.
-  const askGitHub = async (ask: { label: string; detail: string; fresh?: boolean }) => {
-    const r = decide(perms, "github_write");
-    if (r === "deny") return false;
-    if (r === "allow" && !ask.fresh) return true;
+  // "Always allow" there remembers that one grant (repo + branch, or repo + action), not every GitHub write.
+  const askGitHub = async (ask: { label: string; detail: string; grant?: string; fresh?: boolean }) => {
+    const r = githubRule(perms, ask);
+    if (r !== "ask") return r === "allow";
     return Boolean(await opts.approve?.({ tool: "github_write", ...ask }));
   };
   return runTool(name, input, { ...ctx, approve: opts.approve ? askGitHub : undefined });

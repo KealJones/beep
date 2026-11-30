@@ -9,7 +9,7 @@ export interface GhEnv {
   login(): Promise<string>;
   repos?(): Promise<any[]>;
   /** Asks the user; resolves 'once' to go ahead. Absent: whatever needs asking is refused. */
-  approve?(req: { kind: string; title: string; details?: string[] }): Promise<"once" | "always" | "deny">;
+  approve?(req: { kind: string; title: string; details?: string[]; grant?: string }): Promise<"once" | "always" | "deny">;
   exec?: ((cmd: string, opts?: { stdin?: string }) => Promise<CmdResult>) | null;
   git?: ((argv: string[]) => Promise<CmdResult>) | null;
   call?(tool: string, args: Record<string, unknown>): Promise<{ model?: Record<string, any> }>;

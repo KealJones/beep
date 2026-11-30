@@ -333,7 +333,7 @@ function commands(defineCommand: JustBash["defineCommand"], ctx: ToolContext, di
     return runGh(argv, {
       gh: (path, o = {}) => GH.gh(ghEnv, path.replace(/^https:\/\/api\.github\.com/, ""), o.method, o.body, o),
       repo, branch, login: () => GH.login(ghEnv), repos: () => GH.accessibleRepos(ghEnv),
-      approve: ctx.approve ? async (req) => ((await ctx.approve!({ label: `${req.title}?`, detail: (req.details ?? []).join("\n") })) ? "once" : "deny") : undefined,
+      approve: ctx.approve ? async (req) => ((await ctx.approve!({ label: `${req.title}?`, detail: (req.details ?? []).join("\n"), ...(req.grant ? { grant: req.grant } : { fresh: true }) })) ? "once" : "deny") : undefined,
       call: (tool, args) => genv.call(tool, args),
       stdin: genv.stdin, help: HELP.gh,
       exec: c.exec ? (line, o = {}) => c.exec!(line, { cwd: c.cwd, ...o }) : null,

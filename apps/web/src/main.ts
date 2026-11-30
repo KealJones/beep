@@ -133,6 +133,14 @@ function renderRules() {
     });
     row.append(el("span", "", name), sel);
     return row;
+  }), ...(perms.grants ?? []).map((grant) => {
+    // Remembered GitHub writes ("Always allow" on a push or merge), each removable.
+    const row = el("div", "rule-row");
+    const del = btn("", "✕");
+    del.setAttribute("aria-label", `Stop allowing ${grant}`);
+    del.addEventListener("click", () => ((perms.grants = perms.grants!.filter((g) => g !== grant)), savePerms(), renderRules()));
+    row.append(el("span", "", `Always allowed: ${grant}`), del);
+    return row;
   }));
   $("site-rules").replaceChildren(...Object.entries(perms.sites).map(([host, rule]) => {
     const row = el("div", "rule-row");
@@ -168,16 +176,20 @@ const approver = (where: HTMLElement) => (ask: Ask) =>
     const acts = el("div", "acts");
     const choose = (ok: boolean, always = false) => {
       if (always) {
-        if (ask.site) perms.sites[ask.site] = "allow";
+        // A GitHub write remembers only its own grant (one repo + branch or action), never the whole rule.
+        if (ask.grant) perms.grants = [...new Set([...(perms.grants ?? []), ask.grant])];
+        else if (ask.site) perms.sites[ask.site] = "allow";
         else perms.tools[ask.tool] = "allow";
         savePerms();
         renderRules();
       }
-      acts.replaceWith(el("div", "done", ok ? (always ? `Allowed, and won't ask again for ${ask.site ?? P.TOOL_NAMES[ask.tool] ?? ask.tool}.` : "Allowed.") : "Not allowed."));
+      acts.replaceWith(el("div", "done", ok ? (always ? `Allowed, and won't ask again for ${ask.grant ?? ask.site ?? P.TOOL_NAMES[ask.tool] ?? ask.tool}.` : "Allowed.") : "Not allowed."));
       resolve(ok);
     };
     const yes = action("Allow", () => choose(true), true);
-    acts.append(yes, action(ask.site ? `Always allow ${ask.site}` : "Always allow", () => choose(true, true)), action("Don't", () => choose(false)));
+    acts.append(yes);
+    if (!ask.fresh) acts.append(action(ask.site ? `Always allow ${ask.site}` : "Always allow", () => choose(true, true)));
+    acts.append(action("Don't", () => choose(false)));
     card.append(acts);
     row.append(card);
     where.append(row);

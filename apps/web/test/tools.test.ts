@@ -70,12 +70,12 @@ test("git on /repos: init, add, commit, log; .git stays out of reach of file com
 test("git push: never forced; a branch that isn't agent/ asks first, and a no (or no one to ask) stops it", async () => {
   resetShell();
   const asked: string[] = [];
-  const { run, disk } = ctx(undefined, { approve: async (a) => (asked.push(a.label), false) });
+  const { run, disk } = ctx(undefined, { approve: async (a) => (asked.push(`${a.label} [${a.grant}]`), false) });
   await run("git init /repos/demo && cd /repos/demo && echo a > a && git add a && git commit -m one");
   await disk.git.addRemote({ fs: disk.fs, dir: "/repos/demo", remote: "origin", url: "https://github.com/k/demo.git" });
   const no = await run("cd /repos/demo && git push");
   assert.match(no.output, /didn't allow pushing to main in k\/demo/);
-  assert.deepEqual(asked, ["Push 1 commit to main in k/demo?"]);
+  assert.deepEqual(asked, ["Push 1 commit to main in k/demo? [push k/demo main]"]);
   assert.match((await run("cd /repos/demo && git push --force")).output, /Beep never force-pushes/);
   resetShell();
   const alone = ctx();

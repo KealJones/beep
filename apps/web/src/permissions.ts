@@ -13,9 +13,11 @@ export interface Permissions {
   sites: Record<string, Rule>;
   /** Dollars of API use per rolling hour. Applies under every preset. */
   capPerHour: number;
+  /** GitHub writes the user said "Always allow" to, each for one repo: "push owner/name branch", "merge owner/name", … */
+  grants?: string[];
 }
 
-export const DEFAULT_PERMISSIONS: Permissions = { preset: "risky", tools: {}, sites: {}, capPerHour: 2 };
+export const DEFAULT_PERMISSIONS: Permissions = { preset: "risky", tools: {}, sites: {}, capPerHour: 2, grants: [] };
 
 export const PRESETS: Record<Preset, string> = {
   ask: "Ask before everything",
@@ -64,6 +66,18 @@ export function decide(p: Permissions, tool: string, input: Record<string, unkno
   if (p.preset === "auto") return "allow";
   if (p.preset === "ask") return "ask";
   return risky(tool, input) ? "ask" : "allow";
+}
+
+/**
+ * One GitHub write from the shell (a push that isn't to agent/, a PR merge, a gh api write), like Squiggle's push
+ * policy: a block wins; a remembered grant for that repo + branch (or repo + action) or a GitHub rule set to Allow in
+ * Settings lets it through; anything `fresh` (a push that changes .github/workflows/) or without a grant asks.
+ */
+export function githubRule(p: Permissions, ask: { grant?: string; fresh?: boolean }): Rule {
+  const r = decide(p, "github_write");
+  if (r === "deny") return "deny";
+  if (ask.fresh) return "ask";
+  return r === "allow" || (ask.grant && p.grants?.includes(ask.grant)) ? "allow" : "ask";
 }
 
 type Def = { name: string; [k: string]: unknown };

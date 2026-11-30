@@ -60,7 +60,7 @@ test('gh pr view: by number or the current branch; pr create posts the PR with t
 });
 
 test('gh pr edit and comment change the PR without asking; pr merge asks first, and a no stops it', async () => {
-  const asked: { title: string }[] = [];
+  const asked: { title: string; grant?: string }[] = [];
   let answer: 'once' | 'deny' = 'deny';
   const { run, calls } = fake({ approve: async (req) => { asked.push(req); return answer; } });
   await run('pr edit 1 --body "New body" --add-label cleanup');
@@ -72,6 +72,7 @@ test('gh pr edit and comment change the PR without asking; pr merge asks first, 
   assert.equal(no.exitCode, 1);
   assert.match(no.stderr, /did not allow/);
   assert.equal(asked[0]!.title, 'Merge PR #1 into main in k/bubbles');
+  assert.equal(asked[0]!.grant, 'merge k/bubbles', 'Always allow would cover merges in this repo only');
   assert.ok(!calls.some((c) => c.method === 'PUT'), 'nothing merged');
   answer = 'once';
   assert.match((await run('pr merge 1 --squash -d')).stdout, /Squashed and merged pull request k\/bubbles#1[\s\S]*Deleted branch agent\/b1/);
@@ -87,7 +88,7 @@ test('gh pr merge with no one to ask refuses (an unattended run never merges)', 
 });
 
 test('gh api: reads run, writes ask, {owner}/{repo} fill in, -f makes it a POST like gh', async () => {
-  const asked: { title: string }[] = [];
+  const asked: { title: string; grant?: string }[] = [];
   const { run, calls } = fake({ approve: async (req) => { asked.push(req); return 'once'; } });
   await run('api repos/{owner}/{repo}/pulls/1');
   assert.equal(calls.at(-1)!.path, '/repos/k/bubbles/pulls/1');
@@ -95,6 +96,7 @@ test('gh api: reads run, writes ask, {owner}/{repo} fill in, -f makes it a POST 
   await run('api repos/{owner}/{repo}/issues -f title=Hi -F draft=true');
   assert.deepEqual(calls.at(-1), { method: 'POST', path: '/repos/k/bubbles/issues', body: { title: 'Hi', draft: true } });
   assert.equal(asked[0]!.title, 'POST /repos/k/bubbles/issues on GitHub');
+  assert.equal(asked[0]!.grant, 'api POST /repos/k/bubbles/issues');
   await run('api -X GET search/issues -f q=bug');
   assert.equal(calls.at(-1)!.path, '/search/issues?q=bug');
   assert.equal(asked.length, 1, 'a GET with fields is still a read');
