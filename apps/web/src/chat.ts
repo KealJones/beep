@@ -1,7 +1,7 @@
 // One chat turn: build the packet from history, send it to Claude, and add both turns to history.
 // No DOM here, so the test can run it in Node with a fake fetch.
 
-import { estimateTokens, LAST_ROUND_NOTE, messagePrompt, PROFILES, withNote, type CostCall, type Embed, type Profile, type Session } from "@beep/core";
+import { estimateTokens, LAST_ROUND_NOTE, messagePrompt, PROFILES, withNote, type CostCall, type Embed, type LoopMarks, type Profile, type Session } from "@beep/core";
 import { costOf, usageOf, decide, DEFAULT_PERMISSIONS, githubRule, offeredTools, siteOf, spentLastHour, type Permissions, type Spend, type Usage } from "./permissions.ts";
 import { codeIndex, runTool, toolDefs, type ToolContext } from "./tools.ts";
 
@@ -65,6 +65,8 @@ export interface TurnOptions {
   attachments?: Attachment[];
   /** Standing rules the user undid, word for word; the packet leaves them out. */
   mutedRules?: string[];
+  /** Open loops the user tapped "keep it" or "start fresh" on (core's trackLoops). */
+  loops?: LoopMarks;
   /** Cancels the turn: the call throws and history is left as it was. */
   signal?: AbortSignal;
 }
@@ -139,7 +141,7 @@ export async function sendTurn(history: Session[], message: string, opts: TurnOp
   const searchable = opts.extraSessions?.length ? [...history, ...opts.extraSessions] : history;
   // core's messagePrompt, the code the evals run: a packet that found nothing older isn't sent at all.
   const system = `${SYSTEM}${opts.voice ? `\n\n${VOICE_NOTE}` : ""}\n\nToday is ${today}.`;
-  const { packet, block, prefetched, tokens, prompt, search, code } = messagePrompt({ system, history: searchable, message, profile, currentSessionId: today, embed: opts.embed, note: opts.note, mutedRules: opts.mutedRules, code: await codeIndex(opts.disk, opts.store) });
+  const { packet, block, prefetched, tokens, prompt, search, code } = messagePrompt({ system, history: searchable, message, profile, currentSessionId: today, embed: opts.embed, note: opts.note, mutedRules: opts.mutedRules, loops: opts.loops, code: await codeIndex(opts.disk, opts.store) });
   const messages: unknown[] = [...prompt.messages];
   withAttachments(messages, opts.attachments);
   messages.push(...prompt.prefetch);

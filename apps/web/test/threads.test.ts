@@ -84,3 +84,14 @@ test("attachments go to the model as image and document blocks, and the saved tu
   ]);
   assert.equal(history[0]!.turns[0]!.content, "what is this?\n\n[Attached: cat.jpg, menu.pdf]");
 });
+
+test("a thread stays on its topic: unanswered offers from the main chat aren't brought up there", async () => {
+  const history: Session[] = [
+    { id: "2026/11/20 (Fri)", date: "2026/11/20 (Fri)", turns: [{ role: "user", content: "the shard upload keeps failing" }, { role: "assistant", content: "It's the 64 MB limit. Should I write a script that splits the files?" }] },
+    { id: day, date: day, turns: [{ role: "user", content: "Should I repaint the garage?" }, { role: "assistant", content: "Sure, sage green would suit it." }] },
+  ];
+  const t = newThread(`${day}#1`, "assistant", history[1]!.turns[1]!.content, now);
+  const api = fakeApi("Olive.");
+  await sendThreadTurn(t, history, [t], "which green paint brands hold up outdoors", { apiKey: "k", model: "m", now, fetch: api.fetch });
+  assert.doesNotMatch(JSON.stringify(api.bodies[0].messages), /never answered|splits the files/);
+});

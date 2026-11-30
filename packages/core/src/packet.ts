@@ -13,6 +13,7 @@ import { unitProbability } from "./gate.ts";
 import { contentWords, estimateTokens, type Stemmer } from "./text.ts";
 import { lookupSymbols, type SymbolIndex, type SymbolItem } from "./symbols.ts";
 import { cosine, type Embed } from "./embed.ts";
+import { holdsAny, loopLines, trackLoops, type LoopMarks, type LoopsDue } from "./loops.ts";
 
 export interface BuildPacketInput {
   history: Session[];
@@ -29,6 +30,11 @@ export interface BuildPacketInput {
   mutedRules?: string[];
   /** A text embedder (embed.ts), for profiles that also judge units by cosine (profile.embedSim). Optional. */
   embed?: Embed;
+  /**
+   * The user's taps on open loops (loops.ts): "keep it" and "start fresh". `quiet` leaves out the lines that bring loops
+   * back, for a side thread, which stays on its one topic; archived material the user started fresh on stays hidden.
+   */
+  loops?: LoopMarks & { quiet?: boolean };
 }
 
 /** One retrieved unit of history in the packet, with the labels the model sees. */
@@ -68,6 +74,8 @@ export interface Packet {
   code: SymbolItem[];
   /** Standing rules shown, word for word, so a front end can echo them and offer undo (mutedRules). */
   rules: string[];
+  /** Open loops this packet brings back or recaps, and archived turns it keeps out (loops.ts). */
+  loops: LoopsDue;
 }
 
 /** Mentions the search tool only when the model has one, so no arm is told about a tool it can't use. */
@@ -76,11 +84,14 @@ export const HISTORY_NOTICE = (since: string, canSearch = true) =>
 export const TRUST_NOTE = (canSearch = true) =>
   `This packet is a best guess at what's relevant. Don't rely on anything in it that looks wrong${canSearch ? "; use the tools instead" : ""}.`;
 
-export function buildPacket({ history, message, profile, currentSessionId, code, embed, mutedRules = [] }: BuildPacketInput): Packet {
+export function buildPacket({ history, message, profile, currentSessionId, code, embed, mutedRules = [], loops: marks = {} }: BuildPacketInput): Packet {
   const current = history.find((s) => s.id === currentSessionId);
   const recentStart = current ? topicStart(current.turns, Math.max(0, current.turns.length - profile.rawTurns), profile.topicTokens ?? 0, profile.stemmer) : 0;
   const recentTurns = current ? current.turns.slice(recentStart) : [];
   const registers = buildRegisters(history, profile.recentAnswers);
+  const tracked = trackLoops(history, message, currentSessionId, marks, registers).due;
+  const due: LoopsDue = marks.quiet ? { mention: [], lastCall: [], circled: [], hidden: tracked.hidden } : tracked;
+  const hidden = (seg: Segment) => holdsAny(due.hidden, seg.sessionId, seg.start, seg.end);
   const isRecent = (ref: TurnRef) => ref.sessionId === current?.id && ref.turn >= recentStart;
   // "It" points at something just said, so only results from the recent turns count.
   registers.results = registers.results.filter((r) => isRecent(r.from));
@@ -107,6 +118,7 @@ export function buildPacket({ history, message, profile, currentSessionId, code,
     head.push("", "Your latest answers, so you stay consistent:");
     for (const a of registers.recentAnswers) head.push(`- ${a.text}`);
   }
+  head.push(...loopLines(due));
 
   // "Thanks!!", "lol" and a "go" with nothing on offer need no lookup.
   const gateOpen = !profile.gate || resolution.status !== "none" || (contentWords(message).length > 0 && !isAck(message) && !isSmallTalk(message));
@@ -170,7 +182,7 @@ export function buildPacket({ history, message, profile, currentSessionId, code,
       !tally ? unitProbability(f, profile.unitWeights) : profile.tallyWeights ? unitProbability(f, profile.tallyWeights) : f[SEG_GATE]!;
     for (const { hit, confidence, features } of ranked) {
       // The budget is a ceiling, not a target: weak matches stay out even when there's room.
-      if (confidence < profile.minConfidence) continue;
+      if (confidence < profile.minConfidence || hidden(hit.item)) continue;
       const p = features && gate > 0 ? probability(features) : 1;
       if (p < gate) continue;
       const s = sim?.(hit.item);
@@ -195,7 +207,7 @@ export function buildPacket({ history, message, profile, currentSessionId, code,
       const session = history.find((s) => s.id === c.segment.sessionId)!;
       const searchable = session.id === current?.id ? { ...session, turns: session.turns.slice(0, recentStart) } : session;
       const next = splitIntoSegments(searchable, profile.segmentTokens).find((s) => s.start === c.segment.end + 1 && s.turns[0]?.role === "assistant");
-      if (!next) continue;
+      if (!next || hidden(next)) continue;
       const text = next.turns.map((t) => t.content).join("\n");
       const cost = estimateTokens("\n" + renderSegment(next, registers, c.confidence, c.hit.matched, history));
       if (seen.has(text) || cost > budget) continue;
@@ -256,6 +268,7 @@ export function buildPacket({ history, message, profile, currentSessionId, code,
     notes: shownNotes,
     code: symbols?.items ?? [],
     rules: profile.standingRules !== false ? registers.rules.map((r) => r.text) : [],
+    loops: due,
   };
 }
 
@@ -387,15 +400,21 @@ export function searchHistory(history: Session[], query: string, profile: Profil
     .join("\n\n");
 }
 
-/** Turns the model already has word for word this turn: a session's turns from `from` on, left out of search_history. */
+/**
+ * Turns left out of search_history this turn: a session's turns from `from` on, which the model already has word for
+ * word, and `hide`, archived material the user chose to start fresh on (loops.ts).
+ */
 export interface SearchSkip {
-  sessionId: string;
-  from: number;
+  sessionId?: string;
+  from?: number;
+  hide?: TurnRef[];
 }
 
 /** The units search_history returns, best first, with their marks. */
 export function searchResults(history: Session[], query: string, profile: Profile, embed?: Embed, skip?: SearchSkip): SearchResult[] {
-  const { hits } = searchUnits(history, query, profile.segmentTokens, skip?.sessionId, skip?.from ?? 0, profile.stemmer, profile.gateKey);
+  const found = searchUnits(history, query, profile.segmentTokens, skip?.sessionId, skip?.from ?? 0, profile.stemmer, profile.gateKey).hits;
+  const hide = skip?.hide ?? [];
+  const hits = hide.length ? found.filter(({ hit }) => !holdsAny(hide, hit.item.sessionId, hit.item.start, hit.item.end)) : found;
   return markResults(hits, profile, embed && profile.embedSim ? unitSimilarity(embed, query, profile.embedSim) : undefined);
 }
 

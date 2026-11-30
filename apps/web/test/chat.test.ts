@@ -280,3 +280,14 @@ test("an empty reply with no tool calls of its own gets one retry with tools off
   // The empty reply isn't kept in the conversation sent back.
   assert.equal(sent[1]!.messages.length, sent[0]!.messages.length);
 });
+
+test("an offer left unanswered yesterday comes back in today's packet", async () => {
+  const id = dayLabel(new Date(2026, 10, 25, 12));
+  const history: Session[] = [
+    { id, date: id, turns: [{ role: "user", content: "the shard upload keeps failing" }, { role: "assistant", content: "It's the 64 MB limit. Should I write a script that splits the files?" }] },
+  ];
+  const api = fakeApi("Try a scarf.");
+  await sendTurn(history, "what should i get my mom for her birthday", { apiKey: "k", model: "claude-sonnet-5-5", now, fetch: api.fetch });
+  const body = JSON.parse(String(api.calls[0]!.init.body));
+  assert.match(body.messages[0].content, /never answered[\s\S]*splits the files/);
+});

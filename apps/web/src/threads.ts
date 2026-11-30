@@ -75,8 +75,9 @@ export async function sendThreadTurn(thread: Thread, history: Session[], others:
   const today = dayLabel(opts.now ?? new Date());
   const searchable = [...history, ...threadSessions(others.filter((o) => o.id !== thread.id))];
   // No session is "current", so the whole main chat is searchable; the thread's own turns go word for word instead.
+  // Open loops stay quiet here, since a thread stays on its one topic.
   const profile = turnProfile(opts, 0);
-  const { sent, prompt, search, code } = messagePrompt({ system: threadSystem(thread, today, history), history: searchable, message, profile, embed: opts.embed, mutedRules: opts.mutedRules, code: await codeIndex(opts.disk, opts.store) });
+  const { sent, prompt, search, code } = messagePrompt({ system: threadSystem(thread, today, history), history: searchable, message, profile, embed: opts.embed, mutedRules: opts.mutedRules, loops: { ...opts.loops, quiet: true }, code: await codeIndex(opts.disk, opts.store) });
   // With no current session the packet sends no recent turns; the thread's own go in ahead of the message instead.
   const messages: unknown[] = [...prompt.messages.slice(0, -1), ...thread.turns, prompt.messages.at(-1)];
   withAttachments(messages, opts.attachments);

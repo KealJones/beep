@@ -24,6 +24,8 @@ export interface Loop {
   from: TurnRef;
   /** The user talked over the reply before this part was read aloud, so they never heard it. */
   unheard?: boolean;
+  /** Set once the user takes it up ("go", "do all that") or turns it down ("no"), with the user turn that did it. */
+  closed?: { how: "taken" | "declined"; at: TurnRef };
 }
 
 /** A user turn that changed an earlier fact ("update: it's actually the 24th"), linked when it was said. */
@@ -44,6 +46,8 @@ export interface Registers {
   rejected: Set<string>;
   /** Offers still open, oldest first. */
   openLoops: Loop[];
+  /** Every offer ever made, oldest first, closed ones marked: what the loop lifecycle (loops.ts) reads. */
+  allLoops: Loop[];
   /** Earlier user turns a later one changed, keyed by refKey of the old turn. */
   updates: Map<string, Update>;
 }
@@ -87,9 +91,10 @@ const INTERRUPTED_NOTE = /\[The user interrupted[^\]]*\]/g;
 export const isAck = (message: string) => ACK.test(message);
 export const isBundle = (message: string) => BUNDLE.test(message);
 export const isSmallTalk = (message: string) => SMALL_TALK.test(message) && !BUNDLE.test(message);
+export const isNegative = (message: string) => NEGATIVE.test(message);
 
 export function buildRegisters(history: Session[], recentAnswerCount: number): Registers {
-  const regs: Registers = { rules: [], results: [], recentAnswers: [], rejected: new Set(), openLoops: [], updates: new Map() };
+  const regs: Registers = { rules: [], results: [], recentAnswers: [], rejected: new Set(), openLoops: [], allLoops: [], updates: new Map() };
   const userTurns: { text: string; from: TurnRef; slots: string[] }[] = [];
   for (const session of history) {
     session.turns.forEach((turn, i) => {
@@ -101,22 +106,26 @@ export function buildRegisters(history: Session[], recentAnswerCount: number): R
         const prevLoops = regs.openLoops.filter((l) => l.from.sessionId === session.id && l.from.turn === i - 1);
         if (prev?.role === "assistant" && NEGATIVE.test(turn.content)) {
           regs.rejected.add(refKey(prevFrom));
-          close(regs, prevLoops);
+          close(regs, prevLoops, "declined", from);
         } else if (INTERRUPTED.test(turn.content)) {
           // A talked-over reply's offers stay open, marked unheard; the turn's own words may still accept or bundle.
           // shortcut: marks every offer in that reply, even one read aloud before the cut; match against the heard tail if it misleads.
           for (const l of prevLoops) l.unheard = true;
         }
         const words = turn.content.replace(INTERRUPTED_NOTE, "").trim();
-        if (isBundle(words)) close(regs, regs.openLoops.filter((l) => l.from.sessionId === session.id));
-        else if (isAck(words) && prevLoops.length === 1) close(regs, prevLoops);
+        if (isBundle(words)) close(regs, regs.openLoops.filter((l) => l.from.sessionId === session.id), "taken", from);
+        else if (isAck(words) && prevLoops.length === 1) close(regs, prevLoops, "taken", from);
         linkUpdate(regs, userTurns, turn.content, from);
         userTurns.push({ text: turn.content, from, slots: slotsOf(turn.content) });
         return;
       }
       const result = resultOf(turn.content, from);
       if (result) regs.results.push(result);
-      for (const text of offersIn(turn.content)) regs.openLoops.push({ text, from });
+      for (const text of offersIn(turn.content)) {
+        const loop = { text, from };
+        regs.openLoops.push(loop);
+        regs.allLoops.push(loop);
+      }
       regs.recentAnswers.push({ text: firstLine(turn.content), from });
     });
   }
@@ -129,7 +138,8 @@ export function buildRegisters(history: Session[], recentAnswerCount: number): R
   return regs;
 }
 
-const close = (regs: Registers, loops: Loop[]) => {
+const close = (regs: Registers, loops: Loop[], how: "taken" | "declined", at: TurnRef) => {
+  for (const l of loops) l.closed ??= { how, at };
   regs.openLoops = regs.openLoops.filter((l) => !loops.includes(l));
 };
 

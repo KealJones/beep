@@ -123,7 +123,7 @@ export function messagePrompt({ system, sendAs, note, ...input }: MessagePromptI
   // In tools mode the code lookup is its own call, so the block gets no Code section.
   const packet = buildPacket(tools ? { ...input, code: undefined } : input);
   const current = input.history.find((s) => s.id === input.currentSessionId);
-  const skip: SearchSkip | undefined = current && { sessionId: current.id, from: current.turns.length - packet.recentTurns.length };
+  const skip: SearchSkip = { ...(current && { sessionId: current.id, from: current.turns.length - packet.recentTurns.length }), hide: packet.loops.hidden };
   const search = (query: string) => searchHistory(input.history, query, input.profile, input.embed, skip);
   const index = input.code;
   const code = index && ((query: string) => findCode(index, query, input.profile).text || NO_CODE);
