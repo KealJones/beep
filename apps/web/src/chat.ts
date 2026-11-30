@@ -55,6 +55,8 @@ export interface TurnOptions {
   attachments?: Attachment[];
   /** Standing rules the user undid, word for word; the packet leaves them out. */
   mutedRules?: string[];
+  /** Cancels the turn: the call throws and history is left as it was. */
+  signal?: AbortSignal;
 }
 
 /** A file sent with a message: base64 data, as the Messages API takes it. */
@@ -148,6 +150,7 @@ export async function runModel(system: string, messages: unknown[], opts: TurnOp
     const at = Date.now();
     const res = await doFetch("https://api.anthropic.com/v1/messages", {
       method: "POST",
+      signal: opts.signal,
       headers: {
         "content-type": "application/json",
         "x-api-key": opts.apiKey,

@@ -25,13 +25,28 @@ export function speakable(text: string): string {
     .trim();
 }
 
-/** Sentences, so the first one can play while the next is made. Tiny ones join the next. */
+/**
+ * Sentences, so the first one can play while the next is made. Tiny ones join the next; long ones split at commas,
+ * semicolons and dashes, since the voice takes only so much in one go.
+ */
 export function sentences(text: string): string[] {
-  const parts = text.split(/(?<=[.!?])\s+|\n+/).map((s) => s.trim()).filter(Boolean);
+  const parts = text.split(/(?<=[.!?])\s+|\n+/).map((s) => s.trim()).filter(Boolean).flatMap(clauses);
   const out: string[] = [];
   for (const p of parts) {
     if (out.length && out.at(-1)!.split(" ").length < 4) out[out.length - 1] += ` ${p}`;
     else out.push(p);
+  }
+  return out;
+}
+
+// About 200 characters is ~220 phonemes in plain words, well under Kokoro's 510.
+const LONG = 200;
+function clauses(s: string): string[] {
+  if (s.length <= LONG) return [s];
+  const out: string[] = [];
+  for (const c of s.split(/(?<=[,;:]|\s[-–—])\s+|(?<=\w[–—])(?=\w)/)) {
+    if (out.length && out.at(-1)!.length + c.length < LONG) out[out.length - 1] += ` ${c}`;
+    else out.push(c);
   }
   return out;
 }
@@ -53,7 +68,7 @@ export function interruptNote(parts: string[], done: number, fraction: number): 
 // ---- Browser side ----
 
 type Kokoro = {
-  generate(text: string, o: { voice: string }): Promise<{ audio: Float32Array; sampling_rate: number }>;
+  generate(text: string, o: { voice: string; speed: number }): Promise<{ audio: Float32Array; sampling_rate: number }>;
   /** Drops speech that's queued but not started. */
   cancel(): void;
 };
@@ -65,7 +80,8 @@ export let voiceError = "";
 // kokoro-js crashed Safari's GPU there and was slower than real time on WebAssembly.
 const TILDE = "https://cdn.jsdelivr.net/gh/KealJones/tilde@v0.2.0/src/index.js";
 const GGUF = "https://huggingface.co/ggml-org/Kokoro-82M-GGUF/resolve/main/";
-type TildeKokoro = { speak(phonemes: string, o: { voice: string }): Promise<Float32Array> };
+// speed stretches the model's own durations, so a faster voice keeps its pitch.
+type TildeKokoro = { speak(phonemes: string, o: { voice: string; speed: number }): Promise<Float32Array> };
 type TildeLib = {
   loadKokoro(backbone: string, mmproj: string, o: { onProgress: (p: { loaded: number; total: number }) => void }): Promise<TildeKokoro>;
   trimSilence(pcm: Float32Array): Float32Array;
@@ -81,6 +97,19 @@ export function loadKokoro(onProgress: (pct: number) => void): Promise<Kokoro | 
       const k = await t.loadKokoro(GGUF + "Kokoro-82M-F32.gguf", GGUF + "mmproj-Kokoro-82M-F16.gguf", {
         onProgress: (p) => onProgress(Math.round((100 * p.loaded) / p.total)),
       });
+      // One call takes 510 phonemes. sentences() keeps pieces well under that, but numbers read out run long, so a
+      // piece still over it is made in two halves split at a space, not cut off.
+      const speak = async (text: string, o: { voice: string; speed: number }): Promise<Float32Array> => {
+        const ph = await phonemize(text, o.voice.startsWith("b") ? "b" : "a");
+        const after = text.indexOf(" ", text.length / 2);
+        const mid = after > 0 ? after : text.lastIndexOf(" ");
+        if (ph.length <= 510 || mid <= 0) return k.speak(ph.slice(0, 510), o);
+        const a = await speak(text.slice(0, mid), o), b = await speak(text.slice(mid + 1), o);
+        const both = new Float32Array(a.length + b.length);
+        both.set(a);
+        both.set(b, a.length);
+        return both;
+      };
       // One sentence at a time on the GPU; cancel() bumps the epoch so queued sentences are dropped.
       let tail: Promise<unknown> = Promise.resolve(), epoch = 0;
       return {
@@ -88,9 +117,7 @@ export function loadKokoro(onProgress: (pct: number) => void): Promise<Kokoro | 
           const mine = epoch;
           const job = tail.then(async () => {
             if (mine !== epoch) throw new Error("cancelled");
-            // shortcut: one call takes 510 phonemes; longer sentences are cut, as kokoro-js did.
-            const ph = (await phonemize(text, o.voice.startsWith("b") ? "b" : "a")).slice(0, 510);
-            return { audio: t.trimSilence(await k.speak(ph, { voice: o.voice })), sampling_rate: t.SPEECH_RATE };
+            return { audio: t.trimSilence(await speak(text, o)), sampling_rate: t.SPEECH_RATE };
           });
           tail = job.catch(() => {});
           return job;
@@ -168,8 +195,12 @@ function recognize(onText: (text: string, interim: boolean) => void, onEnd: (err
 export type CallState = "loading" | "listening" | "thinking" | "speaking";
 export interface CallOptions {
   voice: () => string;
-  /** Sends what was said; returns the reply, or null if it failed. */
-  ask: (text: string) => Promise<string | null>;
+  /** How fast the reply is read, 1 being normal. */
+  speed: () => number;
+  /** Scales how long a pause sends your turn (see pauseMs). */
+  pause: () => number;
+  /** Sends what was said; returns the reply, or null if it failed or `cancel` aborted it (then nothing is saved). */
+  ask: (text: string, cancel: AbortSignal) => Promise<string | null>;
   /** The reply was talked over: this note goes on the next message. */
   interrupted: (note: string) => void;
   /** Speaking finished, cut off or not. */
@@ -180,9 +211,13 @@ export interface CallOptions {
 
 /**
  * How long a pause ends your turn on a call: Squiggle's 1.2 s after a settled phrase, 2.2 s while the recognizer is
- * still guessing, and 3.5 s after "um" or a word a sentence rarely ends on ("play the", "do you have like").
+ * still guessing, and 3.5 s after "um" or a word a sentence rarely ends on ("play the", "do you have like"). The
+ * "Pause before sending" setting scales all three.
  */
-export const pauseMs = (text: string, interim: boolean) => (TRAILING.test(text) ? 3500 : interim ? 2200 : 1200);
+export const pauseMs = (text: string, interim: boolean, scale = 1) => Math.round((TRAILING.test(text) ? 3500 : interim ? 2200 : 1200) * scale);
+const words = (text: string) => text.split(/\s+/).filter(Boolean).length;
+/** Whether more was said than was sent; the recognizer rewording what it already heard doesn't count. */
+export const saidMore = (sent: string, now: string) => words(now) > words(sent);
 const TRAILING =
   /\b(?:u+h+|u+m+|h?m+|e+r+m*|ah+|like|and|but|or|so|because|cause|the|a|an|to|of|for|with|in|on|at|from|about|my|your|his|her|their|our|i|i'm|is|was|are|were|be|that|if|then|than|just|actually|really|want|wanna|gonna|gotta|kinda|can|could|would|should|will|do|does|did|have|has|it's|what's|um+)[\s,.…-]*$/i;
 // Talking over a reply: this loud (RMS, after echo cancellation) for this long. The phone's own speaker shouldn't reach it.
@@ -198,8 +233,11 @@ export function startCall(opts: CallOptions): () => void {
   void audio.resume();
   speechSynthesis.speak(new SpeechSynthesisUtterance("")); // unlocks the built-in voice on iPhone
   let tooSlow = false;
+  /** Said once, the next time the call is listening. */
+  let notice = "";
 
   void (async () => {
+    opts.state("loading");
     // One mic stream for the whole call, echo-cancelled, only used to notice talking over a reply.
     const mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
     signal.addEventListener("abort", () => mic.getTracks().forEach((t) => t.stop()));
@@ -211,17 +249,36 @@ export function startCall(opts: CallOptions): () => void {
       await loadKokoro((pct) => opts.state("loading", `loading the voice, ${pct}%`));
     }
     while (!signal.aborted) {
-      opts.state("listening", voiceError && opts.voice() !== "builtin" ? "(Kokoro didn't load, using this device's voice)" : undefined);
-      const text = await listen(signal, opts.heard);
-      if (!text || signal.aborted) continue;
-      opts.state("thinking");
-      const reply = await opts.ask(text);
+      opts.state("listening", notice || (voiceError && opts.voice() !== "builtin" ? "(Kokoro didn't load, using this device's voice)" : undefined));
+      notice = "";
+      // Listening goes on while the reply is on its way: words said then cancel it, and the whole thing goes as one
+      // turn after the next pause, so a pause mid-thought doesn't get an answer to half a sentence.
+      const heard = listen(signal, opts.heard, opts.pause());
+      let reply: string | null = null;
+      try {
+        let text = await heard.pause();
+        while (text && !signal.aborted) {
+          opts.state("thinking");
+          const asking = new AbortController();
+          const got = await Promise.race([opts.ask(text, asking.signal), heard.more().then(() => undefined)]);
+          if (got !== undefined) {
+            reply = got;
+            break;
+          }
+          asking.abort();
+          opts.state("listening");
+          text = await heard.pause();
+        }
+      } finally {
+        heard.stop();
+      }
       if (!reply || signal.aborted) continue;
       opts.state("speaking");
       // A voice that fails mid-reply hands over to the built-in one for the rest of the call.
       await speak(reply, analyser, signal).catch((err) => {
         console.warn(err);
         tooSlow = true;
+        notice = "(switched to this device's voice, Kokoro stopped working)";
       });
       opts.spoken();
     }
@@ -237,7 +294,8 @@ export function startCall(opts: CallOptions): () => void {
     const off = () => barge.abort();
     signal.addEventListener("abort", off);
     const watching = watchForTalk(analyser, barge);
-    let next = tts ? timed(tts.generate(parts[0]!, { voice: opts.voice() })) : null;
+    const make = (text: string) => timed(tts!.generate(text, { voice: opts.voice(), speed: opts.speed() }));
+    let next = tts ? make(parts[0]!) : null;
     try {
       for (let i = 0; i < parts.length; i++) {
         let played: number;
@@ -245,8 +303,11 @@ export function startCall(opts: CallOptions): () => void {
           const { value, ms } = await next;
           const seconds = value.audio.length / value.sampling_rate;
           // Taking over twice as long to make as to play means long gaps; the built-in voice takes over for the rest of the call.
-          if (ms / 1000 > seconds * 2) tooSlow = true;
-          next = i + 1 < parts.length ? timed(tts.generate(parts[i + 1]!, { voice: opts.voice() })) : null;
+          if (ms / 1000 > seconds * 2) {
+            tooSlow = true;
+            opts.state("speaking", "(switched to this device's voice, Kokoro was too slow)");
+          }
+          next = i + 1 < parts.length ? make(parts[i + 1]!) : null;
           played = await play(audio, value, barge.signal);
         } else played = await say(parts[i]!, barge.signal);
         if (played < 1) {
@@ -301,8 +362,9 @@ export function startCall(opts: CallOptions): () => void {
   function say(text: string, cut: AbortSignal): Promise<number> {
     return new Promise((resolve) => {
       const u = new SpeechSynthesisUtterance(text);
+      u.rate = opts.speed();
       const start = performance.now();
-      const guess = text.split(" ").length * 330; // ~180 words a minute
+      const guess = (text.split(" ").length * 330) / u.rate; // ~180 words a minute at normal speed
       const end = (fraction: number) => {
         u.onend = null;
         speechSynthesis.cancel();
@@ -329,27 +391,56 @@ async function timed<T>(p: Promise<T>) {
   return { value, ms: performance.now() - t };
 }
 
-/** Listens until a pause after some words (see pauseMs), through the browser's own restarts. */
-function listen(signal: AbortSignal, heard: (text: string) => void): Promise<string> {
-  return new Promise((resolve, reject) => {
-    if (signal.aborted) return resolve("");
-    let text = "";
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const session = recognize(
-      (t, interim) => {
-        text = t;
-        heard(t);
-        clearTimeout(timer);
-        if (t) timer = setTimeout(() => session.stop(), pauseMs(t, interim));
-      },
-      (err) => {
-        clearTimeout(timer);
-        if (err) reject(err);
-        else resolve(signal.aborted ? "" : text);
-      },
-    );
-    signal.addEventListener("abort", () => session.abort(), { once: true });
-  });
+/**
+ * Listens through the browser's own restarts until stopped. pause() resolves with everything said once there's a pause
+ * after some new words (see pauseMs), or "" if listening was stopped; more() resolves once words come in past what
+ * pause() last gave. heard gets the words, except the recognizer rewording what pause() already gave.
+ */
+export function listen(signal: AbortSignal, heard: (text: string) => void, scale: number) {
+  let text = "", sent = "", paused = false, stopped = false;
+  let ended: Error | null | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const waiters = new Set<() => void>();
+  const wake = () => waiters.forEach((w) => w());
+  const until = (ok: () => boolean) =>
+    new Promise<void>((resolve) => {
+      const check = () => void (ok() && (waiters.delete(check), resolve()));
+      waiters.add(check);
+      check();
+    });
+  const session = recognize(
+    (t, interim) => {
+      if (stopped) return; // Safari sends one last result after stop, which would bring back what was just sent
+      text = t;
+      paused = false;
+      if (!sent || saidMore(sent, t)) heard(t);
+      clearTimeout(timer);
+      if (t) timer = setTimeout(() => ((paused = true), wake()), pauseMs(t, interim, scale));
+      wake();
+    },
+    (err) => {
+      clearTimeout(timer);
+      ended = err ?? null;
+      wake();
+    },
+  );
+  const stop = () => {
+    stopped = true;
+    clearTimeout(timer);
+    signal.removeEventListener("abort", stop);
+    session.abort();
+  };
+  signal.addEventListener("abort", stop);
+  if (signal.aborted) stop();
+  return {
+    async pause() {
+      await until(() => ended !== undefined || (paused && saidMore(sent, text)));
+      if (ended) throw ended;
+      return ended === null ? "" : (sent = text);
+    },
+    more: () => until(() => saidMore(sent, text)),
+    stop,
+  };
 }
 
 // ---- Reading one message aloud ----
@@ -371,7 +462,7 @@ let reading: Reader | null = null;
 export const stopReading = () => reading?.stop();
 
 /** Reads one message with the call's voice. Must run inside the tap. Starting another stops this one. */
-export function readAloud(text: string, voice: string, state: (s: ReadState) => void): Reader {
+export function readAloud(text: string, voice: string, speed: number, state: (s: ReadState) => void): Reader {
   stopReading();
   const parts = sentences(speakable(text));
   const ctx = new AudioContext();
@@ -382,7 +473,7 @@ export function readAloud(text: string, voice: string, state: (s: ReadState) => 
   const make = (i: number) =>
     (made[i] ??= loadKokoro(() => {}).then(async (tts) => {
       if (!tts) return null;
-      const a = await tts.generate(parts[i]!, { voice });
+      const a = await tts.generate(parts[i]!, { voice, speed });
       const b = ctx.createBuffer(1, a.audio.length, a.sampling_rate);
       b.copyToChannel(a.audio as Float32Array<ArrayBuffer>, 0);
       return b;
@@ -419,6 +510,7 @@ export function readAloud(text: string, voice: string, state: (s: ReadState) => 
           src.start();
         } else {
           const u = new SpeechSynthesisUtterance(parts[i]!);
+          u.rate = speed;
           u.onend = u.onerror = () => done();
           speechSynthesis.speak(u);
         }

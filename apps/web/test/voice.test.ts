@@ -1,10 +1,26 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { canStart, interruptNote, sentences, speakable } from "../src/voice.ts";
+import { canStart, interruptNote, saidMore, sentences, speakable } from "../src/voice.ts";
 
 test("replies read aloud lose markdown and links, and split into sentences with tiny ones joined", () => {
   assert.equal(speakable("**Sure!** See [the docs](https://x.y) or https://a.b/c\n- one\n- `two`"), "Sure! See the docs or a link one two");
   assert.deepEqual(sentences("Yes. It's done now. Want more? Okay then, here it is."), ["Yes. It's done now.", "Want more? Okay then, here it is."]);
+});
+
+test("a long sentence splits at commas, semicolons and dashes instead of getting cut off", () => {
+  const long =
+    "So the thing about a Phoenix summer is that it just keeps going, honestly, from May all the way through October; you never really get a break from it unless you drive up north to Flagstaff — which is what we end up doing whenever it gets really unbearable out here, usually in July.";
+  const parts = sentences(long);
+  assert.ok(parts.length > 1);
+  for (const p of parts) assert.ok(p.length <= 210, p);
+  assert.equal(parts.join(" "), long);
+  assert.deepEqual(sentences("Short, sweet, done."), ["Short, sweet, done."]);
+});
+
+test("a call only counts new words as more, not the recognizer rewording what it sent", () => {
+  assert.ok(!saidMore("Can you check the weather", "can you check the weather."));
+  assert.ok(saidMore("Can you check the weather", "can you check the weather in Phoenix"));
+  assert.ok(saidMore("", "hi"));
 });
 
 test("talking over a reply notes where it stopped, partway through a sentence", () => {
