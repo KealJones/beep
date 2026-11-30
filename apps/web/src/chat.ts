@@ -1,7 +1,7 @@
 // One chat turn: build the packet from history, send it to Claude, and add both turns to history.
 // No DOM here, so the test can run it in Node with a fake fetch.
 
-import { estimateTokens, HOOK_NOTE, hooksIn, LAST_ROUND_NOTE, messagePrompt, PROFILES, withNote, type CostCall, type Embed, type Hook, type Profile, type Session } from "@beep/core";
+import { estimateTokens, HOOK_NOTE, hooksIn, LAST_ROUND_NOTE, messagePrompt, parseHook, PROFILES, ruleSources, withNote, type CostCall, type Embed, type Hook, type Profile, type Session } from "@beep/core";
 import { bashRule, costOf, usageOf, decide, DEFAULT_PERMISSIONS, githubRule, offeredTools, siteOf, spentLastHour, type Permissions, type Spend, type Usage } from "./permissions.ts";
 import { codeIndex, runTool, toolDefs, type ToolContext } from "./tools.ts";
 
@@ -148,7 +148,7 @@ export async function sendTurn(history: Session[], message: string, opts: TurnOp
   const messages: unknown[] = [...prompt.messages];
   withAttachments(messages, opts.attachments);
   messages.push(...prompt.prefetch);
-  const { answer, steps, calls } = await runModel(prompt.system, messages, opts, { history: searchable, profile, store: opts.store, disk: opts.disk, fetch: opts.fetch, embed: opts.embed, search, code, said: [message] });
+  const { answer, steps, calls } = await runModel(prompt.system, messages, opts, { history: searchable, profile, store: opts.store, disk: opts.disk, fetch: opts.fetch, embed: opts.embed, search, code, said: ruleSources(history.flatMap((s) => s.turns), message) });
   // What stood in for the history: the packet and the turns sent raw (the cost meter takes these out for a classic chat).
   const context = tokens + packet.recentTurns.reduce((n, t) => n + estimateTokens(t.content), 0);
 
@@ -296,13 +296,16 @@ async function gated(name: string, input: Record<string, unknown>, perms: Permis
     approved.add(site ?? "web_search");
     return { output: `Allowed. ${web} is on now${site ? ` for ${site}` : ""}: call it.`, isError: false, label };
   }
+  // A hook that doesn't hold up is refused before anyone's asked about it.
+  const hook = name === "add_hook" ? parseHook(input, ctx.said ?? []) : undefined;
+  if (hook && "error" in hook) return { output: hook.error, isError: true, label: "couldn't add a hook" };
   // A command's hooks go through the same check as the command: if any of them would be asked about, the whole call is.
   const command = String(input.command ?? "");
   const firing = name === "bash" ? hooksIn(opts.hooks ?? [], command) : [];
   const rule = name === "bash" ? bashRule(perms, command, firing) : decide(perms, name, input);
   const label = name === "bash" ? `$ ${command.replace(/\s+/g, " ").slice(0, 80)}` : name;
   if (rule === "deny") return { output: "The user's settings block this tool.", isError: true, label };
-  if (rule === "ask" && !(await opts.approve?.(askFor(name, input, firing)))) return { output: "The user said no to this.", isError: true, label };
+  if (rule === "ask" && !(await opts.approve?.(askFor(name, input, firing, hook?.hook)))) return { output: "The user said no to this.", isError: true, label };
   // A push or GitHub write inside the command asks on its own; `fresh` (workflow changes) asks even after "Always allow".
   // "Always allow" there remembers that one grant (repo + branch, or repo + action), not every GitHub write.
   const askGitHub = async (ask: { label: string; detail: string; grant?: string; fresh?: boolean; branch?: string }) => {
@@ -314,12 +317,13 @@ async function gated(name: string, input: Record<string, unknown>, perms: Permis
 }
 
 /** The ask for one tool call. A command shows the hooks that may run with it. */
-function askFor(name: string, input: Record<string, unknown>, firing: Hook[]): Ask {
+function askFor(name: string, input: Record<string, unknown>, firing: Hook[], hook?: Hook): Ask {
   if (name === "bash") {
     const hooks = firing.map((h) => `${h.when} \`${h.match}\`: ${h.run}`).join("\n");
     return { tool: name, label: "Run this command?", detail: String(input.command ?? "") + (hooks ? `\n\nWith ${firing.length === 1 ? "this hook" : "these hooks"} from your rules:\n${hooks}` : "") };
   }
-  if (name === "add_hook") return { tool: name, label: "Add this hook?", detail: `${input.when} \`${input.match}\`, run: ${input.run}\nFrom: "${input.rule}"` };
+  // Every time, with no "Always allow": a hook keeps running in later chats.
+  if (hook) return { tool: name, label: "Add this hook?", detail: `Rule: "${hook.rule}"\n${hook.when === "before" ? "Before" : "After"}: ${hook.match}${hook.scope === "everywhere" ? "" : ` (in ${hook.scope})`}\nRuns: ${hook.run}`, fresh: true };
   return { tool: name, label: name === "find_code" ? "Look up code in your files?" : "Search your past chats?", detail: String(input.query ?? "") };
 }
 

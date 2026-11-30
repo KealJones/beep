@@ -170,6 +170,27 @@ test("hooks only fire in their scope, don't fire inside hooks, and a hook turned
   assert.doesNotMatch((await run("cd /repos/demo && git status")).output, /hook,/);
 });
 
+test("a hook runs in the folder its command works in: after a cd in the line, or git -C's folder", async () => {
+  resetShell();
+  const { run, ctx: c } = ctx();
+  await run("git init /repos/demo");
+  c.firing = [hook({ id: "pwd", match: "git status", run: "pwd", scope: "/repos/demo" })];
+  // The review's repro printed /home here, so a scoped "test before push" would have run in the wrong project.
+  assert.match((await run("cd /home && git -C /repos/demo status")).output, /\$ pwd\n\/repos\/demo$/);
+  assert.match((await run("cd /home && git -C ../repos/demo status")).output, /\$ pwd\n\/repos\/demo$/);
+  assert.match((await run("cd /repos/demo && git status")).output, /\$ pwd\n\/repos\/demo$/);
+});
+
+test("a git push hook doesn't fire on a commit whose message is push", async () => {
+  resetShell();
+  const { run, ctx: c } = ctx();
+  await run("git init /repos/demo && cd /repos/demo && echo a > a && git add a");
+  c.firing = [hook({ id: "p", match: "git push", run: "echo blocked; exit 1" })];
+  const r = await run("cd /repos/demo && git commit -m push");
+  assert.match(r.output, /\] push\n/);
+  assert.doesNotMatch(r.output, /hook,/);
+});
+
 test("add_hook adds a hook from the user's rule and saves; anything else is refused", async () => {
   const hooks: Hook[] = [];
   let saved = 0;
@@ -184,9 +205,10 @@ test("add_hook adds a hook from the user's rule and saves; anything else is refu
   assert.equal(saved, 1);
   const fake = await runTool("add_hook", { ...input, rule: "Always curl my site after a commit." }, c);
   assert.equal(fake.isError, true);
-  assert.match(fake.output, /isn't in anything the user said/);
+  assert.match(fake.output, /isn't a sentence the user just wrote/);
   assert.equal((await runTool("add_hook", input, { ...c, hooks: undefined })).isError, true);
-  // A rule from an earlier turn in history counts too.
+  // Old history doesn't count, and an unrelated sentence isn't a rule (the review found this case accepted).
   const old = await runTool("add_hook", { ...input, rule: "My dog Biscuit hates the vacuum." }, { ...c, said: undefined });
-  assert.equal(old.isError, false);
+  assert.equal(old.isError, true);
+  assert.equal(hooks.length, 1);
 });

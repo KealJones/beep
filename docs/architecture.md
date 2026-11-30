@@ -145,7 +145,7 @@ The screen can show more than the model sees: the UI shows every thread in play,
 Standing instructions are never lost to compaction, and the harness enforces them so the model doesn't have to remember.
 
 - **A self-curating rules file.** Saying you want or hate something naturally ("always do X", "never do Y") turns it into a standing rule. You never write or curate the file yourself.
-- **Hooks, not memory.** A rule like "always run this before you build" becomes a hook that fires automatically, like a git pre-commit hook. The model can forget all it wants; the step still runs. The model makes one with the `add_hook` tool, from the user's own sentence; the web app's shell runs it before or after any command that matches, with the same permission asks as the command, and shows it under that message with one-tap off and remove.
+- **Hooks, not memory.** A rule like "always run this before you build" becomes a hook that fires automatically, like a git pre-commit hook. The model can forget all it wants; the step still runs. The model makes one with the `add_hook` tool, from a sentence the user just wrote, and the user is asked before it's added; the web app's shell runs it before or after any command that matches, with the same permission asks as the command, and shows it under that message with one-tap off and remove.
 - **Pinned rules.** Rules that can't be hooks (tone, style) go into every packet word for word. Never summarized, never decayed.
 - **Scope.** If the wording clearly points at one project or clearly applies everywhere, it applies that way. If it could go either way, it asks once. Every rule can be turned off.
 - **Visible and vetoable.** A small "added a rule" note shows when one is created, with one-tap undo.

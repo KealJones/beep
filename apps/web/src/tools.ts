@@ -5,7 +5,7 @@
 // Files (workspace.ts): /home and /repos (git clones) are kept in this browser (IndexedDB) between chats; /tmp and
 // the rest live for the page. git and gh are Squiggle's (gitcli.js, ghcli.js) on isomorphic-git and Beep's GitHub sign-in.
 
-import { addHook, canHook, CODE_TOOL, findCode, firingHooks, hookCommand, HOOK_TOOL, languageOf, NO_CODE, SEARCH_TOOL, searchHistory, SymbolIndex, type Embed, type Hook, type Profile, type Session } from "@beep/core";
+import { addHook, canHook, CODE_TOOL, commandDir, findCode, firingHooks, hookCommand, HOOK_TOOL, languageOf, NO_CODE, SEARCH_TOOL, searchHistory, SymbolIndex, type Embed, type Hook, type Profile, type Session } from "@beep/core";
 import { calculate } from "./calc.ts";
 import * as GH from "./github.ts";
 import { runGit } from "./gitcli.js";
@@ -113,7 +113,7 @@ export interface ToolContext {
   saveHooks?: () => void;
   /** The hooks this bash call may fire, already through the permission check (chat.ts). No others fire. */
   firing?: Hook[];
-  /** The user's words this turn that `history` doesn't have yet (the message, a side thread's turns). With history's user turns, an add_hook rule must come from these. */
+  /** The user messages an add_hook rule may come from (core's ruleSources). None: add_hook refuses every rule. */
   said?: string[];
 }
 
@@ -153,8 +153,7 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
   }
   if (name === "add_hook") {
     if (!ctx.hooks) return { output: "Hooks aren't available here.", isError: true, label: "add_hook" };
-    const said = ctx.history.flatMap((s) => s.turns.filter((t) => t.role === "user").map((t) => t.content));
-    const r = addHook(ctx.hooks, input, [...said, ...(ctx.said ?? [])]);
+    const r = addHook(ctx.hooks, input, ctx.said ?? []);
     if ("error" in r) return { output: r.error, isError: true, label: "couldn't add a hook" };
     if (r.added) ctx.saveHooks?.();
     return { output: r.text, isError: false, label: `${r.added ? "added a hook" : "hook already there"}: ${r.hook.when} ${r.hook.match}, run ${r.hook.run}` };
@@ -324,13 +323,14 @@ function hookRunner(defineCommand: JustBash["defineCommand"], hooks: Hook[]) {
     const [when, ...cmd] = argv;
     const done = { stdout: "", stderr: "", exitCode: 0 };
     if (busy || (when !== "before" && when !== "after")) return done;
-    // `git -C dir …` runs in dir, so a hook scoped to that folder applies.
-    const dir = cmd[1] === "-C" && cmd[2] ? resolve(followLinks(cwd, links), cmd[2]) : followLinks(cwd, links);
+    // The folder the command works in (`cd` earlier in the line is already in cwd; `git -C dir` is dir): the hook's
+    // scope is checked there, and it runs there.
+    const dir = followLinks(commandDir(cmd, cwd), links);
     for (const hook of firingHooks(hooks, when, cmd, dir)) {
       let result: Result;
       busy = true;
       try {
-        result = exec ? await exec(hook.run, { cwd }) : fail("hooks can't run commands in this shell");
+        result = exec ? await exec(hook.run, { cwd: dir }) : fail("hooks can't run commands in this shell");
       } catch (e) {
         result = fail(String((e as Error)?.message ?? e));
       } finally {

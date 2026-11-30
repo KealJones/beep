@@ -122,3 +122,9 @@ test("a command's hooks get the strictest rule of the command and each hook's co
   assert.equal(bashRule({ ...p, preset: "ask" }, "git status", []), "ask");
   assert.equal(bashRule({ ...p, tools: { bash: "deny" } }, "git status", [{ run: "ls" }]), "deny");
 });
+
+test("add_hook asks under every preset, even set to Allow; only a block stops it", () => {
+  for (const preset of ["ask", "risky", "auto"] as const) assert.equal(decide(perms({ preset }), "add_hook"), "ask", preset);
+  assert.equal(decide(perms({ preset: "auto", tools: { add_hook: "allow" } }), "add_hook"), "ask");
+  assert.equal(decide(perms({ tools: { add_hook: "deny" } }), "add_hook"), "deny");
+});

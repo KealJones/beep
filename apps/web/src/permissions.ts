@@ -30,7 +30,6 @@ export const TOOL_NAMES: Record<string, string> = {
   search_history: "Search past chats",
   web_search: "Web search",
   web_fetch: "Read web pages",
-  add_hook: "Add hooks from your rules",
   github_write: "Push to GitHub (not agent/ branches), merge PRs, GitHub API writes",
 };
 
@@ -60,6 +59,8 @@ export function risky(tool: string, input: Record<string, unknown>): boolean {
 export function decide(p: Permissions, tool: string, input: Record<string, unknown> = {}): Rule {
   const site = tool === "web_fetch" ? siteRule(p, siteOf(String(input.url ?? ""))) : undefined;
   if (site === "deny" || p.tools[tool] === "deny") return "deny";
+  // What lasts past the turn asks under every preset: a hook runs on its own in later chats.
+  if (tool === "add_hook") return "ask";
   if (site) return site;
   if (p.tools[tool]) return p.tools[tool]!;
   // Like Squiggle's push policy: what can't be undone on GitHub asks under every preset, until "Always allow"

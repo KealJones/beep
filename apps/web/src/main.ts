@@ -5,7 +5,7 @@ import { attachedNote, dayLabel, MODELS, PROFILE, sendTurn, trimSteps, type Ask,
 import * as Files from "./files.ts";
 import * as P from "./permissions.ts";
 import * as T from "./threads.ts";
-import { extractRules, saidIn, type Hook } from "@beep/core";
+import { extractRules, importHooks, isHook, removeHook, saidIn, type Hook } from "@beep/core";
 import * as Voice from "./voice.ts";
 import * as GH from "./github.ts";
 import { clearFiles, FILES_KEY, homeFiles, replaceHome, warmShell } from "./tools.ts";
@@ -644,15 +644,16 @@ $<HTMLInputElement>("import").addEventListener("change", async (e) => {
       Array.isArray(data?.history) &&
       data.history.every((s: Session) => typeof s?.id === "string" && Array.isArray(s.turns) && s.turns.every((t) => (t?.role === "user" || t?.role === "assistant") && typeof t.content === "string"));
     if (!ok) throw new Error("That file isn't a Beep export.");
-    if (history.length && !confirm("Replace the chat in this browser with the imported one?")) return;
+    // Its hooks come in turned off, and the prompt says how many, so none starts running unnoticed.
+    const incoming = importHooks(data.hooks, data.history);
+    const note = incoming.length ? ` It brings ${incoming.length} ${incoming.length === 1 ? "hook" : "hooks"} from your rules, turned off: turn each on under its message.` : "";
+    if ((history.length || incoming.length) && !confirm(`${history.length ? "Replace the chat in this browser with the imported one?" : "Import this chat?"}${note}`)) return;
     history.splice(0, history.length, ...data.history);
     for (const k of Object.keys(packets)) delete packets[k];
     Object.assign(packets, typeof data.packets === "object" && data.packets ? data.packets : {});
     const files = data.files && typeof data.files === "object" ? Object.entries(data.files).filter(([p, c]) => p.startsWith("/home/") && typeof c === "string") : [];
     await replaceHome(Object.fromEntries(files) as Record<string, string>);
-    // Only hooks whose rule is in the imported chat, so none can run without showing under its message.
-    const said = (h: Hook) => history.some((s) => s.turns.some((t) => t.role === "user" && saidIn(h.rule, t.content)));
-    hooks.splice(0, hooks.length, ...(Array.isArray(data.hooks) ? data.hooks.filter(isHook).filter(said) : []));
+    hooks.splice(0, hooks.length, ...incoming);
     saveHooks();
     saveChat();
     GH.resend(ghEnv);
@@ -764,12 +765,6 @@ function ruleChip(rule: string) {
   return chip;
 }
 
-/** Whether a saved or imported value has a hook's shape. */
-function isHook(h: unknown): h is Hook {
-  const o = h as Record<string, unknown> | null;
-  return !!o && (o.when === "before" || o.when === "after") && ["id", "match", "run", "rule", "scope"].every((k) => typeof o[k] === "string");
-}
-
 /** The hooks made from a rule in this message: what each runs, one tap to turn it off (or back on), one to remove it. */
 function hookChips(content: string) {
   return hooks.filter((h) => saidIn(h.rule, content)).map((h) => {
@@ -780,8 +775,7 @@ function hookChips(content: string) {
     const changed = () => (saveHooks(), saveToGitHub());
     toggle.addEventListener("click", () => ((h.off ? delete h.off : (h.off = true)), changed(), show()));
     remove.addEventListener("click", () => {
-      const i = hooks.indexOf(h);
-      if (i >= 0) hooks.splice(i, 1);
+      removeHook(hooks, h);
       changed();
       wrap.remove();
     });
