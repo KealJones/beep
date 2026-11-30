@@ -6,12 +6,19 @@
 // a hit is a mixed turn labeled with both sessions' main topics. False extras are single-session turns given more than one
 // label.
 //
+// --chats DIR sorts real chats instead (pick-chats.ts fixtures, oldest first, split into sessions on 30-minute gaps like
+// the web app). Truth is each turn's chat, or with --gold FILE ({"<chat id>": {"<turn>": "<topic>"}}) hand labels, scored
+// only over the labeled turns. Both stay under evals/data/: they're real chats.
+//
 //   node --experimental-strip-types evals/loop/topic-sort.ts [--model potion-base-8M] [--join 0.4,0.5] [--stay 0,0.1]
-//       [--side 0.5,0.6]
+//       [--side 0.5,0.6] [--chats evals/data/picked [--gold evals/data/topic-gold.json]]
 
+import { readdirSync, readFileSync } from "node:fs";
+import { join as joinPath } from "node:path";
 import { parseArgs } from "node:util";
 import { labelTopics, type LabelOptions, type Session } from "@beep/core";
 import { loadEmbedder } from "../src/embedder.ts";
+import type { ExportChat } from "../src/exports.ts";
 import { loadLongMemEval } from "../src/longmemeval.ts";
 import { DATA, devQuestions } from "./empty-rate.ts";
 
@@ -23,10 +30,11 @@ const { values } = parseArgs({
     stay: { type: "string", default: "0,0.1,0.2,0.3" },
     side: { type: "string", default: "0.6" },
     merge: { type: "string", default: "3" },
+    chats: { type: "string" },
+    gold: { type: "string" },
   },
 });
 const embed = loadEmbedder(values.model!);
-const dev = devQuestions(loadLongMemEval(DATA));
 
 const sentencesOf = (text: string) => text.split(/(?<=[.!?])\s+|\n+/).filter((s) => s.trim());
 
@@ -41,23 +49,6 @@ function glue(sessions: Session[], n: number) {
     out.push(glued);
   }
   return { history: out, source };
-}
-
-/** Pairwise precision and recall of the main labels against original sessions, plus topics per original session. */
-function pairs(sessions: Session[], o: LabelOptions) {
-  const { history, source } = glue(sessions, Number(values.merge));
-  const { of, topics } = labelTopics(history, embed, o);
-  let tp = 0, fp = 0, fn = 0;
-  const items = [...of].map(([key, ids]) => ({ session: source.get(key)!, topic: ids[0]! }));
-  for (let a = 0; a < items.length; a++)
-    for (let b = a + 1; b < items.length; b++) {
-      const same = items[a]!.session === items[b]!.session, together = items[a]!.topic === items[b]!.topic;
-      if (same && together) tp++;
-      else if (together) fp++;
-      else if (same) fn++;
-    }
-  const extras = [...of.values()].filter((ids) => ids.length > 1).length;
-  return { tp, fp, fn, topics: topics.length, sessions: new Set(items.map((i) => i.session)).size, extras, judged: of.size };
 }
 
 /** Glues the first sentence of an earlier session B's first user turn onto session A's first user turn, cutting A there. */
@@ -84,6 +75,66 @@ function mixed(history: Session[], o: LabelOptions) {
   return { hits, n };
 }
 
+const GAP = 30 * 60_000;
+
+/** Real chats as the web app would hold them: sessions split on 30-minute gaps; truth per turn key. */
+function realChats(dir: string, goldPath?: string) {
+  const chats: ExportChat[] = readdirSync(dir).filter((f) => f.endsWith(".json")).map((f) => JSON.parse(readFileSync(joinPath(dir, f), "utf8")));
+  chats.sort((a, b) => a.created.localeCompare(b.created));
+  const gold: Record<string, Record<string, string>> | undefined = goldPath && JSON.parse(readFileSync(goldPath, "utf8"));
+  const history: Session[] = [];
+  const truth = new Map<string, string>();
+  for (const chat of chats) {
+    let session: Session | undefined;
+    let last = 0;
+    chat.turns.forEach((t, i) => {
+      const at = t.time ? Date.parse(t.time) : last;
+      if (!session || at - last > GAP) history.push((session = { id: `${chat.id}@${i}`, turns: [] }));
+      last = at;
+      const key = `${session.id}#${session.turns.push({ role: t.role, content: t.content }) - 1}`;
+      const label = gold ? gold[chat.id]?.[String(i)] : chat.id;
+      if (label) truth.set(key, label);
+    });
+  }
+  return { history, truth };
+}
+
+/** Pairwise precision and recall of main labels against `truth`, over the turns that have both. */
+function score(history: Session[], truth: Map<string, string>, o: LabelOptions) {
+  const { of, topics } = labelTopics(history, embed, o);
+  let tp = 0, fp = 0, fn = 0;
+  const items = [...of].flatMap(([key, ids]) => (truth.has(key) ? [{ truth: truth.get(key)!, topic: ids[0]! }] : []));
+  for (let a = 0; a < items.length; a++)
+    for (let b = a + 1; b < items.length; b++) {
+      const same = items[a]!.truth === items[b]!.truth, together = items[a]!.topic === items[b]!.topic;
+      if (same && together) tp++;
+      else if (together) fp++;
+      else if (same) fn++;
+    }
+  const extras = [...of.values()].filter((ids) => ids.length > 1).length;
+  return { tp, fp, fn, topics: topics.length, truths: new Set(items.map((i) => i.truth)).size, scored: items.length, extras, judged: of.size };
+}
+
+if (values.chats) {
+  const { history, truth } = realChats(values.chats, values.gold);
+  const rows: string[] = [];
+  for (const join of list(values.join!))
+    for (const stay of list(values.stay!))
+      for (const side of list(values.side!)) {
+        const r = score(history, truth, { join, stay, side });
+        const P = r.tp / (r.tp + r.fp), R = r.tp / (r.tp + r.fn), F = (2 * P * R) / (P + R);
+        rows.push(`| ${join} | ${stay} | ${side} | ${P.toFixed(3)} | ${R.toFixed(3)} | ${F.toFixed(3)} | ${r.topics} | ${((100 * r.extras) / r.judged).toFixed(1)}% |`);
+        console.error(rows.at(-1));
+      }
+  const r = score(history, truth, {});
+  console.log(`Topic sort on ${history.length} sessions of real chats, ${values.model}; ${r.scored} turns scored against ${r.truths} ${values.gold ? "hand-labeled topics" : "chats"}\n`);
+  console.log("| join | stay | side | precision | recall | F1 | topics | extra labels |");
+  console.log("|---|---|---|---|---|---|---|---|");
+  console.log(rows.join("\n"));
+  process.exit(0);
+}
+
+const dev = devQuestions(loadLongMemEval(DATA));
 const rows: string[] = [];
 for (const join of list(values.join!))
   for (const stay of list(values.stay!))
@@ -91,8 +142,9 @@ for (const join of list(values.join!))
       const o = { join, stay, side };
       let tp = 0, fp = 0, fn = 0, topics = 0, sessions = 0, extras = 0, judged = 0, hits = 0, n = 0;
       for (const q of dev.slice(0, 20)) {
-        const p = pairs(q.sessions, o);
-        (tp += p.tp), (fp += p.fp), (fn += p.fn), (topics += p.topics), (sessions += p.sessions), (extras += p.extras), (judged += p.judged);
+        const { history, source } = glue(q.sessions, Number(values.merge));
+        const p = score(history, source, o);
+        (tp += p.tp), (fp += p.fp), (fn += p.fn), (topics += p.topics), (sessions += p.truths), (extras += p.extras), (judged += p.judged);
         const m = mixed(q.sessions, o);
         (hits += m.hits), (n += m.n);
       }
