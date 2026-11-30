@@ -3,16 +3,16 @@
 // tool, so `compaction` stays the classic approach and `compaction-search` is the fair comparison.
 
 import type Anthropic from "@anthropic-ai/sdk";
-import { assemblePrompt, buildPacket, messagePrompt, searchHistory, estimateTokens, HISTORY_NOTICE, SEARCH_TOOL as CORE_SEARCH_TOOL, type Packet, type Profile, type Session } from "@beep/core";
+import { messagePrompt, searchHistory, estimateTokens, HISTORY_NOTICE, SEARCH_TOOL as CORE_SEARCH_TOOL, type Profile, type Session } from "@beep/core";
 import { embedderFor } from "./embedder.ts";
 import type { Question } from "./longmemeval.ts";
 import { BilledError, costOf, type ModelClient, type ModelRequest } from "./model.ts";
 
-export type ArmName = "full" | "compaction" | "compaction-search" | "packet" | "packet-tools" | "packet-notrust" | "packet-norules" | "bare";
+export type ArmName = "full" | "compaction" | "compaction-search" | "packet" | "packet-block" | "packet-notrust" | "packet-norules" | "bare";
 /** The five main arms, run when --arms isn't given. */
 export const DEFAULT_ARMS: ArmName[] = ["full", "compaction", "compaction-search", "packet", "bare"];
-/** Every arm: the main five plus packet variants that each change one thing. */
-export const ARMS: ArmName[] = [...DEFAULT_ARMS, "packet-tools", "packet-notrust", "packet-norules"];
+/** Every arm: the main five plus packet variants that each change one thing. The variants are ablations, not what the app runs. */
+export const ARMS: ArmName[] = [...DEFAULT_ARMS, "packet-block", "packet-notrust", "packet-norules"];
 
 /** Output cap per call. Generous, since a cut-off answer is a measurement error; profile.answerTokens only budgets the window. */
 export const MAX_OUTPUT = 16_000;
@@ -62,70 +62,39 @@ export const SUMMARY_NOTE = (canSearch: boolean) =>
 
 const ask = (q: Question) => `Current date: ${q.date}\n\n${q.question}`;
 
-/** The reader's first message for an arm, exactly as sent. Compaction needs the model, so it isn't here. */
-export function firstMessages(arm: Exclude<ArmName, "compaction" | "compaction-search">, q: Question, profile: Profile): { messages: Anthropic.MessageParam[]; contextTokens: number } {
+/**
+ * The reader's first message for an arm, exactly as sent. Compaction needs the model, so it isn't here. `search` is the
+ * arm's search_history for the question, when messagePrompt made one, so a prefetched call and the reader's own agree.
+ */
+export function firstMessages(
+  arm: Exclude<ArmName, "compaction" | "compaction-search">,
+  q: Question,
+  profile: Profile,
+): { messages: Anthropic.MessageParam[]; contextTokens: number; search?: (query: string) => string } {
   switch (arm) {
     case "full": {
       const context = renderChats(q.sessions);
       return { messages: [{ role: "user", content: `Past chats:\n\n${context}\n\n${ask(q)}` }], contextTokens: estimateTokens(context) };
     }
     case "packet": {
-      // Below the profile's switch point the chat is still short enough to send whole.
-      if (estimateTokens(renderChats(q.sessions)) <= profile.switchAt) return firstMessages("full", q, profile);
-      // core's messagePrompt, the code the web chat runs: a packet that found nothing older isn't sent.
-      const { packet, sent, prompt } = messagePrompt({ system: SYSTEM, history: q.sessions, message: q.question, sendAs: ask(q), profile, embed: embedderFor(profile) });
-      return { messages: prompt.messages, contextTokens: sent ? packet.tokens : 0 };
+      // core's messagePrompt with the profile as is: exactly what the web chat sends, which builds a packet on every
+      // message (no switchAt fallback to the whole chat) and makes its lookups real tool calls.
+      const { tokens, prompt, search } = messagePrompt({ system: SYSTEM, history: q.sessions, message: q.question, sendAs: ask(q), profile, embed: embedderFor(profile) });
+      return { messages: [...prompt.messages, ...prompt.prefetch] as Anthropic.MessageParam[], contextTokens: tokens, search };
     }
     // Ablations: the same packet with one part of its head left out. The builder drops it, so the freed tokens go back to the budget.
     case "packet-notrust":
       return firstMessages("packet", q, { ...profile, trustNote: false });
     case "packet-norules":
       return firstMessages("packet", q, { ...profile, standingRules: false });
-    case "packet-tools": {
-      if (estimateTokens(renderChats(q.sessions)) <= profile.switchAt) return firstMessages("full", q, profile);
-      const packet = buildPacket({ history: q.sessions, message: q.question, profile, embed: embedderFor(profile) });
-      return { messages: packetAsToolCall(packet, ask(q)), contextTokens: packet.tokens };
-    }
+    // Ablation, not what the app runs: the lookups inside the <packet> block instead of as tool calls.
+    case "packet-block":
+      return firstMessages("packet", q, { ...profile, packetAs: "block" });
     case "bare": {
       const notice = HISTORY_NOTICE(q.sessions.map((s) => s.date ?? "").filter(Boolean).sort()[0] ?? "", profile.maxToolRounds > 0);
       return { messages: [{ role: "user", content: `${notice}\n\n${ask(q)}` }], contextTokens: estimateTokens(notice) };
     }
   }
-}
-
-const RETRIEVED_AT = "\n\nRetrieved history, oldest first:\n";
-export const PACKET_TOOL_ID = "toolu_packet_1";
-
-/**
- * The packet's retrieved units delivered as if the model had searched for them itself: an assistant search_history
- * call with the builder's query, then its result. The head (left-out notice, trust note, registers) stays a short
- * packet block ahead of it, since it's about the context, not a search hit, and the user's rules shouldn't read as
- * tool output. Order, content and token count otherwise match `packet`. No search ran when the gate closed, so no call is shown.
- */
-export function packetAsToolCall(packet: Packet, message: string): Anthropic.MessageParam[] {
-  const cut = packet.text.indexOf(RETRIEVED_AT);
-  const head = cut < 0 ? packet.text : packet.text.slice(0, cut);
-  const [first, ...rest] = assemblePrompt({ system: SYSTEM, packet: head, recentTurns: packet.recentTurns, message }).messages;
-  if (!packet.retrieved) return [first!, ...rest];
-  return alternate([
-    first!,
-    { role: "assistant", content: [{ type: "tool_use", id: PACKET_TOOL_ID, name: SEARCH_TOOL.name, input: { query: packet.resolution.query } }] },
-    // An open gate that kept nothing reads as the search tool's own empty result.
-    { role: "user", content: [{ type: "tool_result", tool_use_id: PACKET_TOOL_ID, content: cut < 0 ? "No matches." : packet.text.slice(cut + 2) }] },
-    ...rest,
-  ]);
-}
-
-/** Joins back-to-back turns from one role into one, so a tool_result and the text after it share a user turn, as the API requires. */
-export function alternate(messages: Anthropic.MessageParam[]): Anthropic.MessageParam[] {
-  const blocks = (c: Anthropic.MessageParam["content"]) => (typeof c === "string" ? [{ type: "text" as const, text: c }] : c);
-  const out: Anthropic.MessageParam[] = [];
-  for (const m of messages) {
-    const last = out.at(-1);
-    if (last?.role === m.role) out[out.length - 1] = { role: m.role, content: [...blocks(last.content), ...blocks(m.content)] } as Anthropic.MessageParam;
-    else out.push(m);
-  }
-  return out;
 }
 
 export async function runArm(arm: ArmName, q: Question, cfg: ArmConfig): Promise<ArmResult> {
@@ -142,8 +111,8 @@ export async function runArm(arm: ArmName, q: Question, cfg: ArmConfig): Promise
       const note = SUMMARY_NOTE(reader.profile.maxToolRounds > 0);
       return await readerLoop(reader, calls, [{ role: "user", content: `${note}\n\n${context}\n\n${ask(q)}` }], estimateTokens(`${note}\n\n${context}`), q);
     }
-    const { messages, contextTokens } = firstMessages(arm, q, cfg.profile);
-    return await readerLoop(cfg, calls, messages, contextTokens, q);
+    const { messages, contextTokens, search } = firstMessages(arm, q, cfg.profile);
+    return await readerLoop(cfg, calls, messages, contextTokens, q, search);
   } catch (err) {
     // Calls made before the failure were still paid for, so they go with the error. A new error each time,
     // since a shared summary's failure reaches two arms.
@@ -176,13 +145,13 @@ function summarize(q: Question, cfg: ArmConfig): Promise<{ context: string; call
   return made;
 }
 
-async function readerLoop(cfg: ArmConfig, calls: Call[], messages: Anthropic.MessageParam[], contextTokens: number, q: Question): Promise<ArmResult> {
+async function readerLoop(cfg: ArmConfig, calls: Call[], messages: Anthropic.MessageParam[], contextTokens: number, q: Question, search?: (query: string) => string): Promise<ArmResult> {
   const { maxToolRounds } = cfg.profile;
   let toolCalls = 0;
   for (let round = 0; ; round++) {
     const canSearch = round < maxToolRounds;
     // Once searches run out the tool stays defined, since earlier turns use it, but the model can only answer.
-    // A tool_use already in the messages (packet-tools) needs the tool defined even with no searches left.
+    // A tool_use already in the messages (a prefetched lookup) needs the tool defined even with no searches left.
     const defined = maxToolRounds > 0 || messages.some((m) => typeof m.content !== "string" && m.content.some((b) => b.type === "tool_use"));
     const tools = defined ? { tools: [SEARCH_TOOL], toolChoice: canSearch ? ("auto" as const) : ("none" as const) } : {};
     const res = await call(cfg, calls, { model: cfg.reader, system: SYSTEM, messages, maxTokens: MAX_OUTPUT, purpose: "reader", ...tools });
@@ -196,7 +165,7 @@ async function readerLoop(cfg: ArmConfig, calls: Call[], messages: Anthropic.Mes
         content: res.toolCalls.map((tc) => ({
           type: "tool_result" as const,
           tool_use_id: tc.id,
-          content: searchHistory(q.sessions, String(tc.input.query ?? ""), cfg.profile, embedderFor(cfg.profile)),
+          content: (search ?? ((query: string) => searchHistory(q.sessions, query, cfg.profile, embedderFor(cfg.profile))))(String(tc.input.query ?? "")),
         })),
       },
     ];

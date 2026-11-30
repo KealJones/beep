@@ -3,7 +3,9 @@ import { test } from "node:test";
 import fs from "node:fs";
 import path from "node:path";
 import type { Session } from "@beep/core";
+import { PREFETCH_ID } from "@beep/core";
 import { dayLabel, sendTurn, trimSteps } from "../src/chat.ts";
+import { DEFAULT_PERMISSIONS } from "../src/permissions.ts";
 import { tempDisk } from "./disk.ts";
 
 function fakeApi(answer: string, status = 200) {
@@ -18,7 +20,7 @@ function fakeApi(answer: string, status = 200) {
 
 const now = new Date(2026, 10, 26, 12);
 
-test("a turn sends system, packet, then the message, and saves both turns", async () => {
+test("a turn sends system, packet, the message, then the packet's search as a search_history call, and saves both turns", async () => {
   const day = (d: number, user: string, assistant: string): Session => {
     const id = dayLabel(new Date(2026, 10, d, 12));
     return { id, date: id, turns: [{ role: "user", content: user }, { role: "assistant", content: assistant }] };
@@ -40,10 +42,15 @@ test("a turn sends system, packet, then the message, and saves both turns", asyn
   const body = JSON.parse(String(init.body));
   assert.equal(body.model, "claude-sonnet-5-5");
   assert.match(body.system[0].text, /Today is 2026\/11\/26 \(Thu\)/);
-  assert.match(body.messages[0].content, /^<packet>[\s\S]*Biscuit[\s\S]*<\/packet>$/);
-  assert.deepEqual(body.tools.map((t: { name: string }) => t.name), ["bash", "search_history", "web_search", "web_fetch"]);
-  assert.doesNotMatch(body.messages[0].content, /kitchen/, "unrelated days stay out");
-  assert.deepEqual(body.messages.at(-1), { role: "user", content: "Does Biscuit still hate the vacuum?" });
+  assert.match(body.messages[0].content, /^<packet>[\s\S]*already ran tool calls[\s\S]*<\/packet>$/);
+  assert.deepEqual(body.tools.map((t: { name: string }) => t.name), ["bash", "search_history", "find_code", "web_search", "web_fetch"]);
+  assert.deepEqual(body.messages.at(-3), { role: "user", content: "Does Biscuit still hate the vacuum?" });
+  assert.deepEqual(body.messages.at(-2), { role: "assistant", content: [{ type: "tool_use", id: PREFETCH_ID, name: "search_history", input: { query: "Does Biscuit still hate the vacuum?" } }] });
+  const found = body.messages.at(-1).content[0];
+  assert.equal(found.tool_use_id, PREFETCH_ID);
+  assert.match(found.content, /Biscuit hates the vacuum/);
+  // The packet shown under the message holds the call and its result.
+  assert.ok(result.packet.includes(found.content));
 
   assert.equal(result.answer, "Probably, yes.");
   assert.equal(result.sessionId, "2026/11/26 (Thu)");
@@ -115,15 +122,67 @@ test("tool calls run and go back until the model answers", async () => {
   assert.deepEqual(history[0]!.turns.map((t) => t.content), ["what's 6 times 7?", "It's 42."]);
 });
 
-test("with 0 raw turns, today's earlier turns come back through the packet instead", async () => {
+test("the model running the prefetched query again gets the same text, and today's raw turns aren't in it", async () => {
+  const history: Session[] = [{ id: "2026/11/20 (Fri)", date: "2026/11/20 (Fri)", turns: [{ role: "user", content: "My dog Biscuit hates the vacuum." }, { role: "assistant", content: "Poor Biscuit." }] }];
+  await sendTurn(history, "Biscuit chewed the vacuum cord today.", { apiKey: "k", model: "m", now, fetch: fakeApi("Oh no, Biscuit!").fetch });
+  const query = "Does Biscuit still hate the vacuum?";
+  const replies = [
+    { content: [{ type: "tool_use", id: "t1", name: "search_history", input: { query } }], stop_reason: "tool_use" },
+    { content: [{ type: "text", text: "Seems so." }], stop_reason: "end_turn" },
+  ];
+  const sent: { messages: { role: string; content: { content: string }[] }[] }[] = [];
+  const fetch = (async (_url: string, init: RequestInit) => {
+    sent.push(JSON.parse(String(init.body)));
+    return new Response(JSON.stringify(replies[sent.length - 1]), { status: 200 });
+  }) as unknown as typeof globalThis.fetch;
+  await sendTurn(history, query, { apiKey: "k", model: "m", now, fetch });
+  const prefetched = sent[0]!.messages.at(-1)!.content[0]!.content;
+  const again = sent[1]!.messages.at(-1)!.content[0]!.content;
+  assert.equal(again, prefetched);
+  assert.match(prefetched, /Biscuit hates the vacuum/);
+  assert.doesNotMatch(prefetched, /cord/, "today's turns ride along raw, so the search leaves them out");
+});
+
+test("when the user's settings block search_history, the search stays in the packet block", async () => {
+  const history: Session[] = [{ id: "2026/11/20 (Fri)", date: "2026/11/20 (Fri)", turns: [{ role: "user", content: "My dog Biscuit hates the vacuum." }, { role: "assistant", content: "Poor Biscuit." }] }];
+  const api = fakeApi("Probably.");
+  const permissions = { ...DEFAULT_PERMISSIONS, tools: { search_history: "deny" as const } };
+  await sendTurn(history, "Does Biscuit still hate the vacuum?", { apiKey: "k", model: "m", now, fetch: api.fetch, permissions });
+  const body = JSON.parse(String(api.calls[0]!.init.body));
+  assert.match(body.messages[0].content, /^<packet>[\s\S]*Biscuit hates the vacuum[\s\S]*<\/packet>$/);
+  assert.ok(!JSON.stringify(body.messages).includes("tool_use"));
+  assert.ok(!body.tools.some((t: { name: string }) => t.name === "search_history"));
+});
+
+test("with 0 raw turns, today's earlier turns come back through the packet's search instead", async () => {
   const history: Session[] = [];
   await sendTurn(history, "My cat Mochi loves cardboard boxes.", { apiKey: "k", model: "m", now, fetch: fakeApi("Cute!").fetch });
   const api = fakeApi("Yes.");
   const result = await sendTurn(history, "What does Mochi love?", { apiKey: "k", model: "m", now, rawTurns: 0, fetch: api.fetch });
   const { messages } = JSON.parse(String(api.calls[0]!.init.body));
-  assert.equal(messages.length, 2);
-  assert.match(messages[0].content, /^<packet>[\s\S]*cardboard boxes[\s\S]*<\/packet>$/);
+  assert.equal(messages.length, 4);
+  assert.match(messages.at(-1).content[0].content, /cardboard boxes/);
   assert.equal(result.rawTurns, 0);
+});
+
+test("code saved in /home comes back as a find_code call, and the model's own find_code agrees", async () => {
+  const disk = tempDisk();
+  fs.mkdirSync(path.join(disk.root, "home"), { recursive: true });
+  fs.writeFileSync(path.join(disk.root, "home/boiler.ts"), "export function scheduleRepair(day: string): boolean {\n  return day === \"Friday\";\n}\n");
+  const replies = [
+    { content: [{ type: "tool_use", id: "t1", name: "find_code", input: { query: "Should scheduleRepair take a Date?" } }], stop_reason: "tool_use" },
+    { content: [{ type: "text", text: "Probably." }], stop_reason: "end_turn" },
+  ];
+  const sent: { messages: { role: string; content: { type: string; name?: string; content?: string }[] }[] }[] = [];
+  const fetch = (async (_url: string, init: RequestInit) => {
+    sent.push(JSON.parse(String(init.body)));
+    return new Response(JSON.stringify(replies[sent.length - 1]), { status: 200 });
+  }) as unknown as typeof globalThis.fetch;
+  await sendTurn([], "Should scheduleRepair take a Date?", { apiKey: "k", model: "m", now, fetch, disk });
+  const [call, result] = sent[0]!.messages.slice(-2);
+  assert.deepEqual(call!.content.map((b) => b.name), ["find_code"]);
+  assert.match(result!.content[0]!.content!, /\/home\/boiler\.ts:1/);
+  assert.equal(sent[1]!.messages.at(-1)!.content[0]!.content, result!.content[0]!.content);
 });
 
 test("a tool that throws keeps its command and is marked an error; server tools keep their input and result", async () => {

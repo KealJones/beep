@@ -5,7 +5,7 @@
 // Files (workspace.ts): /home and /repos (git clones) are kept in this browser (IndexedDB) between chats; /tmp and
 // the rest live for the page. git and gh are Squiggle's (gitcli.js, ghcli.js) on isomorphic-git and Beep's GitHub sign-in.
 
-import { SEARCH_TOOL, searchHistory, type Embed, type Profile, type Session } from "@beep/core";
+import { CODE_TOOL, findCode, languageOf, NO_CODE, SEARCH_TOOL, searchHistory, SymbolIndex, type Embed, type Profile, type Session } from "@beep/core";
 import { calculate } from "./calc.ts";
 import * as GH from "./github.ts";
 import { runGit } from "./gitcli.js";
@@ -85,6 +85,7 @@ export function toolDefs(model: string) {
       },
     },
     SEARCH_TOOL,
+    CODE_TOOL,
     { type: basic ? "web_search_20250305" : "web_search_20260209", name: "web_search", max_uses: 5 },
     { type: basic ? "web_fetch_20250910" : "web_fetch_20260209", name: "web_fetch", max_uses: 5 },
   ];
@@ -101,6 +102,25 @@ export interface ToolContext {
   embed?: Embed;
   /** Asks the user before a push to a branch that isn't agent/, a PR merge or a GitHub API write. Absent: those are refused. */
   approve?: (ask: ops.Ask) => Promise<boolean>;
+  /** This turn's search_history (core's messagePrompt), so a prefetched call and the model's own agree word for word. */
+  search?: (query: string) => string;
+  /** This turn's find_code, the same way. */
+  code?: (query: string) => string;
+}
+
+/**
+ * The symbol index over the code files in /home, read from the shell's disk; none when there's no code, or no disk
+ * (Node without a test disk).
+ */
+export async function codeIndex(disk?: Disk, store?: ToolContext["store"]): Promise<SymbolIndex | undefined> {
+  try {
+    if (!disk && typeof indexedDB === "undefined") return undefined;
+    const home = await homeFiles(disk, store);
+    const files = Object.entries(home).filter(([path]) => languageOf(path)).map(([path, text]) => ({ path, text }));
+    return files.length ? new SymbolIndex(files) : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export interface ToolRun {
@@ -114,7 +134,13 @@ export interface ToolRun {
 export async function runTool(name: string, input: Record<string, unknown>, ctx: ToolContext): Promise<ToolRun> {
   if (name === "search_history") {
     const query = String(input.query ?? "");
-    return { output: searchHistory(ctx.history, query, ctx.profile, ctx.embed), isError: false, label: `searched past chats for “${query}”` };
+    return { output: ctx.search ? ctx.search(query) : searchHistory(ctx.history, query, ctx.profile, ctx.embed), isError: false, label: `searched past chats for “${query}”` };
+  }
+  if (name === "find_code") {
+    const query = String(input.query ?? "");
+    const index = ctx.code ? undefined : await codeIndex(ctx.disk, ctx.store);
+    const output = ctx.code ? ctx.code(query) : index ? findCode(index, query, ctx.profile).text || NO_CODE : NO_CODE;
+    return { output, isError: false, label: `looked up code for “${query.replace(/\s+/g, " ").slice(0, 60)}”` };
   }
   if (name === "bash") return bash(String(input.command ?? "").trim(), ctx);
   return { output: `No tool named ${name}.`, isError: true, label: name };
