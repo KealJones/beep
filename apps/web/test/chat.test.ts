@@ -225,7 +225,7 @@ test("trimSteps cuts long outputs for this browser and marks them, keeping what 
   assert.deepEqual(short, { label: "b", output: "ok" });
 });
 
-test("text between tool calls is kept in order on the calls it came before, live, and only the last round's text is the answer", async () => {
+test("text between tool calls is kept in order on the calls it came before, live, and the last round's text is the answer", async () => {
   const replies = [
     { content: [{ type: "tool_use", id: "t1", name: "search_history", input: { query: "boiler" } }], stop_reason: "tool_use" },
     { content: [{ type: "text", text: "Nothing there. " }, { type: "text", text: "Checking the web." }, { type: "tool_use", id: "t2", name: "search_history", input: { query: "boiler brand" } }], stop_reason: "tool_use" },
@@ -245,23 +245,36 @@ test("text between tool calls is kept in order on the calls it came before, live
   const live: (string | undefined)[][] = [];
   const history: Session[] = [];
   const result = await sendTurn(history, "what boiler do I have?", { apiKey: "k", model: "m", now, fetch, onStep: (steps) => live.push(steps.map((s) => s.text)) });
-  assert.equal(result.answer, "It's a combi boiler.");
-  assert.deepEqual(result.steps.map((s) => s.text), [undefined, "Nothing there. Checking the web.", "One more look."]);
+  // The last round's text is all the reply, its runs split by a blank line instead of glued together.
+  assert.equal(result.answer, "One more look.\n\nIt's a combi boiler.");
+  assert.deepEqual(result.steps.map((s) => s.text), [undefined, "Nothing there. Checking the web.", undefined]);
   // The text is on the step from the moment it starts, so the chat shows it live.
   assert.deepEqual(live[2], [undefined, "Nothing there. Checking the web."]);
-  assert.deepEqual(rounds(result.steps).map((r) => [r.text, r.steps.map((s) => s.id)]), [[undefined, ["t1"]], ["Nothing there. Checking the web.", ["t2"]], ["One more look.", ["s1"]]]);
-  // Only the reply joins the history the packets search.
-  assert.equal(history[0]!.turns[1]!.content, "It's a combi boiler.");
+  assert.deepEqual(rounds(result.steps).map((r) => [r.text, r.steps.map((s) => s.id)]), [[undefined, ["t1"]], ["Nothing there. Checking the web.", ["t2", "s1"]]]);
+  // Only the reply joins the history the packets search; earlier rounds' text stays on the steps.
+  assert.equal(history[0]!.turns[1]!.content, "One more look.\n\nIt's a combi boiler.");
   assert.equal(replyText(result.answer, result.steps), result.answer);
 });
 
-test("text before a final web search with nothing after it is still the answer, not a bubble", async () => {
+test("what the final round says before its web search stays in the saved reply and the spoken one", async () => {
+  const search = (id: string) => [{ type: "server_tool_use", id, name: "web_search", input: { query: "reset" } }, { type: "web_search_tool_result", tool_use_id: id, content: [] }];
   const api = scripted([
-    { content: [{ type: "text", text: "Probably a combi." }, { type: "server_tool_use", id: "s1", name: "web_search", input: { query: "boiler" } }, { type: "web_search_tool_result", tool_use_id: "s1", content: [] }], stop_reason: "end_turn" },
+    { content: [{ type: "text", text: "Your boiler is a Navien NCB-240E combi. Let me check how to reset it." }, ...search("s1"), { type: "text", text: "Hold the power button for 5 seconds." }], stop_reason: "end_turn" },
   ]);
-  const result = await sendTurn([], "boiler?", { apiKey: "k", model: "m", now, fetch: api.fetch });
-  assert.equal(result.answer, "Probably a combi.");
+  const history: Session[] = [];
+  const result = await sendTurn(history, "how do I reset my boiler?", { apiKey: "k", model: "m", now, fetch: api.fetch });
+  const whole = "Your boiler is a Navien NCB-240E combi. Let me check how to reset it.\n\nHold the power button for 5 seconds.";
+  assert.equal(history[0]!.turns[1]!.content, whole);
+  assert.equal(replyText(result.answer, result.steps), whole);
   assert.equal(result.steps[0]!.text, undefined);
+});
+
+test("final-round text around web searches with nothing after them is the answer, split by blank lines, not glued", async () => {
+  const search = (id: string) => [{ type: "server_tool_use", id, name: "web_search", input: { query: "boiler" } }, { type: "web_search_tool_result", tool_use_id: id, content: [] }];
+  const api = scripted([{ content: [{ type: "text", text: "A" }, ...search("s1"), { type: "text", text: "B" }, ...search("s2")], stop_reason: "end_turn" }]);
+  const result = await sendTurn([], "boiler?", { apiKey: "k", model: "m", now, fetch: api.fetch });
+  assert.equal(result.answer, "A\n\nB");
+  assert.deepEqual(result.steps.map((s) => s.text), [undefined, undefined]);
 });
 
 test("rounds splits a turn's calls where the model wrote something; old turns with no text stay one group", () => {

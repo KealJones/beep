@@ -109,7 +109,6 @@ export interface Step {
   running?: boolean;
 }
 
-/** The copy kept in localStorage: outputs over 4K characters cut short and marked, so storage doesn't fill up. */
 /**
  * A turn's steps split where the model wrote something: the calls before it said anything (no text), then each thing it
  * said with the calls that came after it. The chat shows each text as its own bubble with its calls' chip under it.
@@ -129,6 +128,7 @@ export function replyText(answer: string, steps: readonly Step[]): string {
   return said && answer.startsWith(`${said}\n\n`) ? answer.slice(said.length + 2) : answer;
 }
 
+/** The copy kept in localStorage: outputs over 4K characters cut short and marked, so storage doesn't fill up. */
 export const trimSteps = (steps: readonly Step[]): Step[] =>
   steps.map((s) => (s.output !== undefined && s.output.length > 4000 ? { ...s, output: `${s.output.slice(0, 4000)}\n…`, truncated: true } : s));
 
@@ -211,7 +211,7 @@ export async function runModel(system: string, messages: unknown[], opts: TurnOp
   const billed: CostCall[] = [];
   let body: { content?: Block[]; stop_reason?: string; usage?: Usage } | null = null;
   // Text not yet followed by a call. Each call keeps what was written right before it (Step.text), so the chat can
-  // show it between the calls; only the last round's text after its last call is the answer.
+  // show it between the calls; the last round's text is the answer.
   let pending = "";
   const said = (): Pick<Step, "text"> => {
     const text = pending.trim();
@@ -256,12 +256,12 @@ export async function runModel(system: string, messages: unknown[], opts: TurnOp
       messages.push({ role: "assistant", content });
       const from = steps.length;
       const early = new Map<string, Pick<Step, "text">>(); // A client call's text, until its step starts below.
-      let tail = ""; // This round's text after its last call.
+      const runs = [""]; // This round's text, split at its calls.
       // Server tools (web search and fetch, and the code execution they run) ran on Anthropic's side: their calls and
       // results both come back in this reply.
       for (const b of content) {
-        if (b.type === "text") (pending += b.text ?? ""), (tail += b.text ?? "");
-        if (b.type === "tool_use" || b.type === "server_tool_use") tail = "";
+        if (b.type === "text") (pending += b.text ?? ""), (runs[runs.length - 1] += b.text ?? "");
+        if (b.type === "tool_use" || b.type === "server_tool_use") runs.push("");
         if (b.type === "tool_use") early.set(b.id!, said());
         if (b.type === "server_tool_use") report(steps, opts, { ...said(), tool: b.name, id: b.id, input: b.input ?? {}, label: serverLabel(b) });
         const step = b.tool_use_id && b.type.endsWith("_tool_result") ? steps.find((s) => s.id === b.tool_use_id) : undefined;
@@ -277,9 +277,10 @@ export async function runModel(system: string, messages: unknown[], opts: TurnOp
           retried = true;
           continue;
         }
-        // Text only before its web search, none after: that text is the answer, as before, not a bubble of its own.
-        if (!tail.trim()) for (const s of steps.slice(from)) delete s.text;
-        answer = tail.trim() ? tail : textOf(content);
+        // The last round's text is all the answer, even text before a web search in it, so later turns and voice
+        // get all of it; the runs between its calls are split by blank lines, and only earlier rounds get bubbles.
+        for (const s of steps.slice(from)) delete s.text;
+        answer = runs.map((r) => r.trim()).filter(Boolean).join("\n\n");
         break;
       }
       const results = [];
