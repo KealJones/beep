@@ -61,21 +61,28 @@ export function decide(p: Permissions, tool: string, input: Record<string, unkno
   if (site === "deny" || p.tools[tool] === "deny") return "deny";
   if (site) return site;
   if (p.tools[tool]) return p.tools[tool]!;
-  // Like Squiggle's push policy: what can't be undone on GitHub asks under every preset, until "Always allow".
+  // Like Squiggle's push policy: what can't be undone on GitHub asks under every preset, until "Always allow"
+  // (githubRule lets "Do whatever" push branches other than main/master).
   if (tool === "github_write") return "ask";
   if (p.preset === "auto") return "allow";
   if (p.preset === "ask") return "ask";
   return risky(tool, input) ? "ask" : "allow";
 }
 
+/** Pushes to these always count as hard to undo, even under "Do whatever". */
+export const PROTECTED_BRANCHES = ["main", "master"];
+
 /**
  * One GitHub write from the shell (a push that isn't to agent/, a PR merge, a gh api write), like Squiggle's push
  * policy: a block wins; a remembered grant for that repo + branch (or repo + action) or a GitHub rule set to Allow in
  * Settings lets it through; anything `fresh` (a push that changes .github/workflows/) or without a grant asks.
+ * Exception: under "Do whatever" (GitHub rule left on the preset), a push to any branch but main/master goes through,
+ * workflow changes included.
  */
-export function githubRule(p: Permissions, ask: { grant?: string; fresh?: boolean }): Rule {
+export function githubRule(p: Permissions, ask: { grant?: string; fresh?: boolean; branch?: string }): Rule {
   const r = decide(p, "github_write");
   if (r === "deny") return "deny";
+  if (p.preset === "auto" && !p.tools.github_write && ask.branch && !PROTECTED_BRANCHES.includes(ask.branch)) return "allow";
   if (ask.fresh) return "ask";
   return r === "allow" || (ask.grant && p.grants?.includes(ask.grant)) ? "allow" : "ask";
 }
