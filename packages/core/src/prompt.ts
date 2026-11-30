@@ -85,6 +85,10 @@ export interface MessagePromptResult {
   sent: string;
   /** Estimated tokens of `sent` as the model gets it. */
   tokens: number;
+  /** The <packet> block's text alone ("" when none was sent); `sent` also has the prefetched calls flattened in. */
+  block: string;
+  /** The tool calls made for the model before it saw the message (packetAs "tools"), exactly as sent: name, input, result. */
+  prefetched: { id: string; name: string; input: { query: string }; result: string }[];
   prompt: AssembledPrompt;
   /**
    * The search_history tool for this turn. The prefetched call came from it, so the model running the same query again
@@ -117,7 +121,7 @@ export function messagePrompt({ system, sendAs, note, ...input }: MessagePromptI
     const sent = [packetEmpty(packet.text) ? "" : packet.text, note ?? ""].filter(Boolean).join("\n\n");
     const prompt = assemblePrompt({ system, packet: sent, recentTurns: packet.recentTurns, message });
     if (!sent) prompt.messages.shift();
-    return { packet, sent, tokens: sent ? packet.tokens : 0, prompt, search, code, codeItems: packet.code };
+    return { packet, sent, tokens: sent ? packet.tokens : 0, block: sent, prefetched: [], prompt, search, code, codeItems: packet.code };
   }
 
   const calls: { id: string; name: string; query: string; result: string }[] = [];
@@ -139,5 +143,6 @@ export function messagePrompt({ system, sendAs, note, ...input }: MessagePromptI
       { role: "user", content: calls.map((c) => ({ type: "tool_result" as const, tool_use_id: c.id, content: c.result })) },
     ];
   const sent = [block, ...calls.map((c) => `${c.name} "${c.query}" returned:\n${c.result}`)].filter(Boolean).join("\n\n");
-  return { packet, sent, tokens: estimateTokens(sent), prompt, search, code, codeItems: lookup?.items ?? [] };
+  const prefetched = calls.map((c) => ({ id: c.id, name: c.name, input: { query: c.query }, result: c.result }));
+  return { packet, sent, tokens: estimateTokens(sent), block, prefetched, prompt, search, code, codeItems: lookup?.items ?? [] };
 }

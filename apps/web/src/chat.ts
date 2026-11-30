@@ -116,7 +116,10 @@ export const trimSteps = (steps: readonly Step[]): Step[] =>
 
 export interface TurnResult {
   answer: string;
+  /** The <packet> block as the model got it ("" for none). */
   packet: string;
+  /** The tool calls made for the model before it saw the message: tool, input and result, like the answer's steps. */
+  prefetch: Step[];
   packetTokens: number;
   /** Today's latest turns, sent word for word after the packet. */
   rawTurns: number;
@@ -138,7 +141,7 @@ export async function sendTurn(history: Session[], message: string, opts: TurnOp
   const searchable = opts.extraSessions?.length ? [...history, ...opts.extraSessions] : history;
   // core's messagePrompt, the code the evals run: a packet that found nothing older isn't sent at all.
   const system = `${SYSTEM}${opts.voice ? `\n\n${VOICE_NOTE}` : ""}\n\nToday is ${today}.`;
-  const { packet, sent, tokens, prompt, search, code } = messagePrompt({ system, history: searchable, message, profile, currentSessionId: today, embed: opts.embed, note: opts.note, mutedRules: opts.mutedRules, code: await codeIndex(opts.disk, opts.store) });
+  const { packet, block, prefetched, tokens, prompt, search, code } = messagePrompt({ system, history: searchable, message, profile, currentSessionId: today, embed: opts.embed, note: opts.note, mutedRules: opts.mutedRules, code: await codeIndex(opts.disk, opts.store) });
   const messages: unknown[] = [...prompt.messages];
   withAttachments(messages, opts.attachments);
   messages.push(...prompt.prefetch);
@@ -149,8 +152,18 @@ export async function sendTurn(history: Session[], message: string, opts: TurnOp
   let session = history.find((s) => s.id === today);
   if (!session) history.push((session = { id: today, date: today, turns: [] }));
   session.turns.push({ role: "user", content: message + attachedNote(opts.attachments) }, { role: "assistant", content: answer });
-  return { answer, packet: sent, packetTokens: tokens, rawTurns: packet.recentTurns.length, sessionId: today, turn: session.turns.length - 2, steps, calls, context };
+  return { answer, packet: block, prefetch: prefetchSteps(prefetched), packetTokens: tokens, rawTurns: packet.recentTurns.length, sessionId: today, turn: session.turns.length - 2, steps, calls, context };
 }
+
+/** The packet's prefetched calls as steps, labeled the way the same tools label the model's own calls. */
+export const prefetchSteps = (calls: { id: string; name: string; input: { query: string }; result: string }[]): Step[] =>
+  calls.map((c) => ({
+    tool: c.name,
+    id: c.id,
+    input: c.input,
+    label: c.name === "search_history" ? `searched past chats for “${c.input.query}”` : `looked up code for “${c.input.query.replace(/\s+/g, " ").slice(0, 60)}”`,
+    output: c.result,
+  }));
 
 /** "[Attached: a.png, b.pdf]" on the saved turn, so later packets and searches know a file came with it. */
 export const attachedNote = (files?: Attachment[]) => (files?.length ? `\n\n[Attached: ${files.map((f) => f.name).join(", ")}]` : "");

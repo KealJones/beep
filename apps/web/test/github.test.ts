@@ -199,3 +199,12 @@ test("the repo gets each turn's whole tool record, and the day file shows a long
   // With no whole record at hand, the trimmed copy goes up, marked.
   assert.equal(JSON.parse(GH.changedFiles(history(), p, {})["turns/2026-11-27/001.json"]).steps[0].truncated, true);
 });
+
+test("a turn's prefetched calls go up as structured records, whole, and come back trimmed", () => {
+  const call = { tool: "search_history", id: "toolu_beep_prefetch", input: { query: "boiler" }, label: "searched past chats for “boiler”", output: "q".repeat(6000) };
+  const p: GH.Packets = { [`${day}#0`]: { text: "BLOCK", tokens: 9, prefetch: trimSteps([call]) } };
+  const files = GH.changedFiles(history(), p, {}, { [`${day}#0:prefetch`]: [call] });
+  assert.deepEqual(JSON.parse(files["turns/2026-11-27/001.json"]!).prefetch, [call]);
+  assert.match(files["days/2026-11-27.md"]!, /search_history \{"query":"boiler"\}/);
+  assert.equal(GH.packetLabel(p[`${day}#0`]!), "packet · 9 tokens · 1 tool call");
+});
