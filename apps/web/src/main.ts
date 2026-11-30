@@ -195,15 +195,12 @@ const approver = (where: HTMLElement, signal?: AbortSignal) => (ask: Ask) =>
     if (ask.detail) card.append(el("pre", "", ask.detail));
     const acts = el("div", "acts");
     const choose = (ok: boolean, always = false) => {
+      const what = always ? P.remember(perms, ask) : "";
       if (always) {
-        // A GitHub write remembers only its own grant (one repo + branch or action), never the whole rule.
-        if (ask.grant) perms.grants = [...new Set([...(perms.grants ?? []), ask.grant])];
-        else if (ask.site) perms.sites[ask.site] = "allow";
-        else perms.tools[ask.tool] = "allow";
         savePerms();
         renderRules();
       }
-      acts.replaceWith(el("div", "done", ok ? (always ? `Allowed, and won't ask again for ${ask.grant ?? ask.site ?? P.TOOL_NAMES[ask.tool] ?? ask.tool}.` : "Allowed.") : "Not allowed."));
+      acts.replaceWith(el("div", "done", ok ? (always ? `Allowed, and won't ask again for ${what}.` : "Allowed.") : "Not allowed."));
       resolve(ok);
     };
     const yes = action("Allow", () => choose(true), true);

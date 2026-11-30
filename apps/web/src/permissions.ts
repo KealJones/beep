@@ -69,6 +69,17 @@ export function decide(p: Permissions, tool: string, input: Record<string, unkno
   return risky(tool, input) ? "ask" : "allow";
 }
 
+/**
+ * "Always allow" on an ask: a GitHub write remembers only its own grant (one repo + branch or action), a web page its
+ * site, anything else its tool. Returns what it now allows, for the confirmation.
+ */
+export function remember(p: Permissions, ask: { tool: string; site?: string; grant?: string }): string {
+  if (ask.grant) p.grants = [...new Set([...(p.grants ?? []), ask.grant])];
+  else if (ask.site) p.sites[ask.site] = "allow";
+  else p.tools[ask.tool] = "allow";
+  return ask.grant ?? ask.site ?? TOOL_NAMES[ask.tool] ?? ask.tool;
+}
+
 /** Pushes to these always ask, even under "Do whatever": the default branches, and gh-pages, which deploys a live site. */
 export const PROTECTED_BRANCHES = ["main", "master", "gh-pages"];
 

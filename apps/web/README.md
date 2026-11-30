@@ -1,6 +1,6 @@
 # Web chat
 
-A bare-bones chat page on top of [`@beep/core`](../../packages/core): one input box plus history. Every message gets a fresh packet built from the whole chat, and each turn's packet sits behind a toggle so you can see what the model was given.
+A bare-bones chat page on top of [`@beep/core`](../../packages/core): one input box plus history. Every message gets a fresh packet built from the whole chat, and each turn's packet sits behind a toggle so you can see what the model was given. The terminal chat (`beep chat` in [apps/cli](../cli)) runs this same turn code.
 
 - **Your key, your browser.** Paste an Anthropic API key in Settings. It's kept in this browser's localStorage and sent only to `api.anthropic.com`.
 - **History stays local too,** in localStorage, as core's `Session` shape with one session per day so retrieved history carries dates.

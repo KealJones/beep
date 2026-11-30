@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Session } from "@beep/core";
 import { sendTurn, type Ask } from "../src/chat.ts";
-import { costOf, decide, DEFAULT_PERMISSIONS, githubRule, offeredTools, risky, siteOf, spentLastHour, type Permissions } from "../src/permissions.ts";
+import { costOf, decide, DEFAULT_PERMISSIONS, githubRule, offeredTools, remember, risky, siteOf, spentLastHour, TOOL_NAMES, type Permissions } from "../src/permissions.ts";
 import { toolDefs } from "../src/tools.ts";
 
 const perms = (over: Partial<Permissions> = {}): Permissions => ({ ...DEFAULT_PERMISSIONS, ...over });
@@ -111,4 +111,12 @@ test("the spending cap stops a turn before the next call, under every preset", a
   const r = await sendTurn([], "hi", { apiKey: "k", model: "claude-opus-5-5", fetch: a.fetch, permissions: perms({ preset: "auto", capPerHour: 1 }), spend: { log, record: (s) => log.push(s) } });
   assert.match(r.answer, /Stopped before finishing: .*spending cap of \$1 an hour/);
   assert.equal(a.bodies.length, 1, "the first call went, the second was stopped");
+});
+
+test("remember keeps an 'Always allow' as narrow as the ask: the grant, else the site, else the tool", () => {
+  const p: Permissions = { ...DEFAULT_PERMISSIONS, tools: {}, sites: {}, grants: [] };
+  assert.equal(remember(p, { tool: "github_write", grant: "push o/r main", site: "x.com" }), "push o/r main");
+  assert.equal(remember(p, { tool: "web_fetch", site: "example.com" }), "example.com");
+  assert.equal(remember(p, { tool: "bash" }), TOOL_NAMES.bash);
+  assert.deepEqual([p.grants, p.sites, p.tools], [["push o/r main"], { "example.com": "allow" }, { bash: "allow" }]);
 });

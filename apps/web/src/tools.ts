@@ -17,7 +17,7 @@ import { followLinks, normalize, openDisk, resolve, WorkspaceFs, written, type D
 export const FILES_KEY = "beep:files";
 
 export const BASH_DESCRIPTION =
-  "Run bash: pipes, cat, ls, grep, sed, awk, find, jq, the usual tools. Files: /home (kept in this browser), /repos (git clones), /tmp. " +
+  "Run bash: pipes, cat, ls, grep, sed, awk, find, jq, the usual tools. Files: /home (kept between chats), /repos (git clones), /tmp. " +
   "Custom commands: git, gh, curl, wiki, node, bc (`man` lists them, `<command> --help` explains one).";
 
 export const HELP: Record<string, string> = {
@@ -29,7 +29,7 @@ export const HELP: Record<string, string> = {
   node     node -e CODE: run JavaScript
   bc       echo "5*5/129" | bc -l: maths with decimals and %
 Everything else is ordinary bash: cat, ls, grep, sed, awk, find, head, tail, wc, sort, jq, pipes, loops.
-Files: /home (kept in this browser between chats), /repos/<name> (git clones, kept too), /tmp (this page only).
+Files: /home (kept between chats), /repos/<name> (git clones, kept too), /tmp (this session only).
 For a web search use the web_search tool; for a page curl can't reach, the web_fetch tool.`,
   git: `git: real git on clones in /repos/<name> (cd there first, or git -C /repos/<name> …).
   git clone owner/name (or a github.com URL) clones into /repos/<name>. Public repos clone signed out;
