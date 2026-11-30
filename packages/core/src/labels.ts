@@ -3,7 +3,7 @@
 // whose other sentences lean somewhere else also gets those topics' labels, so one message can carry several. A turn
 // too short to judge ("go", "yeah do that") keeps the labels of the user turn before it in that session. Each turn is
 // read together with the assistant reply it answers, since casual turns ("merge 19, it's not loading") barely name
-// their topic. Thresholds were set on hand-labeled real chats (evals/loop/topic-sort.ts, evals/results/topic-sort.md).
+// their topic. Thresholds were set on hand-labeled real chats, where it still sorts poorly (evals/results/topic-sort.md).
 
 import type { Session, TurnRef } from "./chat.ts";
 import { type Embed } from "./embed.ts";
@@ -38,21 +38,14 @@ export interface LabelOptions {
    * loading" only name their topic through what they answer. 0: the turn alone.
    */
   reply?: number;
-  /**
-   * Subtract the history's mean turn vector before comparing. Static embeddings share a common direction whose size
-   * depends on the writing (long formal turns sit closer together than short casual ones), so without this one cosine
-   * cutoff can't fit both.
-   */
-  center?: boolean;
 }
 
-const DEFAULTS: Required<LabelOptions> = { join: 0.5, stay: 0.4, side: 0.7, minWords: 3, reply: 3, center: false };
+const DEFAULTS: Required<LabelOptions> = { join: 0.5, stay: 0.4, side: 0.7, minWords: 3, reply: 3 };
 
 const sentencesOf = (text: string) => text.split(/(?<=[.!?])\s+|\n+/).filter((s) => s.trim());
 
-export function labelTopics(history: Session[], raw: Embed, options: LabelOptions = {}): Labels {
+export function labelTopics(history: Session[], embed: Embed, options: LabelOptions = {}): Labels {
   const o = { ...DEFAULTS, ...options };
-  const embed = o.center ? centered(history, raw, o.minWords) : raw;
   const sums: Float32Array[] = [];
   const turns: TurnRef[][] = [];
   const last: number[] = [];
@@ -119,23 +112,6 @@ export function labelTopics(history: Session[], raw: Embed, options: LabelOption
   }
 
   return { topics: name(history, of, turns).sort((a, b) => last[b.id]! - last[a.id]!), of };
-}
-
-/** The embedder minus the mean vector of the history's judged user turns, renormalized. */
-function centered(history: Session[], embed: Embed, minWords: number): Embed {
-  let mean: Float32Array | undefined;
-  let n = 0;
-  for (const s of history)
-    for (const t of s.turns)
-      if (t.role === "user" && contentWords(t.content).length >= minWords) {
-        const v = embed(t.content);
-        mean ??= new Float32Array(v.length);
-        for (let j = 0; j < v.length; j++) mean[j]! += v[j]!;
-        n++;
-      }
-  if (!mean) return embed;
-  for (let j = 0; j < mean.length; j++) mean[j]! /= n;
-  return (text) => mix(embed(text), mean, -1);
 }
 
 /** a + w·b, normalized. */

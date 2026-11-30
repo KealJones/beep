@@ -1,35 +1,50 @@
-# Topic sort thresholds
+# Topic sort
 
-`node --experimental-strip-types evals/loop/topic-sort.ts` on the first 20 dev haystacks with potion-base-8M, every 3
-LongMemEval sessions glued into one so the topic also changes mid-session. A session stands in for a topic, so
-precision is a floor: two sessions about the same thing count as a mistake.
+`evals/loop/topic-sort.ts`, potion-base-8M. Short version: Potion alone sorts LongMemEval's long, tidy turns fine and
+real casual chat badly. Every setting tried on real chats either splits them into hundreds of fragments or pulls most
+turns into a few huge topics named after filler words.
 
-| join | stay | side | precision | recall | F1 | topics/session | false extras | mixed hits |
+## Real chats (hand labels)
+
+20 of the longest real chats (`evals/data/picked`, 2,858 user turns, 320 sessions after 30-minute gap splits). In 3 of
+them, 236 user turns were hand-labeled with 19 topics (`--gold`). Pairwise scores are over those turns only, while
+the sorter sees all 20 chats.
+
+| reply | join | stay | side | precision | recall | F1 | topics | extra labels |
 |---|---|---|---|---|---|---|---|---|
-| 0.55 | 0 | 0.6 | 0.385 | 0.464 | 0.421 | 1.99 | 3.2% | 27/120 |
-| 0.55 | 0.1 | 0.6 | 0.369 | 0.681 | 0.479 | 1.44 | 2.3% | 29/120 |
-| 0.55 | 0.2 | 0.6 | 0.292 | 0.809 | 0.429 | 1.08 | 1.8% | 27/120 |
-| 0.55 | 0.3 | 0.6 | 0.245 | 0.893 | 0.384 | 0.78 | 1.6% | 28/120 |
-| 0.6 | 0 | 0.6 | 0.604 | 0.363 | 0.454 | 2.58 | 4.0% | 25/120 |
-| 0.6 | 0.1 | 0.6 | 0.567 | 0.596 | 0.582 | 1.86 | 3.0% | 31/120 |
-| 0.6 | 0.2 | 0.6 | 0.469 | 0.765 | 0.582 | 1.32 | 2.6% | 32/120 |
-| 0.6 | 0.3 | 0.6 | 0.405 | 0.867 | 0.552 | 0.99 | 1.9% | 33/120 |
-| 0.65 | 0 | 0.6 | 0.734 | 0.237 | 0.359 | 3.21 | 4.8% | 27/120 |
-| 0.65 | 0.1 | 0.6 | 0.771 | 0.480 | 0.592 | 2.32 | 3.2% | 32/120 |
-| **0.65** | **0.2** | **0.6** | **0.705** | **0.687** | **0.696** | **1.64** | **3.0%** | **35/120** |
-| 0.65 | 0.3 | 0.6 | 0.590 | 0.816 | 0.685 | 1.20 | 2.2% | 39/120 |
-| 0.7 | 0 | 0.6 | 0.855 | 0.140 | 0.241 | 3.84 | 5.6% | 38/120 |
-| 0.7 | 0.1 | 0.6 | 0.868 | 0.339 | 0.488 | 2.91 | 4.1% | 31/120 |
-| 0.7 | 0.2 | 0.6 | 0.832 | 0.592 | 0.692 | 2.01 | 3.5% | 40/120 |
-| 0.7 | 0.3 | 0.6 | 0.742 | 0.769 | 0.755 | 1.42 | 2.7% | 44/120 |
+| 0 | 0.65 | 0.2 | 0.6 | 0.443 | 0.043 | 0.079 | 973 | 18.5% |
+| 0 | 0.4 | 0.5 | 0.6 | 0.337 | 0.364 | 0.350 | 56 | 12.5% |
+| 1 | 0.5 | 0.5 | 0.6 | 0.446 | 0.353 | 0.394 | 90 | 10.6% |
+| 2 | 0.5 | 0.3 | 0.6 | 0.426 | 0.493 | 0.457 | 99 | 11.6% |
+| **3** | **0.5** | **0.4** | **0.7** | **0.508** | **0.427** | **0.464** | **94** | **2.1%** |
+| 3 | 0.5 | 0.5 | 0.8 | 0.443 | 0.469 | 0.456 | 94 | 0.0% |
 
-Shipped: join 0.65, stay 0.2, side 0.6. 0.7/0.3 scores a little higher, but the glued sessions change topic only twice
-each, so a stickier sort is rewarded more here than it would be in one long real chat that jumps around.
+`reply` mixes the assistant turn being answered into the turn's vector. It's the only change that helped much, since
+real turns ("merge 19", "it's not loading") barely name their topic. Scored with each chat as its topic instead of hand
+labels, it moves F1 from 0.22 to 0.37 at the bold setting.
 
-Earlier sweeps without gluing (side 0.3 to 0.65) showed the same shape, rewarding stay even more; side 0.6 cut false
-extras from about 8% to 2 to 3% at the same F1.
+The F1 flatters it. At the bold setting the chats are dominated by four topics of about 400 to 800 turns each, named
+after the most common filler words, plus a tail of tiny ones. Dropping `reply` and raising `join` only trades that
+for hundreds of small topics with the same kind of names. Subtracting the history's mean vector first (centering)
+peaked at F1 0.39.
 
-What this doesn't do well: a turn that mixes two subjects gets both labels only about 30% of the time (mixed hits). One
-sentence's static embedding is a weak signal. About 40% of the topics hold a single turn (626 of 1,561), which the sidebar hides.
+The hand labels come from one labeler, cover 3 chats, and were also used to pick the setting, so 0.46 is optimistic.
 
-Not measured: whether labels help the packet. Per the plan they stay out of it until they beat plain retrieval.
+## LongMemEval
+
+The first 20 dev haystacks, sessions glued in threes so the topic changes mid-session. A session stands in for a topic.
+
+| reply | join | stay | side | precision | recall | F1 | topics/session | false extras | mixed hits |
+|---|---|---|---|---|---|---|---|---|---|
+| 0 | 0.65 | 0.2 | 0.7 | 0.720 | 0.695 | 0.707 | 1.65 | 0.6% | 24/120 |
+| 0 | 0.65 | 0.4 | 0.7 | 0.470 | 0.913 | 0.621 | 0.88 | 0.4% | 22/120 |
+| 3 | 0.65 | 0.2 | 0.7 | 0.480 | 0.763 | 0.590 | 0.89 | 0.3% | 31/120 |
+| 3 | 0.5 | 0.4 | 0.7 | 0.154 | 0.974 | 0.265 | 0.28 | 0.0% | 16/120 |
+
+The setting that is best on real chats merges nearly everything here: LongMemEval's long, formal turns sit closer
+together, so one cosine cutoff can't fit both kinds of writing.
+
+## What it would take
+
+Finding topics needs something that can read casual speech: the reply model naming the topic as part of its turn (the
+plan's "tagging rides on the reply call"), with Potion only matching each turn to topics that already have names.
