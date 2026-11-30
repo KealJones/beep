@@ -515,6 +515,25 @@ P31 interest notes (rule noter first, free), P19 empty-packet line, P03 logistic
 
 P02 absolute relevance gate and P03 logistic gate (need the dataset), P05 contextual prefix, P06 tally mode, P07 event-date index. Without the dataset: rebuild the URL set from real pages (P21), P20 working set plus depth-2 tree.
 
+## Whole exchanges with the old empty rate: 2026-11-30, 8:40 AM Arizona (LongMemEval dev only, free)
+
+**Question:** can x800/2000+b16k keep claude's 52.5% empty packets on off-history prompts by raising a bar, and what does that cost? Swept `minScore` and `unitGate` on the 47 dev questions with `--tiers`.
+
+| variant | all evidence | answer words | mean tokens | FI tier 1 / 2 / 3 / 4 | tier 1 empty |
+|---|---|---|---|---|---|
+| claude | 37/47 | 63.8% | 3,585 | 3.88 / 7.26 / 5.74 / 0 | 52.5% |
+| x800/2000+b16k | 37/47 | 74.5% | 7,304 | 3.46 / 5.98 / 6.72 / 4.33 | 42.0% |
+| + minScore 0.19 | 36/47 | 72.3% | 6,968 | 3.15 / 4.88 / 5.70 / 0 | 50.0% |
+| + minScore 0.21 | 35/47 | 70.2% | 6,644 | 2.89 / 4.58 / 4.55 / 0 | 57.0% |
+| + minScore 0.25 | 35/47 | 70.2% | 6,644 | 2.35 / 3.86 / 3.55 / 0 | 70.0% |
+| + unitGate 0.005 | 37/47 | 72.3% | 7,116 | 2.81 / 5.00 / 5.79 / 1.67 | 43.5% |
+| + unitGate 0.01 | 35/47 | 66.0% | 4,856 | 1.98 / 3.10 / 3.60 / 0.67 | 50.0% |
+| + unitGate 0.02 | 34/47 | 59.6% | 3,332 | 1.40 / 2.06 / 2.96 / 0.67 | 55.5% |
+
+**Reading:** minScore 0.21 is the closest match: more empty packets than claude (57%), fewer false inclusions on every tier, and more answer words than claude, at the price of 2 of 47 questions losing full evidence (the lost ones are one preference and one temporal question). minScore 0.19 sits just under the old empty rate and loses 1. Raising the unit gate cuts tokens fastest but costs more answers.
+
+**Not checked yet:** his own chats (half A to pick the bar, half B with tiers to confirm). That needs the private chats in a sandbox. Nothing changed in any profile.
+
 ## Small note-writer models: 2026-11-29, 2:15 to 3:40 PM Arizona
 
 **Question:** can a small model, run at temperature 0 after each exchange (in a GitHub Action on CPU, or in the browser), write clean standalone notes that either replace the exchange in the packet or help find it? Shortlist and prior art: [note-writer-models.md](note-writer-models.md).
