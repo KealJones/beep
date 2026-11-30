@@ -258,3 +258,24 @@ test("a turn that fails after tools ran is kept with a note of where it stopped"
   assert.deepEqual(history[0]!.turns.map((t) => t.role), ["user", "assistant"]);
   assert.equal(history[0]!.turns[1]!.content, result.answer);
 });
+
+test("an empty reply with no tool calls of its own gets one retry with tools off and the last-round note", async () => {
+  const history: Session[] = [{ id: "2026/11/20 (Fri)", date: "2026/11/20 (Fri)", turns: [{ role: "user", content: "My dog Biscuit hates the vacuum." }, { role: "assistant", content: "Poor Biscuit." }] }];
+  const replies = [
+    { content: [], stop_reason: "end_turn" },
+    { content: [{ type: "text", text: "Still does, probably." }], stop_reason: "end_turn" },
+  ];
+  const sent: { messages: { role: string; content: unknown }[]; tool_choice?: unknown }[] = [];
+  const fetch = (async (_url: string, init: RequestInit) => {
+    sent.push(JSON.parse(String(init.body)));
+    return new Response(JSON.stringify(replies[sent.length - 1]), { status: 200 });
+  }) as unknown as typeof globalThis.fetch;
+  const result = await sendTurn(history, "Does Biscuit still hate the vacuum?", { apiKey: "k", model: "m", now, fetch });
+  assert.equal(result.answer, "Still does, probably.");
+  assert.equal(sent.length, 2);
+  assert.equal(sent[0]!.tool_choice, undefined);
+  assert.deepEqual(sent[1]!.tool_choice, { type: "none" });
+  assert.match(JSON.stringify(sent[1]!.messages.at(-1)), /No more tool calls this turn/);
+  // The empty reply isn't kept in the conversation sent back.
+  assert.equal(sent[1]!.messages.length, sent[0]!.messages.length);
+});

@@ -1,7 +1,7 @@
 // One chat turn: build the packet from history, send it to Claude, and add both turns to history.
 // No DOM here, so the test can run it in Node with a fake fetch.
 
-import { estimateTokens, messagePrompt, PROFILES, type CostCall, type Embed, type Profile, type Session } from "@beep/core";
+import { estimateTokens, LAST_ROUND_NOTE, messagePrompt, PROFILES, withNote, type CostCall, type Embed, type Profile, type Session } from "@beep/core";
 import { costOf, usageOf, decide, DEFAULT_PERMISSIONS, githubRule, offeredTools, siteOf, spentLastHour, type Permissions, type Spend, type Usage } from "./permissions.ts";
 import { codeIndex, runTool, toolDefs, type ToolContext } from "./tools.ts";
 
@@ -18,11 +18,12 @@ export function turnProfile(opts: Pick<TurnOptions, "permissions">, rawTurns = P
   return { ...PROFILE, rawTurns, ...(blocked ? { packetAs: "block" as const } : {}) };
 }
 
-/** Model calls per message at most; the last one gets no tools, so it has to answer. */
-export const MAX_ROUNDS = 12;
+/** Model calls per message at most; the last one gets no tools and is told to report, so it has to answer. 12 cut
+ *  coding turns off mid-task. */
+export const MAX_ROUNDS = 30;
 
 export const SYSTEM =
-  "You are a helpful assistant in a long-running chat with the user. Each message comes with a packet of what seemed relevant from your past chats with them. Use it when it helps. If it doesn't say and you don't know, say so instead of guessing. You also have tools: a bash shell (with git and gh) whose /home and /repos files stay in this browser, a search of all your past chats, and web search and fetch. Write like you're texting a friend: plain and conversational, no headings or tables.";
+  "You are a helpful assistant in a long-running chat with the user. Each message comes with a packet of what seemed relevant from your past chats with them. Use it when it helps. If it doesn't say and you don't know, say so instead of guessing. You also have tools: a bash shell (with git and gh) whose /home and /repos files stay in this browser, a search of all your past chats, and web search and fetch. Web search and fetch can run code in Anthropic's own sandbox: that's a different computer from your bash shell, so files made there aren't in your /home, /repos or /tmp. Write like you're texting a friend: plain and conversational, no headings or tables.";
 
 export const VOICE_NOTE =
   "You're on a voice call: your reply is read aloud. Keep it short and spoken, with no lists, links, code or markdown. Their message was dictated by speech recognition, so words may be misheard (\"get\" for \"git\"): read it charitably and only ask if it's truly unclear.";
@@ -201,7 +202,8 @@ export async function runModel(system: string, messages: unknown[], opts: TurnOp
           max_tokens: PROFILE.answerTokens,
           // The system prompt and tools are the same every turn, so they're cached; the packet after them changes.
           system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
-          messages,
+          // A forced last round (tools off) also says so, or the model tends to return nothing (core's LAST_ROUND_NOTE).
+          messages: tools && (round >= MAX_ROUNDS || retried) ? withNote(messages as { role: string; content: unknown }[], LAST_ROUND_NOTE) : messages,
           ...(tools ? { tools: offeredTools(toolDefs(opts.model), perms, approved) } : {}),
           ...(tools && (round >= MAX_ROUNDS || retried) ? { tool_choice: { type: "none" } } : {}),
         }),
@@ -224,8 +226,9 @@ export async function runModel(system: string, messages: unknown[], opts: TurnOp
       if (body?.stop_reason === "pause_turn" && round < MAX_ROUNDS) continue;
       const calls = content.filter((b) => b.type === "tool_use");
       if (body?.stop_reason !== "tool_use" || !calls.length) {
-        // A reply after tool calls sometimes ends with no text: ask once more with tools off, so it has to say something.
-        if (tools && steps.length && !textOf(content) && !retried) {
+        // A reply sometimes ends with no text, most often right after tool results (every turn ends with the packet's
+        // prefetched ones): ask once more with tools off and the last-round note, so it has to say something.
+        if (tools && !textOf(content) && !retried) {
           messages.pop();
           retried = true;
           continue;
