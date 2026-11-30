@@ -14,7 +14,6 @@
 # shortcut: Python, not core's TS, since the GPU model stack is Python; the real sorter gets ported once a model earns its place.
 
 import json, random, re, sys
-from collections import Counter
 import numpy as np
 
 SEED, MEAN_RUN, MIN_START_WORDS, K, PER_CHAT = 7, 4, 8, 5, 60
@@ -179,30 +178,39 @@ def llm(steps, models):
         by.setdefault(s["thread"], []).append(i)
     for name in models:
         try:
-            tok = AutoTokenizer.from_pretrained(name, trust_remote_code=True, padding_side="left")
-            tok.pad_token = tok.pad_token or tok.eos_token
-            model = AutoModelForCausalLM.from_pretrained(name, trust_remote_code=True, torch_dtype=torch.bfloat16, device_map="cuda")
+            tok = AutoTokenizer.from_pretrained(name, trust_remote_code=True)
+            model = AutoModelForCausalLM.from_pretrained(name, trust_remote_code=True, dtype=torch.bfloat16, device_map="cuda")
             kw = {"enable_thinking": False} if "qwen3" in name.lower() else {}
-            texts = [tok.apply_chat_template([{"role": "user", "content": p}], tokenize=False, add_generation_prompt=True, **kw) for p in prompts]
-            answers = []
-            for b in range(0, len(texts), 16):
-                enc = tok(texts[b : b + 16], return_tensors="pt", padding=True).to("cuda")
+            chat = lambda p: tok.apply_chat_template([{"role": "user", "content": p}], tokenize=False, add_generation_prompt=True, **kw)
+            # Sanity: a model that can't say OK here is broken in this setup, not bad at sorting.
+            enc = tok(chat("Reply with just the word OK."), return_tensors="pt", add_special_tokens=False).to("cuda")
+            sanity = tok.decode(model.generate(**enc, max_new_tokens=5, do_sample=False)[0, enc["input_ids"].shape[1] :], skip_special_tokens=True)
+            # Each option's score is the log-probability of its first token, so a model that would have written
+            # "**Answer: C" still counts as picking C. One prompt at a time: no padding to trip up conv layers.
+            ids = {o: {t[0] for t in (tok.encode(o, add_special_tokens=False), tok.encode(" " + o, add_special_tokens=False)) if t} for o in "ABCDEF"}
+            ids["NEW"] = {t[0] for t in (tok.encode("NEW", add_special_tokens=False), tok.encode(" NEW", add_special_tokens=False)) if t}
+            scores = []
+            for p, mp in zip(prompts, maps):
+                enc = tok(chat(p), return_tensors="pt", add_special_tokens=False).to("cuda")
                 with torch.no_grad():
-                    out = model.generate(**enc, max_new_tokens=4, do_sample=False)
-                answers += tok.batch_decode(out[:, enc["input_ids"].shape[1] :], skip_special_tokens=True)
-            pred = [parse(a, mp) for a, mp in zip(answers, maps)]
-            shown = Counter(a.strip()[:6] for a in answers).most_common(6)  # catches a model answering in some unparsed shape
-            print(json.dumps({**report(name, steps, pred), "answers": shown}), flush=True)
+                    logp = torch.log_softmax(model(**enc).logits[0, -1].float(), -1)
+                scores.append({o: max(logp[t].item() for t in ids[o]) for o in [*mp, "NEW"]})
+            for m in MARGINS:
+                pred = [decide(sc, mp, m) for sc, mp in zip(scores, maps)]
+                print(json.dumps({**report(f"{name}, stay bonus {m}", steps, pred), "sanity": sanity}), flush=True)
             del model
             torch.cuda.empty_cache()
         except Exception as e:  # one model failing (gated, unsupported) shouldn't sink the rest
             print(json.dumps({"arm": name, "error": f"{type(e).__name__}: {e}"[:300]}), flush=True)
 
 
-def parse(answer, letter_to_thread):
-    """First "NEW" or candidate letter in the reply; anything unreadable counts as NEW."""
-    m = re.search(r"\bNEW\b|\b[A-F]\b", answer.upper())
-    return letter_to_thread.get(m.group(0), "NEW") if m else "NEW"
+MARGINS = (0, 1, 2, 3, 4, 6)
+
+
+def decide(scores, letter_to_thread, stay_bonus):
+    """Highest-scoring option, with the previous thread (always A) given a head start in log-probability."""
+    best = max(scores, key=lambda o: scores[o] + (stay_bonus if o == "A" else 0))
+    return letter_to_thread.get(best, "NEW")
 
 
 def selfcheck():
@@ -210,7 +218,8 @@ def selfcheck():
     assert gold(steps) == ["NEW", "a", "NEW", "a", "NEW"]
     r = report("t", steps, ["NEW", "a", "NEW", "b", "NEW"])
     assert r["stay"] == 1.0 and r["switch"] == 0.667 and r["new_recall"] == 1.0, r
-    assert parse(" [B].", {"A": "x", "B": "y"}) == "y" and parse("new thread", {"A": "x"}) == "NEW" and parse("??", {}) == "NEW"
+    sc = {"A": -3.0, "B": -1.0, "NEW": -2.0}
+    assert decide(sc, {"A": "x", "B": "y"}, 0) == "y" and decide(sc, {"A": "x", "B": "y"}, 3) == "x" and decide({"NEW": 0.0}, {}, 9) == "NEW"
 
 
 if __name__ == "__main__":
