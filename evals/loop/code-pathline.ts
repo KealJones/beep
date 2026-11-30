@@ -1,6 +1,6 @@
 // Scores identifier-exact symbol lookup on evals/sets/code-pathline: this repo's own source at a pinned commit,
 // read straight from git so later edits don't move the labels. Free: no model calls.
-// --packet scores the packet's Code section instead (buildPacket with and without a code source, empty history), over
+// --packet scores the code the model is handed instead (messagePrompt with and without a code source, empty history), over
 // the v2- prompts, which also cover should-be-empty coding prompts and picomatch read from node_modules.
 // Run: node --experimental-strip-types evals/loop/code-pathline.ts [--packet] [--split dev|held-out|all] [--verbose]
 
@@ -8,7 +8,7 @@ import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { PROFILES, type Profile } from "../../packages/core/src/profiles.ts";
-import { buildPacket } from "../../packages/core/src/packet.ts";
+import { messagePrompt } from "../../packages/core/src/prompt.ts";
 import { splitOf } from "./split.ts";
 import { lookupSymbols, languageOf, SymbolIndex, type SymbolBudget, type SourceFile } from "../../packages/core/src/symbols.ts";
 
@@ -176,19 +176,20 @@ interface PacketScore {
   nonEmpty: number;
 }
 
-/** Scores the Code section of buildPacket. With code=false the packet gets no code source: the before arm. */
+/** Scores the code messagePrompt hands the model (a find_code call with the shipped profiles). With code=false the packet gets no code source: the before arm. */
 function scorePacket(prompts: LabeledPrompt[], profile: Profile, code: boolean, verbose: boolean): PacketScore {
   const s: PacketScore = { prompts: 0, blockGold: 0, blockHits: 0, pointerOnly: 0, pointerPrompts: 0, pointerExact: 0, emptyPrompts: 0, emptyRight: 0, named: 0, wrongNamed: 0, tokens: 0, nonEmpty: 0 };
   for (const p of prompts) {
-    const base = buildPacket({ history: [], message: p.prompt, profile });
-    const packet = code ? buildPacket({ history: [], message: p.prompt, profile, code: indexFor(p.source!) }) : base;
+    // core's messagePrompt, what the web chat runs: with the shipped profiles the lookup comes back as a find_code call.
+    const base = messagePrompt({ system: "", history: [], message: p.prompt, profile });
+    const packet = code ? messagePrompt({ system: "", history: [], message: p.prompt, profile, code: indexFor(p.source!) }) : base;
     const gold = new Set(p.at.map(parseGold).map((g) => `${g.path}:${g.line}`));
     // The gold span's first source line, read from the source itself, so a signature quoting the wrong text can't count.
     const sourceLine = (at: string) => {
       const [path, line] = [at.slice(0, at.lastIndexOf(":")), Number(at.slice(at.lastIndexOf(":") + 1))];
       return indexFor(p.source!).block({ name: "", kind: "const", path, line, endLine: line, startLine: line });
     };
-    const got = packet.code.map((i) => ({
+    const got = packet.codeItems.map((i) => ({
       at: `${i.def.path}:${i.def.line}`,
       signature: i.signature !== undefined,
       quotesRight: i.signature === undefined || i.signature.split("\n")[0] === sourceLine(`${i.def.path}:${i.def.line}`),
