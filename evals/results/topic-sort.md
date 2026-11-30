@@ -32,7 +32,7 @@ LongMemEval: 20 dev haystacks, sessions glued in threes, a session standing in f
 Mixing in the reply is what makes real chats work (42% to 63%) and costs LongMemEval a little. Not measured: how well
 the reply model names topics, and how often it reuses a name. That needs real use or an API run.
 
-The hand labels are private, in the beep-eval-chats dataset (`topic-sort/gold-labels.json`).
+The hand labels are private and belong in the beep-eval-chats dataset as `topic-sort/gold-labels.json`.
 
 ## Before: Potion finding topics on its own
 
