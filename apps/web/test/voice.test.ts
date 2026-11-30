@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { canStart, interruptNote, saidMore, sentences, speakable } from "../src/voice.ts";
+import { canStart, fixWords, interruptNote, parseVocab, saidMore, sentences, speakable, VOCAB } from "../src/voice.ts";
+
+test("known mishearings get fixed as whole phrases, and a bare 'get' or 'cocoa' is left alone", () => {
+  assert.equal(fixWords("push it to get hub and get the cocoa row voice", VOCAB), "push it to GitHub and get the Kokoro voice");
+  assert.equal(fixWords("Get  Commit then n p m, Tilda is fine, hot cocoa", VOCAB), "git commit then npm, Tilde is fine, hot cocoa");
+  assert.equal(fixWords("budget hub", VOCAB), "budget hub");
+  const mine = { ...VOCAB, ...parseVocab("squiggly → Squiggle\nget hub -> GitHub!\nnonsense line\n") };
+  assert.equal(fixWords("open squiggly on get hub", mine), "open Squiggle on GitHub!");
+});
 
 test("replies read aloud lose markdown and links, and split into sentences with tiny ones joined", () => {
   assert.equal(speakable("**Sure!** See [the docs](https://x.y) or https://a.b/c\n- one\n- `two`"), "Sure! See the docs or a link one two");

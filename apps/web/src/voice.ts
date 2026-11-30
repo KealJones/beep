@@ -52,6 +52,44 @@ function clauses(s: string): string[] {
 }
 
 /**
+ * Mishearings of words the chat comes back to, heard → meant. Only phrases that can't mean anything else: "get" alone
+ * stays "get", and "cocoa" alone stays a drink.
+ */
+export const VOCAB: Record<string, string> = {
+  "get hub": "GitHub",
+  "git hub": "GitHub",
+  "get commit": "git commit",
+  "get rebase": "git rebase",
+  "get stash": "git stash",
+  "get clone": "git clone",
+  "g h": "gh",
+  "n p m": "npm",
+  "cocoa row": "Kokoro",
+  "coco row": "Kokoro",
+  "cocoro": "Kokoro",
+  "kokoro": "Kokoro",
+  "tilda": "Tilde",
+  "type script": "TypeScript",
+  "java script": "JavaScript",
+  "web gpu": "WebGPU",
+  "clawed code": "Claude Code",
+};
+
+/** "heard → meant" lines (-> and => work too) from Settings. */
+export function parseVocab(text: string): Record<string, string> {
+  const pairs = text.split("\n").map((line) => line.split(/\s*(?:→|->|=>)\s*/).map((s) => s.trim()));
+  return Object.fromEntries(pairs.filter((p) => p.length === 2 && p[0] && p[1]).map(([heard, meant]) => [heard!.toLowerCase().replace(/\s+/g, " "), meant!]));
+}
+
+/** Swaps whole heard phrases for what was meant, ignoring case, in one pass so a fix is never fixed again. */
+export function fixWords(text: string, vocab: Record<string, string>): string {
+  const keys = Object.keys(vocab).sort((a, b) => b.length - a.length);
+  if (!keys.length) return text;
+  const alt = keys.map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/ /g, "\\s+")).join("|");
+  return text.replace(new RegExp(`(?<![\\w'])(?:${alt})(?![\\w'])`, "gi"), (m) => vocab[m.toLowerCase().replace(/\s+/g, " ")] ?? m);
+}
+
+/**
  * The note that goes on the user's next message when they talked over a reply. The reply itself stays whole in the
  * history, so "pick up where you left off" has both what was meant and where it stopped. `fraction` is how far into
  * sentence `done` the playback got.

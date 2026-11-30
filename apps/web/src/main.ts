@@ -1042,6 +1042,11 @@ function choice(id: string, options: Record<string, string>, fallback: string) {
 const voiceSelect = choice("voice", Voice.VOICES, "af_heart");
 const speedSelect = choice("speed", { "0.85": "Slower", "1": "Normal", "1.2": "Faster", "1.4": "Fastest" }, "1");
 const pauseSelect = choice("pause", { "0.6": "Shorter", "1": "Normal", "1.6": "Longer" }, "1");
+const vocabInput = $<HTMLTextAreaElement>("vocab");
+vocabInput.value = localStorage.getItem("beep:vocab") ?? "";
+vocabInput.addEventListener("input", () => localStorage.setItem("beep:vocab", vocabInput.value));
+/** A call's words with known mishearings fixed, the user's own list over the built-in one. */
+const fixHeard = (text: string) => Voice.fixWords(text, { ...Voice.VOCAB, ...Voice.parseVocab(vocabInput.value) });
 let hangUp: (() => void) | null = null;
 const CALL_STATES = { loading: "getting ready…", listening: "listening…", thinking: "thinking…", speaking: "speaking…" };
 function endCall() {
@@ -1165,13 +1170,14 @@ callButton.addEventListener("click", () => {
     ask: async (text, cancel) => {
       showHeard("");
       // A reply that was talked over stays whole; the note on this message says where they stopped hearing it.
+      text = fixHeard(text);
       const answer = await ask(note ? `${note}\n\n${text}` : text, true, cancel);
       if (answer) note = ""; // a cancelled turn goes again with the note
       return answer;
     },
     interrupted: (n) => (note = n),
     spoken: () => saveToGitHub(),
-    heard: showHeard,
+    heard: (text) => showHeard(fixHeard(text)),
     state: (s, detail) => {
       presence.textContent = detail ? `${CALL_STATES[s]} ${detail}` : CALL_STATES[s];
       presence.classList.add("typing");
