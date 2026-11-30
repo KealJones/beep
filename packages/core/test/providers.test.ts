@@ -111,18 +111,51 @@ test("images go as data URLs; a PDF becomes a line saying it can't be read; only
 
 test("a reply's tool calls come back as tool_use blocks, whatever finish reason the server gives", () => {
   const reply = fromOpenAI({
-    choices: [{ message: { content: null, tool_calls: [{ id: "x", type: "function", function: { name: "search_history", arguments: '{"query":"vacuum"}' } }, { function: { name: "bash", arguments: "not json" } }] }, finish_reason: "stop" }],
+    choices: [{ message: { content: null, tool_calls: [{ id: "x", type: "function", function: { name: "search_history", arguments: '{"query":"vacuum"}' } }, { id: "y", function: { name: "bash", arguments: { command: "ls" } } }] }, finish_reason: "stop" }],
   });
   assert.deepEqual(reply, {
     content: [
       { type: "tool_use", id: "x", name: "search_history", input: { query: "vacuum" } },
-      { type: "tool_use", id: "call_1", name: "bash", input: {} },
+      // Some servers send the arguments as an object rather than JSON text.
+      { type: "tool_use", id: "y", name: "bash", input: { command: "ls" } },
     ],
     stop_reason: "tool_use",
     usage: { input_tokens: 0, output_tokens: 0 },
   });
   assert.equal(fromOpenAI({ choices: [{ message: { content: "cut" }, finish_reason: "length" }] }).stop_reason, "max_tokens");
   assert.deepEqual(fromOpenAI(null).content, []);
+});
+
+test("arguments that aren't a JSON object come back marked with an error, never as an empty input", () => {
+  const reply = fromOpenAI({ choices: [{ message: { tool_calls: [{ id: "a", function: { name: "bash", arguments: "{command: ls" } }, { id: "b", function: { name: "bash", arguments: '["ls"]' } }, { id: "c", function: { name: "bash", arguments: "" } }] } }] });
+  const [bad, list, empty] = reply.content;
+  assert.match(bad!.error!, /aren't valid JSON, so it didn't run: \{command: ls/);
+  assert.match(list!.error!, /aren't a JSON object/);
+  assert.equal(empty!.error, undefined);
+  assert.deepEqual(empty!.input, {});
+});
+
+test("calls without an id get ones that stay unique across rounds", () => {
+  const round = () => fromOpenAI({ choices: [{ message: { tool_calls: [{ function: { name: "search_history", arguments: '{"query":"a"}' } }, { function: { name: "search_history", arguments: '{"query":"b"}' } }] } }] }).content.map((b) => b.id);
+  const ids = [...round(), ...round()];
+  assert.equal(new Set(ids).size, 4);
+});
+
+test("OpenAI's own API gets max_completion_tokens; every other server keeps max_tokens", async () => {
+  const reply = { choices: [{ message: { content: "ok" } }] };
+  const req = { model: "m", system: "s", messages: [{ role: "user", content: "q" }], maxTokens: 600 };
+  const openai = fakeFetch(reply);
+  await openAIProvider({ name: "OpenAI", baseUrl: "https://api.openai.com/v1", key: "k" }).call(req, openai.doFetch);
+  const sent = JSON.parse(String(openai.calls[0]!.init.body));
+  assert.equal(sent.max_completion_tokens, 600);
+  assert.equal("max_tokens" in sent, false);
+  for (const baseUrl of ["https://api.groq.com/openai/v1", "https://api.openai.com.example.net/v1"]) {
+    const other = fakeFetch(reply);
+    await openAIProvider({ name: "x", baseUrl, key: "k" }).call(req, other.doFetch);
+    const body = JSON.parse(String(other.calls[0]!.init.body));
+    assert.equal(body.max_tokens, 600);
+    assert.equal("max_completion_tokens" in body, false);
+  }
 });
 
 test("Claude and big models get the claude profile; models of 4B or fewer get small-local", () => {

@@ -60,6 +60,9 @@ export interface MessagePromptInput extends BuildPacketInput {
   note?: string;
 }
 
+/** The output cap on a reply to the user: the profile's answerTokens. The web chat and the eval reader both use it. */
+export const replyTokens = (profile: Pick<Profile, "answerTokens">) => profile.answerTokens;
+
 /** Said on a forced last round (tools off), so the model reports where it got to instead of returning nothing. */
 export const LAST_ROUND_NOTE =
   "No more tool calls this turn. Reply to the user now in plain text: what you did, where it stands, and what's left.";

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { openAIProvider, PREFETCH_ID, PROFILES, type Session } from "@beep/core";
 import { dayLabel, sendTurn, SYSTEM_NO_WEB } from "../src/chat.ts";
-import { DEFAULT_PERMISSIONS } from "../src/permissions.ts";
+import { DEFAULT_PERMISSIONS, type Spend } from "../src/permissions.ts";
 import { presetById, PRESETS, profileOf, providerOf } from "../src/presets.ts";
 import relay from "../relay/workers-ai.ts";
 
@@ -61,6 +61,52 @@ test("a turn on an OpenAI-compatible provider sends the packet's search as a fun
   // Unknown prices: nothing metered, nothing counted toward the cap.
   assert.deepEqual(result.calls, []);
   assert.deepEqual(spent, []);
+});
+
+/** A fake chat-completions server that answers with each reply in turn and keeps what it was sent. */
+function fakeServer(replies: unknown[]) {
+  const sent: Record<string, any>[] = [];
+  const fetch = (async (_url: string, init: RequestInit) => {
+    sent.push(JSON.parse(String(init.body)));
+    return new Response(JSON.stringify(replies.shift()));
+  }) as unknown as typeof globalThis.fetch;
+  return { fetch, sent };
+}
+const toolReply = (name: string, args: unknown) => ({ choices: [{ message: { content: null, tool_calls: [{ id: "c1", type: "function", function: { name, arguments: args } }] }, finish_reason: "tool_calls" }] });
+const textReply = (text: string) => ({ choices: [{ message: { content: text }, finish_reason: "stop" }] });
+const groq = openAIProvider({ name: "Groq", baseUrl: "https://api.groq.com/openai/v1", key: "gsk" });
+
+test("the spending cap stops Claude but not a provider that isn't metered", async () => {
+  const over = { log: [{ at: Date.now(), usd: 6 }] as Spend[], record: () => {} };
+  const permissions = { ...DEFAULT_PERMISSIONS, capPerHour: 5 };
+  const server = fakeServer([textReply("free and fine")]);
+  const result = await sendTurn([], "hi", { apiKey: "", model: "openai/gpt-oss-120b", provider: groq, now, fetch: server.fetch, permissions, spend: over });
+  assert.equal(result.answer, "free and fine");
+  await assert.rejects(sendTurn([], "hi", { apiKey: "k", model: "claude-haiku-5-5", now, fetch: fakeServer([]).fetch, permissions, spend: over }), /spending cap of \$5/);
+});
+
+test("a call to a tool that wasn't offered, like a web stand-in on a provider without web tools, is refused unasked", async () => {
+  const asks: unknown[] = [];
+  const server = fakeServer([toolReply("ask_web_search", '{"query":"weather"}'), textReply("ok")]);
+  const result = await sendTurn([], "weather?", {
+    apiKey: "", model: "openai/gpt-oss-120b", provider: groq, now, fetch: server.fetch,
+    permissions: { ...DEFAULT_PERMISSIONS, tools: { web_search: "ask" }, capPerHour: Infinity },
+    approve: async (a) => (asks.push(a), true),
+  });
+  assert.deepEqual(asks, []);
+  assert.deepEqual(server.sent[1]!.messages.at(-1), { role: "tool", tool_call_id: "c1", content: "Error: There's no tool named ask_web_search here." });
+  assert.equal(result.steps[0]!.isError, true);
+});
+
+test("a call whose arguments can't be read comes back as an error and doesn't run", async () => {
+  const server = fakeServer([toolReply("search_history", "{query: vacuum"), textReply("ok")]);
+  const history = [day(20, "My dog Biscuit hates the vacuum.", "Poor Biscuit.")];
+  const result = await sendTurn(history, "and the vacuum?", { apiKey: "", model: "openai/gpt-oss-120b", provider: groq, now, fetch: server.fetch });
+  const back = server.sent[1]!.messages.at(-1);
+  assert.equal(back.tool_call_id, "c1");
+  assert.match(back.content, /^Error: The call's arguments aren't valid JSON, so it didn't run/);
+  assert.doesNotMatch(back.content, /Biscuit/);
+  assert.equal(result.steps[0]!.isError, true);
 });
 
 test("the profile in the turn options sets the packet and the answer length", async () => {

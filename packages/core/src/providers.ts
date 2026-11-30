@@ -26,6 +26,8 @@ export interface ReplyBlock {
   input?: Record<string, unknown>;
   tool_use_id?: string;
   content?: unknown;
+  /** On a tool_use whose arguments couldn't be read: why. The call isn't run; the model gets this back as an error. */
+  error?: string;
 }
 
 /** A reply, in the Messages API's shape: `stop_reason` is "tool_use" when it called tools. */
@@ -85,11 +87,13 @@ export function openAIProvider({ name, baseUrl, key }: { name: string; baseUrl: 
     serverTools: false,
     metered: false,
     async call(req, doFetch = fetch) {
-      const res = await doFetch(`${baseUrl.replace(/\/+$/, "")}/chat/completions`, {
+      const base = baseUrl.replace(/\/+$/, "");
+      const res = await doFetch(`${base}/chat/completions`, {
         method: "POST",
         signal: req.signal,
         headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
-        body: JSON.stringify(toOpenAI(req)),
+        // OpenAI's own API refuses max_tokens on its reasoning models; other servers mostly only know max_tokens.
+        body: JSON.stringify(toOpenAI(req, { completionTokens: /^https:\/\/api\.openai\.com(\/|$)/.test(base) })),
       });
       const body = await res.json().catch(() => null);
       if (!res.ok) throw new Error(errorOf(body) ?? `${name} error ${res.status}`);
@@ -107,8 +111,8 @@ function errorOf(body: unknown): string | undefined {
 type Block = ReplyBlock & { source?: { media_type?: string; data?: string }; title?: string; is_error?: boolean };
 type OpenAIMessage = { role: string; content?: unknown; tool_calls?: unknown[]; tool_call_id?: string };
 
-/** A Messages API request as a chat-completions body. */
-export function toOpenAI(req: ModelCall) {
+/** A Messages API request as a chat-completions body. `completionTokens` names the cap max_completion_tokens, as OpenAI's own API wants. */
+export function toOpenAI(req: ModelCall, { completionTokens = false } = {}) {
   const messages: OpenAIMessage[] = [{ role: "system", content: req.system }];
   const add = (m: OpenAIMessage) => {
     const last = messages.at(-1)!;
@@ -140,7 +144,7 @@ export function toOpenAI(req: ModelCall) {
   const tools = req.tools?.filter((t) => !t.type || t.type === "custom").map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.input_schema } }));
   return {
     model: req.model,
-    max_tokens: req.maxTokens,
+    ...(completionTokens ? { max_completion_tokens: req.maxTokens } : { max_tokens: req.maxTokens }),
     messages,
     ...(tools?.length ? { tools } : {}),
     ...(tools?.length && req.toolChoice ? { tool_choice: req.toolChoice } : {}),
@@ -159,24 +163,35 @@ function joined(a: unknown, b: unknown): unknown {
 
 /** A chat-completions reply in the Messages API's shape, tool calls as tool_use blocks. */
 export function fromOpenAI(body: unknown): ModelReply {
-  const b = body as { choices?: { message?: { content?: unknown; tool_calls?: { id?: string; function?: { name?: string; arguments?: string } }[] }; finish_reason?: string }[]; usage?: { prompt_tokens?: number; completion_tokens?: number } } | null;
+  const b = body as { choices?: { message?: { content?: unknown; tool_calls?: { id?: string; function?: { name?: string; arguments?: unknown } }[] }; finish_reason?: string }[]; usage?: { prompt_tokens?: number; completion_tokens?: number } } | null;
   const choice = b?.choices?.[0];
   const msg = choice?.message ?? {};
   const text = typeof msg.content === "string" ? msg.content : Array.isArray(msg.content) ? msg.content.map((c: { text?: string }) => c.text ?? "").join("") : "";
-  const calls = (msg.tool_calls ?? []).map((c, i) => ({ type: "tool_use", id: c.id || `call_${i}`, name: c.function?.name ?? "", input: parseArgs(c.function?.arguments) }));
+  const calls = (msg.tool_calls ?? []).map((c) => {
+    const args = argsOf(c.function?.arguments);
+    // A server that sends no id gets one that stays unique across the turn's rounds, since results are matched by id.
+    return { type: "tool_use", id: c.id || `call_beep_${++unnamed}`, name: c.function?.name ?? "", input: "input" in args ? args.input : {}, ...("error" in args ? { error: args.error } : {}) };
+  });
   const content: ReplyBlock[] = [...(text ? [{ type: "text", text }] : []), ...calls];
   // Some servers say "stop" even with tool calls, so the calls decide.
   const stop = calls.length ? "tool_use" : choice?.finish_reason === "length" ? "max_tokens" : (choice?.finish_reason ?? "end_turn");
   return { content, stop_reason: stop === "stop" ? "end_turn" : stop, usage: { input_tokens: b?.usage?.prompt_tokens ?? 0, output_tokens: b?.usage?.completion_tokens ?? 0 } };
 }
 
-function parseArgs(args?: string): Record<string, unknown> {
-  try {
-    const v = JSON.parse(args || "{}");
-    return v && typeof v === "object" ? v : {};
-  } catch {
-    return {};
+let unnamed = 0;
+
+/** A call's arguments: a JSON object as text (the spec) or as an object (some servers), else why they can't be used. */
+function argsOf(args: unknown): { input: Record<string, unknown> } | { error: string } {
+  let v = args;
+  if (typeof args === "string") {
+    try {
+      v = JSON.parse(args.trim() || "{}");
+    } catch {
+      return { error: `The call's arguments aren't valid JSON, so it didn't run: ${args.slice(0, 200)}` };
+    }
   }
+  if (v === undefined || v === null) return { input: {} };
+  return typeof v === "object" && !Array.isArray(v) ? { input: v as Record<string, unknown> } : { error: "The call's arguments aren't a JSON object, so it didn't run." };
 }
 
 /**

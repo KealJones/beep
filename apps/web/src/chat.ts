@@ -1,7 +1,7 @@
 // One chat turn: build the packet from history, send it to the model, and add both turns to history.
 // No DOM here, so the test can run it in Node with a fake fetch.
 
-import { anthropicProvider, estimateTokens, LAST_ROUND_NOTE, messagePrompt, PROFILES, withNote, type CostCall, type Embed, type ModelReply, type Profile, type Provider, type Session } from "@beep/core";
+import { anthropicProvider, estimateTokens, LAST_ROUND_NOTE, messagePrompt, PROFILES, replyTokens, withNote, type CostCall, type Embed, type ModelReply, type Profile, type Provider, type ReplyBlock, type Session } from "@beep/core";
 import { costOf, usageOf, decide, DEFAULT_PERMISSIONS, githubRule, offeredTools, siteOf, spentLastHour, type Permissions, type Spend, type Usage } from "./permissions.ts";
 import { codeIndex, runTool, toolDefs, type ToolContext } from "./tools.ts";
 
@@ -210,18 +210,20 @@ export async function runModel(system: string, messages: unknown[], opts: TurnOp
   let stopped = "";
   try {
     for (;;) {
-      if (opts.spend && spentLastHour(opts.spend.log) >= perms.capPerHour)
+      // The cap is on what's metered, so a free provider still runs once Claude spending reaches it.
+      if (provider.metered && opts.spend && spentLastHour(opts.spend.log) >= perms.capPerHour)
         throw new Error(`That hit your spending cap of $${perms.capPerHour} an hour. Raise it in Settings to keep going.`);
       const at = Date.now();
+      const offered = tools ? offeredTools(defs, perms, approved) : [];
       body = await provider.call(
         {
           model: opts.model,
           system,
-          maxTokens: (opts.profile ?? PROFILE).answerTokens,
+          maxTokens: replyTokens(opts.profile ?? PROFILE),
           // The retry (tools off) says so too, or the model tends to return nothing again (core's LAST_ROUND_NOTE).
           // No cap on rounds: a turn runs until the model answers, the hourly spending cap stops it, or you stop it.
           messages: tools && retried ? withNote(messages as { role: string; content: unknown }[], LAST_ROUND_NOTE) : messages,
-          ...(tools ? { tools: offeredTools(defs, perms, approved) } : {}),
+          ...(tools ? { tools: offered } : {}),
           ...(tools && retried ? { toolChoice: "none" as const } : {}),
           signal: opts.signal,
         },
@@ -262,7 +264,12 @@ export async function runModel(system: string, messages: unknown[], opts: TurnOp
         const step: Step = { tool: b.name, id: b.id, input: b.input ?? {}, label: startLabel(b), running: true };
         steps.push(step);
         opts.onStep?.(steps);
-        const run = await gated(b.name!, b.input ?? {}, perms, approved, opts, toolCtx).catch((e) => ({ output: String(e?.message ?? e), isError: true, label: startLabel(b) }));
+        // A call to a tool this round didn't offer (made up, or a web stand-in on a provider without web tools), or
+        // one whose arguments couldn't be read, comes back as an error and never runs.
+        const refused = !offered.some((t) => t.name === b.name) ? `There's no tool named ${b.name} here.` : b.error;
+        const run = refused
+          ? { output: refused, isError: true, label: startLabel(b) }
+          : await gated(b.name!, b.input ?? {}, perms, approved, opts, toolCtx).catch((e) => ({ output: String(e?.message ?? e), isError: true, label: startLabel(b) }));
         delete step.running;
         Object.assign(step, { label: run.label, output: run.output }, run.isError ? { isError: true } : {});
         opts.onStep?.(steps);
@@ -283,7 +290,7 @@ export async function runModel(system: string, messages: unknown[], opts: TurnOp
   return { answer: [...said, note].join("\n\n"), steps, calls: billed };
 }
 
-const textOf = (content: Block[]) => content.filter((b) => b.type === "text").map((b) => b.text).join("");
+const textOf = (content: ReplyBlock[]) => content.filter((b) => b.type === "text").map((b) => b.text).join("");
 
 /** Runs one tool call if the settings allow it, asking first when they say to. */
 async function gated(name: string, input: Record<string, unknown>, perms: Permissions, approved: Set<string>, opts: TurnOptions, ctx: ToolContext) {
@@ -315,16 +322,6 @@ async function gated(name: string, input: Record<string, unknown>, perms: Permis
   return runTool(name, input, { ...ctx, approve: opts.approve ? askGitHub : undefined });
 }
 
-interface Block {
-  type: string;
-  text?: string;
-  id?: string;
-  name?: string;
-  input?: Record<string, unknown>;
-  tool_use_id?: string;
-  content?: unknown;
-}
-
 function report(steps: Step[], opts: TurnOptions, step: Step) {
   steps.push(step);
   opts.onStep?.(steps);
@@ -347,7 +344,7 @@ export function serverResult(content: unknown): Pick<Step, "output" | "isError">
 }
 
 /** What a call shows while it runs, before its tool names it. */
-function startLabel(b: Block): string {
+function startLabel(b: ReplyBlock): string {
   const input = b.input ?? {};
   if (b.name === "bash") return `$ ${String(input.command ?? "").replace(/\s+/g, " ").slice(0, 80)}`;
   if (b.name === "search_history") return `searching past chats for “${input.query ?? ""}”`;
@@ -356,7 +353,7 @@ function startLabel(b: Block): string {
   return String(b.name);
 }
 
-function serverLabel(b: Block): string {
+function serverLabel(b: ReplyBlock): string {
   const input = b.input ?? {};
   if (b.name === "web_search") return `searched the web for “${input.query ?? ""}”`;
   if (b.name === "web_fetch") return `read ${input.url ?? "a page"}`;

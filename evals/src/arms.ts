@@ -3,7 +3,7 @@
 // tool, so `compaction` stays the classic approach and `compaction-search` is the fair comparison.
 
 import type Anthropic from "@anthropic-ai/sdk";
-import { LAST_ROUND_NOTE, messagePrompt, searchHistory, withNote, estimateTokens, HISTORY_NOTICE, SEARCH_TOOL as CORE_SEARCH_TOOL, type Profile, type Session } from "@beep/core";
+import { LAST_ROUND_NOTE, messagePrompt, replyTokens, searchHistory, withNote, estimateTokens, HISTORY_NOTICE, SEARCH_TOOL as CORE_SEARCH_TOOL, type Profile, type Session } from "@beep/core";
 import { embedderFor } from "./embedder.ts";
 import type { Question } from "./longmemeval.ts";
 import { BilledError, costOf, type ModelClient, type ModelRequest } from "./model.ts";
@@ -14,7 +14,7 @@ export const DEFAULT_ARMS: ArmName[] = ["full", "compaction", "compaction-search
 /** Every arm: the main five plus packet variants that each change one thing. The variants are ablations, not what the app runs. */
 export const ARMS: ArmName[] = [...DEFAULT_ARMS, "packet-block", "packet-notrust", "packet-norules"];
 
-/** Output cap per call. Generous, since a cut-off answer is a measurement error; profile.answerTokens only budgets the window. */
+/** Output cap for the summarizer and the judge, generous since a cut-off there is a measurement error. The reader gets the app's cap (core's replyTokens). */
 export const MAX_OUTPUT = 16_000;
 
 /** Everything model-specific comes from the profile: budgets, windows, tools, search size. */
@@ -157,7 +157,7 @@ async function readerLoop(cfg: ArmConfig, calls: Call[], messages: Anthropic.Mes
     const defined = maxToolRounds > 0 || messages.some((m) => typeof m.content !== "string" && m.content.some((b) => b.type === "tool_use"));
     const tools = defined ? { tools: [SEARCH_TOOL], toolChoice: canSearch ? ("auto" as const) : ("none" as const) } : {};
     const sent = defined && !canSearch ? withNote(messages, LAST_ROUND_NOTE) : messages;
-    const res = await call(cfg, calls, { model: cfg.reader, system: SYSTEM, messages: sent, maxTokens: MAX_OUTPUT, purpose: "reader", ...tools });
+    const res = await call(cfg, calls, { model: cfg.reader, system: SYSTEM, messages: sent, maxTokens: replyTokens(cfg.profile), purpose: "reader", ...tools });
     if (!res.text.trim() && !res.toolCalls.length && defined && !retried) {
       retried = true;
       continue;

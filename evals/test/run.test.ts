@@ -198,7 +198,7 @@ test("a cut-off reader answer is an error that keeps what the cut-off call cost"
   assert.ok(a!.error);
   const reader = a!.calls.filter((c) => c.purpose === "reader");
   assert.equal(reader.length, 1);
-  assert.equal(reader[0]!.output, MAX_OUTPUT, "the billed output of the failed call is counted");
+  assert.equal(reader[0]!.output, opts(new StandIn()).profile.answerTokens, "the billed output of the failed call is counted");
   assert.ok(reader[0]!.cost > 0);
 });
 
@@ -210,11 +210,16 @@ test("a judge failure keeps the reader's answer and everything already paid for"
   assert.deepEqual(a!.calls.map((c) => c.purpose), ["reader", "judge"]);
 });
 
-test("every call gets the same generous output cap, so no arm's answers are cut short by a smaller one", async () => {
-  const model = new StandIn();
-  await runEval([question], { ...opts(model), arms: [...opts(model).arms] });
-  assert.ok(model.calls.length > 10);
-  assert.ok(model.calls.every((c) => c.maxTokens === MAX_OUTPUT));
+test("every arm's reader gets the app's answer cap (the profile's), and the summarizer and judge the generous one", async () => {
+  for (const profile of [opts(new StandIn()).profile, { ...opts(new StandIn()).profile, answerTokens: 600 }]) {
+    const model = new StandIn();
+    await runEval([question], { ...opts(model), profile, arms: [...opts(model).arms] });
+    assert.ok(model.calls.length > 10);
+    const readers = model.calls.filter((c) => c.purpose === "reader");
+    assert.ok(readers.length >= opts(model).arms.length);
+    assert.ok(readers.every((c) => c.maxTokens === profile.answerTokens));
+    assert.ok(model.calls.filter((c) => c.purpose !== "reader").every((c) => c.maxTokens === MAX_OUTPUT));
+  }
 });
 
 test("both compaction arms read one shared summary, so they differ only in the search tool", async () => {
