@@ -179,65 +179,88 @@ export async function runModel(system: string, messages: unknown[], opts: TurnOp
   const steps: Step[] = [];
   const billed: CostCall[] = [];
   let body: { content?: Block[]; stop_reason?: string; usage?: Usage } | null = null;
-  for (let round = 1; ; round++) {
-    if (opts.spend && spentLastHour(opts.spend.log) >= perms.capPerHour)
-      throw new Error(`That hit your spending cap of $${perms.capPerHour} an hour. Raise it in Settings to keep going.`);
-    const at = Date.now();
-    const res = await doFetch("https://api.anthropic.com/v1/messages", {
-      method: "POST",
-      signal: opts.signal,
-      headers: {
-        "content-type": "application/json",
-        "x-api-key": opts.apiKey,
-        "anthropic-version": "2023-06-01",
-        "anthropic-dangerous-direct-browser-access": "true",
-      },
-      body: JSON.stringify({
-        model: opts.model,
-        max_tokens: PROFILE.answerTokens,
-        // The system prompt and tools are the same every turn, so they're cached; the packet after them changes.
-        system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
-        messages,
-        ...(tools ? { tools: offeredTools(toolDefs(opts.model), perms, approved) } : {}),
-        ...(tools && round >= MAX_ROUNDS ? { tool_choice: { type: "none" } } : {}),
-      }),
-    });
-    body = await res.json().catch(() => null);
-    if (!res.ok) throw new Error((body as { error?: { message?: string } } | null)?.error?.message ?? `Anthropic API error ${res.status}`);
-    opts.spend?.record({ at: Date.now(), usd: costOf(opts.model, body?.usage) });
-    billed.push({ at, ...usageOf(body?.usage) });
-    const content = body?.content ?? [];
-    // The whole content goes back as it came (thinking, server tool results), so the next call can carry on.
-    messages.push({ role: "assistant", content });
-    // Server tools (web search and fetch, and the code execution they run) ran on Anthropic's side: their calls and
-    // results both come back in this reply.
-    for (const b of content) {
-      if (b.type === "server_tool_use") report(steps, opts, { tool: b.name, id: b.id, input: b.input ?? {}, label: serverLabel(b) });
-      const step = b.tool_use_id && b.type.endsWith("_tool_result") ? steps.find((s) => s.id === b.tool_use_id) : undefined;
-      if (step) Object.assign(step, serverResult(b.content)), opts.onStep?.(steps);
+  const said: string[] = []; // Text from every round, kept in case the turn stops before a final reply.
+  let retried = false;
+  let stopped = "";
+  try {
+    for (let round = 1; ; round++) {
+      if (opts.spend && spentLastHour(opts.spend.log) >= perms.capPerHour)
+        throw new Error(`That hit your spending cap of $${perms.capPerHour} an hour. Raise it in Settings to keep going.`);
+      const at = Date.now();
+      const res = await doFetch("https://api.anthropic.com/v1/messages", {
+        method: "POST",
+        signal: opts.signal,
+        headers: {
+          "content-type": "application/json",
+          "x-api-key": opts.apiKey,
+          "anthropic-version": "2023-06-01",
+          "anthropic-dangerous-direct-browser-access": "true",
+        },
+        body: JSON.stringify({
+          model: opts.model,
+          max_tokens: PROFILE.answerTokens,
+          // The system prompt and tools are the same every turn, so they're cached; the packet after them changes.
+          system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
+          messages,
+          ...(tools ? { tools: offeredTools(toolDefs(opts.model), perms, approved) } : {}),
+          ...(tools && (round >= MAX_ROUNDS || retried) ? { tool_choice: { type: "none" } } : {}),
+        }),
+      });
+      body = await res.json().catch(() => null);
+      if (!res.ok) throw new Error((body as { error?: { message?: string } } | null)?.error?.message ?? `Anthropic API error ${res.status}`);
+      opts.spend?.record({ at: Date.now(), usd: costOf(opts.model, body?.usage) });
+      billed.push({ at, ...usageOf(body?.usage) });
+      const content = body?.content ?? [];
+      // The whole content goes back as it came (thinking, server tool results), so the next call can carry on.
+      messages.push({ role: "assistant", content });
+      if (textOf(content)) said.push(textOf(content));
+      // Server tools (web search and fetch, and the code execution they run) ran on Anthropic's side: their calls and
+      // results both come back in this reply.
+      for (const b of content) {
+        if (b.type === "server_tool_use") report(steps, opts, { tool: b.name, id: b.id, input: b.input ?? {}, label: serverLabel(b) });
+        const step = b.tool_use_id && b.type.endsWith("_tool_result") ? steps.find((s) => s.id === b.tool_use_id) : undefined;
+        if (step) Object.assign(step, serverResult(b.content)), opts.onStep?.(steps);
+      }
+      if (body?.stop_reason === "pause_turn" && round < MAX_ROUNDS) continue;
+      const calls = content.filter((b) => b.type === "tool_use");
+      if (body?.stop_reason !== "tool_use" || !calls.length) {
+        // A reply after tool calls sometimes ends with no text: ask once more with tools off, so it has to say something.
+        if (tools && steps.length && !textOf(content) && !retried) {
+          messages.pop();
+          retried = true;
+          continue;
+        }
+        break;
+      }
+      const results = [];
+      // One at a time, so asks come up in order.
+      for (const b of calls) {
+        // Shown as soon as it starts, so the count goes up live; the label and output settle when it's done.
+        const step: Step = { tool: b.name, id: b.id, input: b.input ?? {}, label: startLabel(b), running: true };
+        steps.push(step);
+        opts.onStep?.(steps);
+        const run = await gated(b.name!, b.input ?? {}, perms, approved, opts, toolCtx).catch((e) => ({ output: String(e?.message ?? e), isError: true, label: startLabel(b) }));
+        delete step.running;
+        Object.assign(step, { label: run.label, output: run.output }, run.isError ? { isError: true } : {});
+        opts.onStep?.(steps);
+        results.push({ type: "tool_result", tool_use_id: b.id, content: run.output, ...(run.isError ? { is_error: true } : {}) });
+      }
+      messages.push({ role: "user", content: results });
     }
-    if (body?.stop_reason === "pause_turn" && round < MAX_ROUNDS) continue;
-    const calls = content.filter((b) => b.type === "tool_use");
-    if (body?.stop_reason !== "tool_use" || !calls.length) break;
-    const results = [];
-    // One at a time, so asks come up in order.
-    for (const b of calls) {
-      // Shown as soon as it starts, so the count goes up live; the label and output settle when it's done.
-      const step: Step = { tool: b.name, id: b.id, input: b.input ?? {}, label: startLabel(b), running: true };
-      steps.push(step);
-      opts.onStep?.(steps);
-      const run = await gated(b.name!, b.input ?? {}, perms, approved, opts, toolCtx).catch((e) => ({ output: String(e?.message ?? e), isError: true, label: startLabel(b) }));
-      delete step.running;
-      Object.assign(step, { label: run.label, output: run.output }, run.isError ? { isError: true } : {});
-      opts.onStep?.(steps);
-      results.push({ type: "tool_result", tool_use_id: b.id, content: run.output, ...(run.isError ? { is_error: true } : {}) });
-    }
-    messages.push({ role: "user", content: results });
+  } catch (err) {
+    // Once tools have run, the turn is kept with a note of where it stopped, so the next message can pick it back up.
+    if (opts.signal?.aborted || !steps.length) throw err;
+    stopped = err instanceof Error ? err.message : String(err);
   }
-  const answer = (body?.content ?? []).filter((b) => b.type === "text").map((b) => b.text).join("");
-  if (!answer) throw new Error(`No text in the answer (stop reason: ${body?.stop_reason ?? "unknown"})`);
-  return { answer, steps, calls: billed };
+  const final = stopped ? "" : textOf(body?.content ?? []);
+  if (final) return { answer: final, steps, calls: billed };
+  if (!steps.length) throw new Error(`No text in the answer (stop reason: ${body?.stop_reason ?? "unknown"})`);
+  const ran = steps.map((s) => s.label ?? s.tool).join("; ");
+  const note = `(Stopped before finishing${stopped ? `: ${stopped}` : " without a final reply"}. Tools it ran: ${ran}.)`;
+  return { answer: [...said, note].join("\n\n"), steps, calls: billed };
 }
+
+const textOf = (content: Block[]) => content.filter((b) => b.type === "text").map((b) => b.text).join("");
 
 /** Runs one tool call if the settings allow it, asking first when they say to. */
 async function gated(name: string, input: Record<string, unknown>, perms: Permissions, approved: Set<string>, opts: TurnOptions, ctx: ToolContext) {

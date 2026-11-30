@@ -94,9 +94,8 @@ test("approving a site turns web_fetch on for it in the next call", async () => 
 test("the spending cap stops a turn before the next call, under every preset", async () => {
   const a = api({ name: "search_history", input: { query: "x" } });
   const log = [{ at: Date.now(), usd: 0.998 }];
-  await assert.rejects(
-    sendTurn([], "hi", { apiKey: "k", model: "claude-opus-5-5", fetch: a.fetch, permissions: perms({ preset: "auto", capPerHour: 1 }), spend: { log, record: (s) => log.push(s) } }),
-    /spending cap of \$1 an hour/,
-  );
+  // The tool already ran, so the turn is kept, saying the cap is where it stopped.
+  const r = await sendTurn([], "hi", { apiKey: "k", model: "claude-opus-5-5", fetch: a.fetch, permissions: perms({ preset: "auto", capPerHour: 1 }), spend: { log, record: (s) => log.push(s) } });
+  assert.match(r.answer, /Stopped before finishing: .*spending cap of \$1 an hour/);
   assert.equal(a.bodies.length, 1, "the first call went, the second was stopped");
 });
