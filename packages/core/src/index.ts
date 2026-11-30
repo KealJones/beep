@@ -10,6 +10,7 @@ export type { Resolution } from "./resolver.ts";
 export { extractRules } from "./registers.ts";
 export { SymbolIndex, indexSource, identifiersIn, lookupSymbols, type SymbolDef, type SymbolItem, type SymbolKind, type SymbolLookup, type SymbolBudget, type SourceFile } from "./symbols.ts";
 export { UNIT_FEATURES, UNIT_WEIGHTS, unitProbability } from "./gate.ts";
+export { labelTopics, type LabelOptions, type Labels, type Topic } from "./labels.ts";
 export { staticEmbedder, fileEmbedder, embedModelOf, EMBED_FILES, wordPiece, readSafetensors, cosine, type Embed } from "./embed.ts";
 export { isTallyQuestion, tallySearch, TALLY_FEATURES } from "./tally.ts";
 export { compareCost, costOf, priceOf, promptTokens, PRICES, MINUTE, type CostCall, type CostTurn, type CostTotals, type Usage } from "./cost.ts";

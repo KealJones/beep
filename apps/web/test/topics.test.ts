@@ -20,3 +20,14 @@ test("dayName reads session ids as friendly days", () => {
   assert.equal(dayName("2026/11/20 (Fri)", now), "Fri, Nov 20");
   assert.equal(dayName("2025/12/31 (Wed)", now), "Wed, Dec 31, 2025");
 });
+
+test("topics uses core's sorter when the embedder is loaded, with each topic's turns, skipping one-offs", () => {
+  const embed = (t: string) => new Float32Array(/dog|vacuum/i.test(t) ? [1, 0] : [0, 1]);
+  const user = (content: string) => ({ role: "user" as const, content });
+  const history = [{ id: "a", turns: [user("My dog hates the vacuum cleaner."), user("Kitchen paint colors look great."), user("The dog hid from the vacuum again today.")] }];
+  const t = topics(history, embed);
+  assert.equal(t.length, 1);
+  assert.equal(t[0]!.count, 2);
+  assert.deepEqual(t[0]!.turns, [{ sessionId: "a", turn: 0 }, { sessionId: "a", turn: 2 }]);
+  assert.match(t[0]!.word, /dog|vacuum/);
+});

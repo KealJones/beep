@@ -11,7 +11,7 @@ import * as GH from "./github.ts";
 import { FILES_KEY, resetShell } from "./tools.ts";
 import { dayName, topics } from "./topics.ts";
 import { loadEmbedder } from "./embedder.ts";
-import type { Embed } from "@beep/core";
+import type { Embed, TurnRef } from "@beep/core";
 
 // The evals' embedding veto runs here too. Loading starts now; a send waits for it, and a failed load is retried next send.
 let embedReady: Promise<Embed | undefined> | null = null;
@@ -20,7 +20,12 @@ const embedder = () =>
     embedReady = null;
     throw new Error(`Couldn't load the search model: ${err instanceof Error ? err.message : err}`);
   }));
-embedder().catch(() => {});
+// The sidebar's topics only use it once it's here, so opening the sidebar never waits.
+let embedLoaded: Embed | undefined;
+embedder().then((e) => {
+  embedLoaded = e;
+  if (app.classList.contains("side-open")) renderSidebar();
+}, () => {});
 
 /** Per user turn: the packet it went with, the model, and the tools the answer used. */
 type Packets = GH.Packets;
@@ -385,13 +390,13 @@ for (const tab of ["topics", "data"]) {
 function renderSidebar() {
   // Topics
   const chips = $("topics");
-  const found = topics(history);
-  chips.replaceChildren(...found.map(({ word, count }) => {
+  const found = topics(history, embedLoaded);
+  chips.replaceChildren(...found.map(({ word, count, turns }) => {
     const b = btn("", word);
     b.append(el("span", "", String(count)));
     b.addEventListener("click", () => {
-      search.value = word;
-      renderResults();
+      search.value = turns ? "" : word;
+      renderResults(turns);
     });
     return b;
   }));
@@ -462,13 +467,16 @@ const stat = (value: string | number, label: string) => {
   return d;
 };
 
-function renderResults() {
+/** Turns matching the search box, or a topic's turns when one is given. */
+function renderResults(topicTurns?: TurnRef[]) {
   const q = search.value.trim().toLowerCase();
   const list = $("results");
   list.replaceChildren();
-  if (!q) return;
+  if (!q && !topicTurns) return;
   const hits: { key: string; day: string; text: string }[] = [];
-  for (const s of history) s.turns.forEach((t, i) => t.content.toLowerCase().includes(q) && hits.push({ key: keyOf(s.id, i), day: `${dayName(s.id)} · ${t.role === "user" ? "you" : "Beep"}`, text: t.content }));
+  const hit = (s: Session, i: number) => hits.push({ key: keyOf(s.id, i), day: `${dayName(s.id)} · ${s.turns[i]!.role === "user" ? "you" : "Beep"}`, text: s.turns[i]!.content });
+  if (topicTurns) for (const r of topicTurns) { const s = history.find((x) => x.id === r.sessionId); if (s?.turns[r.turn]) hit(s, r.turn); }
+  else for (const s of history) s.turns.forEach((t, i) => t.content.toLowerCase().includes(q) && hit(s, i));
   if (!hits.length) list.append(el("li", "hint", "Nothing yet."));
   for (const h of hits.slice(-30).reverse()) {
     const b = btn();
@@ -479,7 +487,7 @@ function renderResults() {
     list.append(li);
   }
 }
-search.addEventListener("input", renderResults);
+search.addEventListener("input", () => renderResults());
 
 function snippet(text: string, q: string) {
   const at = text.toLowerCase().indexOf(q);

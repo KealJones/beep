@@ -1,9 +1,16 @@
-// What the user talks about most, as plain words, for the sidebar.
-// shortcut: word counts over the user's turns; swap for core's multi-label topics once they exist.
+// What the user talks about, for the sidebar: core's topic sorter once the embedder is loaded, most recent first, else
+// the user's most used words. One-off topics (a single turn) are left out; most of the sorter's topics are those.
 
-import { contentWords, type Session } from "@beep/core";
+import { contentWords, labelTopics, type Embed, type Session, type TurnRef } from "@beep/core";
 
-export function topics(history: Session[], limit = 24): { word: string; count: number }[] {
+export function topics(history: Session[], embed?: Embed, limit = 24): { word: string; count: number; turns?: TurnRef[] }[] {
+  // shortcut: re-sorts the whole history on every sidebar render (~35 ms per 250 user turns); keep the sort between
+  // renders once histories get long enough to feel it.
+  if (embed)
+    return labelTopics(history, embed).topics
+      .filter((t) => t.turns.length > 1)
+      .slice(0, limit)
+      .map((t) => ({ word: t.words.slice(0, 2).join(" "), count: t.turns.length, turns: t.turns }));
   // Counted by stem so "dog" and "dogs" add up, shown as the form used most.
   const byStem = new Map<string, { count: number; forms: Map<string, number> }>();
   for (const s of history)
