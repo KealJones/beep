@@ -1192,6 +1192,18 @@ callButton.addEventListener("click", () => {
 // The composers float over their logs; the logs' bottom padding follows their height.
 for (const f of document.querySelectorAll<HTMLElement>(".composer"))
   new ResizeObserver(() => f.parentElement!.style.setProperty("--composer-h", `${f.offsetHeight}px`)).observe(f);
+// A down arrow over each composer whenever its log is scrolled up from the newest message.
+for (const f of document.querySelectorAll<HTMLElement>(".composer")) {
+  const box = f.parentElement!.querySelector<HTMLElement>(".log")!;
+  const down = Object.assign(document.createElement("button"), { type: "button", className: "to-bottom", hidden: true });
+  down.setAttribute("aria-label", "Scroll to the latest message");
+  down.innerHTML = '<svg viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6" /></svg>';
+  down.addEventListener("click", () => box.scrollTo({ top: box.scrollHeight, behavior: "smooth" }));
+  const check = () => (down.hidden = box.scrollHeight - box.scrollTop - box.clientHeight < 80);
+  box.addEventListener("scroll", check, { passive: true });
+  new MutationObserver(check).observe(box, { childList: true, subtree: true, characterData: true });
+  f.prepend(down);
+}
 renderRules();
 renderSpent();
 sync();

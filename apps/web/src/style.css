@@ -156,6 +156,12 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
   background: linear-gradient(to bottom, transparent, var(--bg) 85%);
 }
 .composer > * { pointer-events: auto; }
+/* Sits just above the composer, out of its flow, so showing it doesn't change --composer-h. */
+.to-bottom {
+  position: absolute; top: -26px; left: 50%; transform: translateX(-50%); width: 36px; height: 36px; border-radius: 50%;
+  display: grid; place-items: center; border: 1px solid var(--line); background: var(--panel); color: var(--fg); box-shadow: var(--shadow);
+}
+.to-bottom[hidden] { display: none; }
 .composer > * { max-width: 720px; margin-inline: auto; }
 .status { margin: 0 auto 6px; min-height: 0; font-size: 0.82rem; color: var(--danger); text-align: center; }
 .status:empty { display: none; }
