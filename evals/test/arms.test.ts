@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type Anthropic from "@anthropic-ai/sdk";
-import { buildPacket, PREFETCH_ID, PREFETCH_NOTE, PROFILES, searchHistory, TRUST_NOTE, type Session } from "@beep/core";
+import { buildPacket, PREFETCH_ID, PREFETCH_NOTE, PROFILES, recall, RECALL_HINT, searchHistory, TRUST_NOTE, type Session } from "@beep/core";
 import type { Question } from "../src/longmemeval.ts";
 import { firstMessages } from "../src/arms.ts";
 import { embedderFor } from "../src/embedder.ts";
@@ -154,4 +154,33 @@ test("the eval reader retries an empty answer once with tools off and the last-r
   assert.equal(readers.length, 2);
   assert.equal(readers[1]!.toolChoice, "none");
   assert.match(JSON.stringify(readers[1]!.messages.at(-1)), /No more tool calls this turn/);
+});
+
+class Recaller extends EstimatingModel {
+  reqs: ModelRequest[] = [];
+  override async complete(req: ModelRequest): Promise<ModelResponse> {
+    this.reqs.push(req);
+    const first = req.purpose === "reader" && this.reqs.filter((r) => r.purpose === "reader").length === 1;
+    if (!first) return super.complete(req);
+    const call = { id: "toolu_recall", name: "recall", input: { gaps: ["where the sister is moving", "distance units"] } };
+    return { text: "", toolCalls: [call], content: [{ type: "tool_use", ...call }], usage: { input: 1, output: 1 }, latencyMs: 0 };
+  }
+}
+
+test("the eval reader gets core's recall tool beside search_history, and each gap runs through the question's own search", async () => {
+  for (const arm of ["packet", "bare"] as const) {
+    const model = new Recaller(false);
+    const [answer] = await runEval([question], { model, arms: [arm], reader: "claude-haiku-5-5", judgeModel: "claude-opus-5-5", profile, concurrency: 1 });
+    assert.ok(!answer!.error, answer!.error);
+    const readers = model.reqs.filter((r) => r.purpose === "reader");
+    assert.deepEqual(readers[0]!.tools?.map((t) => t.name), ["search_history", "recall"]);
+    assertValidRequest(readers[1]!.messages);
+    const result = (readers[1]!.messages.at(-1)!.content as Anthropic.ToolResultBlockParam[])[0]!;
+    assert.equal(result.tool_use_id, "toolu_recall");
+    const search = firstMessages(arm, question, profile).search ?? ((q: string) => searchHistory(question.sessions, q, profile, embedderFor(profile)));
+    assert.equal(result.content, recall(search, ["where the sister is moving", "distance units"]));
+    assert.match(String(result.content), /^Gap: where the sister is moving\n[\s\S]*Denver[\s\S]*\n\nGap: distance units\n[\s\S]*kilometers/);
+    // Told when to use it, in the same notice the web chat's packet carries.
+    assert.ok(JSON.stringify(readers[0]!.messages).includes(RECALL_HINT), arm);
+  }
 });

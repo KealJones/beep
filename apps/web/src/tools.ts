@@ -1,11 +1,11 @@
 // The model's tools, after Squiggle's (github.com/KealJones/squiggle, app/src/tools/bash.js): one `bash` tool on
 // just-bash (a bash interpreter in TypeScript), with custom commands for what a shell in a browser can't do on its
-// own. Plus search_history (core's search, the one the packet uses) and Anthropic's own web search and fetch.
+// own. Plus search_history (core's search, the one the packet uses), recall (several of those searches at once) and Anthropic's own web search and fetch.
 //
 // Files (workspace.ts): /home and /repos (git clones) are kept in this browser (IndexedDB) between chats; /tmp and
 // the rest live for the page. git and gh are Squiggle's (gitcli.js, ghcli.js) on isomorphic-git and Beep's GitHub sign-in.
 
-import { CODE_TOOL, findCode, languageOf, NO_CODE, SEARCH_TOOL, searchHistory, SymbolIndex, type Embed, type Profile, type Session } from "@beep/core";
+import { CODE_TOOL, findCode, languageOf, NO_CODE, recall, RECALL_TOOL, SEARCH_TOOL, searchHistory, SymbolIndex, type Embed, type Profile, type Session } from "@beep/core";
 import { calculate } from "./calc.ts";
 import * as GH from "./github.ts";
 import { runGit } from "./gitcli.js";
@@ -85,6 +85,7 @@ export function toolDefs(model: string) {
       },
     },
     SEARCH_TOOL,
+    RECALL_TOOL,
     CODE_TOOL,
     { type: basic ? "web_search_20250305" : "web_search_20260209", name: "web_search", max_uses: 5 },
     { type: basic ? "web_fetch_20250910" : "web_fetch_20260209", name: "web_fetch", max_uses: 5 },
@@ -136,6 +137,10 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
     const query = String(input.query ?? "");
     return { output: ctx.search ? ctx.search(query) : searchHistory(ctx.history, query, ctx.profile, ctx.embed), isError: false, label: `searched past chats for “${query}”` };
   }
+  if (name === "recall") {
+    const search = ctx.search ?? ((query: string) => searchHistory(ctx.history, query, ctx.profile, ctx.embed));
+    return { output: recall(search, input.gaps), isError: false, label: `recalled ${gapList(input.gaps)}` };
+  }
   if (name === "find_code") {
     const query = String(input.query ?? "");
     const index = ctx.code ? undefined : await codeIndex(ctx.disk, ctx.store);
@@ -145,6 +150,10 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
   if (name === "bash") return bash(String(input.command ?? "").trim(), ctx);
   return { output: `No tool named ${name}.`, isError: true, label: name };
 }
+
+/** A recall call's gaps as one line: “a”, “b”. */
+export const gapList = (gaps: unknown) =>
+  (Array.isArray(gaps) ? gaps : [gaps]).filter((g) => typeof g === "string" && g.trim()).map((g) => `“${g}”`).join(", ") || "nothing";
 
 // ── The shell ────────────────────────────────────────────────────────────
 

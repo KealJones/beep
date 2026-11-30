@@ -27,7 +27,7 @@ export const PRESETS: Record<Preset, string> = {
 
 export const TOOL_NAMES: Record<string, string> = {
   bash: "Shell (files in this browser)",
-  search_history: "Search past chats",
+  search_history: "Search past chats (and recall)",
   web_search: "Web search",
   web_fetch: "Read web pages",
   github_write: "Push to GitHub (not agent/ branches), merge PRs, GitHub API writes",
@@ -57,6 +57,8 @@ export function risky(tool: string, input: Record<string, unknown>): boolean {
 
 /** Whether one tool call may run, must be asked about, or is refused. */
 export function decide(p: Permissions, tool: string, input: Record<string, unknown> = {}): Rule {
+  // recall is several past-chat searches in one call, so search_history's rule covers it.
+  if (tool === "recall") tool = "search_history";
   const site = tool === "web_fetch" ? siteRule(p, siteOf(String(input.url ?? ""))) : undefined;
   if (site === "deny" || p.tools[tool] === "deny") return "deny";
   if (site) return site;

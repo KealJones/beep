@@ -3,7 +3,7 @@
 // tool, so `compaction` stays the classic approach and `compaction-search` is the fair comparison.
 
 import type Anthropic from "@anthropic-ai/sdk";
-import { LAST_ROUND_NOTE, messagePrompt, searchHistory, withNote, estimateTokens, HISTORY_NOTICE, SEARCH_TOOL as CORE_SEARCH_TOOL, type Profile, type Session } from "@beep/core";
+import { LAST_ROUND_NOTE, messagePrompt, recall, RECALL_HINT, RECALL_TOOL as CORE_RECALL_TOOL, searchHistory, withNote, estimateTokens, HISTORY_NOTICE, SEARCH_TOOL as CORE_SEARCH_TOOL, type Profile, type Session } from "@beep/core";
 import { embedderFor } from "./embedder.ts";
 import type { Question } from "./longmemeval.ts";
 import { BilledError, costOf, type ModelClient, type ModelRequest } from "./model.ts";
@@ -56,9 +56,13 @@ export const SYSTEM =
 
 /** core's definition, the one the web chat offers. */
 export const SEARCH_TOOL: Anthropic.Tool = CORE_SEARCH_TOOL;
+/** core's recall tool, offered beside search_history as in the web chat. */
+export const RECALL_TOOL: Anthropic.Tool = CORE_RECALL_TOOL;
+/** The reader's tools whenever it has any. */
+export const TOOLS: Anthropic.Tool[] = [SEARCH_TOOL, RECALL_TOOL];
 
 export const SUMMARY_NOTE = (canSearch: boolean) =>
-  `Earlier chat history was summarized to fit, and the summary may leave details out.${canSearch ? " The search_history tool can reach all of it." : ""}`;
+  `Earlier chat history was summarized to fit, and the summary may leave details out.${canSearch ? ` The search_history tool can reach all of it. ${RECALL_HINT}` : ""}`;
 
 const ask = (q: Question) => `Current date: ${q.date}\n\n${q.question}`;
 
@@ -155,7 +159,7 @@ async function readerLoop(cfg: ArmConfig, calls: Call[], messages: Anthropic.Mes
     // Once searches run out the tool stays defined, since earlier turns use it, but the model can only answer.
     // A tool_use already in the messages (a prefetched lookup) needs the tool defined even with no searches left.
     const defined = maxToolRounds > 0 || messages.some((m) => typeof m.content !== "string" && m.content.some((b) => b.type === "tool_use"));
-    const tools = defined ? { tools: [SEARCH_TOOL], toolChoice: canSearch ? ("auto" as const) : ("none" as const) } : {};
+    const tools = defined ? { tools: TOOLS, toolChoice: canSearch ? ("auto" as const) : ("none" as const) } : {};
     const sent = defined && !canSearch ? withNote(messages, LAST_ROUND_NOTE) : messages;
     const res = await call(cfg, calls, { model: cfg.reader, system: SYSTEM, messages: sent, maxTokens: MAX_OUTPUT, purpose: "reader", ...tools });
     if (!res.text.trim() && !res.toolCalls.length && defined && !retried) {
@@ -164,6 +168,8 @@ async function readerLoop(cfg: ArmConfig, calls: Call[], messages: Anthropic.Mes
     }
     if (!res.toolCalls.length || !canSearch) return { answer: res.text, calls, contextTokens, toolCalls };
     toolCalls += res.toolCalls.length;
+    // The same search function serves search_history and each of recall's gaps, as in the web chat.
+    const find = search ?? ((query: string) => searchHistory(q.sessions, query, cfg.profile, embedderFor(cfg.profile)));
     messages = [
       ...messages,
       { role: "assistant", content: res.content },
@@ -172,7 +178,7 @@ async function readerLoop(cfg: ArmConfig, calls: Call[], messages: Anthropic.Mes
         content: res.toolCalls.map((tc) => ({
           type: "tool_result" as const,
           tool_use_id: tc.id,
-          content: (search ?? ((query: string) => searchHistory(q.sessions, query, cfg.profile, embedderFor(cfg.profile))))(String(tc.input.query ?? "")),
+          content: tc.name === RECALL_TOOL.name ? recall(find, tc.input.gaps) : find(String(tc.input.query ?? "")),
         })),
       },
     ];

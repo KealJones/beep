@@ -54,12 +54,12 @@ test("Do whatever pushes any branch but main/master/gh-pages without asking; wor
 test("web tools that need asking become stand-ins, and an OK turns the real one on for that site", () => {
   const defs = toolDefs("claude-sonnet-5-5");
   const names = (p: Permissions, a = new Set<string>()) => offeredTools(defs, p, a).map((d) => d.name);
-  assert.deepEqual(names(perms({ preset: "auto" })), ["bash", "search_history", "find_code", "web_search", "web_fetch"]);
-  assert.deepEqual(names(perms({ preset: "ask" })), ["bash", "search_history", "find_code", "ask_web_search", "ask_web_fetch"]);
-  assert.deepEqual(names(perms({ preset: "ask" }), new Set(["web_search", "a.com"])), ["bash", "search_history", "find_code", "web_search", "web_fetch", "ask_web_fetch"]);
+  assert.deepEqual(names(perms({ preset: "auto" })), ["bash", "search_history", "recall", "find_code", "web_search", "web_fetch"]);
+  assert.deepEqual(names(perms({ preset: "ask" })), ["bash", "search_history", "recall", "find_code", "ask_web_search", "ask_web_fetch"]);
+  assert.deepEqual(names(perms({ preset: "ask" }), new Set(["web_search", "a.com"])), ["bash", "search_history", "recall", "find_code", "web_search", "web_fetch", "ask_web_fetch"]);
   assert.deepEqual(offeredTools(defs, perms({ preset: "ask" }), new Set(["a.com"])).find((d) => d.name === "web_fetch")?.allowed_domains, ["a.com"]);
   const auto = offeredTools(defs, perms({ preset: "auto", tools: { bash: "deny" }, sites: { "bad.com": "deny", "careful.com": "ask" } }), new Set());
-  assert.deepEqual(auto.map((d) => d.name), ["search_history", "find_code", "web_search", "web_fetch", "ask_web_fetch"]);
+  assert.deepEqual(auto.map((d) => d.name), ["search_history", "recall", "find_code", "web_search", "web_fetch", "ask_web_fetch"]);
   assert.deepEqual(auto.find((d) => d.name === "web_fetch")?.blocked_domains, ["bad.com", "careful.com"]);
   assert.deepEqual(auto.find((d) => d.name === "web_search")?.blocked_domains, ["bad.com"]);
 });

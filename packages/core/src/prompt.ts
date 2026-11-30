@@ -52,6 +52,30 @@ export const SEARCH_TOOL = {
   input_schema: { type: "object" as const, properties: { query: { type: "string", description: "What to look for" } }, required: ["query"] },
 };
 
+/** The recall tool's definition, the same in every entry point; recall runs it. Offered wherever search_history is. */
+export const RECALL_TOOL = {
+  name: "recall",
+  description:
+    "Look up several things you're missing from past chats in one call. List each gap as a short description of what you need (a name, a date, what was decided, what the user asked for). Each gap is searched the way search_history searches, and the results come back grouped by gap.",
+  input_schema: {
+    type: "object" as const,
+    properties: { gaps: { type: "array", items: { type: "string" }, description: "What you're missing, one short description per item" } },
+    required: ["gaps"],
+  },
+};
+/** Most gaps one recall call searches; the rest are named in the result so the model can ask again. */
+export const MAX_GAPS = 5;
+
+/** The recall tool: each gap through this turn's search_history function, results grouped by gap. */
+export function recall(search: (query: string) => string, gaps: unknown): string {
+  const list = (Array.isArray(gaps) ? gaps : [gaps]).map((g) => (typeof g === "string" ? g.trim() : "")).filter(Boolean);
+  if (!list.length) return "No gaps given: pass a list of what you're missing.";
+  const searched = list.slice(0, MAX_GAPS).map((gap) => `Gap: ${gap}\n${search(gap)}`);
+  const skipped = list.slice(MAX_GAPS);
+  if (skipped.length) searched.push(`Not searched (over ${MAX_GAPS} gaps a call): ${skipped.join("; ")}`);
+  return searched.join("\n\n");
+}
+
 export interface MessagePromptInput extends BuildPacketInput {
   system: string;
   /** The text the model gets for the message, when it isn't the message itself (the evals add the question's date). */

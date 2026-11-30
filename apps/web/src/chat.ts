@@ -1,9 +1,9 @@
 // One chat turn: build the packet from history, send it to Claude, and add both turns to history.
 // No DOM here, so the test can run it in Node with a fake fetch.
 
-import { estimateTokens, LAST_ROUND_NOTE, messagePrompt, PROFILES, withNote, type CostCall, type Embed, type Profile, type Session } from "@beep/core";
+import { estimateTokens, LAST_ROUND_NOTE, messagePrompt, PROFILES, REVIEW_MODEL, reviewNote, reviewRequest, REVISE_NOTE, withNote, type CostCall, type Embed, type Profile, type Session } from "@beep/core";
 import { costOf, usageOf, decide, DEFAULT_PERMISSIONS, githubRule, offeredTools, siteOf, spentLastHour, type Permissions, type Spend, type Usage } from "./permissions.ts";
-import { codeIndex, runTool, toolDefs, type ToolContext } from "./tools.ts";
+import { codeIndex, gapList, runTool, toolDefs, type ToolContext } from "./tools.ts";
 
 // The "best guess" trust note is off here: the R&D loop's 50-question run found it about tripled searches and doubled tokens with no accuracy gain.
 // The same profile the evals use, so every entry point runs the same packet.
@@ -67,6 +67,8 @@ export interface TurnOptions {
   mutedRules?: string[];
   /** Cancels the turn: the call throws and history is left as it was. */
   signal?: AbortSignal;
+  /** The reviewer gate (Settings, off by default): a cheaper model checks the reply before it's shown (reviewTurn). */
+  review?: boolean;
 }
 
 /** A file sent with a message: base64 data, as the Messages API takes it. */
@@ -143,7 +145,8 @@ export async function sendTurn(history: Session[], message: string, opts: TurnOp
   const messages: unknown[] = [...prompt.messages];
   withAttachments(messages, opts.attachments);
   messages.push(...prompt.prefetch);
-  const { answer, steps, calls } = await runModel(prompt.system, messages, opts, { history: searchable, profile, store: opts.store, disk: opts.disk, fetch: opts.fetch, embed: opts.embed, search, code });
+  const toolCtx: ToolContext = { history: searchable, profile, store: opts.store, disk: opts.disk, fetch: opts.fetch, embed: opts.embed, search, code };
+  const { answer, steps, calls } = await reviewTurn(await runModel(prompt.system, messages, opts, toolCtx), { rules: packet.rules, message, system: prompt.system, messages, opts, toolCtx });
   // What stood in for the history: the packet and the turns sent raw (the cost meter takes these out for a classic chat).
   const context = tokens + packet.recentTurns.reduce((n, t) => n + estimateTokens(t.content), 0);
 
@@ -183,8 +186,7 @@ export function withAttachments(messages: unknown[], files?: Attachment[]) {
  * The model loop: calls the API, runs tools (asking first where the settings say to), and goes back until it answers.
  * `messages` grows as it goes. With tools off, it's one plain call.
  */
-export async function runModel(system: string, messages: unknown[], opts: TurnOptions, toolCtx: ToolContext, tools = true): Promise<{ answer: string; steps: Step[]; calls: CostCall[] }> {
-  const doFetch = opts.fetch ?? fetch;
+export async function runModel(system: string, messages: unknown[], opts: TurnOptions, toolCtx: ToolContext, tools = true): Promise<ModelRun> {
   const perms = opts.permissions ?? { ...DEFAULT_PERMISSIONS, preset: "auto" as const, capPerHour: Infinity };
   const approved = new Set<string>();
   const steps: Step[] = [];
@@ -198,26 +200,16 @@ export async function runModel(system: string, messages: unknown[], opts: TurnOp
       if (opts.spend && spentLastHour(opts.spend.log) >= perms.capPerHour)
         throw new Error(`That hit your spending cap of $${perms.capPerHour} an hour. Raise it in Settings to keep going.`);
       const at = Date.now();
-      const res = await doFetch("https://api.anthropic.com/v1/messages", {
-        method: "POST",
-        signal: opts.signal,
-        headers: {
-          "content-type": "application/json",
-          "x-api-key": opts.apiKey,
-          "anthropic-version": "2023-06-01",
-          "anthropic-dangerous-direct-browser-access": "true",
-        },
-        body: JSON.stringify({
-          model: opts.model,
-          max_tokens: PROFILE.answerTokens,
-          // The system prompt and tools are the same every turn, so they're cached; the packet after them changes.
-          system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
-          // The retry (tools off) says so too, or the model tends to return nothing again (core's LAST_ROUND_NOTE).
-          // No cap on rounds: a turn runs until the model answers, the hourly spending cap stops it, or you stop it.
-          messages: tools && retried ? withNote(messages as { role: string; content: unknown }[], LAST_ROUND_NOTE) : messages,
-          ...(tools ? { tools: offeredTools(toolDefs(opts.model), perms, approved) } : {}),
-          ...(tools && retried ? { tool_choice: { type: "none" } } : {}),
-        }),
+      const res = await post(opts, {
+        model: opts.model,
+        max_tokens: PROFILE.answerTokens,
+        // The system prompt and tools are the same every turn, so they're cached; the packet after them changes.
+        system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
+        // The retry (tools off) says so too, or the model tends to return nothing again (core's LAST_ROUND_NOTE).
+        // No cap on rounds: a turn runs until the model answers, the hourly spending cap stops it, or you stop it.
+        messages: tools && retried ? withNote(messages as { role: string; content: unknown }[], LAST_ROUND_NOTE) : messages,
+        ...(tools ? { tools: offeredTools(toolDefs(opts.model), perms, approved) } : {}),
+        ...(tools && retried ? { tool_choice: { type: "none" } } : {}),
       });
       body = await res.json().catch(() => null);
       if (!res.ok) throw new Error((body as { error?: { message?: string } } | null)?.error?.message ?? `Anthropic API error ${res.status}`);
@@ -267,11 +259,98 @@ export async function runModel(system: string, messages: unknown[], opts: TurnOp
     stopped = err instanceof Error ? err.message : String(err);
   }
   const final = stopped ? "" : textOf(body?.content ?? []);
-  if (final) return { answer: final, steps, calls: billed };
+  if (final) return { answer: final, steps, calls: billed, finished: true };
   if (!steps.length) throw new Error(`No text in the answer (stop reason: ${body?.stop_reason ?? "unknown"})`);
   const ran = steps.map((s) => s.label ?? s.tool).join("; ");
   const note = `(Stopped before finishing${stopped ? `: ${stopped}` : " without a final reply"}. Tools it ran: ${ran}.)`;
-  return { answer: [...said, note].join("\n\n"), steps, calls: billed };
+  return { answer: [...said, note].join("\n\n"), steps, calls: billed, finished: false };
+}
+
+export interface ModelRun {
+  answer: string;
+  steps: Step[];
+  calls: CostCall[];
+  /** False when the turn stopped before a final reply and `answer` says where it got to. */
+  finished: boolean;
+}
+
+/** One Messages API call from the browser. */
+function post(opts: TurnOptions, body: unknown) {
+  return (opts.fetch ?? fetch)("https://api.anthropic.com/v1/messages", {
+    method: "POST",
+    signal: opts.signal,
+    headers: {
+      "content-type": "application/json",
+      "x-api-key": opts.apiKey,
+      "anthropic-version": "2023-06-01",
+      "anthropic-dangerous-direct-browser-access": "true",
+    },
+    body: JSON.stringify(body),
+  });
+}
+
+export interface ReviewContext {
+  /** The standing rules the packet pinned this turn. */
+  rules: string[];
+  message: string;
+  system: string;
+  /** The turn's messages as runModel left them, ending with the draft; the revision pass carries on from here. */
+  messages: unknown[];
+  opts: TurnOptions;
+  toolCtx: ToolContext;
+}
+
+/**
+ * The reviewer gate, when opts.review is on: one call to core's reviewer (Haiku) with the pinned rules, the message
+ * and the draft. If it flags the draft, the main model gets one revision pass with the note, tools on, as a
+ * continuation of the same turn. Both calls go through the hourly spending cap. A draft that didn't finish isn't
+ * reviewed, and a failed review, a revision that doesn't finish, or the cap keeps the draft. The review shows as a step.
+ */
+export async function reviewTurn(draft: ModelRun, ctx: ReviewContext): Promise<ModelRun> {
+  const { opts } = ctx;
+  if (!opts.review || !draft.finished) return draft;
+  const perms = opts.permissions ?? { ...DEFAULT_PERMISSIONS, capPerHour: Infinity };
+  const overCap = () => Boolean(opts.spend && spentLastHour(opts.spend.log) >= perms.capPerHour);
+  const step: Step = { tool: "review", id: "beep_review", input: { model: REVIEW_MODEL }, label: "checking the reply", running: true };
+  const steps = [...draft.steps, step];
+  const calls = [...draft.calls];
+  const done = (answer: string, label: string, more: Partial<Step> = {}): ModelRun => {
+    delete step.running;
+    Object.assign(step, { label, ...more });
+    opts.onStep?.(steps);
+    return { answer, steps, calls, finished: true };
+  };
+  if (overCap()) return done(draft.answer, "skipped the reply check: at the spending cap");
+  opts.onStep?.(steps);
+  let verdict: string;
+  try {
+    const at = Date.now();
+    const res = await post(opts, reviewRequest({ rules: ctx.rules, message: ctx.message, draft: draft.answer }));
+    const body: { content?: Block[]; usage?: Usage; error?: { message?: string } } | null = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(body?.error?.message ?? `Anthropic API error ${res.status}`);
+    opts.spend?.record({ at: Date.now(), usd: costOf(REVIEW_MODEL, body?.usage) });
+    calls.push({ at, model: REVIEW_MODEL, ...usageOf(body?.usage) });
+    verdict = textOf(body?.content ?? []);
+  } catch (err) {
+    if (opts.signal?.aborted) throw err;
+    return done(draft.answer, "couldn't check the reply", { output: err instanceof Error ? err.message : String(err), isError: true });
+  }
+  const note = reviewNote(verdict);
+  if (!note) return done(draft.answer, "checked the reply: fine", { output: verdict });
+  if (overCap()) return done(draft.answer, "the reply check flagged something, but the spending cap stopped the revision", { output: verdict });
+  Object.assign(step, { label: "the reply check flagged something: revising", output: verdict });
+  delete step.running;
+  ctx.messages.push({ role: "user", content: REVISE_NOTE(note) });
+  try {
+    const revised = await runModel(ctx.system, ctx.messages, { ...opts, onStep: (s) => opts.onStep?.([...steps, ...s]) }, ctx.toolCtx);
+    steps.push(...revised.steps);
+    calls.push(...revised.calls);
+    if (!revised.finished) return done(draft.answer, "the reply check flagged something; the revision didn't finish, so this is the first reply", { output: verdict });
+    return done(revised.answer, "the reply check flagged something, so it was revised", { output: verdict });
+  } catch (err) {
+    if (opts.signal?.aborted) throw err;
+    return done(draft.answer, "the reply check flagged something; the revision failed, so this is the first reply", { output: `${verdict}\n\n${err instanceof Error ? err.message : String(err)}` });
+  }
 }
 
 const textOf = (content: Block[]) => content.filter((b) => b.type === "text").map((b) => b.text).join("");
@@ -294,7 +373,8 @@ async function gated(name: string, input: Record<string, unknown>, perms: Permis
   const rule = decide(perms, name, input);
   const label = name === "bash" ? `$ ${String(input.command ?? "").replace(/\s+/g, " ").slice(0, 80)}` : name;
   if (rule === "deny") return { output: "The user's settings block this tool.", isError: true, label };
-  if (rule === "ask" && !(await opts.approve?.({ tool: name, label: name === "bash" ? "Run this command?" : name === "find_code" ? "Look up code in your files?" : "Search your past chats?", detail: name === "bash" ? String(input.command ?? "") : String(input.query ?? "") })))
+  const detail = name === "bash" ? String(input.command ?? "") : name === "recall" ? gapList(input.gaps) : String(input.query ?? "");
+  if (rule === "ask" && !(await opts.approve?.({ tool: name === "recall" ? "search_history" : name, label: name === "bash" ? "Run this command?" : name === "find_code" ? "Look up code in your files?" : "Search your past chats?", detail })))
     return { output: "The user said no to this.", isError: true, label };
   // A push or GitHub write inside the command asks on its own; `fresh` (workflow changes) asks even after "Always allow".
   // "Always allow" there remembers that one grant (repo + branch, or repo + action), not every GitHub write.
@@ -342,6 +422,7 @@ function startLabel(b: Block): string {
   const input = b.input ?? {};
   if (b.name === "bash") return `$ ${String(input.command ?? "").replace(/\s+/g, " ").slice(0, 80)}`;
   if (b.name === "search_history") return `searching past chats for “${input.query ?? ""}”`;
+  if (b.name === "recall") return `recalling ${gapList(input.gaps)}`;
   if (b.name === "ask_web_search") return `asking to search the web for “${input.query ?? ""}”`;
   if (b.name === "ask_web_fetch") return `asking to read ${input.url ?? "a page"}`;
   return String(b.name);

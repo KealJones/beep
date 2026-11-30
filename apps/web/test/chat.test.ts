@@ -43,7 +43,7 @@ test("a turn sends system, packet, the message, then the packet's search as a se
   assert.equal(body.model, "claude-sonnet-5-5");
   assert.match(body.system[0].text, /Today is 2026\/11\/26 \(Thu\)/);
   assert.match(body.messages[0].content, /^<packet>[\s\S]*already ran tool calls[\s\S]*<\/packet>$/);
-  assert.deepEqual(body.tools.map((t: { name: string }) => t.name), ["bash", "search_history", "find_code", "web_search", "web_fetch"]);
+  assert.deepEqual(body.tools.map((t: { name: string }) => t.name), ["bash", "search_history", "recall", "find_code", "web_search", "web_fetch"]);
   assert.deepEqual(body.messages.at(-3), { role: "user", content: "Does Biscuit still hate the vacuum?" });
   assert.deepEqual(body.messages.at(-2), { role: "assistant", content: [{ type: "tool_use", id: PREFETCH_ID, name: "search_history", input: { query: "Does Biscuit still hate the vacuum?" } }] });
   const found = body.messages.at(-1).content[0];
@@ -153,6 +153,8 @@ test("when the user's settings block search_history, the search stays in the pac
   assert.match(body.messages[0].content, /^<packet>[\s\S]*Biscuit hates the vacuum[\s\S]*<\/packet>$/);
   assert.ok(!JSON.stringify(body.messages).includes("tool_use"));
   assert.ok(!body.tools.some((t: { name: string }) => t.name === "search_history"));
+  // recall is more searches of past chats, so the same block covers it.
+  assert.ok(!body.tools.some((t: { name: string }) => t.name === "recall"));
 });
 
 test("with 0 raw turns, today's earlier turns come back through the packet's search instead", async () => {
