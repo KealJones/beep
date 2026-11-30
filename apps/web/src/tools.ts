@@ -59,6 +59,8 @@ export interface ToolContext {
   store?: Pick<Storage, "getItem" | "setItem">;
   fetch?: typeof fetch;
   embed?: Embed;
+  /** This turn's search_history (core's messagePrompt), so a prefetched call and the model's own agree word for word. */
+  search?: (query: string) => string;
 }
 
 export interface ToolRun {
@@ -72,7 +74,7 @@ export interface ToolRun {
 export async function runTool(name: string, input: Record<string, unknown>, ctx: ToolContext): Promise<ToolRun> {
   if (name === "search_history") {
     const query = String(input.query ?? "");
-    return { output: searchHistory(ctx.history, query, ctx.profile, ctx.embed), isError: false, label: `searched past chats for “${query}”` };
+    return { output: ctx.search ? ctx.search(query) : searchHistory(ctx.history, query, ctx.profile, ctx.embed), isError: false, label: `searched past chats for “${query}”` };
   }
   if (name === "bash") return bash(String(input.command ?? "").trim(), ctx);
   return { output: `No tool named ${name}.`, isError: true, label: name };

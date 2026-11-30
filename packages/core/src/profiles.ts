@@ -85,6 +85,13 @@ export interface Profile {
   standingRules?: boolean;
   /** Searches the model may run per turn. 0 gives it no search tool. */
   maxToolRounds: number;
+  /**
+   * How the packet's search reaches the model. "block" (default): retrieved units sit in the <packet> block. "tools": the
+   * same search runs as a real search_history call placed after the message, as if the model had made it, and its result
+   * is exactly what that tool returns for that query this turn, so the model can judge the query and search again.
+   * Needs maxToolRounds > 0.
+   */
+  packetAs?: "block" | "tools";
   /** Units one search returns. */
   searchResults: number;
   /** Room kept for the model's answer, thinking included. */

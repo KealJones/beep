@@ -1,13 +1,22 @@
 // One chat turn: build the packet from history, send it to Claude, and add both turns to history.
 // No DOM here, so the test can run it in Node with a fake fetch.
 
-import { estimateTokens, messagePrompt, PROFILES, type CostCall, type Embed, type Session } from "@beep/core";
+import { estimateTokens, messagePrompt, PROFILES, type CostCall, type Embed, type Profile, type Session } from "@beep/core";
 import { costOf, usageOf, decide, DEFAULT_PERMISSIONS, offeredTools, siteOf, spentLastHour, type Permissions, type Spend, type Usage } from "./permissions.ts";
 import { runTool, toolDefs, type ToolContext } from "./tools.ts";
 
 // The "best guess" trust note is off here: the R&D loop's 50-question run found it about tripled searches and doubled tokens with no accuracy gain.
 // The same profile the evals use, so every entry point runs the same packet.
 export const PROFILE = PROFILES.claude;
+/**
+ * The profile a turn runs: the packet's search arrives as a real search_history call the model can judge and run
+ * again. When the user's settings block that tool it can't be offered, so the search goes back in the packet block.
+ */
+export function turnProfile(opts: Pick<TurnOptions, "permissions">, rawTurns = PROFILE.rawTurns): Profile {
+  const blocked = opts.permissions && decide(opts.permissions, "search_history") === "deny";
+  return { ...PROFILE, rawTurns, packetAs: blocked ? "block" : "tools" };
+}
+
 /** Model calls per message at most; the last one gets no tools, so it has to answer. */
 export const MAX_ROUNDS = 12;
 
@@ -100,21 +109,22 @@ export interface TurnResult {
 export async function sendTurn(history: Session[], message: string, opts: TurnOptions): Promise<TurnResult> {
   const today = dayLabel(opts.now ?? new Date());
   // Always a packet, even on a short chat (the profile's switchAt would send it whole), since seeing it is the point.
-  const profile = { ...PROFILE, rawTurns: opts.rawTurns ?? PROFILE.rawTurns };
+  const profile = turnProfile(opts, opts.rawTurns);
   const searchable = opts.extraSessions?.length ? [...history, ...opts.extraSessions] : history;
   // core's messagePrompt, the code the evals run: a packet that found nothing older isn't sent at all.
   const system = `${SYSTEM}${opts.voice ? `\n\n${VOICE_NOTE}` : ""}\n\nToday is ${today}.`;
-  const { packet, sent, prompt } = messagePrompt({ system, history: searchable, message, profile, currentSessionId: today, embed: opts.embed, note: opts.note, mutedRules: opts.mutedRules });
+  const { packet, sent, tokens, prompt, search } = messagePrompt({ system, history: searchable, message, profile, currentSessionId: today, embed: opts.embed, note: opts.note, mutedRules: opts.mutedRules });
   const messages: unknown[] = [...prompt.messages];
   withAttachments(messages, opts.attachments);
-  const { answer, steps, calls } = await runModel(prompt.system, messages, opts, { history: searchable, profile, store: opts.store, fetch: opts.fetch, embed: opts.embed });
+  messages.push(...prompt.prefetch);
+  const { answer, steps, calls } = await runModel(prompt.system, messages, opts, { history: searchable, profile, store: opts.store, fetch: opts.fetch, embed: opts.embed, search });
   // What stood in for the history: the packet and the turns sent raw (the cost meter takes these out for a classic chat).
-  const context = (sent ? packet.tokens : 0) + packet.recentTurns.reduce((n, t) => n + estimateTokens(t.content), 0);
+  const context = tokens + packet.recentTurns.reduce((n, t) => n + estimateTokens(t.content), 0);
 
   let session = history.find((s) => s.id === today);
   if (!session) history.push((session = { id: today, date: today, turns: [] }));
   session.turns.push({ role: "user", content: message + attachedNote(opts.attachments) }, { role: "assistant", content: answer });
-  return { answer, packet: sent, packetTokens: sent ? packet.tokens : 0, rawTurns: packet.recentTurns.length, sessionId: today, turn: session.turns.length - 2, steps, calls, context };
+  return { answer, packet: sent, packetTokens: tokens, rawTurns: packet.recentTurns.length, sessionId: today, turn: session.turns.length - 2, steps, calls, context };
 }
 
 /** "[Attached: a.png, b.pdf]" on the saved turn, so later packets and searches know a file came with it. */

@@ -2,6 +2,10 @@
 
 Newest first. Each entry says what was decided and, where it matters, what it replaced.
 
+## 2026-11-30
+
+- **The packet's search is a real tool call** (`packetAs: "tools"`, on in the web chat). It runs as a `search_history` call placed after the message with its query showing, and its result comes from the same per-turn search function the model's own `search_history` calls use, so the same query in the same turn returns the same text. The packet isn't privileged: it's a demo of what the tool returns, and the model can judge the query and search again. That turn's search leaves out the turns riding along raw. Replaces the eval-only `packet-tools` arm, which rendered the packet's units as a fake result the tool wouldn't actually return.
+
 ## 2026-11-26
 
 - **Storage is either/or.** GitHub sync for people who want their history in a repo they own (built in the web app), and a hosted service with accounts for everyone else (not built). Replaces the 2026-11-25 entry that ruled GitHub out for regular users.

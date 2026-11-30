@@ -3,9 +3,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type Anthropic from "@anthropic-ai/sdk";
-import { buildPacket, PROFILES, TRUST_NOTE, type Session } from "@beep/core";
+import { buildPacket, PREFETCH_ID, PREFETCH_NOTE, PROFILES, searchHistory, TRUST_NOTE, type Session } from "@beep/core";
 import type { Question } from "../src/longmemeval.ts";
-import { firstMessages, packetAsToolCall, PACKET_TOOL_ID } from "../src/arms.ts";
+import { firstMessages } from "../src/arms.ts";
+import { embedderFor } from "../src/embedder.ts";
 import { EstimatingModel } from "../src/estimate.ts";
 import type { ModelRequest, ModelResponse } from "../src/model.ts";
 import { runEval } from "../src/run.ts";
@@ -37,8 +38,18 @@ const question: Question = {
 const profile = { ...PROFILES.claude, switchAt: 500 };
 const text = (m: Anthropic.MessageParam) => (typeof m.content === "string" ? m.content : m.content.map((b) => (b.type === "text" ? b.text : "")).join(""));
 
-/** The Messages API's rules: user first, roles alternate, and each tool_result answers a tool_use in the turn just before it, results first. */
-function assertValidRequest(messages: Anthropic.MessageParam[]) {
+/**
+ * The Messages API's rules: user first, and each tool_result answers a tool_use in the turn just before it, results
+ * first. Back-to-back turns from one role are joined first, as the API does.
+ */
+function assertValidRequest(sent: Anthropic.MessageParam[]) {
+  const blocks = (c: Anthropic.MessageParam["content"]) => (typeof c === "string" ? [{ type: "text" as const, text: c }] : c);
+  const messages: Anthropic.MessageParam[] = [];
+  for (const m of sent) {
+    const last = messages.at(-1);
+    if (last?.role === m.role) messages[messages.length - 1] = { role: m.role, content: [...blocks(last.content), ...blocks(m.content)] } as Anthropic.MessageParam;
+    else messages.push(m);
+  }
   assert.equal(messages[0]!.role, "user");
   messages.forEach((m, i) => {
     if (i) assert.notEqual(m.role, messages[i - 1]!.role, `turn ${i} repeats a role`);
@@ -53,33 +64,32 @@ function assertValidRequest(messages: Anthropic.MessageParam[]) {
   });
 }
 
-test("packet-tools carries the packet as a search_history call and result, then the question", () => {
+test("packet-tools: the packet's search is a real search_history call after the question, and running it again gives the same text", () => {
   const packet = buildPacket({ history: question.sessions, message: question.question, profile });
-  const { messages, contextTokens } = firstMessages("packet-tools", question, profile);
+  const { messages, contextTokens, search } = firstMessages("packet-tools", question, profile);
   assertValidRequest(messages);
-  assert.equal(contextTokens, packet.tokens);
-  assert.equal(messages.length, 3);
-  const [head, call, result] = messages;
-  const cut = packet.text.indexOf("\n\nRetrieved history");
-  assert.equal(head!.content, `<packet>\n${packet.text.slice(0, cut)}\n</packet>`);
-  assert.deepEqual(call!.content, [{ type: "tool_use", id: PACKET_TOOL_ID, name: "search_history", input: { query: question.question } }]);
-  const blocks = result!.content as Anthropic.ContentBlockParam[];
-  assert.deepEqual(blocks[0], { type: "tool_result", tool_use_id: PACKET_TOOL_ID, content: packet.text.slice(cut + 2) });
-  assert.match(String((blocks[0] as Anthropic.ToolResultBlockParam).content), /Denver/);
-  assert.equal(text(result!), `Current date: ${question.date}\n\n${question.question}`);
-  // Same words as `packet`, just moved.
-  const plain = firstMessages("packet", question, profile).messages.map(text).join("");
-  assert.equal(plain.replace("<packet>\n", "").replace("\n</packet>", ""), packet.text + `Current date: ${question.date}\n\n${question.question}`);
+  assert.deepEqual(messages.map((m) => m.role), ["user", "user", "assistant", "user"]);
+  const [head, asked, call, result] = messages;
+  // The block keeps the notice and rules, not the search output, and says a search already ran.
+  assert.equal(head!.content, `<packet>\n${packet.head}\n\n${PREFETCH_NOTE}\n</packet>`);
+  assert.match(text(head!), /Standing rules/);
+  assert.doesNotMatch(text(head!), /Retrieved history|Denver/);
+  assert.equal(asked!.content, `Current date: ${question.date}\n\n${question.question}`);
+  assert.deepEqual(call!.content, [{ type: "tool_use", id: PREFETCH_ID, name: "search_history", input: { query: question.question } }]);
+  const output = ((result!.content as Anthropic.ContentBlockParam[])[0] as Anthropic.ToolResultBlockParam).content;
+  assert.match(String(output), /Denver/);
+  // The reader's own call with the same query gets the same text, from the same search the plain tool runs.
+  assert.equal(search!(question.question), output);
+  assert.equal(searchHistory(question.sessions, question.question, profile, embedderFor(profile)), output);
+  assert.ok(contextTokens > 0);
 });
 
-test("packet-tools: a closed gate shows no call, an empty search shows the tool's empty result", () => {
-  const packet = buildPacket({ history: question.sessions, message: question.question, profile });
-  const closed = packetAsToolCall({ ...packet, retrieved: false, text: "Earlier chat history was left out to fit." }, "hi");
-  assert.deepEqual(closed.map((m) => m.role), ["user", "user"]);
-  assert.ok(!JSON.stringify(closed).includes("tool_use"));
-  const empty = packetAsToolCall({ ...packet, text: "Earlier chat history was left out to fit." }, "hi");
-  assertValidRequest(empty);
-  assert.equal(((empty[2]!.content as Anthropic.ContentBlockParam[])[0] as Anthropic.ToolResultBlockParam).content, "No matches.");
+test("packet-tools: a closed gate makes no call, and a search that finds nothing shows the tool's own empty result", () => {
+  const thanks = firstMessages("packet-tools", { ...question, question: "thanks!!" }, profile).messages;
+  assert.ok(!JSON.stringify(thanks).includes("tool_use"));
+  const nothing = firstMessages("packet-tools", { ...question, question: "zyxwv qwertyuiop?" }, profile).messages;
+  assertValidRequest(nothing);
+  assert.equal(((nothing.at(-1)!.content as Anthropic.ContentBlockParam[])[0] as Anthropic.ToolResultBlockParam).content, "No matches.");
 });
 
 class Capture extends EstimatingModel {
@@ -93,7 +103,7 @@ class Capture extends EstimatingModel {
   }
 }
 
-test("every packet-tools reader request stays valid through search rounds, and keeps the tool defined with no searches", async () => {
+test("every packet-tools reader request stays valid through search rounds; with no searches it falls back to the block", async () => {
   for (const maxToolRounds of [2, 0]) {
     const model = new Capture(true);
     const [answer] = await runEval([question], { model, arms: ["packet-tools"], reader: "claude-haiku-5-5", judgeModel: "claude-opus-5-5", profile: { ...profile, maxToolRounds }, concurrency: 1 });
@@ -102,10 +112,12 @@ test("every packet-tools reader request stays valid through search rounds, and k
     assert.equal(readers.length, maxToolRounds + 1);
     for (const r of readers) {
       assertValidRequest(r.messages);
-      // A tool_use in the history needs the tool defined, even when the reader may only answer.
-      assert.equal(r.tools?.[0]?.name, "search_history");
+      // A tool_use in the history needs the tool defined, even when the reader may only answer. With no searches at
+      // all the model has no tool, so the search stays in the block and there's no call to define it for.
+      if (maxToolRounds) assert.equal(r.tools?.[0]?.name, "search_history");
+      else assert.ok(!r.tools && !JSON.stringify(r.messages).includes("tool_use"));
     }
-    assert.equal(readers.at(-1)!.toolChoice, "none");
+    if (maxToolRounds) assert.equal(readers.at(-1)!.toolChoice, "none");
     // The estimate's searches use the question, not the packet head.
     if (maxToolRounds) assert.match(JSON.stringify(readers[1]!.messages), /"query":"Current date: [^"]*Where is my sister moving\?"/);
   }
