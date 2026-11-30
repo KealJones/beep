@@ -3,7 +3,7 @@
 // tool, so `compaction` stays the classic approach and `compaction-search` is the fair comparison.
 
 import type Anthropic from "@anthropic-ai/sdk";
-import { messagePrompt, searchHistory, estimateTokens, HISTORY_NOTICE, SEARCH_TOOL as CORE_SEARCH_TOOL, type Profile, type Session } from "@beep/core";
+import { LAST_ROUND_NOTE, messagePrompt, searchHistory, withNote, estimateTokens, HISTORY_NOTICE, SEARCH_TOOL as CORE_SEARCH_TOOL, type Profile, type Session } from "@beep/core";
 import { embedderFor } from "./embedder.ts";
 import type { Question } from "./longmemeval.ts";
 import { BilledError, costOf, type ModelClient, type ModelRequest } from "./model.ts";
@@ -148,13 +148,20 @@ function summarize(q: Question, cfg: ArmConfig): Promise<{ context: string; call
 async function readerLoop(cfg: ArmConfig, calls: Call[], messages: Anthropic.MessageParam[], contextTokens: number, q: Question, search?: (query: string) => string): Promise<ArmResult> {
   const { maxToolRounds } = cfg.profile;
   let toolCalls = 0;
+  let retried = false;
   for (let round = 0; ; round++) {
-    const canSearch = round < maxToolRounds;
+    // As in the web chat's loop: an empty reply gets one more try with tools off, and a forced last round says so.
+    const canSearch = round < maxToolRounds && !retried;
     // Once searches run out the tool stays defined, since earlier turns use it, but the model can only answer.
     // A tool_use already in the messages (a prefetched lookup) needs the tool defined even with no searches left.
     const defined = maxToolRounds > 0 || messages.some((m) => typeof m.content !== "string" && m.content.some((b) => b.type === "tool_use"));
     const tools = defined ? { tools: [SEARCH_TOOL], toolChoice: canSearch ? ("auto" as const) : ("none" as const) } : {};
-    const res = await call(cfg, calls, { model: cfg.reader, system: SYSTEM, messages, maxTokens: MAX_OUTPUT, purpose: "reader", ...tools });
+    const sent = defined && !canSearch ? withNote(messages, LAST_ROUND_NOTE) : messages;
+    const res = await call(cfg, calls, { model: cfg.reader, system: SYSTEM, messages: sent, maxTokens: MAX_OUTPUT, purpose: "reader", ...tools });
+    if (!res.text.trim() && !res.toolCalls.length && defined && !retried) {
+      retried = true;
+      continue;
+    }
     if (!res.toolCalls.length || !canSearch) return { answer: res.text, calls, contextTokens, toolCalls };
     toolCalls += res.toolCalls.length;
     messages = [

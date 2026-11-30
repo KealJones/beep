@@ -220,3 +220,62 @@ test("trimSteps cuts long outputs for this browser and marks them", () => {
   assert.equal(long!.output!.length, 4002);
   assert.deepEqual(short, { label: "b", output: "ok" });
 });
+
+function scripted(replies: (object | number)[]) {
+  const sent: { messages: { role: string; content: unknown }[]; tool_choice?: unknown }[] = [];
+  const fetch = (async (_url: string, init: RequestInit) => {
+    sent.push(JSON.parse(String(init.body)));
+    const r = replies[sent.length - 1]!;
+    return typeof r === "number" ? new Response(JSON.stringify({ error: { message: "Overloaded" } }), { status: r }) : new Response(JSON.stringify(r), { status: 200 });
+  }) as unknown as typeof globalThis.fetch;
+  return { fetch, sent };
+}
+
+test("a reply that ends with no text after tool calls is asked again with tools off", async () => {
+  const api = scripted([
+    { content: [{ type: "text", text: "Checking." }, { type: "tool_use", id: "t1", name: "search_history", input: { query: "vacuum" } }], stop_reason: "tool_use" },
+    { content: [], stop_reason: "end_turn" },
+    { content: [{ type: "text", text: "Nothing about a vacuum yet." }], stop_reason: "end_turn" },
+  ]);
+  const history: Session[] = [];
+  const result = await sendTurn(history, "did I mention a vacuum?", { apiKey: "k", model: "m", now, fetch: api.fetch });
+  assert.equal(api.sent.length, 3);
+  assert.deepEqual(api.sent[2]!.tool_choice, { type: "none" });
+  // The empty reply isn't sent back; the retry ends on the tool result again.
+  assert.equal(api.sent[2]!.messages.at(-1)!.role, "user");
+  assert.equal(result.answer, "Nothing about a vacuum yet.");
+});
+
+test("a turn that fails after tools ran is kept with a note of where it stopped", async () => {
+  const api = scripted([
+    { content: [{ type: "text", text: "Starting the job." }, { type: "tool_use", id: "t1", name: "search_history", input: { query: "job" } }], stop_reason: "tool_use" },
+    529,
+  ]);
+  const history: Session[] = [];
+  const result = await sendTurn(history, "run it", { apiKey: "k", model: "m", now, fetch: api.fetch });
+  assert.equal(result.steps.length, 1);
+  assert.match(result.answer, /^Starting the job\.\n\n\(Stopped before finishing: Overloaded\. Tools it ran: .+\.\)$/);
+  assert.deepEqual(history[0]!.turns.map((t) => t.role), ["user", "assistant"]);
+  assert.equal(history[0]!.turns[1]!.content, result.answer);
+});
+
+test("an empty reply with no tool calls of its own gets one retry with tools off and the last-round note", async () => {
+  const history: Session[] = [{ id: "2026/11/20 (Fri)", date: "2026/11/20 (Fri)", turns: [{ role: "user", content: "My dog Biscuit hates the vacuum." }, { role: "assistant", content: "Poor Biscuit." }] }];
+  const replies = [
+    { content: [], stop_reason: "end_turn" },
+    { content: [{ type: "text", text: "Still does, probably." }], stop_reason: "end_turn" },
+  ];
+  const sent: { messages: { role: string; content: unknown }[]; tool_choice?: unknown }[] = [];
+  const fetch = (async (_url: string, init: RequestInit) => {
+    sent.push(JSON.parse(String(init.body)));
+    return new Response(JSON.stringify(replies[sent.length - 1]), { status: 200 });
+  }) as unknown as typeof globalThis.fetch;
+  const result = await sendTurn(history, "Does Biscuit still hate the vacuum?", { apiKey: "k", model: "m", now, fetch });
+  assert.equal(result.answer, "Still does, probably.");
+  assert.equal(sent.length, 2);
+  assert.equal(sent[0]!.tool_choice, undefined);
+  assert.deepEqual(sent[1]!.tool_choice, { type: "none" });
+  assert.match(JSON.stringify(sent[1]!.messages.at(-1)), /No more tool calls this turn/);
+  // The empty reply isn't kept in the conversation sent back.
+  assert.equal(sent[1]!.messages.length, sent[0]!.messages.length);
+});

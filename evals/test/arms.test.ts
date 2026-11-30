@@ -135,3 +135,23 @@ test("packet-notrust and packet-norules differ from packet only in the part they
   // Everything after the first message (the question) is the same.
   for (const arm of ["packet-notrust", "packet-norules"] as const) assert.deepEqual(firstMessages(arm, question, trusting).messages.slice(1), firstMessages("packet", question, trusting).messages.slice(1));
 });
+
+class EmptyOnce extends EstimatingModel {
+  reqs: ModelRequest[] = [];
+  override async complete(req: ModelRequest): Promise<ModelResponse> {
+    this.reqs.push(req);
+    const res = await super.complete(req);
+    if (req.purpose === "reader" && this.reqs.filter((r) => r.purpose === "reader").length === 1) return { ...res, text: "", toolCalls: [], content: [] };
+    return res;
+  }
+}
+
+test("the eval reader retries an empty answer once with tools off and the last-round note, like the web chat", async () => {
+  const model = new EmptyOnce(true);
+  const [answer] = await runEval([question], { model, arms: ["packet"], reader: "claude-haiku-5-5", judgeModel: "claude-opus-5-5", profile, concurrency: 1 });
+  assert.ok(!answer!.error, answer!.error);
+  const readers = model.reqs.filter((r) => r.purpose === "reader");
+  assert.equal(readers.length, 2);
+  assert.equal(readers[1]!.toolChoice, "none");
+  assert.match(JSON.stringify(readers[1]!.messages.at(-1)), /No more tool calls this turn/);
+});
