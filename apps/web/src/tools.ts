@@ -128,6 +128,28 @@ let lib: Promise<JustBash> | null = null;
 let tmpFs: InstanceType<JustBash["InMemoryFs"]> | null = null;
 const links = new Map<string, string>();
 
+export const SHELL_GONE =
+  "The shell couldn't load its code. That usually means Beep was updated while this tab was open, so the old file is gone. Tell the user to reload the page and send the message again.";
+
+/**
+ * The shell's code. A failed load isn't kept, so the next call tries again, and one retry happens right away. The page
+ * calls this once it's loaded (warmShell), so a tab open across a deploy already has it instead of asking for a file
+ * the deploy removed.
+ */
+export async function loadShell(): Promise<JustBash> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await (lib ??= import("just-bash/browser"));
+    } catch (e) {
+      lib = null;
+      if (attempt) throw Object.assign(new Error(SHELL_GONE), { cause: e });
+    }
+  }
+}
+
+/** Loads the shell's code in the background once the page is idle. */
+export const warmShell = () => void loadShell().catch(() => {});
+
 /** Forget the page's /tmp and links (after Delete everything or an import). */
 export function resetShell() {
   tmpFs = null;
@@ -195,7 +217,12 @@ export async function clearFiles(disk?: Disk) {
 async function bash(command: string, ctx: ToolContext): Promise<ToolRun> {
   const label = `$ ${command.replace(/\s+/g, " ").slice(0, 80)}`;
   if (!command) return { output: "The command was empty. Put the whole shell line in command, e.g. ls /home or man.", isError: true, label };
-  const L = await (lib ??= import("just-bash/browser"));
+  let L: JustBash;
+  try {
+    L = await loadShell();
+  } catch (e) {
+    return { output: (e as Error).message, isError: true, label };
+  }
   let disk: Disk;
   try {
     disk = ctx.disk ?? (await openDisk());

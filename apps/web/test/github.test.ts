@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Session } from "@beep/core";
 import * as GH from "../src/github.ts";
+import { trimSteps } from "../src/chat.ts";
 
 function memStore() {
   const m = new Map<string, string>();
@@ -136,7 +137,7 @@ test("pulls turns another browser saved, keeps this browser's own, and skips del
   const saved = (d: string, n: number, message: string, answer?: string) => ({ day: d, turn: n, message, answer, packet: `P${n}`, packetTokens: 3 });
   const blobs: Record<string, unknown> = {
     s1: saved(day, 1, "hi", "hey!"),
-    s2: saved(day, 2, "from the phone", "phone answer"),
+    s2: { ...saved(day, 2, "from the phone", "phone answer"), steps: [{ tool: "bash", input: { command: "cat big.txt" }, label: "$ cat big.txt", output: "y".repeat(5000) }] },
     s3: saved(other, 1, "old day", "old answer"),
   };
   let gets = 0;
@@ -158,7 +159,12 @@ test("pulls turns another browser saved, keeps this browser's own, and skips del
   // This browser has the first turn of the day and one the phone never saw.
   const h: Session[] = [{ id: day, date: day, turns: [{ role: "user", content: "hi" }, { role: "assistant", content: "hey!" }, { role: "user", content: "desktop only" }, { role: "assistant", content: "desk answer" }] }];
   const p: GH.Packets = { [`${day}#2`]: { text: "DESK", tokens: 1 } };
-  assert.equal(await GH.pull(env, h, p), 2);
+  const kept: Record<string, string> = {};
+  assert.equal(await GH.pull(env, h, p, () => true, (k, steps) => (kept[k] = steps[0]!.output!)), 2);
+  // The whole record goes to keepFull; this browser's packet gets the trimmed copy.
+  assert.equal(kept[`${day}#2`]!.length, 5000);
+  assert.equal(p[`${day}#2`]!.steps![0]!.truncated, true);
+  assert.ok(p[`${day}#2`]!.steps![0]!.output!.length < 4100);
   assert.deepEqual(h.map((s) => s.id), [other, day]);
   assert.deepEqual(h[1]!.turns.map((t) => t.content), ["hi", "hey!", "from the phone", "phone answer", "desktop only", "desk answer"]);
   assert.equal(p[`${day}#2`]!.text, "P2");
@@ -179,4 +185,17 @@ test("pulls turns another browser saved, keeps this browser's own, and skips del
   const h2: Session[] = [];
   await GH.pull(fresh, h2, {});
   assert.deepEqual(h2.map((s) => s.id), [day]);
+});
+
+test("the repo gets each turn's whole tool record, and the day file shows a long command whole", () => {
+  const command = `grep -rn "${"x".repeat(120)}" /home`;
+  const whole = [{ tool: "bash", id: "t1", input: { command }, label: `$ ${command.slice(0, 80)}`, output: "z".repeat(6000) }];
+  const p: GH.Packets = { [`${day}#0`]: { text: "N", tokens: 1, steps: trimSteps(whole) } };
+  const env = { store: memStore() };
+  assert.deepEqual(GH.unsyncedKeys(env as never, history()), [`${day}#0`]);
+  const files = GH.changedFiles(history(), p, {}, { [`${day}#0`]: whole });
+  assert.deepEqual(JSON.parse(files["turns/2026-11-27/001.json"]).steps, whole);
+  assert.ok(files["days/2026-11-27.md"]!.includes(`$ ${command}`));
+  // With no whole record at hand, the trimmed copy goes up, marked.
+  assert.equal(JSON.parse(GH.changedFiles(history(), p, {})["turns/2026-11-27/001.json"]).steps[0].truncated, true);
 });

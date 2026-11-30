@@ -6,7 +6,7 @@
 // Threads never wrapped up are listed in every main-chat packet as loose ends.
 
 import { messagePrompt, type Session, type Turn } from "@beep/core";
-import { attachedNote, dayLabel, PROFILE, runModel, SYSTEM, withAttachments, type TurnOptions, type Step } from "./chat.ts";
+import { attachedNote, dayLabel, PROFILE, runModel, SYSTEM, trimSteps, withAttachments, type TurnOptions, type Step } from "./chat.ts";
 
 export interface Thread {
   id: string;
@@ -85,7 +85,8 @@ export async function sendThreadTurn(thread: Thread, history: Session[], others:
   delete thread.wrap;
   delete thread.after;
   thread.turns.push({ role: "user", content: message + attachedNote(opts.attachments) }, { role: "assistant", content: answer });
-  if (steps.length) (thread.steps ??= {})[thread.turns.length - 2] = steps;
+  // The thread keeps trimmed copies; the caller saves the whole records (Files.saveSteps) for GitHub.
+  if (steps.length) (thread.steps ??= {})[thread.turns.length - 2] = trimSteps(steps);
   return { answer, packet: sent, steps };
 }
 
