@@ -297,7 +297,7 @@ async function gated(name: string, input: Record<string, unknown>, perms: Permis
   const label = name === "bash" ? `$ ${String(input.command ?? "").replace(/\s+/g, " ").slice(0, 80)}` : name;
   if (rule === "deny") return { output: "The user's settings block this tool.", isError: true, label };
   const remember = name === REMEMBER_TOOL.name;
-  const askLabel = name === "bash" ? "Run this command?" : name === "find_code" ? "Look up code in your files?" : remember ? "Save this note?" : "Search your past chats?";
+  const askLabel = name === "bash" ? "Run this command?" : name === "find_code" ? "Look up code in your files?" : remember ? "Remember this for later chats?" : "Search your past chats?";
   const detail = name === "bash" ? String(input.command ?? "") : remember ? `${input.topic ?? ""}: ${input.value ?? ""}` : String(input.query ?? "");
   if (rule === "ask" && !(await opts.approve?.({ tool: name, label: askLabel, detail })))
     return { output: "The user said no to this.", isError: true, label };

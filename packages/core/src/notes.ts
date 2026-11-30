@@ -83,7 +83,8 @@ export function notesFromTurn(content: string, from: TurnRef, date?: string): No
 /**
  * Every note in the user turns of a history, oldest first. `skip` leaves out turns already riding along raw.
  * `saved` are notes the remember tool saved; they join in turn order, after the rule notes of their own turn, so the
- * newest value of a topic wins whichever path saved it. A rule note its turn's saved note already covers is dropped.
+ * newest value of a topic wins whichever path saved it. A rule note its turn's saved note already covers (a shared
+ * topic word, and every word of its value) is dropped.
  */
 export function extractNotes(history: Session[], skip: (ref: TurnRef) => boolean = () => false, saved: Note[] = []): Note[] {
   const out: Note[] = [];
@@ -96,7 +97,12 @@ export function extractNotes(history: Session[], skip: (ref: TurnRef) => boolean
   const kept = saved.filter((n) => !skip(n.from));
   if (!kept.length) return out;
   const same = (a: TurnRef, b: TurnRef) => a.sessionId === b.sessionId && a.turn === b.turn;
-  const covered = (n: Note) => kept.some((s) => same(s.from, n.from) && contentWords(n.value).every((w) => contentWords(s.value).includes(w)));
+  // Covered: same turn, the topics share a word, and the saved value has every word of the rule note's value.
+  const covered = (n: Note) => {
+    const words = contentWords(n.value);
+    const topic = contentWords(n.topic);
+    return words.length > 0 && kept.some((s) => same(s.from, n.from) && contentWords(s.topic).some((w) => topic.includes(w)) && words.every((w) => contentWords(s.value).includes(w)));
+  };
   // Date first (dates sort as text), then place in the history, then turn; a saved note goes after its turn's rule notes.
   const at = new Map(history.map((s, i) => [s.id, i]));
   const key = (n: Note, own: number) => {

@@ -458,7 +458,8 @@ function saveToGitHub(loud = false) {
       if (threads.length && threadsJson !== localStorage.getItem("beep:threads-saved")) sending["threads.json"] = Files.toBase64(new TextEncoder().encode(JSON.stringify(await withFullSteps(threads), null, 2) + "\n"));
       // Turns saved from another browser come in first, so this save never writes over them. Note marks merge too.
       const marksBefore = JSON.stringify(noteMarks);
-      const pulled = !replying() && (await GH.pull(ghEnv, history, packets, () => !replying(), (k, s) => void Files.saveSteps(k, s).catch(() => {}), { [R.MARKS_FILE]: (json) => R.mergeMarks(noteMarks, json as R.NoteMarks) }));
+      const pulling = !replying();
+      const pulled = pulling && (await GH.pull(ghEnv, history, packets, () => !replying(), (k, s) => void Files.saveSteps(k, s).catch(() => {}), { [R.MARKS_FILE]: (json) => R.mergeMarks(noteMarks, json as R.NoteMarks) }));
       const marksJson = JSON.stringify(noteMarks);
       if (marksJson !== marksBefore) saveMarks();
       if (pulled || marksJson !== marksBefore) {
@@ -466,8 +467,10 @@ function saveToGitHub(loud = false) {
         renderLog();
         renderSidebar();
       }
-      // The marks go up whole once they've changed, after the pull so another device's marks are already in.
-      if (marksJson !== "{}" && marksJson !== localStorage.getItem("beep:note-marks-saved")) sending[R.MARKS_FILE] = Files.toBase64(new TextEncoder().encode(JSON.stringify(noteMarks, null, 2) + "\n"));
+      // The marks go up whole once they've changed, and only after a pull merged in another device's; a skipped pull
+      // leaves them for the next save.
+      const marksOut = R.marksUpload(noteMarks, localStorage.getItem("beep:note-marks-saved"), pulling);
+      if (marksOut) sending[R.MARKS_FILE] = Files.toBase64(new TextEncoder().encode(JSON.stringify(noteMarks, null, 2) + "\n"));
       const full: Record<string, Step[]> = {};
       for (const k of GH.unsyncedKeys(ghEnv, history)) {
         for (const key of [k, `${k}:prefetch`]) {
@@ -478,7 +481,7 @@ function saveToGitHub(loud = false) {
       await GH.sync(ghEnv, history, packets, new Date(), sending, full);
       for (const k of Object.keys(sending)) delete unsavedFiles[k];
       if (sending["threads.json"]) localStorage.setItem("beep:threads-saved", threadsJson);
-      if (sending[R.MARKS_FILE]) localStorage.setItem("beep:note-marks-saved", marksJson);
+      if (marksOut) localStorage.setItem("beep:note-marks-saved", marksOut);
       ghSaved = new Date();
       renderGitHub();
     } catch (err) {
@@ -535,7 +538,13 @@ function renderSidebar() {
     const li = el("li");
     const go = btn("go", `${n.topic}: ${n.value}`);
     go.append(el("small", "", ` · ${n.date ?? ""}`));
-    go.addEventListener("click", () => jumpTo(keyOf(n.from.sessionId, n.from.turn)));
+    // A side thread's note opens its thread, since its turns have no row in the main chat.
+    const thread = n.thread && threads.find((t) => t.id === n.thread);
+    go.addEventListener("click", () => {
+      if (!thread) return jumpTo(keyOf(n.from.sessionId, n.from.turn));
+      if (narrow.matches) setSidebar(false);
+      showThread(thread);
+    });
     const del = btn("icon");
     del.setAttribute("aria-label", `Remove the note ${n.topic}`);
     del.innerHTML = BIN;

@@ -11,6 +11,8 @@ import { threadSessionId, type Thread } from "./threads.ts";
 /** A remembered note with the key its marks use. */
 export interface SavedNote extends Note {
   key: string;
+  /** The side thread it was saved in, if any; its turns have no row in the main chat. */
+  thread?: string;
 }
 
 /** Note key → whether it's removed, and when that was last set (the latest setting wins on a merge). */
@@ -40,9 +42,18 @@ export function rememberedNotes(packets: Packets, threads: Thread[], marks: Note
     const day = key.slice(0, at);
     return notesFromSteps(p.steps, day, Number(key.slice(at + 1)), day);
   });
-  const side = threads.flatMap((t) => Object.entries(t.steps ?? {}).flatMap(([i, steps]) => notesFromSteps(steps, threadSessionId(t), Number(i), t.day)));
+  const side = threads.flatMap((t) => Object.entries(t.steps ?? {}).flatMap(([i, steps]) => notesFromSteps(steps, threadSessionId(t), Number(i), t.day).map((n) => ({ ...n, thread: t.id }))));
   const order = (n: SavedNote) => `${n.date ?? ""}|${String(n.from.turn).padStart(6, "0")}`;
   return [...main, ...side].filter((n) => !marks[n.key]?.removed).sort((a, b) => order(a).localeCompare(order(b)));
+}
+
+/**
+ * The marks file to upload, or nothing. Only after a pull that ran: the file goes up whole, so sending it without the
+ * repo's marks merged in first would write over another device's.
+ */
+export function marksUpload(marks: NoteMarks, lastSent: string | null, pulled: boolean): string | undefined {
+  const json = JSON.stringify(marks);
+  return pulled && json !== "{}" && json !== lastSent ? json : undefined;
 }
 
 /** Two sets of marks as one: per note, the setting made last. */

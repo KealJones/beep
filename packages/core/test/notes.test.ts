@@ -99,3 +99,9 @@ test("messagePrompt hands saved notes to the packet, so the web chat and the eva
   const { block } = messagePrompt({ system: "s", history: coffee, message: "what's my coffee order?", profile: PROFILES.claude, notes: [saved] });
   assert.match(block, /oat milk flat white \(remembered, 2026\/04\/02\)/);
 });
+
+test("a remembered note on another topic doesn't drop the same turn's rule note, even with the same value", () => {
+  const history: Session[] = [{ id: "s", date: "2026/04/01", turns: [{ role: "user", content: "My favorite color is green. Also remember my car is green." }] }];
+  const car = rememberNote({ topic: "car", value: "green" }, { sessionId: "s", turn: 0 }, "2026/04/01")!;
+  assert.deepEqual(extractNotes(history, undefined, [car]).map((n) => `${n.topic}: ${n.value}`), ["color: green", "car: green"]);
+});

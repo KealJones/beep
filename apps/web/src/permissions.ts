@@ -56,15 +56,22 @@ export function risky(tool: string, input: Record<string, unknown>): boolean {
   return /\b(rm|rmdir|mv|truncate|shred)\b|\bsed\s+(-\w*\s+)*-i|(^|[^>&\d])>(?![>&])\s*(?!\/tmp\/|\/dev\/null)\S/.test(cmd);
 }
 
+/**
+ * Tools whose effect lasts beyond the turn: a GitHub write, and a remember note (synced, and shown in later packets as
+ * what the user said, so text from a page or a file must not plant one unseen). They ask under every preset, until
+ * the user sets the tool to Allow ("Always allow" on its ask, or in Settings).
+ */
+export const PERSISTS = ["github_write", "remember"];
+
 /** Whether one tool call may run, must be asked about, or is refused. */
 export function decide(p: Permissions, tool: string, input: Record<string, unknown> = {}): Rule {
   const site = tool === "web_fetch" ? siteRule(p, siteOf(String(input.url ?? ""))) : undefined;
   if (site === "deny" || p.tools[tool] === "deny") return "deny";
   if (site) return site;
   if (p.tools[tool]) return p.tools[tool]!;
-  // Like Squiggle's push policy: what can't be undone on GitHub asks under every preset, until "Always allow"
+  // Like Squiggle's push policy: what lasts beyond the turn asks under every preset, until "Always allow"
   // (githubRule lets "Do whatever" push branches other than main/master).
-  if (tool === "github_write") return "ask";
+  if (PERSISTS.includes(tool)) return "ask";
   if (p.preset === "auto") return "allow";
   if (p.preset === "ask") return "ask";
   return risky(tool, input) ? "ask" : "allow";

@@ -22,6 +22,10 @@ test("presets, then tool overrides, then sites, with a block anywhere winning", 
   // GitHub writes (a push that isn't to agent/, a merge) ask under every preset until "Always allow".
   assert.equal(decide(perms({ preset: "auto" }), "github_write"), "ask");
   assert.equal(decide(perms({ preset: "auto", tools: { github_write: "allow" } }), "github_write"), "allow");
+  // A remember note lasts beyond the turn too, so it asks under every preset until the tool is set to Allow.
+  for (const preset of ["ask", "risky", "auto"] as const) assert.equal(decide(perms({ preset }), "remember"), "ask", preset);
+  assert.equal(decide(perms({ preset: "risky", tools: { remember: "allow" } }), "remember"), "allow");
+  assert.equal(decide(perms({ preset: "auto", tools: { remember: "deny" } }), "remember"), "deny");
 });
 
 test("Always allow on a GitHub write covers that one repo + branch (or action); workflow pushes always ask", () => {
