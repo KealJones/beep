@@ -171,9 +171,9 @@ test("the topic list's time is the caller's: an old thread drops out of it once 
 });
 
 test("a status after a colon rides on the topics line, keeps its case, and comes off with the rest", () => {
-  assert.deepEqual(splitTopics("Merged.\n<topics>Beep / Nested Topics: PR #28 open,  merge threshold under test; tilde / kernel crash [done]: fixed in v2; garden: waiting on the soil test [done]</topics>"), {
+  assert.deepEqual(splitTopics("Merged.\n<topics>Beep / Nested Topics: PR #28 open,  merge threshold under test; tilde / kernel crash [done]: fixed in v2; garden / soil: waiting on the soil test [done]</topics>"), {
     reply: "Merged.",
-    topics: ["beep / nested topics: PR #28 open, merge threshold under test", "tilde / kernel crash [done]: fixed in v2", "garden / general [done]: waiting on the soil test"],
+    topics: ["beep / nested topics: PR #28 open, merge threshold under test", "tilde / kernel crash [done]: fixed in v2", "garden / soil [done]: waiting on the soil test"],
   });
   assert.deepEqual(parseTopic("beep / docs:"), { area: "beep", thread: "docs", done: false }, "an empty status is none");
   assert.deepEqual(parseTopic("beep / docs: see a/b"), { area: "beep", thread: "docs", done: false, status: "see a/b" }, "a slash in the status stays in it");
@@ -280,4 +280,18 @@ test("with status lines on, the topic list shows each live thread's current stat
   const input = { system: "S", history, message: "and the sidebar?", embed, topics: { now: at(31) } };
   assert.match(messagePrompt({ ...input, profile: PROFILES.claude }).block, /beep \/ topic sidebar: PR #28 open/);
   assert.doesNotMatch(messagePrompt({ ...input, profile: { ...PROFILES.claude, statuses: false } }).block, /PR #28 open/);
+});
+
+test("a < in a status doesn't leak the hidden line: it's read from the last <topics>", () => {
+  assert.deepEqual(splitTopics("Fast now.\n<topics>tilde / perf: p95 < 50ms now</topics>"), { reply: "Fast now.", topics: ["tilde / perf: p95 < 50ms now"] });
+  assert.deepEqual(splitTopics("The <topics> line is hidden.\n<topics>tilde / perf: a<b; beep / docs</topics>"), { reply: "The <topics> line is hidden.", topics: ["tilde / perf: a<b", "beep / docs"] });
+  assert.deepEqual(splitTopics("Cut off\n<topics>tilde / perf: p95 < 5"), { reply: "Cut off" });
+});
+
+test("a semicolon inside a status stays in it instead of making a junk area", () => {
+  assert.deepEqual(splitTopics("Done.\n<topics>beep / docs: plan done; next is evals</topics>").topics, ["beep / docs: plan done; next is evals"]);
+  assert.deepEqual(splitTopics("Done.\n<topics>beep / docs: plan done; next: evals; garden / soil: tested</topics>").topics, ["beep / docs: plan done; next: evals", "garden / soil: tested"]);
+  // With no status before it, a bare piece is still an area's general thread.
+  assert.deepEqual(splitTopics("x <topics>beep / docs; garden</topics>").topics, ["beep / docs", "garden / general"]);
+  assert.deepEqual(splitTopics("x <topics>beep / docs:; garden</topics>").topics, ["beep / docs", "garden / general"]);
 });

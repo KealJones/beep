@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { PROFILES, searchResults, topicTree, TOPIC_SETTINGS, type Session } from "@beep/core";
-import { badge, cleanTopics, dayName, digHits, lastMessageAt, markSession, markThread, threadPage, topicSettings, visibleTopics, welcomeFor, welcomeHours } from "../src/topics.ts";
+import { PROFILES, searchResults, topicTree, TOPIC_SETTINGS, welcomeBack, type Session } from "@beep/core";
+import { badge, cleanTopics, dayName, digHits, lastMessageAt, lastSentAt, markSession, markThread, rememberWildcard, threadPage, topicSettings, visibleTopics, welcomeFor, welcomeHours } from "../src/topics.ts";
 import { dayLabel } from "../src/chat.ts";
 
 const DAY = 86_400_000;
@@ -136,4 +136,36 @@ test("with no metered call to time the gap from, the welcome back is skipped, no
   assert.deepEqual(welcomeFor(8, 123, null), { gapHours: 8, lastAt: 123 });
   assert.deepEqual(welcomeFor(8, 123, "garden / tomato soil"), { gapHours: 8, lastAt: 123, previous: "garden / tomato soil" });
   // And sendTurn with no welcome options sends none, however long ago the last session was (see chat.test.ts).
+});
+
+const memoryStore = () => {
+  const m = new Map<string, string>();
+  return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), removeItem: (k: string) => void m.delete(k) };
+};
+
+test("a side-thread message resets the welcome-back gap: the later of last-sent and the last main-chat call wins", () => {
+  const store = memoryStore();
+  const packets = { a: { calls: [{ at: 1_000 }] } };
+  assert.equal(lastSentAt(store, packets), 1_000);
+  store.setItem("beep:last-sent", "5000"); // talked in a side thread since
+  assert.equal(lastSentAt(store, packets), 5_000);
+  assert.deepEqual(welcomeFor(8, lastSentAt(store, packets)), { gapHours: 8, lastAt: 5_000 });
+  assert.equal(lastSentAt(store, { a: { calls: [{ at: 9_000 }] } }), 9_000);
+  assert.equal(lastSentAt(store, {}), 5_000, "no metered call, but a saved send time");
+  assert.equal(lastSentAt(memoryStore(), {}), undefined);
+});
+
+test("a lone quiet thread comes back every other welcome back: a welcome back without a wildcard clears the stored one", () => {
+  const H = 3_600_000;
+  const store = memoryStore();
+  const tree = topicTree([day(1, ["garden / tomato soil"]), day(20, ["beep / docs"])], { now: new Date(2026, 10, 21).getTime() });
+  const run = () => {
+    const opts = welcomeFor(8, 0, store.getItem("beep:welcome-wildcard"))!;
+    const w = welcomeBack(tree, 10 * H, opts);
+    rememberWildcard(store, w);
+    return w?.wildcard?.name;
+  };
+  assert.deepEqual([run(), run(), run(), run()], ["tomato soil", undefined, "tomato soil", undefined]);
+  rememberWildcard(store, undefined); // no welcome back at all leaves it be
+  assert.equal(store.getItem("beep:welcome-wildcard"), null);
 });

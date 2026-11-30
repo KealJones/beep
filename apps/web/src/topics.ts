@@ -62,13 +62,31 @@ export function welcomeHours(store: Pick<Storage, "getItem">): number {
 }
 
 /**
- * The welcome back's options for this message, or undefined for none: when the gap is off, or when no saved turn
- * records when it went out. Turns carry no time of their own and a session's date is only its day, so with no metered
+ * The welcome back's options for this message, or undefined for none: when the gap is off, or when nothing records when
+ * the last message went out (lastSentAt). Turns carry no time of their own and a session's date is only its day, so with no metered
  * call there's nothing reliable to time the gap from, and it's skipped rather than guessed.
  */
 export function welcomeFor(gapHours: number, lastAt: number | undefined, previous?: string | null) {
   if (!gapHours || lastAt === undefined) return undefined;
   return { gapHours, lastAt, ...(previous ? { previous } : {}) };
+}
+
+/**
+ * When the last message went out, from the main chat or a side thread: the later of the time saved on each send
+ * ("beep:last-sent") and the newest API call any saved main-chat turn records. Undefined when neither exists.
+ */
+export function lastSentAt(store: Pick<Storage, "getItem">, packets: Record<string, { calls?: { at: number }[] }>): number | undefined {
+  const saved = Number(store.getItem("beep:last-sent"));
+  const called = lastMessageAt(packets);
+  if (!(saved > 0)) return called;
+  return called === undefined ? saved : Math.max(saved, called);
+}
+
+/** Keeps a welcome back's wildcard for next time, or clears it when this one had none, so a lone quiet thread comes back. */
+export function rememberWildcard(store: Pick<Storage, "setItem" | "removeItem">, welcome?: { wildcard?: { id: string } }) {
+  if (!welcome) return;
+  if (welcome.wildcard) store.setItem("beep:welcome-wildcard", welcome.wildcard.id);
+  else store.removeItem("beep:welcome-wildcard");
 }
 
 /** When the last message went out: the newest API call any saved turn records. Undefined before the cost meter. */

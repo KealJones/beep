@@ -65,9 +65,10 @@ export function parseTopic(text: unknown): TopicName | undefined {
 
 export const formatTopic = (t: TopicName) => `${t.area} / ${t.thread}${t.done ? " [done]" : ""}${t.status ? `: ${t.status}` : ""}`;
 
-// The line's tail: names (no "<"), then a closing tag that may be cut off anywhere, then stray backticks
-// or punctuation. A cut opening tag ("<topi" at max_tokens) is a reply that ends in a prefix of "<topics".
-const TAIL = /^<topics>?([^<]*)(<(?:\/(?:t(?:o(?:p(?:i(?:c(?:s>?)?)?)?)?)?)?)?)?[\s`.,;:!?]*$/;
+// The line's tail: names (a "<" only when another character other than "/" follows it, so "p95 < 50ms" in a status
+// stays in), then a closing tag that may be cut off anywhere, then stray backticks or punctuation. A cut opening tag
+// ("<topi" at max_tokens) is a reply that ends in a prefix of "<topics".
+const TAIL = /^<topics>?((?:[^<]|<(?=[^/]))*)(<(?:\/(?:t(?:o(?:p(?:i(?:c(?:s>?)?)?)?)?)?)?)?)?[\s`.,;:!?]*$/;
 const CUT_OPENING = /<t(?:o(?:p(?:i(?:cs?)?)?)?)?$/;
 
 /**
@@ -83,9 +84,18 @@ export function splitTopics(reply: string): { reply: string; topics?: string[] }
     return cut ? { reply: unwrap(reply.trimEnd().slice(0, cut.index)) } : { reply };
   }
   const rest = unwrap(reply.slice(0, at));
+  // A piece with no "/" before its first colon, right after a piece with a status, is that status's own semicolon.
+  const parts: string[] = [];
+  for (const part of m[2] ? m[1]!.split(/[;\n]/) : []) {
+    const head = part.includes(":") ? part.slice(0, part.indexOf(":")) : part;
+    const prev = parts.at(-1);
+    const status = prev?.includes(":") && prev.slice(prev.indexOf(":") + 1).trim();
+    if (prev !== undefined && status && !head.includes("/") && part.trim()) parts[parts.length - 1] = `${prev};${part}`;
+    else parts.push(part);
+  }
   const seen = new Set<string>();
   const topics: string[] = [];
-  for (const part of m[2] ? m[1]!.split(/[;\n]/) : []) {
+  for (const part of parts) {
     const t = parseTopic(part);
     const key = t && `${t.area} / ${t.thread}`;
     if (!t || seen.has(key!) || topics.length >= 3) continue;

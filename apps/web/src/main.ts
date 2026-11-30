@@ -9,7 +9,7 @@ import { extractRules } from "@beep/core";
 import * as Voice from "./voice.ts";
 import * as GH from "./github.ts";
 import { clearFiles, FILES_KEY, homeFiles, replaceHome, warmShell } from "./tools.ts";
-import { badge, cleanTopics, dayName, digHits, lastMessageAt, markSession, markThread, threadPage, topicSettings, visibleTopics, welcomeFor, welcomeHours } from "./topics.ts";
+import { badge, cleanTopics, dayName, digHits, lastSentAt, markSession, markThread, rememberWildcard, threadPage, topicSettings, visibleTopics, welcomeFor, welcomeHours } from "./topics.ts";
 import { loadEmbedder } from "./embedder.ts";
 import type { Embed } from "@beep/core";
 
@@ -1075,8 +1075,8 @@ async function ask(message: string, voice = false, signal?: AbortSignal): Promis
 async function welcomeOptions() {
   const gapHours = welcomeHours(localStorage);
   if (!gapHours) return undefined;
-  await packetsLoaded; // the last message's time is in the saved packets
-  return welcomeFor(gapHours, lastMessageAt(packets), localStorage.getItem("beep:welcome-wildcard"));
+  await packetsLoaded; // the last message's time is in the saved packets, and in last-sent since side threads count too
+  return welcomeFor(gapHours, lastSentAt(localStorage, packets), localStorage.getItem("beep:welcome-wildcard"));
 }
 
 async function reply(message: string, files: Attachment[], voice: boolean, apiKey: string, pending: HTMLElement, signal?: AbortSignal): Promise<string | null> {
@@ -1108,8 +1108,9 @@ async function reply(message: string, files: Attachment[], voice: boolean, apiKe
       extraSessions: T.threadSessions(threads), note: T.threadsNote(threads, today),
       attachments: files, mutedRules, signal, topicMarks, topicSettings: topicSettings(localStorage), welcome: await welcomeOptions(),
     });
-    // So the next welcome back brings a different older thread.
-    if (result.welcome?.wildcard) localStorage.setItem("beep:welcome-wildcard", result.welcome.wildcard.id);
+    // So the next welcome back brings a different older thread, or the same one again after one without.
+    rememberWildcard(localStorage, result.welcome);
+    localStorage.setItem("beep:last-sent", String(Date.now()));
     if (files.length) await keepFiles(keyOf(result.sessionId, result.turn), files, result.sessionId, result.turn);
     // Whole tool records go to IndexedDB (and from there to GitHub); this browser's packets keep trimmed copies.
     if (result.steps.length) await Files.saveSteps(keyOf(result.sessionId, result.turn), result.steps).catch(() => {});
@@ -1312,6 +1313,7 @@ async function threadReply(t: T.Thread, message: string, files: Attachment[], ap
       topicMarks, topicSettings: topicSettings(localStorage),
       onStep: (steps) => live.update(steps),
     });
+    localStorage.setItem("beep:last-sent", String(Date.now())); // a side thread counts as talking, for the welcome back
     if (steps.length) await Files.saveSteps(`${t.id}#${t.turns.length - 2}`, steps).catch(() => {});
     if (!threads.includes(t)) threads.push(t);
     if (files.length) {
