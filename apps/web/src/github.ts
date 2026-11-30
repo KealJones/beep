@@ -4,7 +4,7 @@
 // No DOM here, so the test can run it in Node with a fake fetch.
 
 import type { CostCall, Session } from "@beep/core";
-import type { Step } from "./chat.ts";
+import { trimSteps, type Step } from "./chat.ts";
 
 // shortcut: borrows Squiggle's relay and GitHub App (it already allows kealjones.com); give Beep its own
 // App and relay if it should show its own name on the GitHub sign-in page.
@@ -215,8 +215,25 @@ export const resend = (env: Env) => env.store.removeItem(SYNCED_KEY);
 const slug = (id: string) => id.match(/^(\d{4})\/(\d{2})\/(\d{2})/)?.slice(1).join("-") ?? id.replace(/[^\w-]+/g, "-");
 const keyOf = (sessionId: string, turn: number) => `${sessionId}#${turn}`;
 
-/** The files for what changed since the last sync: whole days as markdown, new turns as JSON. */
-export function changedFiles(history: Session[], packets: Packets, synced: Record<string, number>): Record<string, string> {
+/** Keys ("<day>#<turn>") of the user turns the next sync will write, so the caller can load their full tool records. */
+export function unsyncedKeys(env: Env, history: Session[]): string[] {
+  const synced = read<Record<string, number>>(env, SYNCED_KEY) ?? {};
+  return history.flatMap((s) => {
+    const done = synced[s.id] ?? 0;
+    const keys: string[] = [];
+    for (let i = done - (done % 2); i < s.turns.length; i += 2) keys.push(keyOf(s.id, i));
+    return keys;
+  });
+}
+
+/** One call as a line for the day file: the whole command for bash, the label otherwise. */
+const callLine = (x: Step) => (x.tool === "bash" && typeof x.input?.command === "string" ? `$ ${x.input.command}` : x.label) + (x.isError ? "  [error]" : "");
+
+/**
+ * The files for what changed since the last sync: whole days as markdown, new turns as JSON. `full` holds the turns'
+ * whole tool records (this browser keeps trimmed copies); the JSON gets those, the day file the trimmed ones.
+ */
+export function changedFiles(history: Session[], packets: Packets, synced: Record<string, number>, full: Record<string, Step[]> = {}): Record<string, string> {
   const files: Record<string, string> = {};
   for (const s of history) {
     const done = synced[s.id] ?? 0;
@@ -225,7 +242,7 @@ export function changedFiles(history: Session[], packets: Packets, synced: Recor
     for (let i = done - (done % 2); i < s.turns.length; i += 2) {
       const user = s.turns[i]!;
       const p = packets[keyOf(s.id, i)];
-      const turn = { day: s.id, turn: i / 2 + 1, model: p?.model, message: user.content, packet: p?.text, packetTokens: p?.tokens, rawTurns: p?.raw, steps: p?.steps ?? [], answer: s.turns[i + 1]?.content, ...(p?.calls ? { calls: p.calls, context: p.context } : {}) };
+      const turn = { day: s.id, turn: i / 2 + 1, model: p?.model, message: user.content, packet: p?.text, packetTokens: p?.tokens, rawTurns: p?.raw, steps: full[keyOf(s.id, i)] ?? p?.steps ?? [], answer: s.turns[i + 1]?.content, ...(p?.calls ? { calls: p.calls, context: p.context } : {}) };
       files[`turns/${slug(s.id)}/${String(i / 2 + 1).padStart(3, "0")}.json`] = JSON.stringify(turn, null, 2) + "\n";
     }
   }
@@ -243,7 +260,7 @@ function dayMarkdown(s: Session, packets: Packets): string {
     const p = packets[keyOf(s.id, t.role === "user" ? i : i - 1)];
     if (p && t.role === "user") out.push(`<details><summary>${packetLabel(p)}${p.model ? ` · ${p.model}` : ""}</summary>`, "", fence(p.text), "", "</details>", "");
     if (p?.steps?.length && t.role === "assistant") {
-      const steps = p.steps.map((x) => (x.output === undefined ? x.label : `${x.label}\n${x.output}`)).join("\n\n");
+      const steps = p.steps.map((x) => (x.output === undefined ? callLine(x) : `${callLine(x)}\n${x.output}`)).join("\n\n");
       out.push(`<details><summary>${p.steps.length} tool ${p.steps.length === 1 ? "call" : "calls"}</summary>`, "", fence(steps), "", "</details>", "");
     }
   });
@@ -261,11 +278,11 @@ export const attachmentPath = (sessionId: string, turn: number, name: string) =>
 
 /** Commits whatever changed since the last sync. Returns how many files went up (0 when nothing had changed).
  * `binaries` are extra files as base64, like attachments (path → data); they go up with the next commit. */
-export async function sync(env: Env, history: Session[], packets: Packets, now = new Date(), binaries: Record<string, string> = {}): Promise<number> {
+export async function sync(env: Env, history: Session[], packets: Packets, now = new Date(), binaries: Record<string, string> = {}, full: Record<string, Step[]> = {}): Promise<number> {
   const repo = savedRepo(env);
   if (!repo) return 0;
   const synced = read<Record<string, number>>(env, SYNCED_KEY) ?? {};
-  const files = changedFiles(history, packets, synced);
+  const files = changedFiles(history, packets, synced, full);
   if (!Object.keys(files).length && !Object.keys(binaries).length) return 0;
   const base = `/repos/${repo.owner}/${repo.name}`;
   for (let attempt = 0; ; attempt++) {
@@ -309,7 +326,8 @@ interface SavedTurn { day: string; message: string; answer?: string; model?: str
 /** Brings in turns saved from another browser (the phone, say), merging them into `history` and `packets` in place.
  * A day the repo has more of, or different turns of, becomes the repo's turns followed by any turns only this browser has.
  * Returns how many turns came in. Call it before `sync`, so a sync never writes over another browser's turns. */
-export async function pull(env: Env, history: Session[], packets: Packets, canMerge = () => true): Promise<number> {
+/** `keepFull` gets each pulled turn's whole tool record; the packets keep trimmed copies. */
+export async function pull(env: Env, history: Session[], packets: Packets, canMerge = () => true, keepFull?: (key: string, steps: Step[]) => void): Promise<number> {
   const repo = savedRepo(env);
   if (!repo) return 0;
   const base = `/repos/${repo.owner}/${repo.name}`;
@@ -349,7 +367,8 @@ export async function pull(env: Env, history: Session[], packets: Packets, canMe
     const turns: Session["turns"] = [];
     const dayPackets: Packets = {};
     for (const t of saved) {
-      if (t.packet !== undefined) dayPackets[keyOf(id, turns.length)] = { text: t.packet, tokens: t.packetTokens ?? 0, model: t.model, raw: t.rawTurns, ...(t.steps?.length ? { steps: t.steps } : {}), ...(t.calls ? { calls: t.calls, context: t.context } : {}) };
+      if (t.steps?.length) keepFull?.(keyOf(id, turns.length), t.steps);
+      if (t.packet !== undefined) dayPackets[keyOf(id, turns.length)] = { text: t.packet, tokens: t.packetTokens ?? 0, model: t.model, raw: t.rawTurns, ...(t.steps?.length ? { steps: trimSteps(t.steps) } : {}), ...(t.calls ? { calls: t.calls, context: t.context } : {}) };
       turns.push({ role: "user", content: t.message });
       if (t.answer !== undefined) turns.push({ role: "assistant", content: t.answer });
     }

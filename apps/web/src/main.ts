@@ -1,14 +1,14 @@
 // The page: a texting-style chat, a settings dialog, and a sidebar for topics and your data.
 
 import { compareCost, MINUTE, priceOf, type CostTurn, type Session } from "@beep/core";
-import { attachedNote, dayLabel, MODELS, PROFILE, sendTurn, type Ask, type Attachment, type Step } from "./chat.ts";
+import { attachedNote, dayLabel, MODELS, PROFILE, sendTurn, trimSteps, type Ask, type Attachment, type Step } from "./chat.ts";
 import * as Files from "./files.ts";
 import * as P from "./permissions.ts";
 import * as T from "./threads.ts";
 import { extractRules } from "@beep/core";
 import * as Voice from "./voice.ts";
 import * as GH from "./github.ts";
-import { FILES_KEY, resetShell } from "./tools.ts";
+import { FILES_KEY, resetShell, warmShell } from "./tools.ts";
 import { dayName, topics } from "./topics.ts";
 import { loadEmbedder } from "./embedder.ts";
 import type { Embed } from "@beep/core";
@@ -21,6 +21,8 @@ const embedder = () =>
     throw new Error(`Couldn't load the search model: ${err instanceof Error ? err.message : err}`);
   }));
 embedder().catch(() => {});
+// The shell's code loads now, while this deploy's files are still there, not on the first bash call hours later.
+setTimeout(warmShell, 1500);
 
 /** Per user turn: the packet it went with, the model, and the tools the answer used. */
 type Packets = GH.Packets;
@@ -395,6 +397,18 @@ function signOut() {
 
 // One sync at a time; each one sends whatever is new by then.
 let ghQueue = Promise.resolve();
+/** Threads with each turn's whole tool records in place of the trimmed copies they keep here. */
+async function withFullSteps(list: T.Thread[]): Promise<T.Thread[]> {
+  return Promise.all(
+    list.map(async (t) => {
+      if (!t.steps) return t;
+      const steps: Record<number, Step[]> = {};
+      for (const [i, s] of Object.entries(t.steps)) steps[Number(i)] = (await Files.loadSteps(`${t.id}#${i}`).catch(() => undefined)) ?? s;
+      return { ...t, steps };
+    }),
+  );
+}
+
 function saveToGitHub(loud = false) {
   if (!GH.signedIn(ghEnv) || !GH.savedRepo(ghEnv)) return;
   if (loud) renderGitHub("Saving…");
@@ -402,15 +416,21 @@ function saveToGitHub(loud = false) {
     try {
       const sending = { ...unsavedFiles };
       // Side threads go up whole as one file whenever they've changed since the last save.
+      // Changes are spotted on the trimmed copy kept here; what goes up carries the whole tool records.
       const threadsJson = JSON.stringify(threads, null, 2);
-      if (threads.length && threadsJson !== localStorage.getItem("beep:threads-saved")) sending["threads.json"] = Files.toBase64(new TextEncoder().encode(threadsJson + "\n"));
+      if (threads.length && threadsJson !== localStorage.getItem("beep:threads-saved")) sending["threads.json"] = Files.toBase64(new TextEncoder().encode(JSON.stringify(await withFullSteps(threads), null, 2) + "\n"));
       // Turns saved from another browser come in first, so this save never writes over them.
-      if (!replying() && (await GH.pull(ghEnv, history, packets, () => !replying()))) {
+      if (!replying() && (await GH.pull(ghEnv, history, packets, () => !replying(), (k, s) => void Files.saveSteps(k, s).catch(() => {})))) {
         saveChat();
         renderLog();
         renderSidebar();
       }
-      await GH.sync(ghEnv, history, packets, new Date(), sending);
+      const full: Record<string, Step[]> = {};
+      for (const k of GH.unsyncedKeys(ghEnv, history)) {
+        const steps = await Files.loadSteps(k).catch(() => undefined);
+        if (steps) full[k] = steps;
+      }
+      await GH.sync(ghEnv, history, packets, new Date(), sending, full);
       for (const k of Object.keys(sending)) delete unsavedFiles[k];
       if (sending["threads.json"]) localStorage.setItem("beep:threads-saved", threadsJson);
       ghSaved = new Date();
@@ -688,6 +708,14 @@ function ruleChip(rule: string) {
   return chip;
 }
 
+/** The part of a call's input its one-line label leaves out: a long command or code, whole. */
+function fullInput(s: Step): string {
+  const command = typeof s.input?.command === "string" ? s.input.command : "";
+  if ((s.tool === "bash" || s.tool === "bash_code_execution") && command && !s.label.includes(command)) return `$ ${command}`;
+  if (s.tool === "code_execution" && typeof s.input?.code === "string") return s.input.code;
+  return "";
+}
+
 const TOOLS_ICON = `<path d="M4 17l6-5-6-5M12 19h8"/>`;
 
 /**
@@ -711,12 +739,14 @@ function toolCalls(steps: readonly Step[]) {
     list.replaceChildren(
       ...now.map((s, i) => {
         const item = document.createElement("details");
-        item.className = `step${s.running ? " running" : ""}${s.output === undefined ? " bare" : ""}`;
-        item.open = open.has(i) && s.output !== undefined;
+        const input = fullInput(s);
+        const body = s.output === undefined && !input ? undefined : [input, s.output === undefined ? "" : s.output || "(no output)", s.truncated ? "(cut short here; the whole output is in your GitHub copy)" : ""].filter(Boolean).join("\n\n");
+        item.className = `step${s.running ? " running" : ""}${body === undefined ? " bare" : ""}${s.isError ? " error" : ""}`;
+        item.open = open.has(i) && body !== undefined;
         const summary = el("summary", "", s.label);
         item.append(summary);
-        if (s.output === undefined) summary.addEventListener("click", (e) => e.preventDefault());
-        else item.append(el("div", "step-out", s.output || "(no output)"));
+        if (body === undefined) summary.addEventListener("click", (e) => e.preventDefault());
+        else item.append(el("div", "step-out", body));
         return item;
       }),
     );
@@ -876,7 +906,9 @@ async function reply(message: string, files: Attachment[], voice: boolean, apiKe
       attachments: files, mutedRules, signal,
     });
     if (files.length) await keepFiles(keyOf(result.sessionId, result.turn), files, result.sessionId, result.turn);
-    packets[keyOf(result.sessionId, result.turn)] = { text: result.packet, tokens: result.packetTokens, model, raw: result.rawTurns, ...(result.steps.length ? { steps: result.steps } : {}), calls: result.calls, context: result.context };
+    // Whole tool records go to IndexedDB (and from there to GitHub); this browser's packets keep trimmed copies.
+    if (result.steps.length) await Files.saveSteps(keyOf(result.sessionId, result.turn), result.steps).catch(() => {});
+    packets[keyOf(result.sessionId, result.turn)] = { text: result.packet, tokens: result.packetTokens, model, raw: result.rawTurns, ...(result.steps.length ? { steps: trimSteps(result.steps) } : {}), calls: result.calls, context: result.context };
     saveChat();
     if (!voice) saveToGitHub(); // A call saves once the reply has been spoken.
     pending.remove();
@@ -1069,10 +1101,11 @@ async function threadReply(t: T.Thread, message: string, files: Attachment[], ap
   if (shown()) threadLog.append(pending, liveRow), (threadPresence.textContent = "typing…");
   try {
     const wasWrapped = !!t.wrap;
-    await T.sendThreadTurn(t, history, threads, message, {
+    const { steps } = await T.sendThreadTurn(t, history, threads, message, {
       apiKey, model: modelSelect.value, permissions: perms, approve: approver(threadLog), spend, attachments: files, mutedRules, embed: await embedder(),
       onStep: (steps) => live.update(steps),
     });
+    if (steps.length) await Files.saveSteps(`${t.id}#${t.turns.length - 2}`, steps).catch(() => {});
     if (!threads.includes(t)) threads.push(t);
     if (files.length) {
       await Files.saveFiles(`${t.id}#${t.turns.length - 2}`, files).catch(() => {});
