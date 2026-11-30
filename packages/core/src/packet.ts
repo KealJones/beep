@@ -340,6 +340,8 @@ export function searchUnits(history: Session[], query: string, segmentTokens: nu
     ];
     return { hit, confidence: share.get(hit.item)!, score: absolute.get(hit.item)!, features };
   });
+  // Rarest words first, so the "matched" label shows what actually tied the unit to the message, not filler.
+  for (const { hit } of hits) hit.matched = [...hit.matched].sort((a, b) => all.idf(b) - all.idf(a));
   return { hits, idf: (w: string) => all.idf(w) };
 }
 
