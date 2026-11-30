@@ -124,3 +124,14 @@ test("output is clipped keeping its start and end; durations read plainly", () =
   assert.equal(clipOutput("short", 100), "short");
   assert.deepEqual([duration(400), duration(45_000), duration(125_000), duration(3_780_000)], ["0s", "45s", "2m 05s", "1h 03m"]);
 });
+
+test("records loaded after the registry is made go first, running ones marked cut off, and ids carry on after them", () => {
+  const jobs = new Jobs([], undefined, () => 60_000);
+  jobs.adopt([
+    { id: "1", command: "a", started: 0, ended: 1, status: "done", exitCode: 0, output: "" },
+    { id: "2", command: "b", started: 0, status: "running" },
+  ]);
+  assert.deepEqual(jobs.list.map((j) => `${j.id}:${j.status}`), ["1:done", "2:lost"]);
+  assert.equal(jobs.list[1]!.ended, 60_000);
+  assert.equal(jobs.start("c", async () => ({ output: "", exitCode: 0 })).id, "3");
+});

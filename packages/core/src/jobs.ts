@@ -54,6 +54,12 @@ export class Jobs {
     for (const j of list) if (j.status === "running") Object.assign(j, { status: "lost", ended: now() });
   }
 
+  /** Takes in records loaded after the registry was made, ahead of any it already has, the same way the constructor does. */
+  adopt(saved: Job[]) {
+    for (const j of saved) if (j.status === "running") Object.assign(j, { status: "lost", ended: this.now() });
+    this.list.unshift(...saved);
+  }
+
   /** A starter for one place: the main chat, or a side thread. */
   starter(thread?: string): JobStarter {
     return { start: (command, run) => this.start(command, run, thread) };

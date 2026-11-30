@@ -93,6 +93,30 @@ const packetsLoaded = Files.loadPackets<Packets>()
     renderLog();
   });
 const threads: T.Thread[] = load("beep:threads", []);
+// Background jobs: core's Jobs registry. Records live in IndexedDB; ones from before that come from localStorage once.
+// Sends wait for the load, so no job starts (and takes an id) before the saved ones are in.
+const jobs = new Jobs([], jobChanged);
+let jobsReady = false;
+const jobsLoaded = Files.loadJobs<Job[]>()
+  .catch(() => (setStatus("Couldn't read background jobs from this browser's storage; older records may not show."), undefined))
+  .then((saved) => {
+    const ids = new Set((saved ?? []).map((j) => j.id));
+    jobs.adopt([...(saved ?? []), ...load<Job[]>("beep:jobs", []).filter((j) => !ids.has(j.id))]);
+  })
+  .finally(() => {
+    jobsReady = true;
+    saveJobs();
+    placeJobs(); // Jobs a reload cut off get their record now.
+    renderJobs();
+    renderLog();
+  });
+function saveJobs() {
+  if (!jobsReady) return;
+  Files.saveJobs(jobs.list).then(
+    () => localStorage.removeItem("beep:jobs"),
+    () => setStatus("Couldn't save background jobs to this browser's storage."),
+  );
+}
 const perms: P.Permissions = { ...P.DEFAULT_PERMISSIONS, ...load<Partial<P.Permissions>>("beep:permissions", {}) };
 // shortcut: undone rules live in this browser only; sync them with the chat if undo on one device should hold on all.
 const mutedRules: string[] = load("beep:muted-rules", []);
@@ -427,7 +451,7 @@ function signOut() {
 
 // One sync at a time; each one sends whatever is new by then.
 // Waits for the saved packets, so a startup pull or sync never works from a half-loaded set.
-let ghQueue: Promise<unknown> = packetsLoaded;
+let ghQueue: Promise<unknown> = Promise.all([packetsLoaded, jobsLoaded]);
 /** Threads with each turn's whole tool records in place of the trimmed copies they keep here. */
 async function withFullSteps(list: T.Thread[]): Promise<T.Thread[]> {
   return Promise.all(
@@ -452,7 +476,8 @@ function saveToGitHub(loud = false) {
       if (threads.length && threadsJson !== localStorage.getItem("beep:threads-saved")) sending["threads.json"] = Files.toBase64(new TextEncoder().encode(JSON.stringify(await withFullSteps(threads), null, 2) + "\n"));
       // Background jobs' records go up the same way, whole, as one file.
       const jobsJson = JSON.stringify(jobs.list, null, 2);
-      if (jobs.list.length && jobsJson !== localStorage.getItem("beep:jobs-saved")) sending["jobs.json"] = Files.toBase64(new TextEncoder().encode(jobsJson + "\n"));
+      const jobsMark = hash(jobsJson); // A hash, not the list: localStorage has no room for a second copy.
+      if (jobs.list.length && jobsMark !== localStorage.getItem("beep:jobs-saved")) sending["jobs.json"] = Files.toBase64(new TextEncoder().encode(jobsJson + "\n"));
       // Turns saved from another browser come in first, so this save never writes over them.
       if (!replying() && (await GH.pull(ghEnv, history, packets, () => !replying(), (k, s) => void Files.saveSteps(k, s).catch(() => {})))) {
         saveChat();
@@ -469,7 +494,7 @@ function saveToGitHub(loud = false) {
       await GH.sync(ghEnv, history, packets, new Date(), sending, full);
       for (const k of Object.keys(sending)) delete unsavedFiles[k];
       if (sending["threads.json"]) localStorage.setItem("beep:threads-saved", threadsJson);
-      if (sending["jobs.json"]) localStorage.setItem("beep:jobs-saved", jobsJson);
+      if (sending["jobs.json"]) localStorage.setItem("beep:jobs-saved", jobsMark);
       ghSaved = new Date();
       renderGitHub();
     } catch (err) {
@@ -874,15 +899,12 @@ const sync = () => {
 
 // ---------- Background jobs ----------
 
-// The registry is core's Jobs; the list is saved here, and its records go to GitHub as jobs.json.
-const jobs = new Jobs(load<Job[]>("beep:jobs", []), jobChanged);
-function saveJobs() {
-  try {
-    localStorage.setItem("beep:jobs", JSON.stringify(jobs.list));
-  } catch {
-    setStatus("Couldn't save background jobs to this browser's storage.");
-  }
-}
+/** A short fingerprint of a text (FNV-1a), to tell whether it changed since the last save. */
+const hash = (text: string) => {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
+  return (h >>> 0).toString(36) + text.length.toString(36);
+};
 const latestKey = () => {
   const last = history.at(-1);
   return last?.turns.length ? keyOf(last.id, last.turns.length - 1) : undefined;
@@ -1028,6 +1050,7 @@ async function reply(message: string, files: Attachment[], voice: boolean, apiKe
     };
     const model = modelSelect.value;
     const today = dayLabel(new Date());
+    await jobsLoaded;
     const jobNote = jobsNote(jobs.list);
     const result = await sendTurn(history, message, {
       apiKey, model, voice, rawTurns: Number(rawSelect.value), onStep, embed: await embedder(),
@@ -1239,6 +1262,7 @@ async function threadReply(t: T.Thread, message: string, files: Attachment[], ap
   if (shown()) threadLog.append(pending, liveRow), (threadPresence.textContent = "typing…");
   try {
     const wasWrapped = !!t.wrap;
+    await jobsLoaded;
     const jobNote = jobsNote(jobs.list, t.id);
     const began = Date.now();
     const { steps } = await T.sendThreadTurn(t, history, threads, message, {
@@ -1495,9 +1519,6 @@ for (const f of document.querySelectorAll<HTMLElement>(".composer")) {
 renderRules();
 renderSpent();
 sync();
-placeJobs(); // Jobs a reload cut off get their record now.
-saveJobs();
-renderJobs();
 renderLog();
 renderGitHub();
 if (GH.signedIn(ghEnv) && !GH.savedRepo(ghEnv)) setUpRepo();
