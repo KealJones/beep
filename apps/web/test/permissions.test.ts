@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Session } from "@beep/core";
+import type { LogTurn } from "@beep/core";
 import { sendTurn, type Ask } from "../src/chat.ts";
 import { costOf, decide, DEFAULT_PERMISSIONS, githubRule, offeredTools, risky, siteOf, spentLastHour, type Permissions } from "../src/permissions.ts";
 import { toolDefs } from "../src/tools.ts";
@@ -90,7 +90,7 @@ const store = () => {
 test("an ask that's refused never runs the tool, and the model is told", async () => {
   const a = api({ name: "bash", input: { command: "rm /home/a.txt" } });
   const asks: Ask[] = [];
-  const history: Session[] = [];
+  const history: LogTurn[] = [];
   await sendTurn(history, "clean up", { apiKey: "k", model: "claude-sonnet-5-5", fetch: a.fetch, store: store(), permissions: perms(), approve: async (x) => (asks.push(x), false) });
   assert.equal(asks.length, 1);
   assert.equal(asks[0]!.detail, "rm /home/a.txt");

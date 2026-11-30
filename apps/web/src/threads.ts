@@ -5,13 +5,13 @@
 // "Wrap up" writes a short record of what was decided and done, which shows in the main chat and joins its packets.
 // Threads never wrapped up are listed in every main-chat packet as loose ends.
 
-import { messagePrompt, type Session, type Turn } from "@beep/core";
+import { messagePrompt, sessionsOf, type LogTurn, type Session, type Turn } from "@beep/core";
 import { attachedNote, dayLabel, PROFILE, runModel, SYSTEM, trimSteps, turnProfile, withAttachments, type TurnOptions, type Step } from "./chat.ts";
 import { codeIndex } from "./tools.ts";
 
 export interface Thread {
   id: string;
-  /** Key of the main-chat message it hangs off, like "2026/11/27 (Fri)#4". */
+  /** ID of the main-chat turn it hangs off ("2026/11/27 (Fri)#4" before the turn log; store.ts rekeys those). */
   parent: string;
   parentRole: "user" | "assistant";
   parentText: string;
@@ -23,7 +23,7 @@ export interface Thread {
   steps?: Record<number, Step[]>;
   /** The wrap-up record, once wrapped. */
   wrap?: string;
-  /** Key of the main-chat message the record shows after (the latest one when it was wrapped). */
+  /** ID of the main-chat turn the record shows after (the latest one when it was wrapped). */
   after?: string;
 }
 
@@ -56,27 +56,28 @@ export function threadsNote(threads: Thread[], today: string): string {
 }
 
 /** The few main-chat turns right before the forked message, so "this" and "that" in it still point somewhere. */
-function forkContext(t: Thread, history: Session[]): string {
-  const at = t.parent.lastIndexOf("#");
-  const turns = history.find((s) => s.id === t.parent.slice(0, at))?.turns ?? [];
-  const before = turns.slice(Math.max(0, Number(t.parent.slice(at + 1)) - 4), Number(t.parent.slice(at + 1)));
+function forkContext(t: Thread, log: readonly LogTurn[]): string {
+  // Only from the forked message's own session: turns from an earlier one aren't what "this" points at.
+  const turns = sessionsOf(log).find((s) => s.turns.some((x) => x.id === t.parent))?.turns ?? [];
+  const at = turns.findIndex((x) => x.id === t.parent);
+  const before = turns.slice(Math.max(0, at - 4), at);
   return before.length ? `Just before it in the main chat:\n${before.map((x) => `${x.role}: ${clip(x.content.replace(/\s+/g, " "), 300)}`).join("\n")}\n` : "";
 }
 
-const threadSystem = (t: Thread, today: string, history: Session[] = []) =>
+const threadSystem = (t: Thread, today: string, log: readonly LogTurn[] = []) =>
   `${SYSTEM}\n\nThis is a side thread the user branched off one message in the main chat, to talk about it on its own. ` +
-  forkContext(t, history) +
+  forkContext(t, log) +
   `That message (${t.parentRole === "user" ? "theirs" : "yours"}):\n"""\n${t.parentText}\n"""\n` +
   "Stay on it. Use your tools here to act on what you two decide. When the user wraps up, a short record of this thread goes back to the main chat." +
   `\n\nToday is ${today}.`;
 
 /** One turn in a thread. Like sendTurn, it only changes the thread once the answer is back. */
-export async function sendThreadTurn(thread: Thread, history: Session[], others: Thread[], message: string, opts: TurnOptions) {
+export async function sendThreadTurn(thread: Thread, log: readonly LogTurn[], others: Thread[], message: string, opts: TurnOptions) {
   const today = dayLabel(opts.now ?? new Date());
-  const searchable = [...history, ...threadSessions(others.filter((o) => o.id !== thread.id))];
-  // No session is "current", so the whole main chat is searchable; the thread's own turns go word for word instead.
+  const searchable = [...sessionsOf(log), ...threadSessions(others.filter((o) => o.id !== thread.id))];
+  // No session is "current" (no `now`), so the whole main chat is searchable; the thread's own turns go word for word instead.
   const profile = turnProfile(opts, 0);
-  const { sent, prompt, search, code } = messagePrompt({ system: threadSystem(thread, today, history), history: searchable, message, profile, embed: opts.embed, mutedRules: opts.mutedRules, code: await codeIndex(opts.disk, opts.store) });
+  const { sent, prompt, search, code } = messagePrompt({ system: threadSystem(thread, today, log), history: searchable, message, profile, embed: opts.embed, mutedRules: opts.mutedRules, code: await codeIndex(opts.disk, opts.store) });
   // With no current session the packet sends no recent turns; the thread's own go in ahead of the message instead.
   const messages: unknown[] = [...prompt.messages.slice(0, -1), ...thread.turns, prompt.messages.at(-1)];
   withAttachments(messages, opts.attachments);

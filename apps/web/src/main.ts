@@ -1,13 +1,14 @@
 // The page: a texting-style chat, a settings dialog, and a sidebar for topics and your data.
 
-import { compareCost, MINUTE, priceOf, type CostTurn, type Session } from "@beep/core";
-import { attachedNote, dayLabel, MODELS, PROFILE, sendTurn, trimSteps, type Ask, type Attachment, type Step } from "./chat.ts";
+import { byDay, compareCost, dayOf, MINUTE, priceOf, sessionsOf, type CostTurn, type LogTurn } from "@beep/core";
+import { dayLabel, MODELS, PROFILE, sendTurn, trimSteps, type Ask, type Attachment, type Step } from "./chat.ts";
 import * as Files from "./files.ts";
 import * as P from "./permissions.ts";
 import * as T from "./threads.ts";
 import { extractRules } from "@beep/core";
 import * as Voice from "./voice.ts";
 import * as GH from "./github.ts";
+import * as Store from "./store.ts";
 import { clearFiles, FILES_KEY, homeFiles, replaceHome, warmShell } from "./tools.ts";
 import { dayName, topics } from "./topics.ts";
 import { loadEmbedder } from "./embedder.ts";
@@ -39,7 +40,7 @@ for (const old of Object.keys(localStorage).filter((k) => k.startsWith("long-con
   }
 }
 
-// History and threads stay in localStorage (it caps out around 5 MB); packets live in IndexedDB (see loadPackets).
+// The turn log and threads stay in localStorage (it caps out around 5 MB); packets live in IndexedDB (see loadPackets).
 const load = <T>(key: string, fallback: T): T => {
   try {
     return JSON.parse(localStorage.getItem(key) ?? "null") ?? fallback;
@@ -49,7 +50,7 @@ const load = <T>(key: string, fallback: T): T => {
 };
 const saveChat = () => {
   try {
-    localStorage.setItem("beep:history", JSON.stringify(history));
+    localStorage.setItem(Store.LOG_KEY, JSON.stringify(chatLog));
     localStorage.setItem("beep:threads", JSON.stringify(threads));
   } catch {
     setStatus("Couldn't save to this browser's storage. Export your chat so nothing is lost.");
@@ -78,13 +79,16 @@ const sidebar = $("sidebar");
 const scrim = $("scrim");
 const search = $<HTMLInputElement>("search");
 
-const history: Session[] = load("beep:history", []);
+/** Every turn of the main chat, oldest first (docs/architecture.md, "The turn log format"). Old per-day history moves into it once. */
+const chatLog: LogTurn[] = Store.loadLog(localStorage);
 // Packets from before they moved to IndexedDB come from localStorage once; loadPackets merges them in and clears it.
 const packets: Packets = load("beep:packets", {});
 const packetsLoaded = Files.loadPackets<Packets>()
   .then((saved) => {
     // What this page already has (old localStorage packets, a pull, a reply) is newer than what was saved.
     for (const [k, v] of Object.entries(saved ?? {})) packets[k] ??= v;
+    // Packets saved under old "<day>#<index>" keys move to their turn IDs.
+    Store.rekey(chatLog, packets);
   })
   .catch(() => setStatus("Couldn't read packets from this browser's storage; older packets may not show."))
   .finally(() => {
@@ -93,6 +97,7 @@ const packetsLoaded = Files.loadPackets<Packets>()
     renderLog();
   });
 const threads: T.Thread[] = load("beep:threads", []);
+Store.rekeyThreads(chatLog, threads);
 const perms: P.Permissions = { ...P.DEFAULT_PERMISSIONS, ...load<Partial<P.Permissions>>("beep:permissions", {}) };
 // shortcut: undone rules live in this browser only; sync them with the chat if undo on one device should hold on all.
 const mutedRules: string[] = load("beep:muted-rules", []);
@@ -104,7 +109,14 @@ const spend = { log: spendLog, record: (s: P.Spend) => (spendLog.push(s), localS
 const unsavedFiles: Record<string, string> = {};
 /** The marker a saved turn carries for its files (see attachedNote). */
 const ATTACHED = /\n\n\[Attached: [^\]]*\]$/;
-const keyOf = (sessionId: string, turn: number) => `${sessionId}#${turn}`;
+/** The first of `keys` IndexedDB has something under: a turn's things sit under its ID, or its old key from before the turn log. */
+async function loadFirst<T>(load: (key: string) => Promise<T | undefined>, keys: string[]): Promise<T | undefined> {
+  for (const k of keys) {
+    const found = await load(k).catch(() => undefined);
+    if (found) return found;
+  }
+  return undefined;
+}
 
 // ---------- Settings ----------
 
@@ -451,19 +463,19 @@ function saveToGitHub(loud = false) {
       const threadsJson = JSON.stringify(threads, null, 2);
       if (threads.length && threadsJson !== localStorage.getItem("beep:threads-saved")) sending["threads.json"] = Files.toBase64(new TextEncoder().encode(JSON.stringify(await withFullSteps(threads), null, 2) + "\n"));
       // Turns saved from another browser come in first, so this save never writes over them.
-      if (!replying() && (await GH.pull(ghEnv, history, packets, () => !replying(), (k, s) => void Files.saveSteps(k, s).catch(() => {})))) {
+      if (!replying() && (await GH.pull(ghEnv, chatLog, packets, () => !replying(), (k, s) => void Files.saveSteps(k, s).catch(() => {})))) {
         saveChat();
         renderLog();
         renderSidebar();
       }
       const full: Record<string, Step[]> = {};
-      for (const k of GH.unsyncedKeys(ghEnv, history)) {
-        for (const key of [k, `${k}:prefetch`]) {
-          const steps = await Files.loadSteps(key).catch(() => undefined);
-          if (steps) full[key] = steps;
+      for (const t of GH.unsyncedTurns(ghEnv, chatLog)) {
+        for (const suffix of ["", ":prefetch"]) {
+          const steps = await loadFirst(Files.loadSteps, Store.storeKeys(t).map((k) => k + suffix));
+          if (steps) full[t.id + suffix] = steps;
         }
       }
-      await GH.sync(ghEnv, history, packets, new Date(), sending, full);
+      await GH.sync(ghEnv, chatLog, packets, new Date(), sending, full);
       for (const k of Object.keys(sending)) delete unsavedFiles[k];
       if (sending["threads.json"]) localStorage.setItem("beep:threads-saved", threadsJson);
       ghSaved = new Date();
@@ -503,7 +515,7 @@ for (const tab of ["topics", "data"]) {
 function renderSidebar() {
   // Topics
   const chips = $("topics");
-  const found = topics(history);
+  const found = topics(sessionsOf(chatLog));
   chips.replaceChildren(...found.map(({ word, count }) => {
     const b = btn("", word);
     b.append(el("span", "", String(count)));
@@ -517,26 +529,23 @@ function renderSidebar() {
   renderResults();
 
   // Data
-  const messages = history.reduce((n, s) => n + s.turns.length, 0);
   // shortcut: counts localStorage only, not the shell's files and clones in IndexedDB; add navigator.storage.estimate() if that matters.
-  const bytes = ["beep:history", "beep:packets", FILES_KEY].reduce((n, k) => n + (localStorage.getItem(k)?.length ?? 0), 0);
-  $("stats").replaceChildren(stat(messages, "messages"), stat(history.length, "days"), stat(`${bytes ? Math.max(1, Math.round(bytes / 1024)) : 0} KB`, "stored"));
+  const bytes = [Store.LOG_KEY, "beep:packets", FILES_KEY].reduce((n, k) => n + (localStorage.getItem(k)?.length ?? 0), 0);
+  const days = byDay(chatLog);
+  $("stats").replaceChildren(stat(chatLog.length, "messages"), stat(days.length, "days"), stat(`${bytes ? Math.max(1, Math.round(bytes / 1024)) : 0} KB`, "stored"));
   renderCost();
-  $("days").replaceChildren(...[...history].reverse().map((s) => {
+  $("days").replaceChildren(...days.reverse().map(({ day, turns }) => {
     const li = el("li");
-    const go = btn("go", dayName(s.id));
-    go.append(el("small", "", ` · ${s.turns.length} messages`));
-    go.addEventListener("click", () => jumpTo(keyOf(s.id, 0)));
+    const go = btn("go", dayName(day));
+    go.append(el("small", "", ` · ${turns.length} messages`));
+    go.addEventListener("click", () => jumpTo(turns[0]!.id));
     const del = btn("icon");
-    del.setAttribute("aria-label", `Delete ${dayName(s.id)}`);
+    del.setAttribute("aria-label", `Delete ${dayName(day)}`);
     del.innerHTML = `<svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>`;
     del.addEventListener("click", () => {
-      if (!confirm(`Delete everything from ${dayName(s.id)}? This can't be undone.`)) return;
-      history.splice(history.indexOf(s), 1);
-      GH.skipDays(ghEnv, [s.id]);
-      for (const k of Object.keys(packets)) if (k.startsWith(`${s.id}#`)) delete packets[k];
+      if (!confirm(`Delete everything from ${dayName(day)}? This can't be undone.`)) return;
+      forget(turns);
       saveChat();
-      GH.resend(ghEnv);
       renderLog();
       renderSidebar();
     });
@@ -545,15 +554,23 @@ function renderSidebar() {
   }));
 }
 
+/** Takes turns out of this browser's chat for good, and keeps a pull from bringing them back. */
+function forget(turns: LogTurn[]) {
+  const gone = new Set(turns.map((t) => t.id));
+  // Old-format repo files are skipped by their day, as before the turn log.
+  GH.skipTurns(ghEnv, [...gone, ...turns.filter((t) => t.legacy).map(dayOf)]);
+  chatLog.splice(0, chatLog.length, ...chatLog.filter((t) => !gone.has(t.id)));
+  for (const t of turns) delete packets[t.id];
+}
+
 /** Beep's real bill since the meter started, next to a classic chat that resends everything, at both cache lifetimes. */
 function renderCost() {
-  const turns: CostTurn[] = history.flatMap((s) =>
-    s.turns.flatMap((t, i) => {
-      if (t.role !== "user") return [];
-      const p = packets[keyOf(s.id, i)];
-      return [{ model: p?.model, message: t.content, answer: s.turns[i + 1]?.content, context: p?.context, calls: p?.calls }];
-    }),
-  );
+  const turns: CostTurn[] = chatLog.flatMap((t, i) => {
+    if (t.role !== "user") return [];
+    const p = packets[t.id];
+    const answer = chatLog[i + 1]?.re === t.id ? chatLog[i + 1]!.content : undefined;
+    return [{ model: p?.model, message: t.content, answer, context: p?.context, calls: p?.calls }];
+  });
   const short = compareCost(turns, { ttl: 5 * MINUTE });
   const long = compareCost(turns, { ttl: 60 * MINUTE });
   if (!short.turns) return $("cost").replaceChildren(el("p", "hint", "Starts counting with your next message: what it really costs here, next to what a classic chat that resends everything would."));
@@ -587,7 +604,7 @@ function renderResults() {
   list.replaceChildren();
   if (!q) return;
   const hits: { key: string; day: string; text: string }[] = [];
-  for (const s of history) s.turns.forEach((t, i) => t.content.toLowerCase().includes(q) && hits.push({ key: keyOf(s.id, i), day: `${dayName(s.id)} · ${t.role === "user" ? "you" : "Beep"}`, text: t.content }));
+  for (const t of chatLog) if (t.content.toLowerCase().includes(q)) hits.push({ key: t.id, day: `${dayName(dayOf(t))} · ${t.role === "user" ? "you" : "Beep"}`, text: t.content });
   if (!hits.length) list.append(el("li", "hint", "Nothing yet."));
   for (const h of hits.slice(-30).reverse()) {
     const b = btn();
@@ -619,7 +636,7 @@ function jumpTo(key: string) {
 
 $("export").addEventListener("click", async () => {
   const files = await homeFiles().catch(() => ({}));
-  const blob = new Blob([JSON.stringify({ history, packets, files }, null, 2)], { type: "application/json" });
+  const blob = new Blob([JSON.stringify({ log: chatLog, packets, files }, null, 2)], { type: "application/json" });
   const a = el("a") as HTMLAnchorElement;
   a.href = URL.createObjectURL(blob);
   a.download = `beep-${new Date().toISOString().slice(0, 10)}.json`;
@@ -633,19 +650,17 @@ $<HTMLInputElement>("import").addEventListener("change", async (e) => {
   if (!file) return;
   try {
     const data = JSON.parse(await file.text());
-    // Only the shape the chat reads gets in; anything else is refused.
-    const ok =
-      Array.isArray(data?.history) &&
-      data.history.every((s: Session) => typeof s?.id === "string" && Array.isArray(s.turns) && s.turns.every((t) => (t?.role === "user" || t?.role === "assistant") && typeof t.content === "string"));
-    if (!ok) throw new Error("That file isn't a Beep export.");
-    if (history.length && !confirm("Replace the chat in this browser with the imported one?")) return;
-    history.splice(0, history.length, ...data.history);
+    // Only the shapes the chat reads get in (a log, or an export from before it); anything else is refused.
+    const imported = Store.asLog(data ?? {});
+    if (!imported) throw new Error("That file isn't a Beep export.");
+    if (chatLog.length && !confirm("Replace the chat in this browser with the imported one?")) return;
+    chatLog.splice(0, chatLog.length, ...imported);
     for (const k of Object.keys(packets)) delete packets[k];
     Object.assign(packets, typeof data.packets === "object" && data.packets ? data.packets : {});
+    Store.rekey(chatLog, packets);
     const files = data.files && typeof data.files === "object" ? Object.entries(data.files).filter(([p, c]) => p.startsWith("/home/") && typeof c === "string") : [];
     await replaceHome(Object.fromEntries(files) as Record<string, string>);
     saveChat();
-    GH.resend(ghEnv);
     saveToGitHub();
     renderLog();
     renderSidebar();
@@ -656,13 +671,11 @@ $<HTMLInputElement>("import").addEventListener("change", async (e) => {
 
 $("clear").addEventListener("click", async () => {
   if (!confirm("Delete the whole chat and its files (and the shell's git clones) from this browser? This can't be undone. Export first if you want a copy.")) return;
-  GH.skipDays(ghEnv, history.map((s) => s.id));
-  history.length = 0;
+  forget([...chatLog]);
   localStorage.removeItem(FILES_KEY);
   await clearFiles().catch((e) => alert(`The shell's files couldn't be deleted: ${e?.message ?? e}`));
   for (const k of Object.keys(packets)) delete packets[k];
   saveChat();
-  GH.resend(ghEnv);
   renderLog();
   renderSidebar();
 });
@@ -692,24 +705,26 @@ function richText(text: string) {
 let lastDay = "";
 let lastRow: HTMLElement | null = null;
 
-function addTurn(sessionId: string, turn: number, role: "user" | "assistant", content: string, animate: boolean) {
+function addTurn(turn: LogTurn, animate: boolean) {
+  const { role, content } = turn;
   log.querySelector(".empty")?.remove();
-  if (sessionId !== lastDay) {
-    log.append(el("div", "day", dayName(sessionId)));
-    lastDay = sessionId;
+  // Calendar-day headers are display only; sessions (30-minute gaps) are what the packet uses.
+  if (dayOf(turn) !== lastDay) {
+    log.append(el("div", "day", dayName(dayOf(turn))));
+    lastDay = dayOf(turn);
     lastRow = null;
   }
   // Consecutive bubbles from one side group like a text thread: only the last keeps its tail.
   if (lastRow?.classList.contains(role)) lastRow.querySelector(".bubble")?.classList.remove("last");
   const row = el("div", `row ${role}`);
-  row.dataset.key = keyOf(sessionId, turn);
+  row.dataset.key = turn.id;
   const bubble = el("div", `bubble last${animate ? "" : " still"}`);
   bubble.append(richText(content.replace(ATTACHED, "")));
   row.append(bubble);
-  if (ATTACHED.test(content)) showSavedFiles(row, row.dataset.key);
-  const packet = packets[keyOf(sessionId, role === "user" ? turn : turn - 1)];
+  if (ATTACHED.test(content)) showSavedFiles(row, Store.storeKeys(turn));
+  const packet = packets[role === "user" ? turn.id : (turn.re ?? "")];
   if (packet && role === "user") {
-    const empty = "Nothing older matched, so no packet went to the model, only today's latest turns and your message.";
+    const empty = "Nothing older matched, so no packet went to the model, only this session's latest turns and your message.";
     const parts = peek(`<path d="M21 16V8l-9-5-9 5v8l9 5 9-5zM3.3 7L12 12l8.7-5M12 22V12"/>`, GH.packetLabel(packet), packet.text || (packet.prefetch?.length ? "" : empty));
     // The calls made for the model before it saw the message, one row each with its query and result, under the block.
     if (packet.prefetch?.length) {
@@ -819,12 +834,12 @@ function renderLog() {
   log.replaceChildren();
   lastDay = "";
   lastRow = null;
-  if (!history.length) {
+  if (!chatLog.length) {
     const empty = el("div", "empty");
     empty.append(el("div", "avatar", "B"), el("h1", "", "One chat, forever"), el("p", "", "Text like you would a friend. Every reply gets a fresh packet of what matters from everything you've said, and you can peek at it under each message."));
     log.append(empty);
   }
-  for (const s of history) s.turns.forEach((t, i) => addTurn(s.id, i, t.role, t.content, false));
+  for (const t of chatLog) addTurn(t, false);
   log.scrollTop = log.scrollHeight;
 }
 
@@ -945,23 +960,24 @@ async function reply(message: string, files: Attachment[], voice: boolean, apiKe
     };
     const model = modelSelect.value;
     const today = dayLabel(new Date());
-    const result = await sendTurn(history, message, {
+    const result = await sendTurn(chatLog, message, {
       apiKey, model, voice, rawTurns: Number(rawSelect.value), onStep, embed: await embedder(),
       permissions: perms, approve: approver(log, signal), spend,
       extraSessions: T.threadSessions(threads), note: T.threadsNote(threads, today),
       attachments: files, mutedRules, signal,
     });
-    if (files.length) await keepFiles(keyOf(result.sessionId, result.turn), files, result.sessionId, result.turn);
+    const id = result.message.id;
+    if (files.length) await keepFiles(result.message, files);
     // Whole tool records go to IndexedDB (and from there to GitHub); this browser's packets keep trimmed copies.
-    if (result.steps.length) await Files.saveSteps(keyOf(result.sessionId, result.turn), result.steps).catch(() => {});
-    if (result.prefetch.length) await Files.saveSteps(`${keyOf(result.sessionId, result.turn)}:prefetch`, result.prefetch).catch(() => {});
-    packets[keyOf(result.sessionId, result.turn)] = { text: result.packet, tokens: result.packetTokens, model, raw: result.rawTurns, ...(result.prefetch.length ? { prefetch: trimSteps(result.prefetch) } : {}), ...(result.steps.length ? { steps: trimSteps(result.steps) } : {}), calls: result.calls, context: result.context };
+    if (result.steps.length) await Files.saveSteps(id, result.steps).catch(() => {});
+    if (result.prefetch.length) await Files.saveSteps(`${id}:prefetch`, result.prefetch).catch(() => {});
+    packets[id] = { text: result.packet, tokens: result.packetTokens, model, raw: result.rawTurns, ...(result.prefetch.length ? { prefetch: trimSteps(result.prefetch) } : {}), ...(result.steps.length ? { steps: trimSteps(result.steps) } : {}), calls: result.calls, context: result.context };
     saveChat();
     if (!voice) saveToGitHub(); // A call saves once the reply has been spoken.
     pending.remove();
     showTyping(false);
-    addTurn(result.sessionId, result.turn, "user", message + attachedNote(files), false);
-    addTurn(result.sessionId, result.turn + 1, "assistant", result.answer, true);
+    addTurn(result.message, false);
+    addTurn(result.reply, true);
     log.scrollTop = log.scrollHeight;
     if (app.classList.contains("side-open")) renderSidebar();
     return result.answer;
@@ -997,9 +1013,9 @@ function fileTile(f: Attachment) {
 }
 
 /** Keeps a message's files in this browser, and queues them for the GitHub repo. */
-async function keepFiles(key: string, files: Attachment[], sessionId: string, turn: number) {
-  await Files.saveFiles(key, files).catch(() => setStatus("Couldn't keep the files in this browser; they were still sent."));
-  for (const f of files) unsavedFiles[GH.attachmentPath(sessionId, turn, f.name)] = f.data;
+async function keepFiles(turn: LogTurn, files: Attachment[]) {
+  await Files.saveFiles(turn.id, files).catch(() => setStatus("Couldn't keep the files in this browser; they were still sent."));
+  for (const f of files) unsavedFiles[GH.attachmentPath(turn, f.name)] = f.data;
 }
 
 /** A composer's "+" button, paste and tray. */
@@ -1045,9 +1061,9 @@ function attacher(text: HTMLTextAreaElement, picker: HTMLInputElement, tray: HTM
 }
 const mainFiles = attacher(input, $<HTMLInputElement>("files"), $("tray"), () => sync(), setStatus);
 
-/** Fills in a saved message's files once they're read back from IndexedDB. */
-function showSavedFiles(row: HTMLElement, key: string) {
-  Files.loadFiles(key).then((files) => files?.length && row.querySelector(".bubble")!.after(fileStrip(files)), () => {});
+/** Fills in a saved message's files once they're read back from IndexedDB, from the first of `keys` that has them. */
+function showSavedFiles(row: HTMLElement, keys: string[]) {
+  loadFirst(Files.loadFiles, keys).then((files) => files?.length && row.querySelector(".bubble")!.after(fileStrip(files)), () => {});
 }
 
 // ---------- Side threads ----------
@@ -1100,7 +1116,7 @@ function addThreadTurn(t: T.Thread, i: number, animate: boolean) {
   const bubble = el("div", `bubble last${animate ? "" : " still"}`);
   bubble.append(richText(turn.content.replace(ATTACHED, "")));
   row.append(bubble);
-  if (ATTACHED.test(turn.content)) showSavedFiles(row, `${t.id}#${i}`);
+  if (ATTACHED.test(turn.content)) showSavedFiles(row, [`${t.id}#${i}`]);
   const steps = turn.role === "assistant" ? t.steps?.[i - 1] : undefined;
   if (steps?.length) row.append(...toolCalls(steps).parts);
   threadLog.append(row);
@@ -1148,7 +1164,7 @@ async function threadReply(t: T.Thread, message: string, files: Attachment[], ap
   if (shown()) threadLog.append(pending, liveRow), (threadPresence.textContent = "typing…");
   try {
     const wasWrapped = !!t.wrap;
-    const { steps } = await T.sendThreadTurn(t, history, threads, message, {
+    const { steps } = await T.sendThreadTurn(t, chatLog, threads, message, {
       apiKey, model: modelSelect.value, permissions: perms, approve: approver(threadLog), spend, attachments: files, mutedRules, embed: await embedder(),
       onStep: (steps) => live.update(steps),
     });
@@ -1194,8 +1210,7 @@ threadWrap.addEventListener("click", async () => {
   threadSync();
   threadPresence.textContent = "wrapping up…";
   try {
-    const last = history.at(-1);
-    const after = last?.turns.length ? keyOf(last.id, last.turns.length - 1) : t.parent;
+    const after = chatLog.at(-1)?.id ?? t.parent;
     await T.wrapUp(t, after, { apiKey, model: modelSelect.value, permissions: perms, spend });
     saveThreads();
     renderLog();

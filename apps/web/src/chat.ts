@@ -1,7 +1,7 @@
 // One chat turn: build the packet from history, send it to Claude, and add both turns to history.
 // No DOM here, so the test can run it in Node with a fake fetch.
 
-import { estimateTokens, LAST_ROUND_NOTE, messagePrompt, PROFILES, withNote, type CostCall, type Embed, type Profile, type Session } from "@beep/core";
+import { estimateTokens, LAST_ROUND_NOTE, messagePrompt, newTurn, orderLog, PROFILES, sessionsOf, timeLabel, withNote, type CostCall, type Embed, type LogTurn, type Profile, type Session } from "@beep/core";
 import { costOf, usageOf, decide, DEFAULT_PERMISSIONS, githubRule, offeredTools, siteOf, spentLastHour, type Permissions, type Spend, type Usage } from "./permissions.ts";
 import { codeIndex, runTool, toolDefs, type ToolContext } from "./tools.ts";
 
@@ -27,12 +27,8 @@ export const VOICE_NOTE =
 
 export const MODELS = ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"];
 
-/** One session per local day, so retrieved history carries a date. The format sorts as text, like core expects. */
-export function dayLabel(now: Date): string {
-  const pad = (n: number) => String(n).padStart(2, "0");
-  const weekday = now.toLocaleDateString("en-US", { weekday: "short" });
-  return `${now.getFullYear()}/${pad(now.getMonth() + 1)}/${pad(now.getDate())} (${weekday})`;
-}
+/** The local day, like "2026/11/30 (Mon)": the system prompt's "Today is", and the chat's day headers. */
+export const dayLabel = (now: Date) => timeLabel(now, false);
 
 export interface TurnOptions {
   apiKey: string;
@@ -45,7 +41,7 @@ export interface TurnOptions {
   disk?: ToolContext["disk"];
   /** On a voice call the reply is read aloud, so the model is asked to keep it short and speakable. */
   voice?: boolean;
-  /** How many of today's latest turns go word for word; the packet searches everything else. */
+  /** How many of the current session's latest turns go word for word; the packet searches everything else. */
   rawTurns?: number;
   /** Called with the turn's steps whenever one starts or finishes, for the live tool-call list under the typing bubble. */
   onStep?: (steps: readonly Step[]) => void;
@@ -119,11 +115,11 @@ export interface TurnResult {
   /** The tool calls made for the model before it saw the message: tool, input and result, like the answer's steps. */
   prefetch: Step[];
   packetTokens: number;
-  /** Today's latest turns, sent word for word after the packet. */
+  /** The current session's latest turns, sent word for word after the packet. */
   rawTurns: number;
-  /** Where the new user turn sits, for keying the packet. */
-  sessionId: string;
-  turn: number;
+  /** The two turns added to the log: the message (its ID keys the packet) and the reply. */
+  message: LogTurn;
+  reply: LogTurn;
   steps: Step[];
   /** Each API call the turn made, for the cost meter. */
   calls: CostCall[];
@@ -131,15 +127,18 @@ export interface TurnResult {
   context: number;
 }
 
-/** Sends one message. Only changes `history` once the answer is back, so a failed call loses nothing. */
-export async function sendTurn(history: Session[], message: string, opts: TurnOptions): Promise<TurnResult> {
-  const today = dayLabel(opts.now ?? new Date());
+/** Sends one message. Only adds to `log` once the answer is back, so a failed call loses nothing. */
+export async function sendTurn(log: LogTurn[], message: string, opts: TurnOptions): Promise<TurnResult> {
+  const now = opts.now ?? new Date();
+  const today = dayLabel(now);
   // Always a packet, even on a short chat (the profile's switchAt would send it whole), since seeing it is the point.
   const profile = turnProfile(opts, opts.rawTurns);
+  const history = sessionsOf(log);
   const searchable = opts.extraSessions?.length ? [...history, ...opts.extraSessions] : history;
-  // core's messagePrompt, the code the evals run: a packet that found nothing older isn't sent at all.
+  // core's messagePrompt, the code the evals run: it picks the current session from `now` (30-minute gaps), and a
+  // packet that found nothing older isn't sent at all.
   const system = `${SYSTEM}${opts.voice ? `\n\n${VOICE_NOTE}` : ""}\n\nToday is ${today}.`;
-  const { packet, block, prefetched, tokens, prompt, search, code } = messagePrompt({ system, history: searchable, message, profile, currentSessionId: today, embed: opts.embed, note: opts.note, mutedRules: opts.mutedRules, code: await codeIndex(opts.disk, opts.store) });
+  const { packet, block, prefetched, tokens, prompt, search, code } = messagePrompt({ system, history: searchable, message, profile, now, embed: opts.embed, note: opts.note, mutedRules: opts.mutedRules, code: await codeIndex(opts.disk, opts.store) });
   const messages: unknown[] = [...prompt.messages];
   withAttachments(messages, opts.attachments);
   messages.push(...prompt.prefetch);
@@ -147,10 +146,11 @@ export async function sendTurn(history: Session[], message: string, opts: TurnOp
   // What stood in for the history: the packet and the turns sent raw (the cost meter takes these out for a classic chat).
   const context = tokens + packet.recentTurns.reduce((n, t) => n + estimateTokens(t.content), 0);
 
-  let session = history.find((s) => s.id === today);
-  if (!session) history.push((session = { id: today, date: today, turns: [] }));
-  session.turns.push({ role: "user", content: message + attachedNote(opts.attachments) }, { role: "assistant", content: answer });
-  return { answer, packet: block, prefetch: prefetchSteps(prefetched), packetTokens: tokens, rawTurns: packet.recentTurns.length, sessionId: today, turn: session.turns.length - 2, steps, calls, context };
+  // The message is written as sent, the reply as it finished.
+  const sent = newTurn("user", message + attachedNote(opts.attachments), now);
+  const reply = newTurn("assistant", answer, opts.now ?? new Date(), sent.id);
+  log.splice(0, log.length, ...orderLog([...log, sent, reply]));
+  return { answer, packet: block, prefetch: prefetchSteps(prefetched), packetTokens: tokens, rawTurns: packet.recentTurns.length, message: sent, reply, steps, calls, context };
 }
 
 /** The packet's prefetched calls as steps, labeled the way the same tools label the model's own calls. */

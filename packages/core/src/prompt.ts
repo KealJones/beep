@@ -2,7 +2,7 @@
 // system prompt and tools, then the packet, then the recent turns, then the new message.
 
 import type { Turn } from "./chat.ts";
-import { buildPacket, searchHistory, type BuildPacketInput, type Packet, type SearchSkip } from "./packet.ts";
+import { buildPacket, currentOf, searchHistory, type BuildPacketInput, type Packet, type SearchSkip } from "./packet.ts";
 import type { Profile } from "./profiles.ts";
 import { lookupSymbols, type SymbolIndex, type SymbolItem, type SymbolLookup } from "./symbols.ts";
 import { estimateTokens } from "./text.ts";
@@ -37,7 +37,8 @@ export function assemblePrompt({ system, packet, recentTurns, message }: PromptP
   // Back-to-back turns from the same role are fine: the API joins them into one.
   return {
     system,
-    messages: [{ role: "user", content: `<packet>\n${packet}\n</packet>` }, ...recentTurns, { role: "user", content: message }],
+    // Role and content only: a turn's ID and time are bookkeeping, and the API refuses fields it doesn't know.
+    messages: [{ role: "user", content: `<packet>\n${packet}\n</packet>` }, ...recentTurns.map(({ role, content }) => ({ role, content })), { role: "user", content: message }],
     prefetch: [],
   };
 }
@@ -122,7 +123,7 @@ export function messagePrompt({ system, sendAs, note, ...input }: MessagePromptI
   const tools = input.profile.packetAs === "tools" && input.profile.maxToolRounds > 0;
   // In tools mode the code lookup is its own call, so the block gets no Code section.
   const packet = buildPacket(tools ? { ...input, code: undefined } : input);
-  const current = input.history.find((s) => s.id === input.currentSessionId);
+  const current = currentOf(input.history, input.currentSessionId, input.now);
   const skip: SearchSkip | undefined = current && { sessionId: current.id, from: current.turns.length - packet.recentTurns.length };
   const search = (query: string) => searchHistory(input.history, query, input.profile, input.embed, skip);
   const index = input.code;

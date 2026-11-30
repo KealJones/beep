@@ -2,8 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import fs from "node:fs";
 import path from "node:path";
-import type { Session } from "@beep/core";
-import { PREFETCH_ID } from "@beep/core";
+import { migrateDays, PREFETCH_ID, type LogTurn } from "@beep/core";
 import { dayLabel, sendTurn, trimSteps } from "../src/chat.ts";
 import { DEFAULT_PERMISSIONS } from "../src/permissions.ts";
 import { tempDisk } from "./disk.ts";
@@ -21,15 +20,15 @@ function fakeApi(answer: string, status = 200) {
 const now = new Date(2026, 10, 26, 12);
 
 test("a turn sends system, packet, the message, then the packet's search as a search_history call, and saves both turns", async () => {
-  const day = (d: number, user: string, assistant: string): Session => {
+  const day = (d: number, user: string, assistant: string) => {
     const id = dayLabel(new Date(2026, 10, d, 12));
-    return { id, date: id, turns: [{ role: "user", content: user }, { role: "assistant", content: assistant }] };
+    return { id, turns: [{ role: "user" as const, content: user }, { role: "assistant" as const, content: assistant }] };
   };
-  const history = [
+  const history = migrateDays([
     day(18, "Thinking about repainting the kitchen green.", "Sage green works well with wood."),
     day(19, "Work was rough, the build broke twice.", "Sounds exhausting."),
     day(20, "My dog Biscuit hates the vacuum.", "Poor Biscuit."),
-  ];
+  ]);
   const api = fakeApi("Probably, yes.");
   const result = await sendTurn(history, "Does Biscuit still hate the vacuum?", { apiKey: "k", model: "claude-sonnet-5-5", now, fetch: api.fetch });
 
@@ -54,19 +53,24 @@ test("a turn sends system, packet, the message, then the packet's search as a se
   assert.deepEqual(result.prefetch, [{ tool: "search_history", id: PREFETCH_ID, input: { query: "Does Biscuit still hate the vacuum?" }, label: "searched past chats for “Does Biscuit still hate the vacuum?”", output: found.content }]);
 
   assert.equal(result.answer, "Probably, yes.");
-  assert.equal(result.sessionId, "2026/11/26 (Thu)");
-  assert.equal(result.turn, 0);
-  // The trust note is off in the web chat, and a new day has no turns to send raw yet.
+  // The trust note is off in the web chat, and a new session has no turns to send raw yet.
   assert.doesNotMatch(result.packet, /best guess/);
   assert.equal(result.rawTurns, 0);
-  assert.deepEqual(history.at(-1)!.turns, [
-    { role: "user", content: "Does Biscuit still hate the vacuum?" },
-    { role: "assistant", content: "Probably, yes." },
-  ]);
+  // Both turns join the log with IDs and times; the reply names the message it answers, and the message's ID keys the packet.
+  assert.deepEqual(history.slice(-2), [result.message, result.reply]);
+  assert.deepEqual(
+    history.slice(-2).map(({ role, content, at }) => ({ role, content, at })),
+    [
+      { role: "user", content: "Does Biscuit still hate the vacuum?", at: now.toISOString() },
+      { role: "assistant", content: "Probably, yes.", at: now.toISOString() },
+    ],
+  );
+  assert.equal(result.reply.re, result.message.id);
+  assert.match(result.message.id, /^\d{8}-\d{9}-[0-9a-z]{4}$/);
 });
 
-test("with nothing older to find, no packet is sent, only today's turns raw", async () => {
-  const history: Session[] = [];
+test("with nothing older to find, no packet is sent, only the current session's turns raw", async () => {
+  const history: LogTurn[] = [];
   await sendTurn(history, "hi", { apiKey: "k", model: "m", now, fetch: fakeApi("hello").fetch });
   const api = fakeApi("ok");
   const result = await sendTurn(history, "again", { apiKey: "k", model: "m", now, fetch: api.fetch });
@@ -75,12 +79,30 @@ test("with nothing older to find, no packet is sent, only today's turns raw", as
   assert.equal(result.packet, "");
   assert.equal(result.packetTokens, 0);
   assert.equal(result.rawTurns, 2);
-  assert.equal(history.length, 1);
-  assert.equal(history[0]!.turns.length, 4);
+  assert.equal(history.length, 4);
+});
+
+test("the current session is the one under 30 minutes old: after a longer gap its turns come back through search instead", async () => {
+  const history: LogTurn[] = [];
+  const at = (minutes: number) => new Date(now.getTime() + minutes * 60_000);
+  await sendTurn(history, "My cat Mochi loves cardboard boxes.", { apiKey: "k", model: "m", now: at(0), fetch: fakeApi("Cute!").fetch });
+  // 29 minutes later: same session, so its turns ride along raw.
+  const soon = fakeApi("Boxes.");
+  const same = await sendTurn(history, "What does Mochi love?", { apiKey: "k", model: "m", now: at(29), fetch: soon.fetch });
+  assert.equal(same.rawTurns, 2);
+  assert.deepEqual(JSON.parse(String(soon.calls[0]!.init.body)).messages.map((m: { content: unknown }) => m.content).slice(0, 2), ["My cat Mochi loves cardboard boxes.", "Cute!"]);
+  // 30 minutes after the last turn: a new session, nothing raw, and the earlier turns are found by search.
+  const later = fakeApi("Still boxes.");
+  const fresh = await sendTurn(history, "What does Mochi love again?", { apiKey: "k", model: "m", now: at(59), fetch: later.fetch });
+  assert.equal(fresh.rawTurns, 0);
+  const sent = JSON.parse(String(later.calls[0]!.init.body)).messages;
+  assert.match(sent.at(-1).content[0].content, /cardboard boxes/);
+  // What goes to the API is role and content only, never the log's IDs and times.
+  assert.ok(!JSON.stringify(JSON.parse(String(soon.calls[0]!.init.body)).messages).includes(history[0]!.id));
 });
 
 test("a failed call leaves history untouched and surfaces the API's message", async () => {
-  const history: Session[] = [];
+  const history: LogTurn[] = [];
   await assert.rejects(sendTurn(history, "hi", { apiKey: "bad", model: "m", now, fetch: fakeApi("", 401).fetch }), /invalid x-api-key/);
   assert.deepEqual(history, []);
 });
@@ -98,7 +120,7 @@ test("tool calls run and go back until the model answers", async () => {
   }) as unknown as typeof globalThis.fetch;
   const disk = tempDisk();
   const store = new Map<string, string>();
-  const history: Session[] = [];
+  const history: LogTurn[] = [];
   const seen: string[] = [];
   const result = await sendTurn(history, "what's 6 times 7?", {
     apiKey: "k", model: "claude-sonnet-5-5", now, fetch, disk,
@@ -120,11 +142,11 @@ test("tool calls run and go back until the model answers", async () => {
   assert.deepEqual(result.steps[1], { tool: "web_search", id: "s1", input: { query: "answer" }, label: "searched the web for “answer”" });
   assert.equal(fs.readFileSync(path.join(disk.root, "home/n.txt"), "utf8"), "42\n");
   // Only the question and the final answer join the history.
-  assert.deepEqual(history[0]!.turns.map((t) => t.content), ["what's 6 times 7?", "It's 42."]);
+  assert.deepEqual(history.map((t) => t.content), ["what's 6 times 7?", "It's 42."]);
 });
 
-test("the model running the prefetched query again gets the same text, and today's raw turns aren't in it", async () => {
-  const history: Session[] = [{ id: "2026/11/20 (Fri)", date: "2026/11/20 (Fri)", turns: [{ role: "user", content: "My dog Biscuit hates the vacuum." }, { role: "assistant", content: "Poor Biscuit." }] }];
+test("the model running the prefetched query again gets the same text, and the session's raw turns aren't in it", async () => {
+  const history = migrateDays([{ id: "2026/11/20 (Fri)", turns: [{ role: "user", content: "My dog Biscuit hates the vacuum." }, { role: "assistant", content: "Poor Biscuit." }] }]);
   await sendTurn(history, "Biscuit chewed the vacuum cord today.", { apiKey: "k", model: "m", now, fetch: fakeApi("Oh no, Biscuit!").fetch });
   const query = "Does Biscuit still hate the vacuum?";
   const replies = [
@@ -141,11 +163,11 @@ test("the model running the prefetched query again gets the same text, and today
   const again = sent[1]!.messages.at(-1)!.content[0]!.content;
   assert.equal(again, prefetched);
   assert.match(prefetched, /Biscuit hates the vacuum/);
-  assert.doesNotMatch(prefetched, /cord/, "today's turns ride along raw, so the search leaves them out");
+  assert.doesNotMatch(prefetched, /cord/, "the current session's turns ride along raw, so the search leaves them out");
 });
 
 test("when the user's settings block search_history, the search stays in the packet block", async () => {
-  const history: Session[] = [{ id: "2026/11/20 (Fri)", date: "2026/11/20 (Fri)", turns: [{ role: "user", content: "My dog Biscuit hates the vacuum." }, { role: "assistant", content: "Poor Biscuit." }] }];
+  const history = migrateDays([{ id: "2026/11/20 (Fri)", turns: [{ role: "user", content: "My dog Biscuit hates the vacuum." }, { role: "assistant", content: "Poor Biscuit." }] }]);
   const api = fakeApi("Probably.");
   const permissions = { ...DEFAULT_PERMISSIONS, tools: { search_history: "deny" as const } };
   await sendTurn(history, "Does Biscuit still hate the vacuum?", { apiKey: "k", model: "m", now, fetch: api.fetch, permissions });
@@ -155,8 +177,8 @@ test("when the user's settings block search_history, the search stays in the pac
   assert.ok(!body.tools.some((t: { name: string }) => t.name === "search_history"));
 });
 
-test("with 0 raw turns, today's earlier turns come back through the packet's search instead", async () => {
-  const history: Session[] = [];
+test("with 0 raw turns, the session's earlier turns come back through the packet's search instead", async () => {
+  const history: LogTurn[] = [];
   await sendTurn(history, "My cat Mochi loves cardboard boxes.", { apiKey: "k", model: "m", now, fetch: fakeApi("Cute!").fetch });
   const api = fakeApi("Yes.");
   const result = await sendTurn(history, "What does Mochi love?", { apiKey: "k", model: "m", now, rawTurns: 0, fetch: api.fetch });
@@ -238,7 +260,7 @@ test("a reply that ends with no text after tool calls is asked again with tools 
     { content: [], stop_reason: "end_turn" },
     { content: [{ type: "text", text: "Nothing about a vacuum yet." }], stop_reason: "end_turn" },
   ]);
-  const history: Session[] = [];
+  const history: LogTurn[] = [];
   const result = await sendTurn(history, "did I mention a vacuum?", { apiKey: "k", model: "m", now, fetch: api.fetch });
   assert.equal(api.sent.length, 3);
   assert.deepEqual(api.sent[2]!.tool_choice, { type: "none" });
@@ -252,16 +274,16 @@ test("a turn that fails after tools ran is kept with a note of where it stopped"
     { content: [{ type: "text", text: "Starting the job." }, { type: "tool_use", id: "t1", name: "search_history", input: { query: "job" } }], stop_reason: "tool_use" },
     529,
   ]);
-  const history: Session[] = [];
+  const history: LogTurn[] = [];
   const result = await sendTurn(history, "run it", { apiKey: "k", model: "m", now, fetch: api.fetch });
   assert.equal(result.steps.length, 1);
   assert.match(result.answer, /^Starting the job\.\n\n\(Stopped before finishing: Overloaded\. Tools it ran: .+\.\)$/);
-  assert.deepEqual(history[0]!.turns.map((t) => t.role), ["user", "assistant"]);
-  assert.equal(history[0]!.turns[1]!.content, result.answer);
+  assert.deepEqual(history.map((t) => t.role), ["user", "assistant"]);
+  assert.equal(history[1]!.content, result.answer);
 });
 
 test("an empty reply with no tool calls of its own gets one retry with tools off and the last-round note", async () => {
-  const history: Session[] = [{ id: "2026/11/20 (Fri)", date: "2026/11/20 (Fri)", turns: [{ role: "user", content: "My dog Biscuit hates the vacuum." }, { role: "assistant", content: "Poor Biscuit." }] }];
+  const history = migrateDays([{ id: "2026/11/20 (Fri)", turns: [{ role: "user", content: "My dog Biscuit hates the vacuum." }, { role: "assistant", content: "Poor Biscuit." }] }]);
   const replies = [
     { content: [], stop_reason: "end_turn" },
     { content: [{ type: "text", text: "Still does, probably." }], stop_reason: "end_turn" },

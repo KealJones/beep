@@ -64,6 +64,43 @@ The evals sweep the window and the threshold for each model, so the defaults com
 
 Where the log lives and syncs is still open: see [research/history-storage.md](research/history-storage.md).
 
+### The turn log format
+
+What the web chat stores, defined in `packages/core/src/log.ts`. This is the least reversible part of Beep, so changes to it get a hand review.
+
+**A turn** is one message:
+
+```ts
+{ id: "20261130-142305123-k3f9", at: "2026-11-30T14:23:05.123Z", role: "user", content: "…" }
+{ id: "20261130-142311870-0qzm", at: "2026-11-30T14:23:11.870Z", role: "assistant", content: "…", re: "20261130-142305123-k3f9" }
+```
+
+- `id`: the UTC time it was written, to the millisecond (`YYYYMMDD-HHMMSSmmm`), then 4 base-36 characters, random for a new turn. Two browsers can write at the same moment without agreeing on anything first and still not collide. IDs sort as text in write order. An ID never changes and is never reused.
+- `at`: when it was written, ISO 8601 in UTC: a message when it was sent, a reply when it finished. Code reads the time from `at`, never by parsing the ID.
+- `re`: on a reply, the ID of the message it answers.
+- `legacy`: only on migrated turns, the key they had before (`<day>#<index>`).
+
+**The log** is every turn, ordered by `at` then `id`, except that a reply always sits right after the message it answers, so an exchange stays together even when two browsers' turns overlap in time. It's stored whole in localStorage as `beep:log`. Turns are only added. The one removal is a delete you ask for (a day in the sidebar, or the whole chat); deleted IDs are remembered so a pull never brings them back.
+
+**Sessions** are derived, never stored. `sessionsOf(log)` starts a new session at a message 30 minutes or more after the turn before it; a reply never starts one. A session's id is its first turn's ID and its date is when it started, in local time, like `2026/11/30 (Mon) 14:23`. `currentSession` picks the session whose last turn is under 30 minutes old; its latest turns ride along raw, and an older chat has no current session. `messagePrompt` and `buildPacket` take `now` and work this out themselves, so the web chat and the evals run the same rule. The chat's calendar-day headers and GitHub's day files are display only.
+
+**Spans** point into one turn: `{ turn: <id>, start, end }`, the characters `[start, end)` of its content, counted the way JavaScript counts string length. As text: `<id>:<start>-<end>`. A whole turn is `start: 0, end: content.length`.
+
+**Links** join two spans: `{ kind: "continues", from: <span>, to: <span> }` says `from` carries on from the earlier `to`. A thread is a connected group of linked spans. Nothing writes links yet; the sorter will.
+
+**Keys.** Everything that belongs to an exchange is keyed by its message's ID: the packet store in IndexedDB, whole tool records (`steps:<id>` and `steps:<id>:prefetch`), attached files, and a side thread's `parent` and `after` (which can name a reply's ID too).
+
+**GitHub.** Each exchange is one file, `turns/<YYYY-MM-DD>/<id>.json` (the date from the ID, so UTC), holding both turns' IDs and times with the packet, model and tool records. A file is written once and never rewritten. Day files (`days/<date>.md`) are rebuilt for reading, and attached files go to `attachments/<date>/<id>-<name>`. A pull merges by ID: a turn whose ID this browser already has is skipped, so nothing comes in twice, and every other turn is added, so nothing is lost. Which exchanges are already in the repo is a list of IDs in `beep:github-synced`.
+
+**Migration from day sessions.** History saved before this was one session per local calendar day, keyed `<day>#<index>`. On first load it becomes a log, deterministically, so two browsers migrating the same synced history get the same IDs:
+
+- Turn `i` of day `2026/11/27 (Fri)` gets `at` = noon UTC that day plus `i` milliseconds. The real time was never saved; noon UTC falls on the same calendar date nearly everywhere.
+- Its ID is that time plus 4 characters hashed from the day, role and content (FNV-1a, base 36), not random. Two browsers whose copies of a day differ get different IDs for the turns that differ, so a merge keeps both.
+- `legacy` keeps the old key. A migrated day stays one session, dated with its old day id, so packets show those dates as before.
+- Old keys still read: packets are rekeyed to IDs on load, IndexedDB tool records and files are read under the ID and then under the old key, and side threads' keys are rewritten. The old per-day sync record becomes the list of synced IDs.
+- Old-format files in GitHub (`turns/<day>/<NNN>.json`, exchange NNN at index `(NNN - 1) × 2`) still pull, mapped by the same rule, so they land on the IDs the browser that wrote them gave them. One is fetched only when this browser has no synced turn with that old key, as before. Old exports import through the same migration.
+- After the move, the latest migrated day is no longer the current session (its stand-in times are hours old), so the first message after the upgrade gets no raw turns.
+
 ## The context packet
 
 Built fresh every turn. The prompt order is fixed so the cached prefix never breaks:

@@ -2,6 +2,7 @@
 // Order of work follows docs/architecture.md: gate, resolve, registers, search, filter, fit.
 
 import type { Session, Turn, TurnRef } from "./chat.ts";
+import { currentSession } from "./log.ts";
 import { Bm25, type Hit } from "./bm25.ts";
 import { buildRegisters, isAck, isSmallTalk, refKey, type Registers } from "./registers.ts";
 import { resolve, type Resolution } from "./resolver.ts";
@@ -20,6 +21,8 @@ export interface BuildPacketInput {
   profile: Profile;
   /** Set when the message continues an existing session; its latest turns ride along raw. */
   currentSessionId?: string;
+  /** When the message is sent. With no currentSessionId, the session whose last turn is under 30 minutes old is current (log.ts). */
+  now?: Date;
   /**
    * The workspace's symbol index, when the caller has one. A message naming an identifier with exactly one definition
    * gets its path:line and signature, two or three get pointers, anything else gets no Code section.
@@ -76,8 +79,8 @@ export const HISTORY_NOTICE = (since: string, canSearch = true) =>
 export const TRUST_NOTE = (canSearch = true) =>
   `This packet is a best guess at what's relevant. Don't rely on anything in it that looks wrong${canSearch ? "; use the tools instead" : ""}.`;
 
-export function buildPacket({ history, message, profile, currentSessionId, code, embed, mutedRules = [] }: BuildPacketInput): Packet {
-  const current = history.find((s) => s.id === currentSessionId);
+export function buildPacket({ history, message, profile, currentSessionId, now, code, embed, mutedRules = [] }: BuildPacketInput): Packet {
+  const current = currentOf(history, currentSessionId, now);
   const recentStart = current ? topicStart(current.turns, Math.max(0, current.turns.length - profile.rawTurns), profile.topicTokens ?? 0, profile.stemmer) : 0;
   const recentTurns = current ? current.turns.slice(recentStart) : [];
   const registers = buildRegisters(history, profile.recentAnswers);
@@ -510,6 +513,11 @@ function topicStart(turns: Turn[], start: number, maxTokens: number, stemmer: St
     start--;
   }
   return start;
+}
+
+/** The session the message continues: the one named, else the one still going at `now`. */
+export function currentOf(history: Session[], id?: string, now?: Date): Session | undefined {
+  return id !== undefined ? history.find((s) => s.id === id) : now && currentSession(history, now);
 }
 
 function label(history: Session[], ref: TurnRef): string {

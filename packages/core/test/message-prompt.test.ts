@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { CODE_PREFETCH_ID, messagePrompt, PREFETCH_ID, PREFETCH_NOTE, PROFILES, searchHistory, SymbolIndex, type Session } from "../src/index.ts";
+import { CODE_PREFETCH_ID, messagePrompt, newTurn, sessionsOf, PREFETCH_ID, PREFETCH_NOTE, PROFILES, searchHistory, SymbolIndex, type Session } from "../src/index.ts";
 
 const history: Session[] = [{ id: "2026/01/02", date: "2026/01/02", turns: [{ role: "user", content: "My landlord Bob fixed the boiler." }, { role: "assistant", content: "Good to hear." }] }];
 // The block form (an ablation; the shipped profiles use tool calls) for the first two tests.
@@ -84,4 +84,24 @@ test("packetAs tools: no find_code call when the message names nothing defined, 
   const block = messagePrompt({ system: "S", history, message: "does scheduleRepair need changing?", profile, code });
   assert.match(block.sent, /boiler\.ts:1/);
   assert.deepEqual(block.prompt.prefetch, []);
+});
+
+test("with `now`, the session whose last turn is under 30 minutes old is current: its turns ride along raw, role and content only", () => {
+  const asked = newTurn("user", "My landlord Bob fixed the boiler.", new Date("2026-11-30T10:00:00.000Z"));
+  const log = [asked, newTurn("assistant", "Good to hear.", new Date("2026-11-30T10:00:05.000Z"), asked.id)];
+  const timed = sessionsOf(log);
+  const soon = messagePrompt({ system: "S", history: timed, message: "Who fixed it?", profile: tools, now: new Date("2026-11-30T10:20:00.000Z") });
+  assert.equal(soon.packet.recentTurns.length, 2);
+  assert.deepEqual(soon.prompt.messages.slice(-3), [
+    { role: "user", content: "My landlord Bob fixed the boiler." },
+    { role: "assistant", content: "Good to hear." },
+    { role: "user", content: "Who fixed it?" },
+  ]);
+  // 30 minutes after the last turn, nothing is current: the same turns come back only through search.
+  const later = messagePrompt({ system: "S", history: timed, message: "Who fixed the boiler?", profile: tools, now: new Date("2026-11-30T10:30:05.000Z") });
+  assert.equal(later.packet.recentTurns.length, 0);
+  assert.match(later.prefetched[0]!.result, /Bob fixed the boiler/);
+  // A named session still wins, and sessions without times are never current.
+  assert.equal(messagePrompt({ system: "S", history: timed, message: "x", profile: tools, currentSessionId: timed[0]!.id }).packet.recentTurns.length, 2);
+  assert.equal(messagePrompt({ system: "S", history, message: "x", profile: tools, now: new Date("2026-01-02T00:10:00.000Z") }).packet.recentTurns.length, 0);
 });

@@ -61,6 +61,11 @@ export const SUMMARY_NOTE = (canSearch: boolean) =>
   `Earlier chat history was summarized to fit, and the summary may leave details out.${canSearch ? " The search_history tool can reach all of it." : ""}`;
 
 const ask = (q: Question) => `Current date: ${q.date}\n\n${q.question}`;
+/** The question's date ("2023/05/30 (Tue) 23:40") as a time, read as UTC. */
+export const askedAt = (q: Pick<Question, "date">) => {
+  const m = q.date.match(/^(\d{4})\/(\d{2})\/(\d{2})\D+(\d{2}):(\d{2})/);
+  return m ? new Date(Date.UTC(+m[1]!, +m[2]! - 1, +m[3]!, +m[4]!, +m[5]!)) : undefined;
+};
 
 /**
  * The reader's first message for an arm, exactly as sent. Compaction needs the model, so it isn't here. `search` is the
@@ -78,8 +83,9 @@ export function firstMessages(
     }
     case "packet": {
       // core's messagePrompt with the profile as is: exactly what the web chat sends, which builds a packet on every
-      // message (no switchAt fallback to the whole chat) and makes its lookups real tool calls.
-      const { tokens, prompt, search } = messagePrompt({ system: SYSTEM, history: q.sessions, message: q.question, sendAs: ask(q), profile, embed: embedderFor(profile) });
+      // message (no switchAt fallback to the whole chat) and makes its lookups real tool calls. `now` runs the app's
+      // current-session rule; LongMemEval's turns carry no times, so no chat is current and each question opens a new one.
+      const { tokens, prompt, search } = messagePrompt({ system: SYSTEM, history: q.sessions, message: q.question, sendAs: ask(q), profile, now: askedAt(q), embed: embedderFor(profile) });
       return { messages: [...prompt.messages, ...prompt.prefetch] as Anthropic.MessageParam[], contextTokens: tokens, search };
     }
     // Ablations: the same packet with one part of its head left out. The builder drops it, so the freed tokens go back to the budget.

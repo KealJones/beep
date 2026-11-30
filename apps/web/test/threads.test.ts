@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Session } from "@beep/core";
+import { migrateDays, type LogTurn } from "@beep/core";
 import { sendTurn } from "../src/chat.ts";
 import { newThread, sendThreadTurn, threadSessions, threadsNote, wrapUp } from "../src/threads.ts";
 
@@ -17,11 +17,11 @@ const now = new Date(2026, 10, 27, 12);
 const day = "2026/11/27 (Fri)";
 
 test("a thread hangs off its message, keeps its own turns, and searches the main chat", async () => {
-  const history: Session[] = [
-    { id: "2026/11/20 (Fri)", date: "2026/11/20 (Fri)", turns: [{ role: "user", content: "The garage door code is 4417." }, { role: "assistant", content: "Noted." }] },
-    { id: day, date: day, turns: [{ role: "user", content: "Should I repaint the garage?" }, { role: "assistant", content: "Sure, sage green would suit it." }] },
-  ];
-  const t = newThread(`${day}#1`, "assistant", history[1]!.turns[1]!.content, now);
+  const history = migrateDays([
+    { id: "2026/11/20 (Fri)", turns: [{ role: "user", content: "The garage door code is 4417." }, { role: "assistant", content: "Noted." }] },
+    { id: day, turns: [{ role: "user", content: "Should I repaint the garage?" }, { role: "assistant", content: "Sure, sage green would suit it." }] },
+  ]);
+  const t = newThread(history[3]!.id, "assistant", history[3]!.content, now);
   const api = fakeApi("Sage or olive.", "Olive it is.");
   await sendThreadTurn(t, history, [t], "What was the garage door code again?", { apiKey: "k", model: "m", now, fetch: api.fetch });
   const first = api.bodies[0];
@@ -37,7 +37,7 @@ test("a thread hangs off its message, keeps its own turns, and searches the main
   assert.deepEqual(msgs.slice(-3), ["What was the garage door code again?", "Sage or olive.", "Let's do olive."]);
   assert.ok(!msgs.includes("Should I repaint the garage?"));
   assert.equal(t.turns.length, 4);
-  assert.equal(history[1]!.turns.length, 2, "the main chat is untouched");
+  assert.equal(history.length, 4, "the main chat is untouched");
 });
 
 test("open threads ride on the main chat's packet as loose ends, wrapped ones as records", async () => {
@@ -75,12 +75,12 @@ test("talking again in a wrapped thread reopens it", async () => {
 
 test("attachments go to the model as image and document blocks, and the saved turn names them", async () => {
   const api = fakeApi("A cat.");
-  const history: Session[] = [];
+  const history: LogTurn[] = [];
   await sendTurn(history, "what is this?", { apiKey: "k", model: "m", now, fetch: api.fetch, attachments: [{ name: "cat.jpg", type: "image/jpeg", data: "AAA" }, { name: "menu.pdf", type: "application/pdf", data: "BBB" }] });
   assert.deepEqual(api.bodies[0].messages.at(-1).content, [
     { type: "image", source: { type: "base64", media_type: "image/jpeg", data: "AAA" } },
     { type: "document", source: { type: "base64", media_type: "application/pdf", data: "BBB" }, title: "menu.pdf" },
     { type: "text", text: "what is this?" },
   ]);
-  assert.equal(history[0]!.turns[0]!.content, "what is this?\n\n[Attached: cat.jpg, menu.pdf]");
+  assert.equal(history[0]!.content, "what is this?\n\n[Attached: cat.jpg, menu.pdf]");
 });
