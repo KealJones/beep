@@ -14,3 +14,4 @@ export { staticEmbedder, fileEmbedder, embedModelOf, EMBED_FILES, wordPiece, rea
 export { isTallyQuestion, tallySearch, TALLY_FEATURES } from "./tally.ts";
 export { compareCost, costOf, priceOf, promptTokens, PRICES, MINUTE, type CostCall, type CostTurn, type CostTotals, type Usage } from "./cost.ts";
 export { anthropicProvider, openAIProvider, toOpenAI, fromOpenAI, profileFor, type ModelCall, type ModelReply, type Provider, type ReplyBlock } from "./providers.ts";
+export { localProvider, toLFM3, fromLFM3, type LocalModel } from "./local.ts";

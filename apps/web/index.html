@@ -127,11 +127,16 @@
     <dialog id="settings" aria-labelledby="settings-title">
       <form method="dialog">
         <h2 id="settings-title">Settings</h2>
-        <p class="hint">No Claude key? Pick a free provider: Groq, Gemini, OpenRouter's free models or Cloudflare Workers AI.</p>
+        <p class="hint">No Claude key? Pick a free provider: Groq, Gemini, OpenRouter's free models, Cloudflare Workers AI, or LFM3 on this device.</p>
         <label>Provider <select id="provider"></select></label>
         <p id="provider-note" class="hint"></p>
+        <div id="local-row" class="local-row" hidden>
+          <p id="local-status" class="hint" aria-live="polite"></p>
+          <progress id="local-progress" max="1" value="0" hidden></progress>
+          <button type="button" id="local-download" hidden>Download</button>
+        </div>
         <label id="base-row">Base URL <input id="base-url" type="url" autocomplete="off" spellcheck="false" /></label>
-        <label><span id="key-label">API key</span>
+        <label id="key-field"><span id="key-label">API key</span>
           <span class="key-row">
             <input id="key" type="password" autocomplete="off" spellcheck="false" />
             <button type="button" id="show-key" aria-pressed="false">Show</button>

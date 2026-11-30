@@ -3,6 +3,7 @@
 import { compareCost, MINUTE, priceOf, type CostTurn, type Session } from "@beep/core";
 import { attachedNote, dayLabel, sendTurn, trimSteps, type Ask, type Attachment, type Step } from "./chat.ts";
 import { hostOf, presetById, PRESETS, profileOf, providerOf } from "./presets.ts";
+import { downloadLocal, hasWebGPU, localFile, localStatus, NO_WEBGPU, sizeOf } from "./local.ts";
 import * as Files from "./files.ts";
 import * as P from "./permissions.ts";
 import * as T from "./threads.ts";
@@ -127,10 +128,14 @@ const slot = (what: "key" | "model" | "base") => (preset().id === "anthropic" ? 
 const modelValue = () => (preset().models.length ? modelSelect.value : modelName.value.trim());
 const currentProfile = () => profileOf(profileSelect.value, modelValue());
 /** What the model call needs, as sendTurn takes it. */
-const connection = () => ({ apiKey: keyInput.value.trim(), model: modelValue(), provider: providerOf(preset(), keyInput.value.trim(), baseInput.value.trim()), profile: currentProfile() });
+const connection = () => ({ apiKey: keyInput.value.trim(), model: modelValue(), provider: providerOf(preset(), keyInput.value.trim(), baseInput.value.trim(), modelValue()), profile: currentProfile() });
+/** Whether the on-device model's file is all in this browser; undefined until checked (a send then says if it isn't). */
+let localReady: boolean | undefined;
 /** What's still missing before a message can go, or "" when nothing is. */
 const missing = () =>
-  !keyInput.value.trim() ? `Add your ${preset().keyLabel} in Settings first.` : preset().kind === "openai" && !hostOf(baseInput.value.trim()) ? "Add the provider's base URL in Settings first." : !modelValue() ? "Add a model in Settings first." : "";
+  preset().kind === "local"
+    ? !hasWebGPU() ? NO_WEBGPU : localReady === false ? `Download ${localFile(modelValue()).name} in Settings first.` : ""
+    : !keyInput.value.trim() ? `Add your ${preset().keyLabel} in Settings first.` : preset().kind === "openai" && !hostOf(baseInput.value.trim()) ? "Add the provider's base URL in Settings first." : !modelValue() ? "Add a model in Settings first." : "";
 
 function showProvider() {
   const p = preset();
@@ -139,7 +144,9 @@ function showProvider() {
   $("key-label").textContent = p.keyLabel;
   baseInput.value = localStorage.getItem(slot("base")) ?? p.baseUrl;
   baseInput.placeholder = p.id === "cloudflare" ? "https://<relay>.workers.dev/client/v4/accounts/<account id>/ai/v1" : "https://example.com/v1";
-  $("base-row").hidden = p.kind === "anthropic";
+  $("base-row").hidden = p.kind !== "openai";
+  $("key-field").hidden = $("key-hint").hidden = p.kind === "local";
+  $("local-row").hidden = p.kind !== "local";
   const note = $("provider-note");
   note.replaceChildren(p.note);
   const link = (href: string, text: string) => Object.assign(document.createElement("a"), { href, target: "_blank", rel: "noopener", textContent: text });
@@ -153,7 +160,48 @@ function showProvider() {
   modelName.hidden = !!p.models.length;
   showKeyHint();
   showProfile();
+  if (p.kind === "local") void showLocal();
 }
+/** The on-device model's download: its size before anything downloads, a button, and progress. */
+const localButton = $<HTMLButtonElement>("local-download");
+const localProgress = $<HTMLProgressElement>("local-progress");
+let downloading = false;
+async function showLocal() {
+  const m = localFile(modelValue());
+  const status = $("local-status");
+  localButton.hidden = true;
+  if (!hasWebGPU()) return void status.replaceChildren(NO_WEBGPU);
+  if (downloading) return;
+  status.textContent = "Checking this browser for the model…";
+  const have = await localStatus(m).catch(() => null);
+  if (downloading) return;
+  localReady = have?.complete;
+  if (have?.complete) return void (status.textContent = `${m.name} is downloaded. It loads onto the GPU with your first message, which takes a few seconds.`);
+  status.textContent = `${m.name} is a ${sizeOf(m.bytes)} download, once; it stays in this browser.${have?.stored ? ` ${sizeOf(have.stored)} is already here, so it picks up from there.` : ""}${have ? "" : " (Couldn't check this browser's storage.)"}`;
+  localButton.textContent = have?.stored ? "Finish download" : `Download ${sizeOf(m.bytes)}`;
+  localButton.hidden = false;
+}
+localButton.addEventListener("click", async () => {
+  const m = localFile(modelValue());
+  downloading = true;
+  localButton.hidden = true;
+  localProgress.hidden = false;
+  try {
+    await downloadLocal(m, (done, total) => {
+      localProgress.value = done / total;
+      $("local-status").textContent = `Downloading ${m.name}: ${sizeOf(done)} of ${sizeOf(total)}. Keep this page open.`;
+    });
+    downloading = false;
+  } catch (err) {
+    downloading = false;
+    localProgress.hidden = true;
+    await showLocal();
+    $("local-status").textContent = `The download stopped: ${err instanceof Error ? err.message : err}. ${$("local-status").textContent}`;
+    return;
+  }
+  localProgress.hidden = true;
+  await showLocal();
+});
 const showKeyHint = () => {
   const host = preset().kind === "anthropic" ? "api.anthropic.com" : hostOf(baseInput.value.trim());
   $("key-hint").textContent = `Stays in this browser and goes only to ${host || "the base URL above"}.`;

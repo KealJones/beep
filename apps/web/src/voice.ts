@@ -1,6 +1,8 @@
 // Voice calls: the browser's speech recognition listens, Kokoro (a small voice model, run in the browser) speaks,
 // and talking over a reply stops it. The pure helpers at the top are what the tests check.
 
+import { loadTilde } from "./tilde.ts";
+
 /** Kokoro voices worth offering, best first; "builtin" is the browser's own voice. */
 export const VOICES: Record<string, string> = {
   af_heart: "Heart (US)",
@@ -116,7 +118,6 @@ export let voiceError = "";
 
 // Tilde (a WebGPU engine built for iPhone Safari) runs Kokoro-82M on the GPU, ~4x faster than real time on an iPhone 16 Pro.
 // kokoro-js crashed Safari's GPU there and was slower than real time on WebAssembly.
-const TILDE = "https://cdn.jsdelivr.net/gh/KealJones/tilde@v0.2.0/src/index.js";
 const GGUF = "https://huggingface.co/ggml-org/Kokoro-82M-GGUF/resolve/main/";
 // speed stretches the model's own durations, so a faster voice keeps its pitch.
 type TildeKokoro = { speak(phonemes: string, o: { voice: string; speed: number }): Promise<Float32Array> };
@@ -131,7 +132,7 @@ export function loadKokoro(onProgress: (pct: number) => void): Promise<Kokoro | 
   return (kokoro ??= (async () => {
     try {
       if (!(navigator as { gpu?: unknown }).gpu) throw new Error("this browser has no WebGPU");
-      const [t, { phonemize }] = await Promise.all([import(/* @vite-ignore */ TILDE) as Promise<TildeLib>, import("./phonemize.js")]);
+      const [t, { phonemize }] = await Promise.all([loadTilde<TildeLib>(), import("./phonemize.js")]);
       const k = await t.loadKokoro(GGUF + "Kokoro-82M-F32.gguf", GGUF + "mmproj-Kokoro-82M-F16.gguf", {
         onProgress: (p) => onProgress(Math.round((100 * p.loaded) / p.total)),
       });

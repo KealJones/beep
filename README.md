@@ -16,7 +16,7 @@ Early, but the core works end to end. The packet builder runs in the web app eve
 | 2 | Core log, session splitter and sorter | log and size-based splitter built; the topic sorter isn't |
 | 3 | Packet builder v1 on a frontier model, tuned until it beats compaction | built: hybrid BM25, unit gate, registers (rules, open offers, results, corrections, updates), resolver, interest notes, code lookup. Beating compaction isn't shown yet |
 | 4 | Web app on the same core | chat with packets, tools, side threads, voice and GitHub sync, live at [kealjones.com/beep](https://kealjones.com/beep/) |
-| 5 | Small-model track with ~3K-token packets | a small-local profile is measured in the recall evals; no local model is wired in yet |
+| 5 | Small-model track with ~3K-token packets | a small-local profile is measured in the recall evals; the web app runs LFM3 1.7B on the device through [Tilde](https://github.com/KealJones/tilde), which the evals can't run yet |
 | 6 | Mac app, only if the web app hits a wall | maybe |
 
 Evidence so far: hand-built packets let a frontier model pass 12/12 recall tests at about 7% of the words of the full history. Automated packets with a 1.7B model passed 1 to 3 of 12. The idea holds; the packet builder is the hard part. See [docs/research/context-packet-experiments.md](docs/research/context-packet-experiments.md).
