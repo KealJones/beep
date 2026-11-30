@@ -284,7 +284,7 @@ async function gated(name: string, input: Record<string, unknown>, perms: Permis
     return { output: "The user said no to this.", isError: true, label };
   // A push or GitHub write inside the command asks on its own; `fresh` (workflow changes) asks even after "Always allow".
   // "Always allow" there remembers that one grant (repo + branch, or repo + action), not every GitHub write.
-  const askGitHub = async (ask: { label: string; detail: string; grant?: string; fresh?: boolean }) => {
+  const askGitHub = async (ask: { label: string; detail: string; grant?: string; fresh?: boolean; branch?: string }) => {
     const r = githubRule(perms, ask);
     if (r !== "ask") return r === "allow";
     return Boolean(await opts.approve?.({ tool: "github_write", ...ask }));
