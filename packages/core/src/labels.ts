@@ -97,7 +97,9 @@ export function labelTopics(history: Session[], embed: Embed, options: LabelOpti
       of.set(`${s.id}#${i}`, ids);
     });
 
-  // Then the rest, in order, so a short "go" keeps whatever the turn before it got.
+  // Then the rest, in order, so a short "go" keeps whatever the turn before it got. core's cosine is a plain dot
+  // product for unit vectors; a topic's sum isn't one, so it's divided by its length.
+  const lengths = sums.map((sum) => Math.hypot(...sum) || 1);
   for (const s of history) {
     let prev: number[] = [];
     s.turns.forEach((turn, i) => {
@@ -109,7 +111,7 @@ export function labelTopics(history: Session[], embed: Embed, options: LabelOpti
         const v = turnVec(s, i);
         let best = -1, score = -Infinity;
         sums.forEach((sum, t) => {
-          const c = cosine(v, sum);
+          const c = cosine(v, sum) / lengths[t]!;
           if (c > score) (best = t), (score = c);
         });
         if (score >= o.route) ids = [best];
