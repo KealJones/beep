@@ -26,11 +26,12 @@ const list = (s: string) => s.split(",").map(Number);
 const { values } = parseArgs({
   options: {
     model: { type: "string", default: "potion-base-8M" },
-    join: { type: "string", default: "0.55,0.6,0.65,0.7" },
-    stay: { type: "string", default: "0,0.1,0.2,0.3" },
-    side: { type: "string", default: "0.6" },
+    join: { type: "string", default: "0.45,0.5,0.55" },
+    stay: { type: "string", default: "0.3,0.4,0.5" },
+    side: { type: "string", default: "0.7" },
     merge: { type: "string", default: "3" },
-    reply: { type: "string", default: "0" },
+    reply: { type: "string", default: "0,3" },
+    center: { type: "string", default: "0,1" },
     chats: { type: "string" },
     gold: { type: "string" },
   },
@@ -116,30 +117,28 @@ function score(history: Session[], truth: Map<string, string>, o: LabelOptions) 
   return { tp, fp, fn, topics: topics.length, truths: new Set(items.map((i) => i.truth)).size, scored: items.length, extras, judged: of.size };
 }
 
+const grid = list(values.center!).flatMap((c) => list(values.reply!).flatMap((reply) => list(values.join!).flatMap((join) => list(values.stay!).flatMap((stay) => list(values.side!).map((side) => ({ center: !!c, reply, join, stay, side }))))));
+
 if (values.chats) {
   const { history, truth } = realChats(values.chats, values.gold);
   const rows: string[] = [];
-  const grid = list(values.reply!).flatMap((reply) => list(values.join!).flatMap((join) => list(values.stay!).flatMap((stay) => list(values.side!).map((side) => ({ reply, join, stay, side })))));
   for (const o of grid) {
     const r = score(history, truth, o);
     const P = r.tp / (r.tp + r.fp), R = r.tp / (r.tp + r.fn), F = (2 * P * R) / (P + R);
-    rows.push(`| ${o.reply} | ${o.join} | ${o.stay} | ${o.side} | ${P.toFixed(3)} | ${R.toFixed(3)} | ${F.toFixed(3)} | ${r.topics} | ${((100 * r.extras) / r.judged).toFixed(1)}% |`);
+    rows.push(`| ${o.center ? "yes" : "no"} | ${o.reply} | ${o.join} | ${o.stay} | ${o.side} | ${P.toFixed(3)} | ${R.toFixed(3)} | ${F.toFixed(3)} | ${r.topics} | ${((100 * r.extras) / r.judged).toFixed(1)}% |`);
     console.error(rows.at(-1));
   }
   const r = score(history, truth, {});
   console.log(`Topic sort on ${history.length} sessions of real chats, ${values.model}; ${r.scored} turns scored against ${r.truths} ${values.gold ? "hand-labeled topics" : "chats"}\n`);
-  console.log("| reply | join | stay | side | precision | recall | F1 | topics | extra labels |");
-  console.log("|---|---|---|---|---|---|---|---|---|");
+  console.log("| centered | reply | join | stay | side | precision | recall | F1 | topics | extra labels |");
+  console.log("|---|---|---|---|---|---|---|---|---|---|");
   console.log(rows.join("\n"));
   process.exit(0);
 }
 
 const dev = devQuestions(loadLongMemEval(DATA));
 const rows: string[] = [];
-for (const join of list(values.join!))
-  for (const stay of list(values.stay!))
-    for (const side of list(values.side!)) {
-      const o = { join, stay, side };
+for (const o of grid) {
       let tp = 0, fp = 0, fn = 0, topics = 0, sessions = 0, extras = 0, judged = 0, hits = 0, n = 0;
       for (const q of dev.slice(0, 20)) {
         const { history, source } = glue(q.sessions, Number(values.merge));
@@ -149,10 +148,10 @@ for (const join of list(values.join!))
         (hits += m.hits), (n += m.n);
       }
       const P = tp / (tp + fp), R = tp / (tp + fn), F = (2 * P * R) / (P + R);
-      rows.push(`| ${join} | ${stay} | ${side} | ${P.toFixed(3)} | ${R.toFixed(3)} | ${F.toFixed(3)} | ${(topics / sessions).toFixed(2)} | ${((100 * extras) / judged).toFixed(1)}% | ${hits}/${n} |`);
+      rows.push(`| ${o.center ? "yes" : "no"} | ${o.reply} | ${o.join} | ${o.stay} | ${o.side} | ${P.toFixed(3)} | ${R.toFixed(3)} | ${F.toFixed(3)} | ${(topics / sessions).toFixed(2)} | ${((100 * extras) / judged).toFixed(1)}% | ${hits}/${n} |`);
       console.error(rows.at(-1));
     }
 console.log(`Topic sort on ${Math.min(20, dev.length)} dev haystacks, ${values.model}\n`);
-console.log("| join | stay | side | precision | recall | F1 | topics/session | false extras | mixed hits |");
-console.log("|---|---|---|---|---|---|---|---|---|");
+console.log("| centered | reply | join | stay | side | precision | recall | F1 | topics/session | false extras | mixed hits |");
+console.log("|---|---|---|---|---|---|---|---|---|---|---|");
 console.log(rows.join("\n"));

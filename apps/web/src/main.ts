@@ -24,7 +24,9 @@ const embedder = () =>
 let embedLoaded: Embed | undefined;
 embedder().then((e) => {
   embedLoaded = e;
+  // The first sort of a long history takes seconds on a phone, so it runs here, not when the sidebar opens.
   if (app.classList.contains("side-open")) renderSidebar();
+  else setTimeout(() => topics(history, e));
 }, () => {});
 
 /** Per user turn: the packet it went with, the model, and the tools the answer used. */
