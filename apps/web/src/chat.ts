@@ -1,7 +1,7 @@
 // One chat turn: build the packet from history, send it to Claude, and add both turns to history.
 // No DOM here, so the test can run it in Node with a fake fetch.
 
-import { estimateTokens, LAST_ROUND_NOTE, messagePrompt, PROFILES, withNote, type CostCall, type Embed, type Profile, type Session } from "@beep/core";
+import { estimateTokens, LAST_ROUND_NOTE, messagePrompt, PROFILES, withNote, type CostCall, type Embed, type JobStarter, type Profile, type Session } from "@beep/core";
 import { costOf, usageOf, decide, DEFAULT_PERMISSIONS, githubRule, offeredTools, siteOf, spentLastHour, type Permissions, type Spend, type Usage } from "./permissions.ts";
 import { codeIndex, runTool, toolDefs, type ToolContext } from "./tools.ts";
 
@@ -65,8 +65,10 @@ export interface TurnOptions {
   attachments?: Attachment[];
   /** Standing rules the user undid, word for word; the packet leaves them out. */
   mutedRules?: string[];
-  /** Cancels the turn: the call throws and history is left as it was. */
+  /** Cancels the turn: the call throws and history is left as it was. Background jobs it started keep running. */
   signal?: AbortSignal;
+  /** Where `bash` with background: true starts jobs (core's Jobs); without it, those calls are refused. */
+  jobs?: JobStarter;
 }
 
 /** A file sent with a message: base64 data, as the Messages API takes it. */
@@ -143,7 +145,7 @@ export async function sendTurn(history: Session[], message: string, opts: TurnOp
   const messages: unknown[] = [...prompt.messages];
   withAttachments(messages, opts.attachments);
   messages.push(...prompt.prefetch);
-  const { answer, steps, calls } = await runModel(prompt.system, messages, opts, { history: searchable, profile, store: opts.store, disk: opts.disk, fetch: opts.fetch, embed: opts.embed, search, code });
+  const { answer, steps, calls } = await runModel(prompt.system, messages, opts, { history: searchable, profile, store: opts.store, disk: opts.disk, fetch: opts.fetch, embed: opts.embed, search, code, jobs: opts.jobs });
   // What stood in for the history: the packet and the turns sent raw (the cost meter takes these out for a classic chat).
   const context = tokens + packet.recentTurns.reduce((n, t) => n + estimateTokens(t.content), 0);
 
@@ -292,9 +294,9 @@ async function gated(name: string, input: Record<string, unknown>, perms: Permis
     return { output: `Allowed. ${web} is on now${site ? ` for ${site}` : ""}: call it.`, isError: false, label };
   }
   const rule = decide(perms, name, input);
-  const label = name === "bash" ? `$ ${String(input.command ?? "").replace(/\s+/g, " ").slice(0, 80)}` : name;
+  const label = name === "bash" ? startLabel({ name, input }) : name;
   if (rule === "deny") return { output: "The user's settings block this tool.", isError: true, label };
-  if (rule === "ask" && !(await opts.approve?.({ tool: name, label: name === "bash" ? "Run this command?" : name === "find_code" ? "Look up code in your files?" : "Search your past chats?", detail: name === "bash" ? String(input.command ?? "") : String(input.query ?? "") })))
+  if (rule === "ask" && !(await opts.approve?.({ tool: name, label: name === "bash" ? (input.background === true ? "Run this command in the background?" : "Run this command?") : name === "find_code" ? "Look up code in your files?" : "Search your past chats?", detail: name === "bash" ? String(input.command ?? "") : String(input.query ?? "") })))
     return { output: "The user said no to this.", isError: true, label };
   // A push or GitHub write inside the command asks on its own; `fresh` (workflow changes) asks even after "Always allow".
   // "Always allow" there remembers that one grant (repo + branch, or repo + action), not every GitHub write.
@@ -338,9 +340,9 @@ export function serverResult(content: unknown): Pick<Step, "output" | "isError">
 }
 
 /** What a call shows while it runs, before its tool names it. */
-function startLabel(b: Block): string {
+function startLabel(b: Pick<Block, "name" | "input">): string {
   const input = b.input ?? {};
-  if (b.name === "bash") return `$ ${String(input.command ?? "").replace(/\s+/g, " ").slice(0, 80)}`;
+  if (b.name === "bash") return `$ ${String(input.command ?? "").replace(/\s+/g, " ").slice(0, 80)}${input.background === true ? " (background)" : ""}`;
   if (b.name === "search_history") return `searching past chats for “${input.query ?? ""}”`;
   if (b.name === "ask_web_search") return `asking to search the web for “${input.query ?? ""}”`;
   if (b.name === "ask_web_fetch") return `asking to read ${input.url ?? "a page"}`;

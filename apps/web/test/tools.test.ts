@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { PROFILES, type Session } from "@beep/core";
+import { Jobs, PROFILES, type Job, type Session } from "@beep/core";
 import { clearFiles, FILES_KEY, homeFiles, replaceHome, resetShell, runTool, type ToolContext } from "../src/tools.ts";
 import { tempDisk } from "./disk.ts";
 
@@ -117,4 +117,37 @@ test("search_history uses core's search", async () => {
   const r = await runTool("search_history", { query: "Biscuit vacuum" }, c);
   assert.match(r.output, /Biscuit hates the vacuum/);
   assert.equal(r.label, "searched past chats for “Biscuit vacuum”");
+});
+
+test("bash with background starts a job and returns at once; the job's record has the output and exit code", async () => {
+  resetShell();
+  const ended: Job[] = [];
+  const jobs = new Jobs([], (j) => j.status !== "running" && ended.push(j));
+  const { ctx: c } = ctx(undefined, { jobs: jobs.starter() });
+  const r = await runTool("bash", { command: "sleep 0.2; echo built > /home/out.txt; cat /home/out.txt; ls /nope", background: true }, c);
+  assert.equal(r.isError, false);
+  assert.equal(r.label, "$ sleep 0.2; echo built > /home/out.txt; cat /home/out.txt; ls /nope (background job 1)");
+  assert.match(r.output, /^Started background job 1: sleep 0\.2;/);
+  assert.equal(jobs.running().length, 1);
+  while (!ended.length) await new Promise((done) => setTimeout(done, 20));
+  const job = ended[0]!;
+  assert.equal(job.status, "failed");
+  assert.equal(job.exitCode, 2);
+  assert.equal(job.output, "built\n\nstderr:\nls: /nope: No such file or directory\n");
+  // A command in the turn still sees what the job wrote.
+  assert.equal((await runTool("bash", { command: "cat /home/out.txt" }, c)).output, "built\n");
+});
+
+test("a background job can be stopped, and without a job registry the call is refused", async () => {
+  resetShell();
+  const jobs = new Jobs([]);
+  const { ctx: c } = ctx(undefined, { jobs: jobs.starter() });
+  await runTool("bash", { command: "sleep 30; echo never", background: true }, c);
+  await new Promise((done) => setTimeout(done, 50));
+  assert.equal(jobs.stop("1"), true);
+  assert.equal(jobs.list[0]!.status, "stopped");
+  const { ctx: bare } = ctx();
+  const r = await runTool("bash", { command: "sleep 1", background: true }, bare);
+  assert.equal(r.isError, true);
+  assert.match(r.output, /Background jobs aren't available here/);
 });

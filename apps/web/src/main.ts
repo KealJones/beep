@@ -5,7 +5,7 @@ import { attachedNote, dayLabel, MODELS, PROFILE, sendTurn, trimSteps, type Ask,
 import * as Files from "./files.ts";
 import * as P from "./permissions.ts";
 import * as T from "./threads.ts";
-import { extractRules } from "@beep/core";
+import { extractRules, jobHeadline, Jobs, jobsNote, type Job } from "@beep/core";
 import * as Voice from "./voice.ts";
 import * as GH from "./github.ts";
 import { clearFiles, FILES_KEY, homeFiles, replaceHome, warmShell } from "./tools.ts";
@@ -450,6 +450,9 @@ function saveToGitHub(loud = false) {
       // Changes are spotted on the trimmed copy kept here; what goes up carries the whole tool records.
       const threadsJson = JSON.stringify(threads, null, 2);
       if (threads.length && threadsJson !== localStorage.getItem("beep:threads-saved")) sending["threads.json"] = Files.toBase64(new TextEncoder().encode(JSON.stringify(await withFullSteps(threads), null, 2) + "\n"));
+      // Background jobs' records go up the same way, whole, as one file.
+      const jobsJson = JSON.stringify(jobs.list, null, 2);
+      if (jobs.list.length && jobsJson !== localStorage.getItem("beep:jobs-saved")) sending["jobs.json"] = Files.toBase64(new TextEncoder().encode(jobsJson + "\n"));
       // Turns saved from another browser come in first, so this save never writes over them.
       if (!replying() && (await GH.pull(ghEnv, history, packets, () => !replying(), (k, s) => void Files.saveSteps(k, s).catch(() => {})))) {
         saveChat();
@@ -466,6 +469,7 @@ function saveToGitHub(loud = false) {
       await GH.sync(ghEnv, history, packets, new Date(), sending, full);
       for (const k of Object.keys(sending)) delete unsavedFiles[k];
       if (sending["threads.json"]) localStorage.setItem("beep:threads-saved", threadsJson);
+      if (sending["jobs.json"]) localStorage.setItem("beep:jobs-saved", jobsJson);
       ghSaved = new Date();
       renderGitHub();
     } catch (err) {
@@ -658,6 +662,9 @@ $("clear").addEventListener("click", async () => {
   if (!confirm("Delete the whole chat and its files (and the shell's git clones) from this browser? This can't be undone. Export first if you want a copy.")) return;
   GH.skipDays(ghEnv, history.map((s) => s.id));
   history.length = 0;
+  jobs.clear();
+  saveJobs();
+  renderJobs();
   localStorage.removeItem(FILES_KEY);
   await clearFiles().catch((e) => alert(`The shell's files couldn't be deleted: ${e?.message ?? e}`));
   for (const k of Object.keys(packets)) delete packets[k];
@@ -733,6 +740,10 @@ function addTurn(sessionId: string, turn: number, role: "user" | "assistant", co
   lastRow = row;
   for (const t of threads.filter((t) => t.wrap && t.after === row.dataset.key)) {
     log.append(recordCard(t));
+    lastRow = null;
+  }
+  for (const j of jobs.list.filter((j) => j.after === row.dataset.key)) {
+    log.append(jobCard(j));
     lastRow = null;
   }
 }
@@ -825,6 +836,8 @@ function renderLog() {
     log.append(empty);
   }
   for (const s of history) s.turns.forEach((t, i) => addTurn(s.id, i, t.role, t.content, false));
+  // Jobs that ended during the reply still on its way: at the bottom until that reply is saved.
+  for (const j of jobs.list.filter((j) => j.status !== "running" && !j.after)) log.append(jobCard(j));
   log.scrollTop = log.scrollHeight;
 }
 
@@ -858,6 +871,76 @@ const sync = () => {
   input.style.height = "auto";
   input.style.height = `${input.scrollHeight}px`;
 };
+
+// ---------- Background jobs ----------
+
+// The registry is core's Jobs; the list is saved here, and its records go to GitHub as jobs.json.
+const jobs = new Jobs(load<Job[]>("beep:jobs", []), jobChanged);
+function saveJobs() {
+  try {
+    localStorage.setItem("beep:jobs", JSON.stringify(jobs.list));
+  } catch {
+    setStatus("Couldn't save background jobs to this browser's storage.");
+  }
+}
+const latestKey = () => {
+  const last = history.at(-1);
+  return last?.turns.length ? keyOf(last.id, last.turns.length - 1) : undefined;
+};
+/** Ended jobs with no place yet show after the latest message, and move there for good. */
+function placeJobs() {
+  const key = latestKey();
+  for (const j of jobs.list) {
+    if (j.status === "running" || j.after || !key) continue;
+    j.after = key;
+    log.querySelector(`[data-job="${j.id}"]`)?.remove();
+    log.append(jobCard(j));
+  }
+}
+
+/** A job started, ended or was stopped. Its record is posted where it came from; the model sees it with the next message. */
+function jobChanged(job: Job) {
+  if (job.status !== "running") {
+    if (job.thread) job.threadAt = threads.find((t) => t.id === job.thread)?.turns.length ?? 0;
+    // During a reply the record waits at the bottom, and takes its place once that reply is saved.
+    if (replying()) log.append(jobCard(job));
+    else placeJobs();
+    if (job.thread && openThread?.id === job.thread) threadLog.append(jobCard(job)), (threadLog.scrollTop = threadLog.scrollHeight);
+    log.scrollTop = log.scrollHeight;
+    saveToGitHub();
+  }
+  saveJobs();
+  renderJobs();
+}
+
+/** A finished job's record: what ran, how it ended, and its output behind a tap. */
+function jobCard(job: Job) {
+  const card = el("details", "record job");
+  card.dataset.job = job.id;
+  const summary = el("summary");
+  const thread = job.thread && threads.find((t) => t.id === job.thread);
+  summary.append(el("b", "", jobHeadline(job) + (thread ? ` · side thread “${thread.title}”` : "")), el("code", "", `$ ${job.command}`));
+  card.classList.toggle("error", job.status !== "done");
+  card.append(summary, el("pre", "", job.output?.trim() || "(no output)"));
+  return card;
+}
+
+/** The running jobs over each composer, each with a stop button. */
+function renderJobs() {
+  const running = jobs.running();
+  for (const box of [$("jobs"), $("thread-jobs")]) {
+    box.hidden = !running.length;
+    box.replaceChildren(
+      ...running.map((j) => {
+        const row = el("div", "job");
+        const stop = action("Stop", () => jobs.stop(j.id));
+        stop.setAttribute("aria-label", `Stop job ${j.id}`);
+        row.append(el("span", "spinner"), el("code", "", `Job ${j.id}: $ ${j.command}`), stop);
+        return row;
+      }),
+    );
+  }
+}
 
 /**
  * Sends run one after another, so the box never blocks: a message sent during a reply shows right away and goes out
@@ -945,12 +1028,15 @@ async function reply(message: string, files: Attachment[], voice: boolean, apiKe
     };
     const model = modelSelect.value;
     const today = dayLabel(new Date());
+    const jobNote = jobsNote(jobs.list);
     const result = await sendTurn(history, message, {
       apiKey, model, voice, rawTurns: Number(rawSelect.value), onStep, embed: await embedder(),
       permissions: perms, approve: approver(log, signal), spend,
-      extraSessions: T.threadSessions(threads), note: T.threadsNote(threads, today),
-      attachments: files, mutedRules, signal,
+      extraSessions: T.threadSessions(threads), note: [T.threadsNote(threads, today), jobNote.text].filter(Boolean).join("\n\n"),
+      attachments: files, mutedRules, signal, jobs: jobs.starter(),
     });
+    jobs.markSeen(jobNote.ids);
+    saveJobs();
     if (files.length) await keepFiles(keyOf(result.sessionId, result.turn), files, result.sessionId, result.turn);
     // Whole tool records go to IndexedDB (and from there to GitHub); this browser's packets keep trimmed copies.
     if (result.steps.length) await Files.saveSteps(keyOf(result.sessionId, result.turn), result.steps).catch(() => {});
@@ -962,12 +1048,15 @@ async function reply(message: string, files: Attachment[], voice: boolean, apiKe
     showTyping(false);
     addTurn(result.sessionId, result.turn, "user", message + attachedNote(files), false);
     addTurn(result.sessionId, result.turn + 1, "assistant", result.answer, true);
+    placeJobs();
+    saveJobs();
     log.scrollTop = log.scrollHeight;
     if (app.classList.contains("side-open")) renderSidebar();
     return result.answer;
   } catch (err) {
     pending.remove();
     showTyping(false);
+    placeJobs();
     if (signal?.aborted) return null;
     // Put the message and its files back so nothing is lost.
     mainLane.state.failed = true;
@@ -1087,7 +1176,9 @@ function showThread(t: T.Thread) {
   const parent = el("div", "parent");
   parent.append(el("b", "", t.parentRole === "user" ? "You said" : "Beep said"), t.parentText);
   threadLog.append(parent);
-  t.turns.forEach((turn, i) => addThreadTurn(t, i, false));
+  const records = (n: number) => jobs.list.filter((j) => j.thread === t.id && j.status !== "running" && j.threadAt === n).map(jobCard);
+  threadLog.append(...records(0));
+  t.turns.forEach((turn, i) => (addThreadTurn(t, i, false), threadLog.append(...records(i + 1))));
   if (t.wrap) threadLog.append(recordCard(t, false));
   threadLog.scrollTop = threadLog.scrollHeight;
   threadSync();
@@ -1148,10 +1239,16 @@ async function threadReply(t: T.Thread, message: string, files: Attachment[], ap
   if (shown()) threadLog.append(pending, liveRow), (threadPresence.textContent = "typing…");
   try {
     const wasWrapped = !!t.wrap;
+    const jobNote = jobsNote(jobs.list, t.id);
+    const began = Date.now();
     const { steps } = await T.sendThreadTurn(t, history, threads, message, {
       apiKey, model: modelSelect.value, permissions: perms, approve: approver(threadLog), spend, attachments: files, mutedRules, embed: await embedder(),
-      onStep: (steps) => live.update(steps),
+      onStep: (steps) => live.update(steps), note: jobNote.text, jobs: jobs.starter(t.id),
     });
+    jobs.markSeen(jobNote.ids, t.id);
+    // Jobs that ended while this reply was on its way show after it.
+    for (const j of jobs.list) if (j.thread === t.id && j.ended && j.ended >= began) j.threadAt = t.turns.length;
+    saveJobs();
     if (steps.length) await Files.saveSteps(`${t.id}#${t.turns.length - 2}`, steps).catch(() => {});
     if (!threads.includes(t)) threads.push(t);
     if (files.length) {
@@ -1166,6 +1263,7 @@ async function threadReply(t: T.Thread, message: string, files: Attachment[], ap
     else if (shown()) {
       addThreadTurn(t, t.turns.length - 2, false);
       addThreadTurn(t, t.turns.length - 1, true);
+      for (const j of jobs.list.filter((j) => j.thread === t.id && j.threadAt === t.turns.length)) threadLog.querySelector(`[data-job="${j.id}"]`)?.remove(), threadLog.append(jobCard(j));
     }
     if (shown()) (threadPresence.textContent = t.title), (threadLog.scrollTop = threadLog.scrollHeight);
     renderLog();
@@ -1397,6 +1495,9 @@ for (const f of document.querySelectorAll<HTMLElement>(".composer")) {
 renderRules();
 renderSpent();
 sync();
+placeJobs(); // Jobs a reload cut off get their record now.
+saveJobs();
+renderJobs();
 renderLog();
 renderGitHub();
 if (GH.signedIn(ghEnv) && !GH.savedRepo(ghEnv)) setUpRepo();

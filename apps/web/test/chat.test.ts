@@ -3,7 +3,7 @@ import { test } from "node:test";
 import fs from "node:fs";
 import path from "node:path";
 import type { Session } from "@beep/core";
-import { PREFETCH_ID } from "@beep/core";
+import { Jobs, jobsNote, PREFETCH_ID } from "@beep/core";
 import { dayLabel, sendTurn, trimSteps } from "../src/chat.ts";
 import { DEFAULT_PERMISSIONS } from "../src/permissions.ts";
 import { tempDisk } from "./disk.ts";
@@ -279,4 +279,34 @@ test("an empty reply with no tool calls of its own gets one retry with tools off
   assert.match(JSON.stringify(sent[1]!.messages.at(-1)), /No more tool calls this turn/);
   // The empty reply isn't kept in the conversation sent back.
   assert.equal(sent[1]!.messages.length, sent[0]!.messages.length);
+});
+
+test("a background job doesn't hold the turn, and its result rides in the next turn's packet note", async () => {
+  const replies = [
+    { content: [{ type: "tool_use", id: "t1", name: "bash", input: { command: "sleep 0.3; echo done", background: true } }], stop_reason: "tool_use" },
+    { content: [{ type: "text", text: "On it, job 1 is running." }], stop_reason: "end_turn" },
+    { content: [{ type: "text", text: "It printed done." }], stop_reason: "end_turn" },
+  ];
+  const sent: { messages: { role: string; content: any }[] }[] = [];
+  const fetch = (async (_url: string, init: RequestInit) => {
+    sent.push(JSON.parse(String(init.body)));
+    return new Response(JSON.stringify(replies[sent.length - 1]), { status: 200 });
+  }) as unknown as typeof globalThis.fetch;
+  const store = new Map<string, string>();
+  const opts = { apiKey: "k", model: "claude-sonnet-5-5", now, fetch, disk: tempDisk(), store: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) } };
+  const jobs = new Jobs([]);
+  const history: Session[] = [];
+  const first = await sendTurn(history, "run it in the background", { ...opts, jobs: jobs.starter(), note: jobsNote(jobs.list).text });
+  // The turn is over while the job still runs.
+  assert.equal(first.answer, "On it, job 1 is running.");
+  assert.equal(jobs.list[0]!.status, "running");
+  assert.match(sent[1]!.messages.at(-1)!.content[0].content, /^Started background job 1/);
+  assert.equal(first.steps[0]!.label, "$ sleep 0.3; echo done (background job 1)");
+
+  while (jobs.running().length) await new Promise((done) => setTimeout(done, 20));
+  const note = jobsNote(jobs.list);
+  assert.deepEqual(note.ids, ["1"]);
+  await sendTurn(history, "how'd it go?", { ...opts, jobs: jobs.starter(), note: note.text });
+  const packet = sent[2]!.messages[0]!.content as string;
+  assert.match(packet, /^<packet>[\s\S]*Background job 1 finished \(exit 0\) after \d+s: sleep 0\.3; echo done\n {2}Output:\n {2}done\n<\/packet>$/);
 });

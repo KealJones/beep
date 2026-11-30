@@ -5,7 +5,7 @@
 // Files (workspace.ts): /home and /repos (git clones) are kept in this browser (IndexedDB) between chats; /tmp and
 // the rest live for the page. git and gh are Squiggle's (gitcli.js, ghcli.js) on isomorphic-git and Beep's GitHub sign-in.
 
-import { CODE_TOOL, findCode, languageOf, NO_CODE, SEARCH_TOOL, searchHistory, SymbolIndex, type Embed, type Profile, type Session } from "@beep/core";
+import { CODE_TOOL, findCode, jobStarted, languageOf, NO_CODE, SEARCH_TOOL, searchHistory, SymbolIndex, type Embed, type JobStarter, type Profile, type Session } from "@beep/core";
 import { calculate } from "./calc.ts";
 import * as GH from "./github.ts";
 import { runGit } from "./gitcli.js";
@@ -18,7 +18,11 @@ export const FILES_KEY = "beep:files";
 
 export const BASH_DESCRIPTION =
   "Run bash: pipes, cat, ls, grep, sed, awk, find, jq, the usual tools. Files: /home (kept in this browser), /repos (git clones), /tmp. " +
-  "Custom commands: git, gh, curl, wiki, node, bc (`man` lists them, `<command> --help` explains one).";
+  "Custom commands: git, gh, curl, wiki, node, bc (`man` lists them, `<command> --help` explains one). " +
+  "For anything that may take more than a few seconds (a big clone, a long loop), set background: the call returns a job id at once, and the result comes with the user's next message.";
+
+/** How long a background job may run; a command in the turn gets a minute. */
+export const JOB_LIMIT_MS = 30 * 60_000;
 
 export const HELP: Record<string, string> = {
   all: `Custom commands here (each has --help):
@@ -80,7 +84,10 @@ export function toolDefs(model: string) {
       description: BASH_DESCRIPTION,
       input_schema: {
         type: "object",
-        properties: { command: { type: "string", description: 'The command, e.g. ls /home or grep -rn "todo" /home | head' } },
+        properties: {
+          command: { type: "string", description: 'The command, e.g. ls /home or grep -rn "todo" /home | head' },
+          background: { type: "boolean", description: "Run it as a background job instead of waiting for it. The user can keep talking, and can stop it." },
+        },
         required: ["command"],
       },
     },
@@ -106,6 +113,8 @@ export interface ToolContext {
   search?: (query: string) => string;
   /** This turn's find_code, the same way. */
   code?: (query: string) => string;
+  /** Starts background jobs (core's Jobs); without it, a bash call asking for the background is refused. */
+  jobs?: JobStarter;
 }
 
 /**
@@ -142,6 +151,7 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
     const output = ctx.code ? ctx.code(query) : index ? findCode(index, query, ctx.profile).text || NO_CODE : NO_CODE;
     return { output, isError: false, label: `looked up code for “${query.replace(/\s+/g, " ").slice(0, 60)}”` };
   }
+  if (name === "bash" && input.background === true) return background(String(input.command ?? "").trim(), ctx);
   if (name === "bash") return bash(String(input.command ?? "").trim(), ctx);
   return { output: `No tool named ${name}.`, isError: true, label: name };
 }
@@ -240,14 +250,38 @@ export async function clearFiles(disk?: Disk) {
   resetShell();
 }
 
+const EMPTY_COMMAND = "The command was empty. Put the whole shell line in command, e.g. ls /home or man.";
+const shellLabel = (command: string) => `$ ${command.replace(/\s+/g, " ").slice(0, 80)}`;
+
 async function bash(command: string, ctx: ToolContext): Promise<ToolRun> {
-  const label = `$ ${command.replace(/\s+/g, " ").slice(0, 80)}`;
-  if (!command) return { output: "The command was empty. Put the whole shell line in command, e.g. ls /home or man.", isError: true, label };
+  const label = shellLabel(command);
+  if (!command) return { output: EMPTY_COMMAND, isError: true, label };
+  const r = await shell(command, ctx, 60_000);
+  if ("error" in r) return { output: r.error, isError: true, label };
+  // The whole output, like Squiggle: keeping it short (head, grep, > /tmp/x) is the model's job.
+  const output = [r.output, r.exitCode ? `exit code ${r.exitCode}` : ""].filter(Boolean).join("\n");
+  return { output: output || "(no output)", isError: false, label: r.exitCode ? `${label} (exit ${r.exitCode})` : label };
+}
+
+/** Starts the command as a background job and returns at once; the job's record is posted when it ends. */
+function background(command: string, ctx: ToolContext): ToolRun {
+  const label = `${shellLabel(command)} (background)`;
+  if (!command) return { output: EMPTY_COMMAND, isError: true, label };
+  if (!ctx.jobs) return { output: "Background jobs aren't available here. Run it without background.", isError: true, label };
+  const job = ctx.jobs.start(command, async (signal) => {
+    const r = await shell(command, ctx, JOB_LIMIT_MS, signal);
+    return "error" in r ? { output: r.error, exitCode: 1 } : r;
+  });
+  return { output: jobStarted(job), isError: false, label: `${shellLabel(command)} (background job ${job.id})` };
+}
+
+/** Runs one command line in a fresh shell on the shared files: stdout, then stderr marked as such, and the exit code. */
+async function shell(command: string, ctx: ToolContext, limitMs: number, signal?: AbortSignal): Promise<{ output: string; exitCode: number } | { error: string }> {
   let L: JustBash;
   try {
     L = await loadShell();
   } catch (e) {
-    return { output: (e as Error).message, isError: true, label };
+    return { error: (e as Error).message };
   }
   let disk: Disk;
   try {
@@ -256,23 +290,21 @@ async function bash(command: string, ctx: ToolContext): Promise<ToolRun> {
     await ops.mkdirp(disk.fs, "/home");
     await ops.mkdirp(disk.fs, "/repos");
   } catch (e) {
-    return { output: `The shell's files couldn't open (this browser may block storage here): ${(e as Error)?.message ?? e}`, isError: true, label };
+    return { error: `The shell's files couldn't open (this browser may block storage here): ${(e as Error)?.message ?? e}` };
   }
   tmpFs ??= new L.InMemoryFs({ "/tmp/.keep": "" });
   const fs = new WorkspaceFs(disk, tmpFs, links);
   await fs.refreshIndex();
-  const shell = new L.Bash({ fs, cwd: "/home", env: { HOME: "/home" }, customCommands: commands(L.defineCommand, ctx, disk), executionLimits: { maxExecutionTimeMs: 60_000 } } as never);
+  const sh = new L.Bash({ fs, cwd: "/home", env: { HOME: "/home" }, customCommands: commands(L.defineCommand, ctx, disk), executionLimits: { maxExecutionTimeMs: limitMs } } as never);
   let r: { stdout: string; stderr: string; exitCode: number };
   try {
-    r = await shell.exec(command);
+    r = await sh.exec(command, signal ? { signal } : undefined);
   } catch (e) {
     r = { stdout: "", stderr: String((e as Error)?.message ?? e), exitCode: 1 };
   }
   // LightningFS saves to IndexedDB after 500 ms idle; a reload inside that would lose the writes.
   await disk.fs.promises.flush?.().catch(() => {});
-  // The whole output, like Squiggle: keeping it short (head, grep, > /tmp/x) is the model's job.
-  const parts = [r.stdout, r.stderr && `stderr:\n${r.stderr}`, r.exitCode ? `exit code ${r.exitCode}` : ""].filter(Boolean);
-  return { output: parts.join("\n") || "(no output)", isError: false, label: r.exitCode ? `${label} (exit ${r.exitCode})` : label };
+  return { output: [r.stdout, r.stderr && `stderr:\n${r.stderr}`].filter(Boolean).join("\n"), exitCode: r.exitCode };
 }
 
 // ── Custom commands ──────────────────────────────────────────────────────

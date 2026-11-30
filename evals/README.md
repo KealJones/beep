@@ -34,6 +34,7 @@ End-to-end evals have to match the app, or they measure something nobody runs. T
 - **Tools:** the reader is offered `search_history` only. The web chat also offers `bash`, `find_code`, `web_search` and `web_fetch`. LongMemEval has no files, so the app wouldn't prefetch `find_code` here either.
 - **Model:** the reader defaults to Claude Haiku 5.5; the web chat lets you pick, Sonnet first.
 - **Rounds:** the reader gets the profile's `maxToolRounds` searches (3 on claude); the web chat has no round cap (only its hourly spending cap and the stop button). Both retry an empty answer once with tools off and end a forced last round with core's `LAST_ROUND_NOTE`.
+- **Packet note:** the web chat adds a note to the packet listing open side threads and background jobs (running ones, and results not yet seen). The evals have neither, so their note is always empty.
 - **Code lookup:** `loop/code-pathline.ts --packet` runs `messagePrompt` like the app. Its default mode scores `lookupSymbols` alone at the block shape: a unit test of that piece, not what the app sends.
 
 ## Metrics

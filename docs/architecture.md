@@ -165,7 +165,7 @@ Anything the assistant offers or says it will do becomes an open loop. Loops nev
 
 ## Never blocking
 
-- **Quick answers stay inline.** Anything that needs tools or more than a few seconds becomes a background job: the front model says "on it", keeps talking, and results post into the thread they came from.
+- **Quick answers stay inline.** Anything that needs tools or more than a few seconds becomes a background job: the front model says "on it", keeps talking, and results post into the thread they came from. In the web chat today that's a long shell command: the model starts it with `background: true`, the result is posted when it ends, and the model sees it with the next message rather than being woken for it.
 - **Conversation comes first.** Talking or interrupting never cancels running work, and you can cut in mid-reply, in text or voice, without losing anything.
 - **The front model is a strong conversational model,** not a thin router, with general tools (web search, page fetch, recall, background jobs). Tagging, linking and packet building are cheap side work that runs before each turn or in the background, out of its way.
 

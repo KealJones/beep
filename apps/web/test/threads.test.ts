@@ -84,3 +84,10 @@ test("attachments go to the model as image and document blocks, and the saved tu
   ]);
   assert.equal(history[0]!.turns[0]!.content, "what is this?\n\n[Attached: cat.jpg, menu.pdf]");
 });
+
+test("a side thread's turn carries the note it's given, like its jobs' results", async () => {
+  const t = newThread(`${day}#0`, "user", "Clone the big repo?", now);
+  const api = fakeApi("It cloned fine.");
+  await sendThreadTurn(t, [], [t], "did it work?", { apiKey: "k", model: "m", now, fetch: api.fetch, note: "Background jobs (results the user can already see in the chat):\n- Background job 1 finished (exit 0) after 3s: git clone big/repo" });
+  assert.match(api.bodies[0].messages[0].content, /^<packet>[\s\S]*Background job 1 finished \(exit 0\) after 3s: git clone big\/repo\n<\/packet>$/);
+});
