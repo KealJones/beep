@@ -133,7 +133,7 @@ export function messagePrompt({ system: base, sendAs, note: extra, topics, ...in
   const system = topicSystem(base, input.profile);
   const { welcome: welcomeOptions, ...treeOptions } = topics ?? {};
   const tree = input.profile.topics ? topicTree(input.history, { ...treeOptions, embed: input.embed }) : undefined;
-  const list = tree ? topicList(tree) : "";
+  const list = tree ? topicList(tree, {}, input.profile.statuses) : "";
   const lastAt = welcomeOptions?.lastAt ?? Math.max(-Infinity, ...input.history.filter((s) => s.turns.length).map((s) => sessionTime(s) ?? -Infinity));
   const welcome = tree && input.profile.statuses && welcomeOptions && topics?.now !== undefined && lastAt > -Infinity ? welcomeBack(tree, topics.now, { ...welcomeOptions, lastAt }) : undefined;
   const note = [extra, list, welcome?.text].filter(Boolean).join("\n\n") || undefined;

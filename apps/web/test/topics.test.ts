@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { PROFILES, searchResults, topicTree, TOPIC_SETTINGS, type Session } from "@beep/core";
-import { badge, cleanTopics, dayName, digHits, lastMessageAt, markSession, markThread, threadPage, topicSettings, visibleTopics, welcomeHours } from "../src/topics.ts";
+import { badge, cleanTopics, dayName, digHits, lastMessageAt, markSession, markThread, threadPage, topicSettings, visibleTopics, welcomeFor, welcomeHours } from "../src/topics.ts";
 import { dayLabel } from "../src/chat.ts";
 
 const DAY = 86_400_000;
@@ -128,4 +128,12 @@ test("the last message time is the newest metered call; the welcome-back gap rea
   assert.equal(welcomeHours(store("24")), 24);
   assert.equal(welcomeHours(store("0")), 0);
   assert.equal(welcomeHours(store("junk")), 8);
+});
+
+test("with no metered call to time the gap from, the welcome back is skipped, not guessed from the session's date", () => {
+  assert.equal(welcomeFor(8, undefined, "garden / tomato soil"), undefined);
+  assert.equal(welcomeFor(0, 123), undefined, "off");
+  assert.deepEqual(welcomeFor(8, 123, null), { gapHours: 8, lastAt: 123 });
+  assert.deepEqual(welcomeFor(8, 123, "garden / tomato soil"), { gapHours: 8, lastAt: 123, previous: "garden / tomato soil" });
+  // And sendTurn with no welcome options sends none, however long ago the last session was (see chat.test.ts).
 });

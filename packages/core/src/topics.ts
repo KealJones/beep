@@ -20,7 +20,7 @@ export const TOPICS_NOTE =
 
 /** Added after TOPICS_NOTE on profiles with status lines. */
 export const STATUS_NOTE =
-  "After each thread, add a colon and a short status saying exactly where that thread stands now, after this reply: what's done, what's next, or what it's waiting on, in under 15 words and with no semicolons, like `beep / nested topics: PR #28 open, merge threshold under test`.";
+  "After each thread, add a colon and a short status saying exactly where that thread stands now, after this reply: what's done, what's next, or what it's waiting on, in under 15 words and with no semicolons, like `beep / nested topics: PR #28 open, merge threshold under test`. The topic list shows each thread's last status: update it, don't start over.";
 
 /** The system prompt a profile sends: with the topics note when the profile names topics, and the status note with it. */
 export const topicSystem = (system: string, profile: { topics?: boolean; statuses?: boolean }) =>
@@ -294,25 +294,28 @@ export function topicTree(history: Session[], options: TopicOptions = {}): Topic
   return { areas: out.map(({ seq: _, ...a }) => a), byTurn };
 }
 
-/** Caps on the packet's topic list, so it can't grow without bound. */
-export const TOPIC_LIST = { threads: 30, areas: 20 };
+/** Caps on the packet's topic list, so it can't grow without bound; each status shown is cut to `statusChars`. */
+export const TOPIC_LIST = { threads: 30, areas: 20, statusChars: 60 };
 
 /**
  * The packet's list of names in use, so the model reuses them: threads that aren't archived, newest first, then any
  * other areas by name. "" when there are none. Archived threads stay out, like any recency boost; a look-alike name
- * for one still merges back into it.
+ * for one still merges back into it. With `statuses`, each live thread shows its current status, cut short, so the
+ * model updates it instead of writing it blind.
  */
-export function topicList(tree: TopicTree, caps = TOPIC_LIST): string {
+export function topicList(tree: TopicTree, caps: Partial<typeof TOPIC_LIST> = {}, statuses = false): string {
+  const { threads: maxThreads, areas: maxAreas, statusChars } = { ...TOPIC_LIST, ...caps };
+  const cut = (s: string) => (s.length > statusChars ? `${s.slice(0, statusChars - 1).trimEnd()}…` : s);
   const names = new Map(tree.areas.map((a) => [a.id, a.name]));
   const live = tree.areas
     .flatMap((a) => a.threads.filter((t) => t.state !== "archived"))
     .sort((x, y) => y.lastAt - x.lastAt)
-    .slice(0, caps.threads);
+    .slice(0, maxThreads);
   const listed = new Set(live.map((t) => t.area));
-  const other = tree.areas.filter((a) => !listed.has(a.id)).slice(0, caps.areas);
+  const other = tree.areas.filter((a) => !listed.has(a.id)).slice(0, maxAreas);
   if (!live.length && !other.length) return "";
   const lines = ["Topic list (area / thread):"];
-  if (live.length) lines.push(`Recent: ${live.map((t) => `${names.get(t.area)} / ${t.name}`).join("; ")}`);
+  if (live.length) lines.push(`Recent: ${live.map((t) => `${names.get(t.area)} / ${t.name}${statuses && t.status ? `: ${cut(t.status)}` : ""}`).join("; ")}`);
   if (other.length) lines.push(`Other areas: ${other.map((a) => a.name).join(", ")}`);
   return lines.join("\n");
 }

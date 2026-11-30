@@ -264,3 +264,20 @@ test("messagePrompt adds the welcome back to the packet after a long gap, only w
   assert.equal(messagePrompt({ ...input, profile: { ...PROFILES.claude, statuses: false }, topics: { now: at(12), welcome: {} } }).welcome, undefined);
   assert.doesNotMatch(messagePrompt({ ...input, profile: PROFILES.smallLocal, topics: { now: at(12), welcome: {} } }).sent, /Welcome back/);
 });
+
+test("with status lines on, the topic list shows each live thread's current status, cut short, under the same caps", () => {
+  const long = "waiting on review from two people and a CI rerun after the flaky test is fixed";
+  const history = [day(1, ["garden / tomato soil: soil test sent"]), day(29, ["beep / topic sidebar: PR #28 open"]), day(30, ["beep / packet tools: " + long], ["beep / docs"])];
+  const tree = topicTree(history, { embed, now: at(31) });
+  assert.equal(
+    topicList(tree, {}, true),
+    "Topic list (area / thread):\nRecent: beep / docs; beep / packet tools: waiting on review from two people and a CI rerun after the…; beep / topic sidebar: PR #28 open\nOther areas: garden",
+    "archived threads stay out with their statuses",
+  );
+  assert.equal(topicList(tree, { threads: 1 }, true), "Topic list (area / thread):\nRecent: beep / docs\nOther areas: garden");
+  assert.doesNotMatch(topicList(tree), /PR #28/, "off without statuses");
+  // messagePrompt follows the profile, so the evals' packet arm gets the same list.
+  const input = { system: "S", history, message: "and the sidebar?", embed, topics: { now: at(31) } };
+  assert.match(messagePrompt({ ...input, profile: PROFILES.claude }).block, /beep \/ topic sidebar: PR #28 open/);
+  assert.doesNotMatch(messagePrompt({ ...input, profile: { ...PROFILES.claude, statuses: false } }).block, /PR #28 open/);
+});

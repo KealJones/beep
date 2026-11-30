@@ -61,6 +61,16 @@ export function welcomeHours(store: Pick<Storage, "getItem">): number {
   return n >= 0 ? n : WELCOME.gapHours;
 }
 
+/**
+ * The welcome back's options for this message, or undefined for none: when the gap is off, or when no saved turn
+ * records when it went out. Turns carry no time of their own and a session's date is only its day, so with no metered
+ * call there's nothing reliable to time the gap from, and it's skipped rather than guessed.
+ */
+export function welcomeFor(gapHours: number, lastAt: number | undefined, previous?: string | null) {
+  if (!gapHours || lastAt === undefined) return undefined;
+  return { gapHours, lastAt, ...(previous ? { previous } : {}) };
+}
+
 /** When the last message went out: the newest API call any saved turn records. Undefined before the cost meter. */
 export function lastMessageAt(packets: Record<string, { calls?: { at: number }[] }>): number | undefined {
   let last: number | undefined;

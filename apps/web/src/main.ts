@@ -9,7 +9,7 @@ import { extractRules } from "@beep/core";
 import * as Voice from "./voice.ts";
 import * as GH from "./github.ts";
 import { clearFiles, FILES_KEY, homeFiles, replaceHome, warmShell } from "./tools.ts";
-import { badge, cleanTopics, dayName, digHits, lastMessageAt, markSession, markThread, threadPage, topicSettings, visibleTopics, welcomeHours } from "./topics.ts";
+import { badge, cleanTopics, dayName, digHits, lastMessageAt, markSession, markThread, threadPage, topicSettings, visibleTopics, welcomeFor, welcomeHours } from "./topics.ts";
 import { loadEmbedder } from "./embedder.ts";
 import type { Embed } from "@beep/core";
 
@@ -1076,9 +1076,7 @@ async function welcomeOptions() {
   const gapHours = welcomeHours(localStorage);
   if (!gapHours) return undefined;
   await packetsLoaded; // the last message's time is in the saved packets
-  const lastAt = lastMessageAt(packets);
-  const previous = localStorage.getItem("beep:welcome-wildcard");
-  return { gapHours, ...(lastAt !== undefined && { lastAt }), ...(previous && { previous }) };
+  return welcomeFor(gapHours, lastMessageAt(packets), localStorage.getItem("beep:welcome-wildcard"));
 }
 
 async function reply(message: string, files: Attachment[], voice: boolean, apiKey: string, pending: HTMLElement, signal?: AbortSignal): Promise<string | null> {

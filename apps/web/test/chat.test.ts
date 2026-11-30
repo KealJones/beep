@@ -97,11 +97,16 @@ test("status lines are saved with the names, and after a long gap the packet car
   assert.ok(body.system[0].text.includes(STATUS_NOTE));
   assert.match(body.messages[0].content, /Welcome back: the user's last message was 2 days ago\.[\s\S]*- tilde \/ kernel crash: repro found, fix next/);
   assert.equal(result.welcome!.threads[0]!.status, "repro found, fix next");
+  assert.match(body.messages[0].content, /Recent: tilde \/ kernel crash: repro found, fix next/, "the list shows the status to update");
   // Within the gap there's none.
   const soon = fakeApi("ok");
   const quiet = await sendTurn(history, "and?", { apiKey: "k", model: "m", now, fetch: soon.fetch, welcome: { lastAt: now.getTime() - 60_000 } });
   assert.equal(quiet.welcome, undefined);
   assert.doesNotMatch(JSON.stringify(JSON.parse(String(soon.calls[0]!.init.body)).messages), /Welcome back/);
+  // Without welcome options (no metered call to time the gap from), none either, though the last session was days ago.
+  const unmetered = fakeApi("ok");
+  const none = await sendTurn([history[0]!], "back again", { apiKey: "k", model: "m", now, fetch: unmetered.fetch });
+  assert.equal(none.welcome, undefined);
 });
 
 test("a reply that's only the topics line is retried once like an empty one, and its names still come from the answer", async () => {
