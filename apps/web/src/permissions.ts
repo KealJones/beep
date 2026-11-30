@@ -28,6 +28,8 @@ export const PRESETS: Record<Preset, string> = {
 export const TOOL_NAMES: Record<string, string> = {
   bash: "Shell (files in this browser)",
   search_history: "Search past chats",
+  read_registers: "Read rules, open offers and corrections from past chats",
+  resolve_reference: "Check what a follow-up like \"go\" points at",
   web_search: "Web search",
   web_fetch: "Read web pages",
   github_write: "Push to GitHub (not agent/ branches), merge PRs, GitHub API writes",
@@ -55,8 +57,12 @@ export function risky(tool: string, input: Record<string, unknown>): boolean {
   return /\b(rm|rmdir|mv|truncate|shred)\b|\bsed\s+(-\w*\s+)*-i|(^|[^>&\d])>(?![>&])\s*(?!\/tmp\/|\/dev\/null)\S/.test(cmd);
 }
 
+/** Tools that read past chats the way search_history does: with no rule of their own, they follow its rule. */
+export const READS_HISTORY = ["read_registers", "resolve_reference"];
+
 /** Whether one tool call may run, must be asked about, or is refused. */
 export function decide(p: Permissions, tool: string, input: Record<string, unknown> = {}): Rule {
+  if (READS_HISTORY.includes(tool) && !p.tools[tool]) return decide(p, "search_history");
   const site = tool === "web_fetch" ? siteRule(p, siteOf(String(input.url ?? ""))) : undefined;
   if (site === "deny" || p.tools[tool] === "deny") return "deny";
   if (site) return site;

@@ -120,9 +120,9 @@ rawSelect.addEventListener("change", () => localStorage.setItem("beep:raw-turns"
 
 // Permissions: a preset, per-tool and per-site overrides, and the hourly spending cap.
 const RULES: Record<P.Rule, string> = { allow: "Allow", ask: "Ask", deny: "Block" };
-const ruleSelect = (value: string, withDefault: boolean) => {
+const ruleSelect = (value: string, withDefault: boolean, defaultLabel = "Like the preset") => {
   const sel = document.createElement("select");
-  if (withDefault) sel.add(new Option("Like the preset", ""));
+  if (withDefault) sel.add(new Option(defaultLabel, ""));
   for (const [v, label] of Object.entries(RULES)) sel.add(new Option(label, v));
   sel.value = value;
   return sel;
@@ -145,7 +145,7 @@ function renderSpent() {
 function renderRules() {
   $("tool-rules").replaceChildren(...Object.entries(P.TOOL_NAMES).map(([tool, name]) => {
     const row = el("label", "rule-row");
-    const sel = ruleSelect(perms.tools[tool] ?? "", true);
+    const sel = ruleSelect(perms.tools[tool] ?? "", true, P.READS_HISTORY.includes(tool) ? "Like Search past chats" : undefined);
     sel.addEventListener("change", () => {
       if (sel.value) perms.tools[tool] = sel.value as P.Rule;
       else delete perms.tools[tool];

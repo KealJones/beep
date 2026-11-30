@@ -111,11 +111,10 @@ export interface TurnLookups {
 }
 
 /**
- * The lookups for one message, from the view the packet builder reads (turnView). messagePrompt hands these back; an
- * entry point with no packet (the evals' bare arm) calls this directly.
+ * The lookups for one message, from the view the packet builder reads (turnView). messagePrompt passes the view its packet
+ * used, so it's built once a turn; an entry point with no packet (the evals' bare arm) leaves it out and gets one on first use.
  */
-export function turnLookups(input: BuildPacketInput): TurnLookups {
-  let view: TurnView | undefined;
+export function turnLookups(input: BuildPacketInput, view?: TurnView): TurnLookups {
   const at = () => (view ??= turnView(input));
   const index = input.code;
   return {
@@ -123,19 +122,18 @@ export function turnLookups(input: BuildPacketInput): TurnLookups {
       const { current, recentStart } = at();
       return searchHistory(input.history, query, input.profile, input.embed, current && { sessionId: current.id, from: recentStart });
     },
-    registers: (kind) => readRegisters(at(), input.history, kind),
+    registers: (kind) => readRegisters(at(), input.history, input.profile.packetTokens, kind),
     resolve: (message) => resolveReference(at(), message ?? input.message),
     code: index && ((query) => findCode(index, query, input.profile).text || NO_CODE),
   };
 }
 
-/** Runs one lookup tool call by name; undefined when the name isn't a lookup this turn has. */
+/** Runs one lookup tool call by name (find_code aside: it needs the user's files); undefined when the name isn't one this turn has. */
 export function runLookup(name: string, input: Record<string, unknown>, lookups: Partial<TurnLookups>): string | undefined {
   const text = (key: string) => (typeof input[key] === "string" && input[key] ? (input[key] as string) : undefined);
   if (name === SEARCH_TOOL.name) return lookups.search?.(text("query") ?? "");
   if (name === REGISTERS_TOOL.name) return lookups.registers?.(text("kind"));
   if (name === RESOLVE_TOOL.name) return lookups.resolve?.(text("message"));
-  if (name === CODE_TOOL.name) return lookups.code ? lookups.code(text("query") ?? "") : undefined;
   return undefined;
 }
 
@@ -162,9 +160,11 @@ export interface MessagePromptResult extends TurnLookups {
 export function messagePrompt({ system, sendAs, note, ...input }: MessagePromptInput): MessagePromptResult {
   const tools = input.profile.packetAs === "tools" && input.profile.maxToolRounds > 0;
   // In tools mode the code lookup is its own call, so the block gets no Code section.
-  const packet = buildPacket(tools ? { ...input, code: undefined } : input);
-  const current = input.history.find((s) => s.id === input.currentSessionId);
-  const lookups = turnLookups(input);
+  // One view for the packet and this turn's tools, so the registers are read once and both see the same turn.
+  const view = turnView(input);
+  const packet = buildPacket(tools ? { ...input, code: undefined } : input, view);
+  const { current } = view;
+  const lookups = turnLookups(input, view);
   const { search } = lookups;
   const index = input.code;
   const message = sendAs ?? input.message;

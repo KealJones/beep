@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Session } from "@beep/core";
 import { sendTurn, type Ask } from "../src/chat.ts";
-import { costOf, decide, DEFAULT_PERMISSIONS, githubRule, offeredTools, risky, siteOf, spentLastHour, type Permissions } from "../src/permissions.ts";
+import { costOf, decide, DEFAULT_PERMISSIONS, githubRule, offeredTools, risky, siteOf, spentLastHour, TOOL_NAMES, type Permissions } from "../src/permissions.ts";
 import { toolDefs } from "../src/tools.ts";
 
 const perms = (over: Partial<Permissions> = {}): Permissions => ({ ...DEFAULT_PERMISSIONS, ...over });
@@ -49,6 +49,32 @@ test("Do whatever pushes any branch but main/master/gh-pages without asking; wor
   assert.equal(githubRule(perms({ preset: "risky" }), { branch: "feature/x" }), "ask", "only under Do whatever");
   assert.equal(githubRule(perms({ preset: "auto", tools: { github_write: "ask" } }), { branch: "feature/x" }), "ask", "an explicit GitHub rule wins");
   assert.equal(githubRule(perms({ preset: "auto", tools: { github_write: "deny" } }), { branch: "feature/x" }), "deny");
+});
+
+// Review of PR #24, finding 4: Settings couldn't block read_registers or resolve_reference, and blocking "Search past
+// chats" didn't reach them, though read_registers quotes past chats too.
+test("read_registers and resolve_reference are in Settings and follow search_history's rule unless given their own", () => {
+  for (const tool of ["read_registers", "resolve_reference"]) {
+    assert.ok(TOOL_NAMES[tool], `${tool} shows in Settings`);
+    assert.equal(decide(perms({ preset: "auto", tools: { search_history: "deny" } }), tool), "deny");
+    assert.equal(decide(perms({ preset: "auto", tools: { search_history: "ask" } }), tool), "ask");
+    assert.equal(decide(perms({ preset: "ask" }), tool), "ask");
+    assert.equal(decide(perms({ preset: "auto", tools: { search_history: "deny", [tool]: "allow" } }), tool), "allow", "its own rule wins");
+  }
+  const offered = offeredTools(toolDefs("claude-sonnet-5-5"), perms({ tools: { search_history: "deny" } }), new Set()).map((d) => d.name);
+  assert.ok(!offered.some((n) => ["search_history", "read_registers", "resolve_reference"].includes(n)));
+});
+
+test("asking before read_registers says it reads past chats", async () => {
+  const replies = [
+    { content: [{ type: "tool_use", id: "r1", name: "read_registers", input: {} }, { type: "tool_use", id: "r2", name: "resolve_reference", input: {} }], stop_reason: "tool_use" },
+    { content: [{ type: "text", text: "ok" }], stop_reason: "end_turn" },
+  ];
+  let n = 0;
+  const fetch = (async () => new Response(JSON.stringify(replies[n++]), { status: 200 })) as unknown as typeof globalThis.fetch;
+  const asks: Ask[] = [];
+  await sendTurn([], "go", { apiKey: "k", model: "claude-sonnet-5-5", fetch, permissions: perms({ preset: "ask" }), approve: async (a) => (asks.push(a), true) });
+  assert.deepEqual(asks.map((a) => a.label), ["Read rules, open offers and corrections from your past chats?", "Check what your message points at?"]);
 });
 
 test("web tools that need asking become stand-ins, and an OK turns the real one on for that site", () => {

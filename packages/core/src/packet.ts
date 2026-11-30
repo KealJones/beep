@@ -121,9 +121,9 @@ export function resolutionLine(resolution: Resolution): string | undefined {
 /** A standing rule as the packet lists it. */
 export const ruleLine = (history: Session[], r: { text: string; from: TurnRef }) => `- "${r.text}" (${label(history, r.from)})`;
 
-export function buildPacket(input: BuildPacketInput): Packet {
+/** @param view this turn's view, when the caller already built it (messagePrompt does, to share it with the tools). */
+export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(input)): Packet {
   const { history, message, profile, code, embed } = input;
-  const view = turnView(input);
   const { current, recentStart, recentTurns, registers } = view;
   const isRecent = (ref: TurnRef) => ref.sessionId === current?.id && ref.turn >= recentStart;
   const resolution = resolveIn(view, message);

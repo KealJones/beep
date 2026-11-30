@@ -294,7 +294,7 @@ async function gated(name: string, input: Record<string, unknown>, perms: Permis
   const rule = decide(perms, name, input);
   const label = name === "bash" ? `$ ${String(input.command ?? "").replace(/\s+/g, " ").slice(0, 80)}` : name;
   if (rule === "deny") return { output: "The user's settings block this tool.", isError: true, label };
-  if (rule === "ask" && !(await opts.approve?.({ tool: name, label: name === "bash" ? "Run this command?" : name === "find_code" ? "Look up code in your files?" : name === "search_history" ? "Search your past chats?" : "Look back over this chat?", detail: String(input.command ?? input.query ?? input.kind ?? input.message ?? "") })))
+  if (rule === "ask" && !(await opts.approve?.({ tool: name, label: name === "bash" ? "Run this command?" : name === "find_code" ? "Look up code in your files?" : name === "search_history" ? "Search your past chats?" : name === "read_registers" ? "Read rules, open offers and corrections from your past chats?" : "Check what your message points at?", detail: String(input.command ?? input.query ?? input.kind ?? input.message ?? "") })))
     return { output: "The user said no to this.", isError: true, label };
   // A push or GitHub write inside the command asks on its own; `fresh` (workflow changes) asks even after "Always allow".
   // "Always allow" there remembers that one grant (repo + branch, or repo + action), not every GitHub write.
