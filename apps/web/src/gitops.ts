@@ -11,7 +11,7 @@ import type { Pfs } from "./workspace.ts";
 export interface Author { name: string; email: string }
 /** One thing to ask the user about. `grant`: what "Always allow" remembers (one repo + branch, or one repo + action).
  *  `fresh`: ask every time, never remembered (pushes that change .github/workflows/).
- *  `branch`: set on pushes, so "Do whatever" can let anything but main/master through. */
+ *  `branch`: set on pushes, so "Do whatever" can let anything but main/master/gh-pages through (workflow changes still ask). */
 export interface Ask { label: string; detail: string; grant?: string; fresh?: boolean; branch?: string }
 
 /** The grant for pushing one branch of one repo. */

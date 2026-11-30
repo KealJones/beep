@@ -69,21 +69,22 @@ export function decide(p: Permissions, tool: string, input: Record<string, unkno
   return risky(tool, input) ? "ask" : "allow";
 }
 
-/** Pushes to these always count as hard to undo, even under "Do whatever". */
-export const PROTECTED_BRANCHES = ["main", "master"];
+/** Pushes to these always ask, even under "Do whatever": the default branches, and gh-pages, which deploys a live site. */
+export const PROTECTED_BRANCHES = ["main", "master", "gh-pages"];
 
 /**
  * One GitHub write from the shell (a push that isn't to agent/, a PR merge, a gh api write), like Squiggle's push
  * policy: a block wins; a remembered grant for that repo + branch (or repo + action) or a GitHub rule set to Allow in
  * Settings lets it through; anything `fresh` (a push that changes .github/workflows/) or without a grant asks.
- * Exception: under "Do whatever" (GitHub rule left on the preset), a push to any branch but main/master goes through,
- * workflow changes included.
+ * Exception: under "Do whatever" (GitHub rule left on the preset), a push to any branch but main/master/gh-pages goes
+ * through. A push that changes .github/workflows/ still asks every time: a workflow on any branch can run with the
+ * repo's secrets, so one prompt injection could send them anywhere.
  */
 export function githubRule(p: Permissions, ask: { grant?: string; fresh?: boolean; branch?: string }): Rule {
   const r = decide(p, "github_write");
   if (r === "deny") return "deny";
-  if (p.preset === "auto" && !p.tools.github_write && ask.branch && !PROTECTED_BRANCHES.includes(ask.branch)) return "allow";
   if (ask.fresh) return "ask";
+  if (p.preset === "auto" && !p.tools.github_write && ask.branch && !PROTECTED_BRANCHES.includes(ask.branch)) return "allow";
   return r === "allow" || (ask.grant && p.grants?.includes(ask.grant)) ? "allow" : "ask";
 }
 

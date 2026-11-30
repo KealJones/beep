@@ -38,10 +38,11 @@ test("Always allow on a GitHub write covers that one repo + branch (or action); 
   assert.equal(siteOf("not a url"), null);
 });
 
-test("Do whatever pushes any branch but main/master without asking, workflow changes included", () => {
+test("Do whatever pushes any branch but main/master/gh-pages without asking; workflow changes still ask", () => {
   const auto = perms({ preset: "auto" });
   assert.equal(githubRule(auto, { branch: "feature/x", grant: "push k/demo feature/x" }), "allow");
-  assert.equal(githubRule(auto, { branch: "feature/x", fresh: true }), "allow", "workflow change on a side branch");
+  assert.equal(githubRule(auto, { branch: "feature/x", fresh: true }), "ask", "a workflow change can run with the repo's secrets");
+  assert.equal(githubRule(auto, { branch: "gh-pages", grant: "push k/demo gh-pages" }), "ask", "gh-pages deploys a live site");
   assert.equal(githubRule(auto, { branch: "main", grant: "push k/demo main" }), "ask");
   assert.equal(githubRule(auto, { branch: "master", fresh: true }), "ask");
   assert.equal(githubRule(auto, { grant: "merge k/demo" }), "ask", "merges still ask");
