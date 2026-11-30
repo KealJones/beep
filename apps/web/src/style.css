@@ -327,3 +327,4 @@ dialog a { color: var(--accent); }
   white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted); max-height: 40vh; overflow-y: auto;
 }
 @keyframes spin { to { transform: rotate(360deg); } }
+.step.error summary { color: var(--danger); }
