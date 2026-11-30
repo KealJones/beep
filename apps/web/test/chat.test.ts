@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { Session } from "@beep/core";
 import { PREFETCH_ID } from "@beep/core";
-import { dayLabel, sendTurn, trimSteps } from "../src/chat.ts";
+import { dayLabel, replyText, rounds, sendTurn, trimSteps, type Step } from "../src/chat.ts";
 import { DEFAULT_PERMISSIONS } from "../src/permissions.ts";
 import { tempDisk } from "./disk.ts";
 
@@ -116,7 +116,8 @@ test("tool calls run and go back until the model answers", async () => {
   // Each call shows up as it starts, then settles with its output; the count goes up live.
   const bashLabel = "$ echo 6*7 | bc > /home/n.txt; cat /home/n.txt";
   assert.deepEqual(seen, [`${bashLabel} (running)`, bashLabel, `${bashLabel} | searched the web for “answer”`]);
-  assert.deepEqual(result.steps[0], { tool: "bash", id: "t1", input: { command: "echo 6*7 | bc > /home/n.txt; cat /home/n.txt" }, label: bashLabel, output: "42\n" });
+  // What it wrote before the call rides on that call's step, not in the answer.
+  assert.deepEqual(result.steps[0], { text: "Let me look.", tool: "bash", id: "t1", input: { command: "echo 6*7 | bc > /home/n.txt; cat /home/n.txt" }, label: bashLabel, output: "42\n" });
   assert.deepEqual(result.steps[1], { tool: "web_search", id: "s1", input: { query: "answer" }, label: "searched the web for “answer”" });
   assert.equal(fs.readFileSync(path.join(disk.root, "home/n.txt"), "utf8"), "42\n");
   // Only the question and the final answer join the history.
@@ -215,11 +216,59 @@ test("a tool that throws keeps its command and is marked an error; server tools 
   assert.match(shell!.output!, /storage is gone/);
 });
 
-test("trimSteps cuts long outputs for this browser and marks them", () => {
-  const [long, short] = trimSteps([{ label: "a", output: "x".repeat(5000) }, { label: "b", output: "ok" }]);
+test("trimSteps cuts long outputs for this browser and marks them, keeping what was said before each call whole", () => {
+  const said = "y".repeat(5000);
+  const [long, short] = trimSteps([{ text: said, label: "a", output: "x".repeat(5000) }, { label: "b", output: "ok" }]);
   assert.equal(long!.truncated, true);
   assert.equal(long!.output!.length, 4002);
+  assert.equal(long!.text, said);
   assert.deepEqual(short, { label: "b", output: "ok" });
+});
+
+test("text between tool calls is kept in order on the calls it came before, live, and only the last round's text is the answer", async () => {
+  const replies = [
+    { content: [{ type: "tool_use", id: "t1", name: "search_history", input: { query: "boiler" } }], stop_reason: "tool_use" },
+    { content: [{ type: "text", text: "Nothing there. " }, { type: "text", text: "Checking the web." }, { type: "tool_use", id: "t2", name: "search_history", input: { query: "boiler brand" } }], stop_reason: "tool_use" },
+    {
+      content: [
+        { type: "text", text: "One more look." },
+        { type: "server_tool_use", id: "s1", name: "web_search", input: { query: "boiler" } },
+        { type: "web_search_tool_result", tool_use_id: "s1", content: [{ title: "Boilers", url: "https://example.com" }] },
+        { type: "text", text: "It's a " },
+        { type: "text", text: "combi boiler." },
+      ],
+      stop_reason: "end_turn",
+    },
+  ];
+  let n = 0;
+  const fetch = (async () => new Response(JSON.stringify(replies[n++]), { status: 200 })) as unknown as typeof globalThis.fetch;
+  const live: (string | undefined)[][] = [];
+  const history: Session[] = [];
+  const result = await sendTurn(history, "what boiler do I have?", { apiKey: "k", model: "m", now, fetch, onStep: (steps) => live.push(steps.map((s) => s.text)) });
+  assert.equal(result.answer, "It's a combi boiler.");
+  assert.deepEqual(result.steps.map((s) => s.text), [undefined, "Nothing there. Checking the web.", "One more look."]);
+  // The text is on the step from the moment it starts, so the chat shows it live.
+  assert.deepEqual(live[2], [undefined, "Nothing there. Checking the web."]);
+  assert.deepEqual(rounds(result.steps).map((r) => [r.text, r.steps.map((s) => s.id)]), [[undefined, ["t1"]], ["Nothing there. Checking the web.", ["t2"]], ["One more look.", ["s1"]]]);
+  // Only the reply joins the history the packets search.
+  assert.equal(history[0]!.turns[1]!.content, "It's a combi boiler.");
+  assert.equal(replyText(result.answer, result.steps), result.answer);
+});
+
+test("text before a final web search with nothing after it is still the answer, not a bubble", async () => {
+  const api = scripted([
+    { content: [{ type: "text", text: "Probably a combi." }, { type: "server_tool_use", id: "s1", name: "web_search", input: { query: "boiler" } }, { type: "web_search_tool_result", tool_use_id: "s1", content: [] }], stop_reason: "end_turn" },
+  ]);
+  const result = await sendTurn([], "boiler?", { apiKey: "k", model: "m", now, fetch: api.fetch });
+  assert.equal(result.answer, "Probably a combi.");
+  assert.equal(result.steps[0]!.text, undefined);
+});
+
+test("rounds splits a turn's calls where the model wrote something; old turns with no text stay one group", () => {
+  const s = (id: string, text?: string): Step => ({ id, label: id, ...(text ? { text } : {}) });
+  assert.deepEqual(rounds([]), []);
+  assert.deepEqual(rounds([s("a"), s("b")]), [{ steps: [s("a"), s("b")] }]);
+  assert.deepEqual(rounds([s("a", "Hi"), s("b"), s("c", "Then")]), [{ text: "Hi", steps: [s("a", "Hi"), s("b")] }, { text: "Then", steps: [s("c", "Then")] }]);
 });
 
 function scripted(replies: (object | number)[]) {
@@ -256,6 +305,9 @@ test("a turn that fails after tools ran is kept with a note of where it stopped"
   const result = await sendTurn(history, "run it", { apiKey: "k", model: "m", now, fetch: api.fetch });
   assert.equal(result.steps.length, 1);
   assert.match(result.answer, /^Starting the job\.\n\n\(Stopped before finishing: Overloaded\. Tools it ran: .+\.\)$/);
+  // The saved answer keeps what was said, for the next message; on screen and aloud, it's already its own bubble.
+  assert.equal(result.steps[0]!.text, "Starting the job.");
+  assert.match(replyText(result.answer, result.steps), /^\(Stopped before finishing/);
   assert.deepEqual(history[0]!.turns.map((t) => t.role), ["user", "assistant"]);
   assert.equal(history[0]!.turns[1]!.content, result.answer);
 });

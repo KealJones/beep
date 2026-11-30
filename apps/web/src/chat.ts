@@ -88,9 +88,10 @@ export interface Ask {
   fresh?: boolean;
 }
 
-/** One tool call in a turn, as the chat shows it. */
 /** One tool call in a turn: what ran, with exactly what input, and what came back. */
 export interface Step {
+  /** What the model wrote right before this call ("Let me look…"), shown as its own bubble. Not part of the answer. */
+  text?: string;
   /** The tool's name, as the model called it ("bash", "search_history", "web_search"…). */
   tool?: string;
   /** The call's id from the API. */
@@ -109,6 +110,25 @@ export interface Step {
 }
 
 /** The copy kept in localStorage: outputs over 4K characters cut short and marked, so storage doesn't fill up. */
+/**
+ * A turn's steps split where the model wrote something: the calls before it said anything (no text), then each thing it
+ * said with the calls that came after it. The chat shows each text as its own bubble with its calls' chip under it.
+ */
+export function rounds(steps: readonly Step[]): { text?: string; steps: Step[] }[] {
+  const out: { text?: string; steps: Step[] }[] = [];
+  for (const s of steps) {
+    if (s.text || !out.length) out.push({ ...(s.text ? { text: s.text } : {}), steps: [] });
+    out.at(-1)!.steps.push(s);
+  }
+  return out;
+}
+
+/** The reply's own bubble: a turn that stopped early keeps what was said between calls in its answer, shown above already. */
+export function replyText(answer: string, steps: readonly Step[]): string {
+  const said = steps.flatMap((s) => (s.text ? [s.text] : [])).join("\n\n");
+  return said && answer.startsWith(`${said}\n\n`) ? answer.slice(said.length + 2) : answer;
+}
+
 export const trimSteps = (steps: readonly Step[]): Step[] =>
   steps.map((s) => (s.output !== undefined && s.output.length > 4000 ? { ...s, output: `${s.output.slice(0, 4000)}\n…`, truncated: true } : s));
 
@@ -190,9 +210,17 @@ export async function runModel(system: string, messages: unknown[], opts: TurnOp
   const steps: Step[] = [];
   const billed: CostCall[] = [];
   let body: { content?: Block[]; stop_reason?: string; usage?: Usage } | null = null;
-  const said: string[] = []; // Text from every round, kept in case the turn stops before a final reply.
+  // Text not yet followed by a call. Each call keeps what was written right before it (Step.text), so the chat can
+  // show it between the calls; only the last round's text after its last call is the answer.
+  let pending = "";
+  const said = (): Pick<Step, "text"> => {
+    const text = pending.trim();
+    pending = "";
+    return text ? { text } : {};
+  };
   let retried = false;
   let stopped = "";
+  let answer = "";
   try {
     for (;;) {
       if (opts.spend && spentLastHour(opts.spend.log) >= perms.capPerHour)
@@ -226,11 +254,16 @@ export async function runModel(system: string, messages: unknown[], opts: TurnOp
       const content = body?.content ?? [];
       // The whole content goes back as it came (thinking, server tool results), so the next call can carry on.
       messages.push({ role: "assistant", content });
-      if (textOf(content)) said.push(textOf(content));
+      const from = steps.length;
+      const early = new Map<string, Pick<Step, "text">>(); // A client call's text, until its step starts below.
+      let tail = ""; // This round's text after its last call.
       // Server tools (web search and fetch, and the code execution they run) ran on Anthropic's side: their calls and
       // results both come back in this reply.
       for (const b of content) {
-        if (b.type === "server_tool_use") report(steps, opts, { tool: b.name, id: b.id, input: b.input ?? {}, label: serverLabel(b) });
+        if (b.type === "text") (pending += b.text ?? ""), (tail += b.text ?? "");
+        if (b.type === "tool_use" || b.type === "server_tool_use") tail = "";
+        if (b.type === "tool_use") early.set(b.id!, said());
+        if (b.type === "server_tool_use") report(steps, opts, { ...said(), tool: b.name, id: b.id, input: b.input ?? {}, label: serverLabel(b) });
         const step = b.tool_use_id && b.type.endsWith("_tool_result") ? steps.find((s) => s.id === b.tool_use_id) : undefined;
         if (step) Object.assign(step, serverResult(b.content)), opts.onStep?.(steps);
       }
@@ -244,13 +277,16 @@ export async function runModel(system: string, messages: unknown[], opts: TurnOp
           retried = true;
           continue;
         }
+        // Text only before its web search, none after: that text is the answer, as before, not a bubble of its own.
+        if (!tail.trim()) for (const s of steps.slice(from)) delete s.text;
+        answer = tail.trim() ? tail : textOf(content);
         break;
       }
       const results = [];
       // One at a time, so asks come up in order.
       for (const b of calls) {
         // Shown as soon as it starts, so the count goes up live; the label and output settle when it's done.
-        const step: Step = { tool: b.name, id: b.id, input: b.input ?? {}, label: startLabel(b), running: true };
+        const step: Step = { ...early.get(b.id!), tool: b.name, id: b.id, input: b.input ?? {}, label: startLabel(b), running: true };
         steps.push(step);
         opts.onStep?.(steps);
         const run = await gated(b.name!, b.input ?? {}, perms, approved, opts, toolCtx).catch((e) => ({ output: String(e?.message ?? e), isError: true, label: startLabel(b) }));
@@ -266,12 +302,14 @@ export async function runModel(system: string, messages: unknown[], opts: TurnOp
     if (opts.signal?.aborted || !steps.length) throw err;
     stopped = err instanceof Error ? err.message : String(err);
   }
-  const final = stopped ? "" : textOf(body?.content ?? []);
-  if (final) return { answer: final, steps, calls: billed };
+  if (!stopped && answer) return { answer, steps, calls: billed };
   if (!steps.length) throw new Error(`No text in the answer (stop reason: ${body?.stop_reason ?? "unknown"})`);
   const ran = steps.map((s) => s.label ?? s.tool).join("; ");
   const note = `(Stopped before finishing${stopped ? `: ${stopped}` : " without a final reply"}. Tools it ran: ${ran}.)`;
-  return { answer: [...said, note].join("\n\n"), steps, calls: billed };
+  // What it said between calls stays in the saved answer, so the next message can pick it back up (replyText hides
+  // the repeat on screen).
+  const between = [...steps.flatMap((s) => (s.text ? [s.text] : [])), pending.trim()].filter(Boolean);
+  return { answer: [...between, note].join("\n\n"), steps, calls: billed };
 }
 
 const textOf = (content: Block[]) => content.filter((b) => b.type === "text").map((b) => b.text).join("");
