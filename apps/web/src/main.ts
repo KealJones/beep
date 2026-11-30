@@ -297,11 +297,31 @@ async function createRepo() {
 async function pickRepo() {
   show(hint("Loading your repos…"));
   try {
-    const repos = (await GH.accessibleRepos(ghEnv)).filter((r) => r.private);
+    const repos = (await GH.accessibleRepos(ghEnv)).filter((r) => r.private).map((r) => r.full_name);
+    // Type to filter what the app can see, or type any owner/name: useRepo checks it either way,
+    // so a repo missing from the list (just renamed, not shared with the app yet) can still be tried.
+    const input = Object.assign(el("input") as HTMLInputElement, { type: "text", placeholder: "owner/repo", autocomplete: "off", autocapitalize: "off", spellcheck: false });
     const list = el("div", "gh-repos");
-    list.append(...repos.map((r) => action(r.full_name, () => connect(r.full_name))));
+    const matches = () => {
+      const q = input.value.trim().toLowerCase();
+      return repos.filter((r) => r.toLowerCase().includes(q));
+    };
+    const filter = () => list.replaceChildren(...matches().map((r) => action(r, () => connect(r))));
+    // Enter takes the only match, else whatever was typed.
+    const go = () => {
+      const m = matches();
+      const typed = input.value.trim();
+      if (m.length === 1 && !m.some((r) => r.toLowerCase() === typed.toLowerCase())) return connect(m[0]);
+      if (typed) connect(typed);
+    };
+    input.addEventListener("input", filter);
+    input.addEventListener("keydown", (e) => e.key === "Enter" && (e.preventDefault(), go()));
+    const row = el("div", "key-row gh-pick");
+    row.append(input, action("Use", go));
+    filter();
     show(
-      hint(repos.length ? "Pick a private repo:" : "The GitHub app can't see any private repos yet."),
+      hint(repos.length ? "Type a private repo (owner/name), or pick one:" : "The GitHub app can't see any private repos yet. You can still type one (owner/name)."),
+      row,
       list,
       actions(away("Give the app access to another", GH.INSTALL_URL), action("Refresh", pickRepo), action("Back", () => ((ghStep = false), renderGitHub()))),
     );
