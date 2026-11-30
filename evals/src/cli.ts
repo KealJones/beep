@@ -17,6 +17,7 @@ import { SubagentModel } from "./subagent.ts";
 const ROOT = new URL("../..", import.meta.url).pathname;
 const DATA = join(ROOT, "evals/data/longmemeval/longmemeval_s_cleaned.json");
 const SLICE = join(ROOT, "evals/slices/longmemeval-s-dev50.json");
+const HELD_OUT_SLICE = join(ROOT, "evals/slices/longmemeval-s-heldout100.json");
 const RESULTS = join(ROOT, "evals/results");
 const PROFILE_NAMES = Object.values(PROFILES).map((p) => p.name);
 const COST_CAVEATS = "Cost caveats: Haiku 5.5 bills prompts over 100K tokens at 5x, which every full-history call crosses; prompt caching isn't modeled, though in a long chat a cached history costs about a tenth; each question pays for its own compaction summaries, which a real chat spreads over many turns.";
@@ -232,6 +233,22 @@ export function devSlice(all: Question[]): Question[] {
     writeFileSync(SLICE, JSON.stringify({ note, seed: 20261125, ids: dev.map((q) => q.id) }, null, 2) + "\n");
   }
   const ids: string[] = JSON.parse(readFileSync(SLICE, "utf8")).ids;
+  const byId = new Map(all.map((q) => [q.id, q]));
+  return ids.map((id) => byId.get(id)!).filter(Boolean);
+}
+
+/**
+ * The held-out recall slice, picked by a rule fixed before any run: 100 questions from the held-out pool (heldOutSplit
+ * against the dev slice), stratified by type with seed 20261130. Its ids are committed like dev's. It's for the one-time
+ * check in evals/loop/held-out-check.ts; the other 337 held-out questions stay unseen for headline runs.
+ */
+export function heldOutSlice(all: Question[], dev: Question[]): Question[] {
+  if (!existsSync(HELD_OUT_SLICE)) {
+    const { dev: picked } = stratifiedSlice(heldOutSplit(all, dev).heldOut, 100, 20261130);
+    const note = "100 LongMemEval_S held-out questions: the held-out pool (everything outside dev that shares no evidence with it), stratified by type with seed 20261130. Rule fixed before any run. Never tune on these.";
+    writeFileSync(HELD_OUT_SLICE, JSON.stringify({ note, seed: 20261130, ids: picked.map((q) => q.id) }, null, 2) + "\n");
+  }
+  const ids: string[] = JSON.parse(readFileSync(HELD_OUT_SLICE, "utf8")).ids;
   const byId = new Map(all.map((q) => [q.id, q]));
   return ids.map((id) => byId.get(id)!).filter(Boolean);
 }
