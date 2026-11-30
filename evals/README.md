@@ -31,9 +31,9 @@ Three packet variants run only when `--arms` names them. Each changes one thing,
 End-to-end evals have to match the app, or they measure something nobody runs. These are the known gaps, each one explicit until it's closed:
 
 - **System prompt:** the reader gets `arms.ts`' `SYSTEM`, not the web chat's, which also describes its bash shell and web tools and asks for a texting tone.
-- **Tools:** the reader is offered `search_history` only. The web chat also offers `bash`, `find_code`, `web_search` and `web_fetch`. LongMemEval has no files, so the app wouldn't prefetch `find_code` here either.
+- **Tools:** the reader is offered `search_history` and `remember` (core's definitions, the ones the web chat sends). The web chat also offers `bash`, `find_code`, `web_search` and `web_fetch`. LongMemEval has no files, so the app wouldn't prefetch `find_code` here either. A `remember` call gets core's reply, but its note goes nowhere: each question is the last turn, so no later packet could show it.
 - **Model:** the reader defaults to Claude Haiku 5.5; the web chat lets you pick, Sonnet first.
-- **Rounds:** the reader gets the profile's `maxToolRounds` searches (3 on claude); the web chat has no round cap (only its hourly spending cap and the stop button). Both retry an empty answer once with tools off and end a forced last round with core's `LAST_ROUND_NOTE`.
+- **Rounds:** the reader gets the profile's `maxToolRounds` tool rounds (3 on claude), and a `remember` call uses one like a search; the web chat has no round cap (only its hourly spending cap and the stop button). Both retry an empty answer once with tools off and end a forced last round with core's `LAST_ROUND_NOTE`.
 - **Code lookup:** `loop/code-pathline.ts --packet` runs `messagePrompt` like the app. Its default mode scores `lookupSymbols` alone at the block shape: a unit test of that piece, not what the app sends.
 
 ## Metrics

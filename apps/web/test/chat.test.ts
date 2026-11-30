@@ -43,7 +43,7 @@ test("a turn sends system, packet, the message, then the packet's search as a se
   assert.equal(body.model, "claude-sonnet-5-5");
   assert.match(body.system[0].text, /Today is 2026\/11\/26 \(Thu\)/);
   assert.match(body.messages[0].content, /^<packet>[\s\S]*already ran tool calls[\s\S]*<\/packet>$/);
-  assert.deepEqual(body.tools.map((t: { name: string }) => t.name), ["bash", "search_history", "find_code", "web_search", "web_fetch"]);
+  assert.deepEqual(body.tools.map((t: { name: string }) => t.name), ["bash", "search_history", "find_code", "remember", "web_search", "web_fetch"]);
   assert.deepEqual(body.messages.at(-3), { role: "user", content: "Does Biscuit still hate the vacuum?" });
   assert.deepEqual(body.messages.at(-2), { role: "assistant", content: [{ type: "tool_use", id: PREFETCH_ID, name: "search_history", input: { query: "Does Biscuit still hate the vacuum?" } }] });
   const found = body.messages.at(-1).content[0];

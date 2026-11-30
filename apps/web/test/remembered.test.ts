@@ -1,0 +1,89 @@
+// The remember tool in the web chat: the call is saved with the turn, read back as a note, shown to later packets,
+// and removed by a mark that syncs with the chat.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { Session } from "@beep/core";
+import { sendTurn, trimSteps } from "../src/chat.ts";
+import * as GH from "../src/github.ts";
+import { DEFAULT_PERMISSIONS } from "../src/permissions.ts";
+import { MARKS_FILE, mergeMarks, notesFromSteps, rememberedNotes, type NoteMarks } from "../src/remembered.ts";
+import { newThread, threadSessionId } from "../src/threads.ts";
+
+function scripted(replies: object[]) {
+  const sent: { messages: { role: string; content: unknown }[]; tools?: { name: string }[] }[] = [];
+  const fetch = (async (_url: string, init: RequestInit) => {
+    sent.push(JSON.parse(String(init.body)));
+    return new Response(JSON.stringify(replies[sent.length - 1] ?? { content: [{ type: "text", text: "ok" }], stop_reason: "end_turn" }), { status: 200 });
+  }) as unknown as typeof globalThis.fetch;
+  return { fetch, sent };
+}
+
+const remembers = (topic: string, value: string) => [
+  { content: [{ type: "tool_use", id: "r1", name: "remember", input: { topic, value } }], stop_reason: "tool_use" },
+  { content: [{ type: "text", text: "Got it, I'll remember that." }], stop_reason: "end_turn" },
+];
+
+test("a remember call is saved with its turn, read back as a note, and shown in a later packet", async () => {
+  const history: Session[] = [];
+  const packets: GH.Packets = {};
+  const first = scripted(remembers("coffee order", "oat milk flat white"));
+  const r = await sendTurn(history, "remember that my coffee order is an oat milk flat white", { apiKey: "k", model: "m", now: new Date(2026, 10, 27, 9), fetch: first.fetch });
+  assert.ok(first.sent[0]!.tools!.some((t) => t.name === "remember"));
+  assert.deepEqual(first.sent[1]!.messages.at(-1)!.content, [{ type: "tool_result", tool_use_id: "r1", content: "Saved: coffee order: oat milk flat white" }]);
+  assert.equal(r.steps[0]!.label, "remembered “coffee order: oat milk flat white”");
+  // What main.ts keeps per turn.
+  packets[`${r.sessionId}#${r.turn}`] = { text: r.packet, tokens: r.packetTokens, steps: trimSteps(r.steps) };
+  const notes = rememberedNotes(packets, []);
+  assert.deepEqual(notes.map((n) => [n.topic, n.value, n.cue, n.date, n.from]), [["coffee order", "oat milk flat white", "remembered", "2026/11/27", { sessionId: "2026/11/27 (Fri)", turn: 0 }]]);
+
+  // Days later the note rides in the packet; removed, it doesn't.
+  const later = scripted([]);
+  await sendTurn(history, "what's my coffee order?", { apiKey: "k", model: "m", now: new Date(2026, 10, 30, 9), fetch: later.fetch, notes });
+  assert.match(JSON.stringify(later.sent[0]!.messages[0]), /coffee order: oat milk flat white \(remembered, 2026\/11\/27\)/);
+  const marks: NoteMarks = { [notes[0]!.key]: { removed: true, at: 1 } };
+  const gone = scripted([]);
+  await sendTurn(history, "what's my coffee order?", { apiKey: "k", model: "m", now: new Date(2026, 10, 30, 10), fetch: gone.fetch, notes: rememberedNotes(packets, [], marks) });
+  assert.doesNotMatch(JSON.stringify(gone.sent[0]!.messages), /\(remembered/);
+});
+
+test("a blocked or failed remember call saves nothing", async () => {
+  const api = scripted(remembers("coffee order", "black"));
+  const r = await sendTurn([], "remember I drink it black", { apiKey: "k", model: "m", fetch: api.fetch, permissions: { ...DEFAULT_PERMISSIONS, tools: { remember: "deny" } } });
+  assert.ok(!api.sent[0]!.tools!.some((t) => t.name === "remember"), "a blocked tool isn't offered");
+  assert.equal(r.steps[0]!.isError, true);
+  assert.deepEqual(notesFromSteps(r.steps, "d", 0, "d"), []);
+  assert.deepEqual(notesFromSteps([{ tool: "remember", input: { topic: "x", value: "" }, label: "", isError: true }, { tool: "bash", input: { topic: "x", value: "y" }, label: "" }], "d", 0, "d"), []);
+});
+
+test("side threads' notes count too, under the session id the main chat's search gives the thread", () => {
+  const t = newThread("2026/11/27 (Fri)#1", "assistant", "Sure.", new Date(2026, 10, 27));
+  t.title = "Paint";
+  t.steps = { 2: [{ tool: "remember", input: { topic: "garage color", value: "olive" }, label: "" }] };
+  const [n] = rememberedNotes({}, [t]);
+  assert.deepEqual(n!.from, { sessionId: threadSessionId(t), turn: 2 });
+  assert.equal(n!.date, "2026/11/27");
+});
+
+test("marks merge by the latest setting, so a removal and a put-back on two devices settle the same way", () => {
+  const here: NoteMarks = { a: { removed: true, at: 5 }, b: { removed: true, at: 1 } };
+  mergeMarks(here, { a: { removed: false, at: 3 }, b: { removed: false, at: 2 }, c: { removed: true, at: 4 }, bad: { removed: "yes", at: 1 } } as never);
+  assert.deepEqual(here, { a: { removed: true, at: 5 }, b: { removed: false, at: 2 }, c: { removed: true, at: 4 } });
+});
+
+test("a pull hands the repo's note marks to the caller", async () => {
+  const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
+  const fetch = (async (url: string) => {
+    const p = url.replace("https://api.github.com", "");
+    if (p === "/repos/KealJones/chats/git/ref/heads/main") return json({ object: { sha: "c9" } });
+    if (p === "/repos/KealJones/chats/git/trees/c9?recursive=1") return json({ tree: [{ path: MARKS_FILE, type: "blob", sha: "m" }] });
+    if (p === "/repos/KealJones/chats/git/blobs/m") return json({ content: Buffer.from(JSON.stringify({ k: { removed: true, at: 9 } })).toString("base64") });
+    return new Response("{}", { status: 500 });
+  }) as typeof globalThis.fetch;
+  const store = new Map<string, string>();
+  const env = { store: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) }, fetch };
+  env.store.setItem(GH.AUTH_KEY, JSON.stringify({ access_token: "tok" }));
+  env.store.setItem(GH.REPO_KEY, JSON.stringify({ owner: "KealJones", name: "chats", branch: "main" }));
+  const marks: NoteMarks = {};
+  await GH.pull(env, [], {}, () => true, undefined, { [MARKS_FILE]: (j) => mergeMarks(marks, j as NoteMarks) });
+  assert.deepEqual(marks, { k: { removed: true, at: 9 } });
+});

@@ -28,6 +28,7 @@ export const PRESETS: Record<Preset, string> = {
 export const TOOL_NAMES: Record<string, string> = {
   bash: "Shell (files in this browser)",
   search_history: "Search past chats",
+  remember: "Save notes about you",
   web_search: "Web search",
   web_fetch: "Read web pages",
   github_write: "Push to GitHub (not agent/ branches), merge PRs, GitHub API writes",

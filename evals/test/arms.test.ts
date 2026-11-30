@@ -155,3 +155,23 @@ test("the eval reader retries an empty answer once with tools off and the last-r
   assert.equal(readers[1]!.toolChoice, "none");
   assert.match(JSON.stringify(readers[1]!.messages.at(-1)), /No more tool calls this turn/);
 });
+
+class RemembersOnce extends EstimatingModel {
+  reqs: ModelRequest[] = [];
+  override async complete(req: ModelRequest): Promise<ModelResponse> {
+    this.reqs.push(req);
+    const res = await super.complete(req);
+    if (req.purpose !== "reader" || this.reqs.filter((r) => r.purpose === "reader").length > 1) return res;
+    const call = { type: "tool_use" as const, id: "toolu_r", name: "remember", input: { topic: "sister", value: "moving to Denver" } };
+    return { ...res, text: "", toolCalls: [{ id: call.id, name: call.name, input: call.input }], content: [call] as never };
+  }
+}
+
+test("the eval reader is offered core's remember tool, as the web chat is, and a call gets core's reply", async () => {
+  const model = new RemembersOnce(true);
+  const [answer] = await runEval([question], { model, arms: ["packet"], reader: "claude-haiku-5-5", judgeModel: "claude-opus-5-5", profile, concurrency: 1 });
+  assert.ok(!answer!.error, answer!.error);
+  const readers = model.reqs.filter((r) => r.purpose === "reader");
+  assert.deepEqual(readers[0]!.tools!.map((t) => t.name), ["search_history", "remember"]);
+  assert.deepEqual(readers[1]!.messages.at(-1)!.content, [{ type: "tool_result", tool_use_id: "toolu_r", content: "Saved: sister: moving to Denver" }]);
+});

@@ -29,6 +29,8 @@ export interface BuildPacketInput {
   mutedRules?: string[];
   /** A text embedder (embed.ts), for profiles that also judge units by cosine (profile.embedSim). Optional. */
   embed?: Embed;
+  /** Notes the remember tool saved (notes.ts rememberNote). They go through the same section and bar as rule notes. */
+  notes?: Note[];
 }
 
 /** One retrieved unit of history in the packet, with the labels the model sees. */
@@ -76,7 +78,7 @@ export const HISTORY_NOTICE = (since: string, canSearch = true) =>
 export const TRUST_NOTE = (canSearch = true) =>
   `This packet is a best guess at what's relevant. Don't rely on anything in it that looks wrong${canSearch ? "; use the tools instead" : ""}.`;
 
-export function buildPacket({ history, message, profile, currentSessionId, code, embed, mutedRules = [] }: BuildPacketInput): Packet {
+export function buildPacket({ history, message, profile, currentSessionId, code, embed, mutedRules = [], notes = [] }: BuildPacketInput): Packet {
   const current = history.find((s) => s.id === currentSessionId);
   const recentStart = current ? topicStart(current.turns, Math.max(0, current.turns.length - profile.rawTurns), profile.topicTokens ?? 0, profile.stemmer) : 0;
   const recentTurns = current ? current.turns.slice(recentStart) : [];
@@ -140,7 +142,7 @@ export function buildPacket({ history, message, profile, currentSessionId, code,
     if (found && profile.noteCoverage > 0) {
       const words = [...new Set(contentWords(resolution.query, profile.stemmer))];
       const total = words.reduce((a, w) => a + idf(w), 0);
-      const groups = groupNotes(extractNotes(history, isRecent))
+      const groups = groupNotes(extractNotes(history, isRecent, notes))
         .map((g) => ({ g, hit: words.filter((w) => groupWords(g, profile.stemmer).has(w)) }))
         // One shared word is chance ("good morning!" fully covered by "morning walks in the park"), so it takes two.
         .filter(({ hit }) => hit.length >= MIN_NOTE_WORDS)
@@ -431,7 +433,7 @@ function fuse<T>(...lists: Hit<T>[][]): Hit<T>[] {
 
 const RETRIEVED = "Retrieved history, oldest first:";
 const CODE = "Code the message names, from the workspace's symbol index (read the file before editing):";
-export const NOTES = "Notes on what the user said they like, newest value first:";
+export const NOTES = "Notes on what the user said they like or asked you to remember, newest value first:";
 // shortcut: a fixed cap; make it per profile once a reader run shows how many notes help.
 const MAX_NOTE_GROUPS = 3;
 const MIN_NOTE_WORDS = 2;

@@ -1,4 +1,4 @@
-// Interest notes (backlog P31, arm A): a free rule noter. When the user says what they like, prefer or switched to
+// Interest notes (backlog P31, arm A): a free rule noter, plus the remember tool's notes (below). When the user says what they like, prefer or switched to
 // ("my favorite", "obsessed with", "I've been loving", "switched to", "I'm into", "I prefer", "no longer"), it saves a
 // dated note: topic, value, date and source turn. Newest value wins; older values stay as history.
 // Only explicit wording counts (docs/research/people.md, takeaway 4); everything else stays findable in the log.
@@ -80,8 +80,12 @@ export function notesFromTurn(content: string, from: TurnRef, date?: string): No
   return out;
 }
 
-/** Every note in the user turns of a history, oldest first. `skip` leaves out turns already riding along raw. */
-export function extractNotes(history: Session[], skip: (ref: TurnRef) => boolean = () => false): Note[] {
+/**
+ * Every note in the user turns of a history, oldest first. `skip` leaves out turns already riding along raw.
+ * `saved` are notes the remember tool saved; they join in turn order, after the rule notes of their own turn, so the
+ * newest value of a topic wins whichever path saved it. A rule note its turn's saved note already covers is dropped.
+ */
+export function extractNotes(history: Session[], skip: (ref: TurnRef) => boolean = () => false, saved: Note[] = []): Note[] {
   const out: Note[] = [];
   for (const session of history) {
     session.turns.forEach((turn, i) => {
@@ -89,7 +93,59 @@ export function extractNotes(history: Session[], skip: (ref: TurnRef) => boolean
       if (turn.role === "user" && !skip(from)) out.push(...notesFromTurn(turn.content, from, session.date));
     });
   }
-  return out;
+  const kept = saved.filter((n) => !skip(n.from));
+  if (!kept.length) return out;
+  const same = (a: TurnRef, b: TurnRef) => a.sessionId === b.sessionId && a.turn === b.turn;
+  const covered = (n: Note) => kept.some((s) => same(s.from, n.from) && contentWords(n.value).every((w) => contentWords(s.value).includes(w)));
+  // Date first (dates sort as text), then place in the history, then turn; a saved note goes after its turn's rule notes.
+  const at = new Map(history.map((s, i) => [s.id, i]));
+  const key = (n: Note, own: number) => {
+    const i = at.get(n.from.sessionId) ?? -1;
+    return `${(i >= 0 ? history[i]!.date : n.date) ?? ""}|${String(i + 1).padStart(6, "0")}|${String(n.from.turn).padStart(6, "0")}|${own}`;
+  };
+  return [...out.filter((n) => !covered(n)).map((n) => ({ n, k: key(n, 0) })), ...kept.map((n) => ({ n, k: key(n, 1) }))]
+    .sort((a, b) => (a.k < b.k ? -1 : a.k > b.k ? 1 : 0))
+    .map((x) => x.n);
+}
+
+// The remember tool (P31, the explicit path): the model saves a note mid-turn when the user asks it to remember something
+// or states a preference worth keeping. The call itself, in the turn's tool record, is the note: rememberNote turns a
+// saved call back into one, tied to the user turn it answered, and the packet shows it the way it shows rule notes.
+
+export const REMEMBERED = "remembered";
+const MAX_TOPIC = 80;
+const MAX_REMEMBERED = 300;
+
+/** The remember tool's definition, the same in every entry point; rememberResult runs it and rememberNote reads it back. */
+export const REMEMBER_TOOL = {
+  name: "remember",
+  description:
+    "Save a note about the user for later chats: something they asked you to remember, or a preference, interest or change to one worth keeping. " +
+    "One note per thing. A newer note on the same topic replaces the older value, which stays as history. " +
+    "Don't save health, religion, politics or similar personal matters unless the user asked you to remember them.",
+  input_schema: {
+    type: "object" as const,
+    properties: {
+      topic: { type: "string", description: "What the note is about, in a few words, like `coffee order` or `sister's name`" },
+      value: { type: "string", description: "What to remember, short, in the user's terms, like `oat milk flat white`" },
+    },
+    required: ["topic", "value"],
+  },
+};
+
+const field = (v: unknown, max: number) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, max).trim() : "");
+
+/** A remember call's note, tied to the user turn it answered; undefined when the call has no topic or value. */
+export function rememberNote(input: Record<string, unknown>, from: TurnRef, date?: string): Note | undefined {
+  const topic = field(input.topic, MAX_TOPIC);
+  const value = field(input.value, MAX_REMEMBERED);
+  return topic && value ? { topic, value, cue: REMEMBERED, date: date?.slice(0, 10), from } : undefined;
+}
+
+/** What the remember tool returns to the model. */
+export function rememberResult(input: Record<string, unknown>): { output: string; isError: boolean } {
+  const note = rememberNote(input, { sessionId: "", turn: 0 });
+  return note ? { output: `Saved: ${note.topic}: ${note.value}`, isError: false } : { output: "Not saved: give both a topic and a value.", isError: true };
 }
 
 /**

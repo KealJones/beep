@@ -1,7 +1,7 @@
 // Interest notes (P31): explicit wording becomes a dated note, newest value wins, and notes only ride behind the gate.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildPacket, PROFILES, type Session } from "../src/index.ts";
+import { buildPacket, messagePrompt, PROFILES, REMEMBERED, rememberNote, rememberResult, type Session } from "../src/index.ts";
 import { extractNotes, groupNotes, notesFromTurn, renderGroup } from "../src/notes.ts";
 import { filler } from "./fixtures.ts";
 
@@ -45,4 +45,57 @@ test("a matching note rides in before retrieved history; an off-topic message ge
     assert.equal(off.notes.length, 0, message);
     assert.doesNotMatch(off.text, /Notes on what/);
   }
+});
+
+test("the remember tool's call becomes a note in the same shape, tied to its turn; an empty call saves nothing", () => {
+  const from = { sessionId: "d", turn: 4 };
+  assert.deepEqual(rememberNote({ topic: "  coffee\norder ", value: "oat milk flat white" }, from, "2026/11/30 (Mon)"), {
+    topic: "coffee order",
+    value: "oat milk flat white",
+    cue: REMEMBERED,
+    date: "2026/11/30",
+    from,
+  });
+  assert.equal(rememberNote({ topic: "coffee", value: " " }, from), undefined);
+  assert.equal(rememberNote({ topic: 3, value: "x" }, from), undefined);
+  assert.deepEqual(rememberResult({ topic: "coffee order", value: "oat milk flat white" }), { output: "Saved: coffee order: oat milk flat white", isError: false });
+  assert.equal(rememberResult({}).isError, true);
+});
+
+const coffee: Session[] = [
+  ...filler,
+  { id: "c1", date: "2026/03/20 (Fri) 09:00", turns: [{ role: "user", content: "My favorite coffee order is a black drip coffee, nothing fancy." }, { role: "assistant", content: "Classic." }] },
+  { id: "c2", date: "2026/04/02 (Thu) 09:00", turns: [{ role: "user", content: "Remember that my coffee order now is an oat milk flat white." }, { role: "assistant", content: "Got it." }] },
+];
+const saved = rememberNote({ topic: "coffee order", value: "oat milk flat white" }, { sessionId: "c2", turn: 0 }, "2026/04/02 (Thu) 09:00")!;
+
+test("a remembered note rides in the notes section like a rule note, and the newest value wins whichever path saved it", () => {
+  const packet = buildPacket({ history: coffee, message: "what's my coffee order?", profile: PROFILES.claude, notes: [saved] });
+  assert.match(packet.text, /Notes on what the user said they like or asked you to remember/);
+  assert.match(packet.text, /- coffee order: oat milk flat white \(remembered, 2026\/04\/02\); earlier: black drip coffee \(favorite, 2026\/03\/20\)/);
+  // Left out (removed in the app), it's gone and the rule note is the newest again.
+  const without = buildPacket({ history: coffee, message: "what's my coffee order?", profile: PROFILES.claude });
+  assert.doesNotMatch(without.text, /oat milk flat white \(remembered/);
+  assert.match(without.text, /black drip coffee \(favorite, 2026\/03\/20\)/);
+});
+
+test("saved notes are ordered by their turn, not by when they were passed in, and one riding along raw stays out", () => {
+  const older = rememberNote({ topic: "coffee order", value: "cold brew" }, { sessionId: "c1", turn: 0 }, "2026/03/20 (Fri) 09:00")!;
+  const [group] = groupNotes(extractNotes(coffee, undefined, [saved, older]).filter((n) => n.topic.includes("coffee")));
+  assert.deepEqual(group!.notes.map((n) => n.value), ["oat milk flat white", "cold brew", "black drip coffee"]);
+  const recent = buildPacket({ history: coffee, message: "what's my coffee order?", profile: PROFILES.claude, currentSessionId: "c2", notes: [saved] });
+  assert.doesNotMatch(recent.text, /\(remembered/);
+});
+
+test("a rule note the same turn's remembered note already covers is dropped, so a value isn't listed twice", () => {
+  const history: Session[] = [{ id: "s", date: "2026/04/01", turns: [{ role: "user", content: "Remember this: my favorite color is green." }] }];
+  const rule = extractNotes(history);
+  assert.equal(rule.length, 1);
+  const mine = rememberNote({ topic: "favorite color", value: "green" }, { sessionId: "s", turn: 0 }, "2026/04/01")!;
+  assert.deepEqual(extractNotes(history, undefined, [mine]), [mine]);
+});
+
+test("messagePrompt hands saved notes to the packet, so the web chat and the evals send the same notes", () => {
+  const { block } = messagePrompt({ system: "s", history: coffee, message: "what's my coffee order?", profile: PROFILES.claude, notes: [saved] });
+  assert.match(block, /oat milk flat white \(remembered, 2026\/04\/02\)/);
 });

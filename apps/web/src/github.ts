@@ -343,8 +343,9 @@ interface SavedTurn { day: string; message: string; answer?: string; model?: str
 /** Brings in turns saved from another browser (the phone, say), merging them into `history` and `packets` in place.
  * A day the repo has more of, or different turns of, becomes the repo's turns followed by any turns only this browser has.
  * Returns how many turns came in. Call it before `sync`, so a sync never writes over another browser's turns. */
-/** `keepFull` gets each pulled turn's whole tool record; the packets keep trimmed copies. */
-export async function pull(env: Env, history: Session[], packets: Packets, canMerge = () => true, keepFull?: (key: string, steps: Step[]) => void): Promise<number> {
+/** `keepFull` gets each pulled turn's whole tool record; the packets keep trimmed copies. `files` gets other JSON files
+ * the caller keeps in the repo (path → what to do with the parsed file), like the note marks. */
+export async function pull(env: Env, history: Session[], packets: Packets, canMerge = () => true, keepFull?: (key: string, steps: Step[]) => void, files: Record<string, (json: unknown) => void> = {}): Promise<number> {
   const repo = savedRepo(env);
   if (!repo) return 0;
   const base = `/repos/${repo.owner}/${repo.name}`;
@@ -357,22 +358,24 @@ export async function pull(env: Env, history: Session[], packets: Packets, canMe
   }
   if (read<string>(env, PULLED_KEY) === head) return 0;
   const { tree } = await gh(env, `${base}/git/trees/${head}?recursive=1`);
-  const files = new Map<string, { path: string; sha: string }[]>();
+  const blobJson = async (sha: string) => JSON.parse(new TextDecoder().decode(Uint8Array.from(atob((await gh(env, `${base}/git/blobs/${sha}`)).content.replace(/\s/g, "")), (c) => c.charCodeAt(0))));
+  const days = new Map<string, { path: string; sha: string }[]>();
   for (const f of tree as { path: string; sha: string; type: string }[]) {
     const m = f.type === "blob" && f.path.match(/^turns\/([^/]+)\/\d+\.json$/);
-    if (m) files.set(m[1]!, [...(files.get(m[1]!) ?? []), f]);
+    if (m) days.set(m[1]!, [...(days.get(m[1]!) ?? []), f]);
+    if (f.type === "blob" && Object.hasOwn(files, f.path)) files[f.path]!(await blobJson(f.sha).catch(() => null));
   }
   const skip = new Set(read<string[]>(env, SKIP_KEY) ?? []);
   const synced = read<Record<string, number>>(env, SYNCED_KEY) ?? {};
   const fetched: SavedTurn[][] = [];
-  for (const [daySlug, list] of files) {
+  for (const [daySlug, list] of days) {
     const local = history.find((s) => slug(s.id) === daySlug);
     // Fetch only days with turn files beyond what this browser last saw there. shortcut: misses another browser
     // rewriting a turn file this one already saw, which only happens when both saved while offline from each other.
     if (local && (skip.has(local.id) || Math.ceil((synced[local.id] ?? 0) / 2) >= list.length)) continue;
     list.sort((a, b) => a.path.localeCompare(b.path));
     // shortcut: one request per turn file; a first pull of a long chat is hundreds of requests (GitHub allows 5,000 an hour).
-    fetched.push(await Promise.all(list.map(async (f) => JSON.parse(new TextDecoder().decode(Uint8Array.from(atob((await gh(env, `${base}/git/blobs/${f.sha}`)).content.replace(/\s/g, "")), (c) => c.charCodeAt(0)))))));
+    fetched.push(await Promise.all(list.map((f) => blobJson(f.sha))));
   }
   // A turn started while this was fetching: merge next time, so its turn numbers don't move under it.
   if (!canMerge()) return 0;
