@@ -7,7 +7,7 @@ const STOPWORDS = new Set(
   is are was were be been being am do does did doing have has had having can could should would will shall may might must
   i me my mine myself you your yours yourself we us our ours he him his she her hers it its they them their theirs
   this that these those there here what which who whom whose when where why how all any both each few more most other some such
-  no nor not only own same than too very just also as s t don didn doesn isn wasn aren weren won wouldn couldn shouldn
+  no nor not only own same than too very just also as s t m re ve ll d don didn doesn isn wasn aren weren won wouldn couldn shouldn
   ok okay yes yeah yep thanks thank please hey hi hello sure cool great got let lets like really well much many`
     .split(/\s+/)
     .filter(Boolean),
