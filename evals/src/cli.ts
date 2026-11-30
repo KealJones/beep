@@ -253,7 +253,7 @@ export function heldOutSlice(all: Question[], dev: Question[]): Question[] {
   return ids.map((id) => byId.get(id)!).filter(Boolean);
 }
 
-interface RecallRun {
+export interface RecallRun {
   q: Question;
   tokens: number;
   sessionRecall: number;
@@ -265,7 +265,7 @@ interface RecallRun {
 }
 
 // Every LongMemEval_S history (about 140K tokens) is past both profiles' switch points, so the packet always runs.
-function recallRuns(questions: Question[], profile: Profile): RecallRun[] {
+export function recallRuns(questions: Question[], profile: Profile): RecallRun[] {
   return questions.map((q) => {
     const packet = buildPacket({ history: q.sessions, message: q.question, profile, embed: embedderFor(profile) });
     const readable = profile.pointerGate > 0 ? readableRecall(q, packet, profile) : undefined;
@@ -277,7 +277,7 @@ function recallRuns(questions: Question[], profile: Profile): RecallRun[] {
  * The plain-retrieval baseline: BM25 over all words, the same units, top hits until the same ceiling.
  * Same stemmer as the profile, so the comparison isolates the builder. No user-word ranking, cutoff, dedupe, registers or notices. Tokens count the unit text alone, which flatters it slightly.
  */
-function bm25Runs(questions: Question[], profile: Profile): RecallRun[] {
+export function bm25Runs(questions: Question[], profile: Profile): RecallRun[] {
   return questions.map((q) => {
     const index = new Bm25<Segment>();
     for (const s of q.sessions) for (const seg of splitIntoSegments(s, profile.segmentTokens)) index.add(seg, contentWords(seg.turns.map((t) => t.content).join("\n"), profile.stemmer));
