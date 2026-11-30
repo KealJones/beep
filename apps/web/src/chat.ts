@@ -18,9 +18,6 @@ export function turnProfile(opts: Pick<TurnOptions, "permissions">, rawTurns = P
   return { ...PROFILE, rawTurns, ...(blocked ? { packetAs: "block" as const } : {}) };
 }
 
-/** Model calls per message at most; the last one gets no tools and is told to report, so it has to answer. 12 cut
- *  coding turns off mid-task. */
-export const MAX_ROUNDS = 30;
 
 export const SYSTEM =
   "You are a helpful assistant in a long-running chat with the user. Each message comes with a packet of what seemed relevant from your past chats with them. Use it when it helps. If it doesn't say and you don't know, say so instead of guessing. You also have tools: a bash shell (with git and gh) whose /home and /repos files stay in this browser, a search of all your past chats, and web search and fetch. Web search and fetch can run code in Anthropic's own sandbox: that's a different computer from your bash shell, so files made there aren't in your /home, /repos or /tmp. Write like you're texting a friend: plain and conversational, no headings or tables.";
@@ -184,7 +181,7 @@ export async function runModel(system: string, messages: unknown[], opts: TurnOp
   let retried = false;
   let stopped = "";
   try {
-    for (let round = 1; ; round++) {
+    for (;;) {
       if (opts.spend && spentLastHour(opts.spend.log) >= perms.capPerHour)
         throw new Error(`That hit your spending cap of $${perms.capPerHour} an hour. Raise it in Settings to keep going.`);
       const at = Date.now();
@@ -202,10 +199,11 @@ export async function runModel(system: string, messages: unknown[], opts: TurnOp
           max_tokens: PROFILE.answerTokens,
           // The system prompt and tools are the same every turn, so they're cached; the packet after them changes.
           system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
-          // A forced last round (tools off) also says so, or the model tends to return nothing (core's LAST_ROUND_NOTE).
-          messages: tools && (round >= MAX_ROUNDS || retried) ? withNote(messages as { role: string; content: unknown }[], LAST_ROUND_NOTE) : messages,
+          // The retry (tools off) says so too, or the model tends to return nothing again (core's LAST_ROUND_NOTE).
+          // No cap on rounds: a turn runs until the model answers, the hourly spending cap stops it, or you stop it.
+          messages: tools && retried ? withNote(messages as { role: string; content: unknown }[], LAST_ROUND_NOTE) : messages,
           ...(tools ? { tools: offeredTools(toolDefs(opts.model), perms, approved) } : {}),
-          ...(tools && (round >= MAX_ROUNDS || retried) ? { tool_choice: { type: "none" } } : {}),
+          ...(tools && retried ? { tool_choice: { type: "none" } } : {}),
         }),
       });
       body = await res.json().catch(() => null);
@@ -223,7 +221,7 @@ export async function runModel(system: string, messages: unknown[], opts: TurnOp
         const step = b.tool_use_id && b.type.endsWith("_tool_result") ? steps.find((s) => s.id === b.tool_use_id) : undefined;
         if (step) Object.assign(step, serverResult(b.content)), opts.onStep?.(steps);
       }
-      if (body?.stop_reason === "pause_turn" && round < MAX_ROUNDS) continue;
+      if (body?.stop_reason === "pause_turn") continue;
       const calls = content.filter((b) => b.type === "tool_use");
       if (body?.stop_reason !== "tool_use" || !calls.length) {
         // A reply sometimes ends with no text, most often right after tool results (every turn ends with the packet's

@@ -61,6 +61,10 @@ export const saveFiles = (key: string, files: Attachment[]) => run("readwrite", 
 export const loadFiles = (key: string) => run<Attachment[] | undefined>("readonly", (s) => s.get(key));
 export const clearFiles = () => run("readwrite", (s) => s.clear());
 
+// Every turn's packet and tool record, one value: too big for localStorage's ~5 MB once a chat runs long.
+export const savePackets = (packets: object) => run("readwrite", (s) => s.put(packets, "packets:all"));
+export const loadPackets = <T>() => run<T | undefined>("readonly", (s) => s.get("packets:all"));
+
 // Whole tool records ("steps:<key>"): localStorage keeps trimmed copies, GitHub gets these.
 export const saveSteps = (key: string, steps: Step[]) => run("readwrite", (s) => s.put(steps, `steps:${key}`));
 export const loadSteps = (key: string) => run<Step[] | undefined>("readonly", (s) => s.get(`steps:${key}`));
