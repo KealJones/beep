@@ -116,7 +116,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .row.user { align-items: flex-end; }
 .row.assistant { align-items: flex-start; }
 .bubble {
-  max-width: min(78%, 560px); padding: 8px 13px; border-radius: 19px; white-space: pre-wrap; overflow-wrap: anywhere;
+  max-width: min(78%, 560px); padding: 8px 13px; border-radius: 19px; overflow-wrap: anywhere;
   margin-top: 2px; animation: pop 0.18s ease-out;
 }
 .row.user .bubble { background: var(--me); color: var(--me-fg); }
@@ -125,6 +125,20 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .row.user .bubble.last { border-bottom-right-radius: 6px; }
 .row.assistant .bubble.last { border-bottom-left-radius: 6px; }
 .bubble code { font: 0.88em ui-monospace, SFMono-Regular, Menlo, monospace; background: color-mix(in srgb, currentColor 12%, transparent); padding: 1px 4px; border-radius: 4px; }
+/* Rendered markdown. The HTML carries the line breaks, so the bubble no longer keeps raw whitespace. */
+.bubble > :first-child { margin-top: 0; }
+.bubble > :last-child { margin-bottom: 0; }
+.bubble p, .bubble ul, .bubble ol, .bubble pre, .bubble blockquote, .bubble table { margin: 0.5em 0; }
+.bubble h1, .bubble h2, .bubble h3, .bubble h4, .bubble h5, .bubble h6 { font-size: 1em; margin: 0.6em 0 0.3em; }
+.bubble ul, .bubble ol { padding-left: 1.4em; }
+.bubble li + li { margin-top: 0.15em; }
+.bubble a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.bubble pre { white-space: pre; overflow-x: auto; background: color-mix(in srgb, currentColor 10%, transparent); padding: 8px 10px; border-radius: 10px; }
+.bubble pre code { background: none; padding: 0; font-size: 0.85em; }
+.bubble blockquote { padding-left: 0.8em; border-left: 3px solid color-mix(in srgb, currentColor 30%, transparent); opacity: 0.85; }
+.bubble hr { border: none; border-top: 1px solid color-mix(in srgb, currentColor 25%, transparent); margin: 0.7em 0; }
+.bubble table { border-collapse: collapse; display: block; overflow-x: auto; }
+.bubble th, .bubble td { border: 1px solid color-mix(in srgb, currentColor 20%, transparent); padding: 3px 8px; text-align: left; }
 .flash .bubble { outline: 3px solid color-mix(in srgb, var(--accent) 55%, transparent); }
 
 .packet-chip {

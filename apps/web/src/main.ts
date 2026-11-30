@@ -11,6 +11,7 @@ import * as GH from "./github.ts";
 import { clearFiles, FILES_KEY, homeFiles, replaceHome, warmShell } from "./tools.ts";
 import { dayName, topics } from "./topics.ts";
 import { loadEmbedder } from "./embedder.ts";
+import { renderMarkdown } from "./markdown.ts";
 import type { Embed } from "@beep/core";
 
 // The evals' embedding veto runs here too. Loading starts now; a send waits for it, and a failed load is retried next send.
@@ -678,15 +679,11 @@ function el(tag: string, className = "", text = "") {
 
 const btn = (className = "", text = "") => Object.assign(el("button", className, text), { type: "button" }) as HTMLButtonElement;
 
-/** Plain text with **bold** and `code`, built as DOM so nothing in a message can inject markup. */
+/** Message markdown as DOM. markdown.ts keeps raw HTML off, so nothing in a message can inject markup. */
 function richText(text: string) {
-  const frag = document.createDocumentFragment();
-  for (const part of text.split(/(\*\*[^*\n]+\*\*|`[^`\n]+`)/)) {
-    if (part.startsWith("**") && part.endsWith("**") && part.length > 4) frag.append(el("strong", "", part.slice(2, -2)));
-    else if (part.startsWith("`") && part.endsWith("`") && part.length > 2) frag.append(el("code", "", part.slice(1, -1)));
-    else if (part) frag.append(part);
-  }
-  return frag;
+  const template = document.createElement("template");
+  template.innerHTML = renderMarkdown(text);
+  return template.content;
 }
 
 let lastDay = "";
