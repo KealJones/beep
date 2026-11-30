@@ -1,18 +1,28 @@
 // One chat turn: build the packet from history, send it to Claude, and add both turns to history.
 // No DOM here, so the test can run it in Node with a fake fetch.
 
-import { estimateTokens, messagePrompt, PROFILES, type CostCall, type Embed, type Session } from "@beep/core";
-import { costOf, usageOf, decide, DEFAULT_PERMISSIONS, offeredTools, siteOf, spentLastHour, type Permissions, type Spend, type Usage } from "./permissions.ts";
-import { runTool, toolDefs, type ToolContext } from "./tools.ts";
+import { estimateTokens, messagePrompt, PROFILES, type CostCall, type Embed, type Profile, type Session } from "@beep/core";
+import { costOf, usageOf, decide, DEFAULT_PERMISSIONS, githubRule, offeredTools, siteOf, spentLastHour, type Permissions, type Spend, type Usage } from "./permissions.ts";
+import { codeIndex, runTool, toolDefs, type ToolContext } from "./tools.ts";
 
 // The "best guess" trust note is off here: the R&D loop's 50-question run found it about tripled searches and doubled tokens with no accuracy gain.
 // The same profile the evals use, so every entry point runs the same packet.
 export const PROFILE = PROFILES.claude;
+/**
+ * The profile a turn runs: the claude profile the evals run, whose packet lookups arrive as real tool calls the model
+ * can judge and run again. When the user's settings block search_history or find_code, a call to it can't be sent, so
+ * the lookups go back in the packet block.
+ */
+export function turnProfile(opts: Pick<TurnOptions, "permissions">, rawTurns = PROFILE.rawTurns): Profile {
+  const blocked = opts.permissions && ["search_history", "find_code"].some((t) => decide(opts.permissions!, t) === "deny");
+  return { ...PROFILE, rawTurns, ...(blocked ? { packetAs: "block" as const } : {}) };
+}
+
 /** Model calls per message at most; the last one gets no tools, so it has to answer. */
 export const MAX_ROUNDS = 12;
 
 export const SYSTEM =
-  "You are a helpful assistant in a long-running chat with the user. Each message comes with a packet of what seemed relevant from your past chats with them. Use it when it helps. If it doesn't say and you don't know, say so instead of guessing. You also have tools: a bash shell whose /home files stay in this browser, a search of all your past chats, and web search and fetch. Write like you're texting a friend: plain and conversational, no headings or tables.";
+  "You are a helpful assistant in a long-running chat with the user. Each message comes with a packet of what seemed relevant from your past chats with them. Use it when it helps. If it doesn't say and you don't know, say so instead of guessing. You also have tools: a bash shell (with git and gh) whose /home and /repos files stay in this browser, a search of all your past chats, and web search and fetch. Write like you're texting a friend: plain and conversational, no headings or tables.";
 
 export const VOICE_NOTE =
   "You're on a voice call: your reply is read aloud. Keep it short and spoken, with no lists, links, code or markdown. Their message was dictated by speech recognition, so words may be misheard (\"get\" for \"git\"): read it charitably and only ask if it's truly unclear.";
@@ -31,8 +41,10 @@ export interface TurnOptions {
   model: string;
   now?: Date;
   fetch?: typeof fetch;
-  /** Where the shell keeps /home (localStorage when left out). */
+  /** localStorage when left out: the GitHub sign-in, and where /home used to be kept. */
   store?: ToolContext["store"];
+  /** Where the shell keeps /home and /repos (the browser's LightningFS when left out). */
+  disk?: ToolContext["disk"];
   /** On a voice call the reply is read aloud, so the model is asked to keep it short and speakable. */
   voice?: boolean;
   /** How many of today's latest turns go word for word; the packet searches everything else. */
@@ -72,15 +84,35 @@ export interface Ask {
   label: string;
   detail: string;
   site?: string;
+  /** What "Always allow" remembers for a GitHub write (Permissions.grants). */
+  grant?: string;
+  /** Ask every time: no "Always allow". */
+  fresh?: boolean;
 }
 
 /** One tool call in a turn, as the chat shows it. */
+/** One tool call in a turn: what ran, with exactly what input, and what came back. */
 export interface Step {
+  /** The tool's name, as the model called it ("bash", "search_history", "web_search"…). */
+  tool?: string;
+  /** The call's id from the API. */
+  id?: string;
+  /** The call's input, whole: the full command, query or URL. */
+  input?: Record<string, unknown>;
+  /** One line for the chat, like "$ ls /home". */
   label: string;
+  /** What came back, whole, except in this browser's own copy (trimSteps). Server tools' results are rendered as text. */
   output?: string;
+  isError?: boolean;
+  /** This copy's output was cut to fit the browser's storage; the full one is in IndexedDB and the GitHub repo. */
+  truncated?: boolean;
   /** Set while the call is still going; never saved. */
   running?: boolean;
 }
+
+/** The copy kept in localStorage: outputs over 4K characters cut short and marked, so storage doesn't fill up. */
+export const trimSteps = (steps: readonly Step[]): Step[] =>
+  steps.map((s) => (s.output !== undefined && s.output.length > 4000 ? { ...s, output: `${s.output.slice(0, 4000)}\n…`, truncated: true } : s));
 
 export interface TurnResult {
   answer: string;
@@ -102,21 +134,22 @@ export interface TurnResult {
 export async function sendTurn(history: Session[], message: string, opts: TurnOptions): Promise<TurnResult> {
   const today = dayLabel(opts.now ?? new Date());
   // Always a packet, even on a short chat (the profile's switchAt would send it whole), since seeing it is the point.
-  const profile = { ...PROFILE, rawTurns: opts.rawTurns ?? PROFILE.rawTurns };
+  const profile = turnProfile(opts, opts.rawTurns);
   const searchable = opts.extraSessions?.length ? [...history, ...opts.extraSessions] : history;
   // core's messagePrompt, the code the evals run: a packet that found nothing older isn't sent at all.
   const system = `${SYSTEM}${opts.voice ? `\n\n${VOICE_NOTE}` : ""}\n\nToday is ${today}.`;
-  const { packet, sent, prompt } = messagePrompt({ system, history: searchable, message, profile, currentSessionId: today, embed: opts.embed, note: opts.note, mutedRules: opts.mutedRules });
+  const { packet, sent, tokens, prompt, search, code } = messagePrompt({ system, history: searchable, message, profile, currentSessionId: today, embed: opts.embed, note: opts.note, mutedRules: opts.mutedRules, code: await codeIndex(opts.disk, opts.store) });
   const messages: unknown[] = [...prompt.messages];
   withAttachments(messages, opts.attachments);
-  const { answer, steps, calls } = await runModel(prompt.system, messages, opts, { history: searchable, profile, store: opts.store, fetch: opts.fetch, embed: opts.embed });
+  messages.push(...prompt.prefetch);
+  const { answer, steps, calls } = await runModel(prompt.system, messages, opts, { history: searchable, profile, store: opts.store, disk: opts.disk, fetch: opts.fetch, embed: opts.embed, search, code });
   // What stood in for the history: the packet and the turns sent raw (the cost meter takes these out for a classic chat).
-  const context = (sent ? packet.tokens : 0) + packet.recentTurns.reduce((n, t) => n + estimateTokens(t.content), 0);
+  const context = tokens + packet.recentTurns.reduce((n, t) => n + estimateTokens(t.content), 0);
 
   let session = history.find((s) => s.id === today);
   if (!session) history.push((session = { id: today, date: today, turns: [] }));
   session.turns.push({ role: "user", content: message + attachedNote(opts.attachments) }, { role: "assistant", content: answer });
-  return { answer, packet: sent, packetTokens: sent ? packet.tokens : 0, rawTurns: packet.recentTurns.length, sessionId: today, turn: session.turns.length - 2, steps, calls, context };
+  return { answer, packet: sent, packetTokens: tokens, rawTurns: packet.recentTurns.length, sessionId: today, turn: session.turns.length - 2, steps, calls, context };
 }
 
 /** "[Attached: a.png, b.pdf]" on the saved turn, so later packets and searches know a file came with it. */
@@ -176,7 +209,13 @@ export async function runModel(system: string, messages: unknown[], opts: TurnOp
     const content = body?.content ?? [];
     // The whole content goes back as it came (thinking, server tool results), so the next call can carry on.
     messages.push({ role: "assistant", content });
-    for (const b of content) if (b.type === "server_tool_use") report(steps, opts, serverLabel(b));
+    // Server tools (web search and fetch, and the code execution they run) ran on Anthropic's side: their calls and
+    // results both come back in this reply.
+    for (const b of content) {
+      if (b.type === "server_tool_use") report(steps, opts, { tool: b.name, id: b.id, input: b.input ?? {}, label: serverLabel(b) });
+      const step = b.tool_use_id && b.type.endsWith("_tool_result") ? steps.find((s) => s.id === b.tool_use_id) : undefined;
+      if (step) Object.assign(step, serverResult(b.content)), opts.onStep?.(steps);
+    }
     if (body?.stop_reason === "pause_turn" && round < MAX_ROUNDS) continue;
     const calls = content.filter((b) => b.type === "tool_use");
     if (body?.stop_reason !== "tool_use" || !calls.length) break;
@@ -184,12 +223,12 @@ export async function runModel(system: string, messages: unknown[], opts: TurnOp
     // One at a time, so asks come up in order.
     for (const b of calls) {
       // Shown as soon as it starts, so the count goes up live; the label and output settle when it's done.
-      const step: Step = { label: startLabel(b), running: true };
+      const step: Step = { tool: b.name, id: b.id, input: b.input ?? {}, label: startLabel(b), running: true };
       steps.push(step);
       opts.onStep?.(steps);
-      const run = await gated(b.name!, b.input ?? {}, perms, approved, opts, toolCtx).catch((e) => ({ output: String(e?.message ?? e), isError: true, label: b.name! }));
+      const run = await gated(b.name!, b.input ?? {}, perms, approved, opts, toolCtx).catch((e) => ({ output: String(e?.message ?? e), isError: true, label: startLabel(b) }));
       delete step.running;
-      Object.assign(step, settled(run.label, run.output));
+      Object.assign(step, { label: run.label, output: run.output }, run.isError ? { isError: true } : {});
       opts.onStep?.(steps);
       results.push({ type: "tool_result", tool_use_id: b.id, content: run.output, ...(run.isError ? { is_error: true } : {}) });
     }
@@ -218,9 +257,16 @@ async function gated(name: string, input: Record<string, unknown>, perms: Permis
   const rule = decide(perms, name, input);
   const label = name === "bash" ? `$ ${String(input.command ?? "").replace(/\s+/g, " ").slice(0, 80)}` : name;
   if (rule === "deny") return { output: "The user's settings block this tool.", isError: true, label };
-  if (rule === "ask" && !(await opts.approve?.({ tool: name, label: name === "bash" ? "Run this command?" : "Search your past chats?", detail: name === "bash" ? String(input.command ?? "") : String(input.query ?? "") })))
+  if (rule === "ask" && !(await opts.approve?.({ tool: name, label: name === "bash" ? "Run this command?" : name === "find_code" ? "Look up code in your files?" : "Search your past chats?", detail: name === "bash" ? String(input.command ?? "") : String(input.query ?? "") })))
     return { output: "The user said no to this.", isError: true, label };
-  return runTool(name, input, ctx);
+  // A push or GitHub write inside the command asks on its own; `fresh` (workflow changes) asks even after "Always allow".
+  // "Always allow" there remembers that one grant (repo + branch, or repo + action), not every GitHub write.
+  const askGitHub = async (ask: { label: string; detail: string; grant?: string; fresh?: boolean }) => {
+    const r = githubRule(perms, ask);
+    if (r !== "ask") return r === "allow";
+    return Boolean(await opts.approve?.({ tool: "github_write", ...ask }));
+  };
+  return runTool(name, input, { ...ctx, approve: opts.approve ? askGitHub : undefined });
 }
 
 interface Block {
@@ -229,15 +275,30 @@ interface Block {
   id?: string;
   name?: string;
   input?: Record<string, unknown>;
+  tool_use_id?: string;
+  content?: unknown;
 }
 
-function report(steps: Step[], opts: TurnOptions, label: string, output?: string) {
-  steps.push(settled(label, output));
+function report(steps: Step[], opts: TurnOptions, step: Step) {
+  steps.push(step);
   opts.onStep?.(steps);
 }
 
-// shortcut: shown output capped at 4K characters to spare localStorage; the model still got all of it.
-const settled = (label: string, output?: string): Step => (output === undefined ? { label } : { label, output: output.length > 4000 ? `${output.slice(0, 4000)}\n…` : output });
+/** A server tool's result as text: search hits as title and link, a fetched page's text, code's output; errors as errors. */
+export function serverResult(content: unknown): Pick<Step, "output" | "isError"> {
+  const c = content as Record<string, unknown> | Record<string, unknown>[] | undefined;
+  if (Array.isArray(c)) return { output: c.map((r) => [r.title, r.url, r.page_age].filter(Boolean).join("\n")).join("\n\n") || "No results." };
+  if (!c) return { output: "" };
+  if (typeof c.error_code === "string") return { output: `Error: ${c.error_code}`, isError: true };
+  const doc = c.content as { title?: string; source?: { type?: string; data?: string } } | undefined;
+  if (c.type === "web_fetch_result") return { output: [c.url, doc?.title, doc?.source?.type === "text" ? doc.source.data : `(${doc?.source?.type ?? "unknown"} content)`].filter(Boolean).join("\n\n") };
+  if ("stdout" in c || "stderr" in c) {
+    const out = [String(c.stdout ?? ""), c.stderr ? `stderr:\n${c.stderr}` : "", c.return_code ? `exit code ${c.return_code}` : ""].filter(Boolean).join("\n");
+    return { output: out, ...(c.return_code ? { isError: true } : {}) };
+  }
+  // Anything else: the result as JSON, without encrypted payloads nobody can read.
+  return { output: JSON.stringify(c, (k, v) => (k.startsWith("encrypted") ? undefined : v), 2) };
+}
 
 /** What a call shows while it runs, before its tool names it. */
 function startLabel(b: Block): string {
@@ -253,5 +314,8 @@ function serverLabel(b: Block): string {
   const input = b.input ?? {};
   if (b.name === "web_search") return `searched the web for “${input.query ?? ""}”`;
   if (b.name === "web_fetch") return `read ${input.url ?? "a page"}`;
+  if (b.name === "bash_code_execution") return `$ ${String(input.command ?? "").replace(/\s+/g, " ").slice(0, 80)} (Anthropic's sandbox)`;
+  if (b.name === "code_execution") return `ran code: ${String(input.code ?? "").split("\n")[0]!.slice(0, 70)} (Anthropic's sandbox)`;
+  if (b.name === "text_editor_code_execution") return `${input.command ?? "edit"} ${input.path ?? ""} (Anthropic's sandbox)`.replace(/\s+/g, " ");
   return String(b.name);
 }

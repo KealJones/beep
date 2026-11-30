@@ -27,12 +27,13 @@ test("a thread hangs off its message, keeps its own turns, and searches the main
   const first = api.bodies[0];
   assert.match(first.system[0].text, /side thread[\s\S]*sage green would suit it/);
   assert.match(first.system[0].text, /Just before it in the main chat:\nuser: Should I repaint the garage\?\nThat message/, "the turn it answered comes along");
-  assert.match(first.messages[0].content, /<packet>[\s\S]*garage door code is 4417/);
+  // The packet's search comes back as a search_history call after the message.
+  assert.match(first.messages.at(-1).content[0].content, /garage door code is 4417/);
   assert.equal(t.title, "What was the garage door code again?");
 
   await sendThreadTurn(t, history, [t], "Let's do olive.", { apiKey: "k", model: "m", now, fetch: api.fetch });
   // The thread's own turns go word for word; the main chat's today turns are only found through the packet.
-  const msgs = api.bodies[1].messages.map((m: { content: string }) => m.content);
+  const msgs = api.bodies[1].messages.filter((m: { content: unknown }) => typeof m.content === "string").map((m: { content: string }) => m.content);
   assert.deepEqual(msgs.slice(-3), ["What was the garage door code again?", "Sage or olive.", "Let's do olive."]);
   assert.ok(!msgs.includes("Should I repaint the garage?"));
   assert.equal(t.turns.length, 4);
