@@ -14,6 +14,7 @@ on:
 
 permissions:
   contents: read
+  pull-requests: write
 
 concurrency:
   group: recall-${{ github.event.pull_request.number }}
@@ -76,6 +77,7 @@ jobs:
           rm -rf evals/data && ln -s "$GITHUB_WORKSPACE/evals/data" evals/data
           node --experimental-strip-types --no-warnings apps/cli/src/main.ts eval recall > "$RUNNER_TEMP/base.md"
 
+      # Written once to summary.md, then used for both the job summary and the PR comment.
       - name: Job summary
         if: always()
         env:
@@ -83,6 +85,7 @@ jobs:
         run: |
           cd "$RUNNER_TEMP"
           {
+            echo "<!-- beep-recall -->"
             echo "# Recall: this PR against its base"
             echo
             if [ ! -s pr.md ] || [ ! -s base.md ]; then
@@ -104,14 +107,36 @@ jobs:
               echo
               echo "<details><summary>Full report for this PR</summary>"
               echo
-              # The chart is a relative link a job summary can't resolve, so it goes in the artifact instead.
+              # The chart is a relative link neither a job summary nor a comment can resolve, so it goes in the artifact.
               grep -vF '](longmemeval-s-dev50-recall.svg)' pr.md
               echo
               echo "The recall-against-size chart is pr.svg in the recall-pr-${{ github.event.pull_request.number }} artifact."
               echo
               echo "</details>"
             fi
-          } >> "$GITHUB_STEP_SUMMARY"
+            echo
+            echo "Commit ${{ github.event.pull_request.head.sha }} against base ${{ github.event.pull_request.base.sha }}. [Run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})"
+          } > summary.md
+          cat summary.md >> "$GITHUB_STEP_SUMMARY"
+
+      # One comment per PR, found by its marker and edited on each run. PRs from forks get a read-only
+      # token, so this step can't post there and is allowed to fail; the job summary still has it all.
+      - name: PR comment
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          cd "$RUNNER_TEMP"
+          [ -s summary.md ] || exit 0
+          id=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR/comments" \
+            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- beep-recall -->"))) | .id' | head -n 1)
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -F body=@summary.md > /dev/null
+          else
+            gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -F body=@summary.md > /dev/null
+          fi
 
       - name: Upload reports
         if: always()

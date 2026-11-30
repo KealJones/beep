@@ -125,7 +125,7 @@ npm run cli -- eval run --limit 12 --no-tools --arms packet,bare   # on a Claude
 npm test                                                  # unit tests for the core and the harness
 ```
 
-Pull requests that touch packages/core, evals or apps/cli also get the recall check in CI ([recall.yml](../.github/workflows/recall.yml)): it runs `eval recall` on the PR and on its base and puts the difference on the run's summary page. It only reports, it never fails a PR.
+Pull requests that touch packages/core, evals or apps/cli also get the recall check in CI ([recall.yml](../.github/workflows/recall.yml)): it runs `eval recall` on the PR and on its base and puts the difference on the run's summary page and in a comment on the PR, which each run edits in place (PRs from forks only get the summary page). It only reports, it never fails a PR.
 
 Every setting comes from the model's profile in [packages/core/src/profiles.ts](../packages/core/src/profiles.ts): context window, switch threshold, packet ceiling, confidence cutoff, raw-turn window, segment cap, tools and search size. `--profile` picks one; `claude` is the default and `small-local` is sized for LFM3 1.7B in the browser. The reader is whatever `--reader` names (Claude Haiku 5.5 by default), so a small-local run measures that reader on small-model packets, not LFM3 itself, and its `full` arm still sends the whole history, more than a 6K window could hold.
 
