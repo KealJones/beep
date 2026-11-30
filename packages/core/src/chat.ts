@@ -5,6 +5,8 @@
 export interface Turn {
   role: "user" | "assistant";
   content: string;
+  /** On a user turn: what the reply model said it was about (labels.ts). */
+  topics?: string[];
 }
 
 export interface Session {

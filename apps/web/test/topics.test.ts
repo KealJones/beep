@@ -21,13 +21,16 @@ test("dayName reads session ids as friendly days", () => {
   assert.equal(dayName("2025/12/31 (Wed)", now), "Wed, Dec 31, 2025");
 });
 
-test("topics uses core's sorter when the embedder is loaded, with each topic's turns, skipping one-offs", () => {
+test("topics shows the reply model's names once the embedder is loaded, with each topic's turns, skipping one-offs", () => {
   const embed = (t: string) => new Float32Array(/dog|vacuum/i.test(t) ? [1, 0] : [0, 1]);
-  const user = (content: string) => ({ role: "user" as const, content });
-  const history = [{ id: "a", turns: [user("My dog hates the vacuum cleaner."), user("Kitchen paint colors look great."), user("The dog hid from the vacuum again today.")] }];
+  const user = (content: string, topics?: string[]) => ({ role: "user" as const, content, ...(topics && { topics }) });
+  const history = [{ id: "a", turns: [user("My dog hates the vacuum cleaner.", ["dog vs vacuum"]), user("Kitchen paint colors look great.", ["kitchen paint"]), user("The dog hid from the vacuum again today.")] }];
   const t = topics(history, embed);
-  assert.equal(t.length, 1);
-  assert.equal(t[0]!.count, 2);
-  assert.deepEqual(t[0]!.turns, [{ sessionId: "a", turn: 0 }, { sessionId: "a", turn: 2 }]);
-  assert.match(t[0]!.word, /dog|vacuum/);
+  assert.deepEqual(t, [{ word: "dog vs vacuum", count: 2, turns: [{ sessionId: "a", turn: 0 }, { sessionId: "a", turn: 2 }] }]);
+});
+
+test("before any reply has named a topic, topics falls back to word counts even with the embedder", () => {
+  const embed = () => new Float32Array([1, 0]);
+  const history = [{ id: "b", turns: [{ role: "user" as const, content: "Biscuit the dog, Biscuit again." }] }];
+  assert.equal(topics(history, embed)[0]!.word, "biscuit");
 });

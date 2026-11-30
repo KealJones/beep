@@ -54,6 +54,23 @@ test("a turn sends system, packet, then the message, and saves both turns", asyn
   ]);
 });
 
+test("the reply's hidden topics line is taken off, saved on the user turn, and its names offered back next time", async () => {
+  const history: Session[] = [];
+  const first = await sendTurn(history, "the tilde kernel crashed again", { apiKey: "k", model: "m", now, fetch: fakeApi("Ugh, again?\n<topics>tilde engine</topics>").fetch });
+  assert.equal(first.answer, "Ugh, again?");
+  assert.deepEqual(history[0]!.turns, [
+    { role: "user", content: "the tilde kernel crashed again", topics: ["tilde engine"] },
+    { role: "assistant", content: "Ugh, again?" },
+  ]);
+  const api = fakeApi("ok");
+  await sendTurn(history, "fixed it", { apiKey: "k", model: "m", now, fetch: api.fetch });
+  const body = JSON.parse(String(api.calls[0]!.init.body));
+  assert.match(body.system[0].text, /<topics>/);
+  assert.match(body.messages[0].content, /^<packet>[\s\S]*Topics so far: tilde engine[\s\S]*<\/packet>$/);
+  assert.deepEqual(body.messages[1], { role: "user", content: "the tilde kernel crashed again" }, "saved turns go out as role and content only");
+  assert.deepEqual(history[0]!.turns[2], { role: "user", content: "fixed it" }, "no line, no names");
+});
+
 test("with nothing older to find, no packet is sent, only today's turns raw", async () => {
   const history: Session[] = [];
   await sendTurn(history, "hi", { apiKey: "k", model: "m", now, fetch: fakeApi("hello").fetch });

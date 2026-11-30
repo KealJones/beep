@@ -1,5 +1,6 @@
-// What the user talks about, for the sidebar: core's topic sorter once the embedder is loaded, most recent first, else
-// the user's most used words. One-off topics (a single turn) are left out; about half the sorter's topics are those.
+// What the user talks about, for the sidebar: the reply model's topic names (core's labels.ts) once the embedder is
+// loaded, most recent first, leaving out one-off topics. Until then, or before any reply has named a topic, the user's
+// most used words.
 
 import { contentWords, labelTopics, type Embed, type Labels, type Session, type TurnRef } from "@beep/core";
 
@@ -10,10 +11,8 @@ export function topics(history: Session[], embed?: Embed, limit = 24): { word: s
   if (embed) {
     const key = `${history.length}:${history.reduce((n, s) => n + s.turns.length, 0)}:${history.at(-1)?.id}`;
     if (sorted?.key !== key || sorted.embed !== embed) sorted = { key, embed, labels: labelTopics(history, embed) };
-    return sorted.labels.topics
-      .filter((t) => t.turns.length > 1)
-      .slice(0, limit)
-      .map((t) => ({ word: t.words.slice(0, 2).join(" "), count: t.turns.length, turns: t.turns }));
+    const named = sorted.labels.topics.filter((t) => t.turns.length > 1).slice(0, limit);
+    if (named.length) return named.map((t) => ({ word: t.name, count: t.turns.length, turns: t.turns }));
   }
   // Counted by stem so "dog" and "dogs" add up, shown as the form used most.
   const byStem = new Map<string, { count: number; forms: Map<string, number> }>();

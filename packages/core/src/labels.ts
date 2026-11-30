@@ -1,18 +1,40 @@
-// Sorts the user's turns into topics with the static embedder (embed.ts): no model call, deterministic, so the same
-// history always gives the same topics. Each user turn joins the topic it's closest to, or starts a new one; a turn
-// whose other sentences lean somewhere else also gets those topics' labels, so one message can carry several. A turn
-// too short to judge ("go", "yeah do that") keeps the labels of the user turn before it in that session. Each turn is
-// read together with the assistant reply it answers, since casual turns ("merge 19, it's not loading") barely name
-// their topic. Thresholds were set on hand-labeled real chats, where it still sorts poorly (evals/results/topic-sort.md).
+// Topics, named by the reply model and matched with the static embedder (embed.ts). Each reply ends with a hidden
+// <topics> line naming what the user's message was about (TOPICS_NOTE). splitTopics takes it off before the reply is
+// shown or saved, and the names go on the user turn. labelTopics groups turns by those names, merging names the
+// embedder reads as the same thing ("tilde" and "tilde engine"). It also files turns without names (older history,
+// side threads) under the named topic closest to them, read together with the reply they answer. It never makes a
+// topic up: Potion alone sorted real chats into mush (evals/results/topic-sort.md).
 
 import type { Session, TurnRef } from "./chat.ts";
-import { type Embed } from "./embed.ts";
+import { cosine, type Embed } from "./embed.ts";
 import { contentWords } from "./text.ts";
+
+/** Added to the system prompt; the packet's topic list (topicNote) gives the names to reuse. */
+export const TOPICS_NOTE =
+  "End every reply with one last line, <topics>name; name</topics>, naming what the user's message was about in one to three short lowercase names of two to four words. Reuse a name from the packet's topic list whenever one fits, and only make a new one for something new. The user never sees this line.";
+
+/** Takes the <topics> line off a reply: what's left is the reply to show and save, plus the names. */
+export function splitTopics(reply: string): { reply: string; topics?: string[] } {
+  const m = reply.match(/\s*<topics>([\s\S]*?)<\/topics>\s*$/);
+  if (!m) return { reply };
+  const topics = [...new Set(m[1]!.split(/[;,\n]/).map((t) => t.trim().toLowerCase()).filter((t) => t && t.length <= 60))].slice(0, 3);
+  const rest = reply.slice(0, m.index).trimEnd();
+  return topics.length ? { reply: rest, topics } : { reply: rest };
+}
+
+/** The packet's list of names already in use, most recent first, so the model reuses them. "" when there are none. */
+export function topicNote(history: Session[], limit = 40): string {
+  const names: string[] = [];
+  for (let s = history.length - 1; s >= 0 && names.length < limit; s--)
+    for (let i = history[s]!.turns.length - 1; i >= 0 && names.length < limit; i--)
+      for (const t of history[s]!.turns[i]!.topics ?? []) if (!names.includes(t)) names.push(t);
+  return names.length ? `Topics so far: ${names.join("; ")}` : "";
+}
 
 export interface Topic {
   id: number;
-  /** The words that set this topic apart from the others, best first. */
-  words: string[];
+  /** The name the model used most for it. */
+  name: string;
   /** Every user turn labeled with it, oldest first. */
   turns: TurnRef[];
 }
@@ -25,93 +47,92 @@ export interface Labels {
 }
 
 export interface LabelOptions {
-  /** A turn joins its closest topic at or above this cosine, else starts a new topic. */
-  join?: number;
-  /** Added to the previous turn's topics, since a conversation tends to stay on topic. */
-  stay?: number;
-  /** A sentence adds another topic's label at or above this cosine, if it's closer to that topic than to the turn's own. */
-  side?: number;
-  /** Turns and sentences with fewer content words than this aren't judged. */
-  minWords?: number;
-  /**
-   * How much of the assistant turn just before is mixed into a turn's vector. Short replies like "merge 19, it's not
-   * loading" only name their topic through what they answer. 0: the turn alone.
-   */
+  /** Two names are one topic at or above this cosine ("tilde" and "tilde engine" are 0.87). */
+  same?: number;
+  /** A turn without names joins the closest topic at or above this cosine, else stays unlabeled. */
+  route?: number;
+  /** How much of the assistant turn just before is mixed into an unnamed turn's vector. */
   reply?: number;
+  /** Turns with fewer content words than this keep the labels of the user turn before them in that session. */
+  minWords?: number;
 }
 
-const DEFAULTS: Required<LabelOptions> = { join: 0.5, stay: 0.4, side: 0.7, minWords: 3, reply: 3 };
-
-const sentencesOf = (text: string) => text.split(/(?<=[.!?])\s+|\n+/).filter((s) => s.trim());
+const DEFAULTS: Required<LabelOptions> = { same: 0.85, route: 0.5, reply: 3, minWords: 3 };
 
 export function labelTopics(history: Session[], embed: Embed, options: LabelOptions = {}): Labels {
   const o = { ...DEFAULTS, ...options };
+  const names: Map<string, number>[] = []; // per topic: each name used and how often
+  const nameVecs: { id: number; v: Float32Array }[] = [];
   const sums: Float32Array[] = [];
-  const turns: TurnRef[][] = [];
-  const last: number[] = [];
   const of = new Map<string, number[]>();
-  let clock = 0;
-
-  // Cosine to a topic's centroid: the sum of its normalized turn vectors, so its own norm divides out.
-  const sim = (v: Float32Array, t: number) => {
-    const s = sums[t]!;
-    let dot = 0, norm = 0;
-    for (let j = 0; j < v.length; j++) (dot += v[j]! * s[j]!), (norm += s[j]! * s[j]!);
-    return norm ? dot / Math.sqrt(norm) : 0;
+  const turnVec = (s: Session, i: number) => {
+    const before = s.turns[i - 1];
+    const v = embed(s.turns[i]!.content);
+    return before?.role === "assistant" && o.reply ? mix(v, embed(before.content), o.reply) : v;
   };
-  const closest = (v: Float32Array, bonus: number[] = []) => {
-    let best = -1, score = -Infinity;
-    for (let t = 0; t < sums.length; t++) {
-      const c = sim(v, t) + (bonus.includes(t) ? o.stay : 0);
-      if (c > score) (best = t), (score = c);
-    }
-    return { best, score };
-  };
-  const add = (t: number, v: Float32Array, ref: TurnRef) => {
-    const s = sums[t]!;
-    for (let j = 0; j < v.length; j++) s[j]! += v[j]!;
-    if (turns[t]!.at(-1) !== ref) turns[t]!.push(ref);
-    last[t] = clock;
+  const topicOf = (name: string) => {
+    for (let t = 0; t < names.length; t++) if (names[t]!.has(name)) return t;
+    const v = embed(name);
+    const near = nameVecs.find((n) => cosine(v, n.v) >= o.same);
+    const t = near ? near.id : names.push(new Map()) - 1;
+    nameVecs.push({ id: t, v });
+    names[t]!.set(name, 0);
+    return t;
   };
 
-  for (const session of history) {
+  // Named turns first, over the whole history, so older unnamed turns can join topics named later.
+  for (const s of history)
+    s.turns.forEach((turn, i) => {
+      if (turn.role !== "user" || !turn.topics?.length) return;
+      const ids = [...new Set(turn.topics.map((name) => {
+        const t = topicOf(name);
+        names[t]!.set(name, names[t]!.get(name)! + 1);
+        return t;
+      }))];
+      const v = turnVec(s, i);
+      for (const t of ids) {
+        sums[t] ??= new Float32Array(v.length);
+        for (let j = 0; j < v.length; j++) sums[t]![j]! += v[j]!;
+      }
+      of.set(`${s.id}#${i}`, ids);
+    });
+
+  // Then the rest, in order, so a short "go" keeps whatever the turn before it got.
+  for (const s of history) {
     let prev: number[] = [];
-    session.turns.forEach((turn, i) => {
+    s.turns.forEach((turn, i) => {
       if (turn.role !== "user") return;
-      clock++;
-      const ref = { sessionId: session.id, turn: i };
-      if (contentWords(turn.content).length < o.minWords) {
-        if (!prev.length) return;
-        for (const t of prev) turns[t]!.push(ref), (last[t] = clock);
-        of.set(`${session.id}#${i}`, prev);
-        return;
+      const key = `${s.id}#${i}`;
+      let ids = of.get(key);
+      if (!ids && contentWords(turn.content).length < o.minWords) ids = prev.length ? prev : undefined;
+      else if (!ids && sums.length) {
+        const v = turnVec(s, i);
+        let best = -1, score = -Infinity;
+        sums.forEach((sum, t) => {
+          const c = cosine(v, sum);
+          if (c > score) (best = t), (score = c);
+        });
+        if (score >= o.route) ids = [best];
       }
-      const before = session.turns[i - 1];
-      const v = before?.role === "assistant" && o.reply ? mix(embed(turn.content), embed(before.content), o.reply) : embed(turn.content);
-      let { best, score } = closest(v, prev);
-      if (score < o.join) {
-        best = sums.length;
-        sums.push(new Float32Array(v.length));
-        turns.push([]);
-      }
-      add(best, v, ref);
-      const labels = [best];
-      const sentences = sentencesOf(turn.content).filter((s) => contentWords(s).length >= o.minWords);
-      if (sentences.length > 1)
-        for (const s of sentences) {
-          const sv = embed(s);
-          const other = closest(sv);
-          if (other.best !== best && other.score >= o.side && other.score > sim(sv, best) && !labels.includes(other.best)) {
-            labels.push(other.best);
-            add(other.best, sv, ref);
-          }
-        }
-      of.set(`${session.id}#${i}`, labels);
-      prev = labels;
+      if (ids) of.set(key, ids);
+      prev = ids ?? [];
     });
   }
 
-  return { topics: name(history, of, turns).sort((a, b) => last[b.id]! - last[a.id]!), of };
+  const turns = names.map(() => [] as TurnRef[]);
+  const last = names.map(() => -1);
+  let clock = 0;
+  for (const s of history)
+    s.turns.forEach((_, i) => {
+      clock++;
+      for (const t of of.get(`${s.id}#${i}`) ?? []) turns[t]!.push({ sessionId: s.id, turn: i }), (last[t] = clock);
+    });
+  return {
+    topics: names
+      .map((n, id) => ({ id, name: [...n].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]![0], turns: turns[id]! }))
+      .sort((a, b) => last[b.id]! - last[a.id]!),
+    of,
+  };
 }
 
 /** a + w·b, normalized. */
@@ -119,32 +140,4 @@ function mix(a: Float32Array, b: Float32Array, w: number): Float32Array {
   const out = a.map((x, j) => x + w * b[j]!);
   const n = Math.hypot(...out);
   return n ? out.map((x) => x / n) : out;
-}
-
-// Names each topic by its words weighted by how few other topics use them (tf-idf over topics), shown in their most
-// common spelling.
-function name(history: Session[], of: Map<string, number[]>, turns: TurnRef[][]): Topic[] {
-  const text = new Map<string, string>(history.flatMap((s) => s.turns.map((t, i) => [`${s.id}#${i}`, t.content])));
-  const counts = turns.map(() => new Map<string, number>());
-  const forms = new Map<string, Map<string, number>>();
-  for (const [key, ids] of of)
-    for (const raw of text.get(key)!.toLowerCase().match(/[a-z][a-z0-9]{2,}/g) ?? []) {
-      const stem = contentWords(raw)[0];
-      if (!stem) continue;
-      for (const t of ids) counts[t]!.set(stem, (counts[t]!.get(stem) ?? 0) + 1);
-      const f = forms.get(stem) ?? new Map<string, number>();
-      f.set(raw, (f.get(raw) ?? 0) + 1);
-      forms.set(stem, f);
-    }
-  const df = new Map<string, number>();
-  for (const c of counts) for (const stem of c.keys()) df.set(stem, (df.get(stem) ?? 0) + 1);
-  return turns.map((refs, id) => ({
-    id,
-    turns: refs,
-    words: [...counts[id]!]
-      .map(([stem, n]) => ({ stem, score: n * Math.log((1 + counts.length) / df.get(stem)!) }))
-      .sort((a, b) => b.score - a.score || a.stem.localeCompare(b.stem))
-      .slice(0, 3)
-      .map(({ stem }) => [...forms.get(stem)!].sort((a, b) => b[1] - a[1])[0]![0]),
-  }));
 }

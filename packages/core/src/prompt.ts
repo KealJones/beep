@@ -20,7 +20,8 @@ export function assemblePrompt({ system, packet, recentTurns, message }: PromptP
   // Back-to-back turns from the same role are fine: the API joins them into one.
   return {
     system,
-    messages: [{ role: "user", content: `<packet>\n${packet}\n</packet>` }, ...recentTurns, { role: "user", content: message }],
+    // Only role and content: saved turns carry extra fields (like topics) the API refuses.
+    messages: [{ role: "user", content: `<packet>\n${packet}\n</packet>` }, ...recentTurns.map(({ role, content }) => ({ role, content })), { role: "user", content: message }],
   };
 }
 
