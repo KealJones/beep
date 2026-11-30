@@ -62,6 +62,10 @@ jobs:
             echo "stale=true" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Keep the PR's chart
+        if: always()
+        run: cp evals/results/longmemeval-s-dev50-recall.svg "$RUNNER_TEMP/pr.svg" || true
+
       - name: Recall on the base
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
@@ -100,7 +104,10 @@ jobs:
               echo
               echo "<details><summary>Full report for this PR</summary>"
               echo
-              cat pr.md
+              # The chart is a relative link a job summary can't resolve, so it goes in the artifact instead.
+              grep -vF '](longmemeval-s-dev50-recall.svg)' pr.md
+              echo
+              echo "The recall-against-size chart is pr.svg in the recall-pr-${{ github.event.pull_request.number }} artifact."
               echo
               echo "</details>"
             fi
@@ -114,4 +121,5 @@ jobs:
           path: |
             ${{ runner.temp }}/pr.md
             ${{ runner.temp }}/base.md
+            ${{ runner.temp }}/pr.svg
           if-no-files-found: ignore
