@@ -22,13 +22,19 @@
         </div>
 
         <section id="panel-topics" role="tabpanel" aria-labelledby="tab-topics">
-          <input id="search" type="search" placeholder="Search everything you've said" aria-label="Search the chat" />
-          <ol id="results" class="results"></ol>
           <div class="topics-head">
             <h2>Topics</h2>
             <label class="toggle"><input type="checkbox" id="show-archived" /> Show archived</label>
+            <button class="icon" id="dig" type="button" aria-label="Dig: search everything" aria-expanded="false" aria-controls="dig-box">
+              <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6" /><path d="M16 16l4 4" /></svg>
+            </button>
+          </div>
+          <div id="dig-box" hidden>
+            <input id="search" type="search" placeholder="Search everything, archived too" aria-label="Search the whole chat" />
+            <ol id="results" class="results"></ol>
           </div>
           <div id="topics" class="topic-tree"></div>
+          <div id="topic-page" class="topic-page topic-tree" hidden></div>
         </section>
 
         <section id="panel-data" role="tabpanel" aria-labelledby="tab-data" hidden>
@@ -143,6 +149,8 @@
         <label>Topics go quiet after <select id="topic-quiet"></select></label>
         <label>Topics are archived after <select id="topic-archive"></select></label>
         <p class="hint">Counted from the last time a topic came up. Archived topics leave the sidebar and the topic list the model sees, and come back when they come up again. Nothing is deleted.</p>
+        <label>Welcome back after <select id="welcome-hours"></select></label>
+        <p class="hint">After this long without a message, your next one lets the reply open with a short catch-up on what's open.</p>
         <label>Call voice <select id="voice"></select></label>
         <p class="hint">Voices run in this browser and download once, about 90 MB. Talk over a reply to stop it.</p>
         <label>Speaking speed <select id="speed"></select></label>

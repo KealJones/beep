@@ -1,6 +1,6 @@
 // The page: a texting-style chat, a settings dialog, and a sidebar for topics and your data.
 
-import { compareCost, MINUTE, priceOf, topicTree, type CostTurn, type Session, type TopicMark, type TurnRef } from "@beep/core";
+import { compareCost, MINUTE, priceOf, searchResults, topicTree, WELCOME, type CostTurn, type Session, type TopicArea, type TopicMark, type TopicThread } from "@beep/core";
 import { attachedNote, dayLabel, MODELS, PROFILE, sendTurn, trimSteps, type Ask, type Attachment, type Step } from "./chat.ts";
 import * as Files from "./files.ts";
 import * as P from "./permissions.ts";
@@ -9,7 +9,7 @@ import { extractRules } from "@beep/core";
 import * as Voice from "./voice.ts";
 import * as GH from "./github.ts";
 import { clearFiles, FILES_KEY, homeFiles, replaceHome, warmShell } from "./tools.ts";
-import { badge, cleanTopics, dayName, markSession, markThread, topicSettings, visibleTopics } from "./topics.ts";
+import { badge, cleanTopics, dayName, digHits, lastMessageAt, markSession, markThread, threadPage, topicSettings, visibleTopics, welcomeHours } from "./topics.ts";
 import { loadEmbedder } from "./embedder.ts";
 import type { Embed } from "@beep/core";
 
@@ -133,6 +133,16 @@ for (const [id, days, fallback] of [["topic-quiet", [3, 7, 14], topicSettings(lo
     localStorage.setItem(`beep:${id}`, sel.value);
     if (app.classList.contains("side-open")) renderSidebar();
   });
+}
+
+// The welcome back: hours since the last message before the next one gets a catch-up note (core's welcomeBack).
+{
+  const sel = $<HTMLSelectElement>("welcome-hours");
+  const saved = welcomeHours(localStorage);
+  for (const n of new Set([4, WELCOME.gapHours, 12, 24, saved])) if (n) sel.append(new Option(`${n} hours${n === WELCOME.gapHours ? " (default)" : ""}`, String(n)));
+  sel.append(new Option("Never", "0"));
+  sel.value = String(saved);
+  sel.addEventListener("change", () => localStorage.setItem("beep:welcome-hours", sel.value));
 }
 
 // Permissions: a preset, per-tool and per-site overrides, and the hourly spending cap.
@@ -551,41 +561,116 @@ function renderSidebar() {
 }
 
 // Topics: areas with their threads nested under them, newest first, each with its state. Archived ones show only with
-// the toggle on. Tapping a thread lists its turns; Done archives it at once, Reopen makes it active again.
+// the toggle on. Tapping a thread opens its status page and tapping an area lists its threads with their status lines;
+// Done archives a thread at once, Reopen makes it active again.
 $("show-archived").addEventListener("change", () => renderTopics());
+/** The status page open in the sidebar, by area and thread id; null for the tree. */
+let topicPage: { area: string; thread?: string } | null = null;
+const openPage = (page: typeof topicPage) => {
+  topicPage = page;
+  renderTopics();
+};
+const topicSessions = () => [...history, ...T.threadSessions(threads)];
+const currentTree = (sessions = topicSessions()) => topicTree(sessions, { embed: embedLoaded, marks: topicMarks, now: Date.now(), settings: topicSettings(localStorage) });
+
 function renderTopics() {
   const box = $("topics");
+  const pageBox = $("topic-page");
   const showArchived = $<HTMLInputElement>("show-archived");
-  const tree = topicTree([...history, ...T.threadSessions(threads)], { embed: embedLoaded, marks: topicMarks, now: Date.now(), settings: topicSettings(localStorage) });
+  const sessions = topicSessions();
+  const tree = currentTree(sessions);
+  const area = topicPage && tree.areas.find((a) => a.id === topicPage!.area);
+  const thread = area && topicPage?.thread !== undefined ? area.threads.find((t) => t.id === topicPage!.thread) : undefined;
+  if (area && (topicPage?.thread === undefined || thread)) {
+    box.hidden = true;
+    pageBox.hidden = false;
+    pageBox.replaceChildren(...(thread ? threadPageNodes(area, thread, sessions) : areaPageNodes(area, showArchived.checked)));
+    return;
+  }
+  topicPage = null;
+  box.hidden = false;
+  pageBox.hidden = true;
   const shown = visibleTopics(tree, showArchived.checked);
   box.replaceChildren(...shown.map(({ area, threads: list }) => {
     const div = el("div", "area");
-    const head = el("div", "area-head", area.name);
-    head.append(el("span", `badge ${area.state}`, area.state));
+    const head = el("div", "area-head");
+    const open = btn("", area.name);
+    open.addEventListener("click", () => openPage({ area: area.id }));
+    head.append(open, el("span", `badge ${area.state}`, area.state));
     const ul = el("ul");
-    for (const t of list) {
-      const li = el("li");
-      const name = btn("name", t.name);
-      name.append(el("small", "", String(t.turns.length)));
-      name.addEventListener("click", () => {
-        search.value = "";
-        renderResults(t.turns);
-      });
-      const mark = btn("mark", t.done ? "Reopen" : "Done");
-      mark.setAttribute("aria-label", `${t.done ? "Reopen" : "Mark done"}: ${area.name} / ${t.name}`);
-      mark.addEventListener("click", () => {
-        const now = new Date();
-        topicMarks = markThread(topicMarks, area, t, !t.done, now.getTime(), markSession(history, now));
-        localStorage.setItem("beep:topic-marks", JSON.stringify(topicMarks));
-        renderTopics();
-      });
-      li.append(name, el("span", `badge ${badge(t)}`, badge(t)), mark);
-      ul.append(li);
-    }
+    for (const t of list) ul.append(threadRow(area, t, false));
     div.append(head, ul);
     return div;
   }));
   if (!shown.length) box.append(el("p", "hint", tree.areas.length ? "Nothing active. Show archived to see older topics." : "Topics show up here once you've chatted a bit."));
+}
+
+/** A thread in a list: its name (opens its status page), its status line when asked, its badge, and Done or Reopen. */
+function threadRow(area: TopicArea, t: TopicThread, withStatus: boolean) {
+  const li = el("li");
+  const name = btn("name", t.name);
+  name.append(el("small", "", String(t.turns.length)));
+  if (withStatus) name.append(el("span", "status", t.status ?? "No status yet"));
+  name.addEventListener("click", () => openPage({ area: area.id, thread: t.id }));
+  const mark = btn("mark", t.done ? "Reopen" : "Done");
+  mark.setAttribute("aria-label", `${t.done ? "Reopen" : "Mark done"}: ${area.name} / ${t.name}`);
+  mark.addEventListener("click", () => {
+    const now = new Date();
+    topicMarks = markThread(topicMarks, area, t, !t.done, now.getTime(), markSession(history, now));
+    localStorage.setItem("beep:topic-marks", JSON.stringify(topicMarks));
+    renderTopics();
+  });
+  li.append(name, el("span", `badge ${badge(t)}`, badge(t)), mark);
+  return li;
+}
+
+const backButton = (text: string, to: typeof topicPage) => {
+  const b = btn("back", `← ${text}`);
+  b.addEventListener("click", () => openPage(to));
+  return b;
+};
+
+/** A list of tappable lines, each jumping to the turn it came from. */
+function jumpList(items: { key: string; day?: string; text: string }[], empty: string) {
+  const list = el("ol", "results");
+  if (!items.length) list.append(el("li", "hint", empty));
+  for (const item of items) {
+    const b = btn();
+    if (item.day) b.append(el("small", "", item.day));
+    b.append(el("span", "", item.text));
+    b.addEventListener("click", () => jumpAny(item.key));
+    const li = el("li");
+    li.append(b);
+    list.append(li);
+  }
+  return list;
+}
+
+function areaPageNodes(area: TopicArea, showArchived: boolean): Node[] {
+  const head = el("h3", "", area.name);
+  head.append(" ", el("span", `badge ${area.state}`, area.state));
+  const ul = el("ul");
+  for (const t of area.threads.filter((t) => showArchived || t.state !== "archived")) ul.append(threadRow(area, t, true));
+  const hidden = showArchived ? 0 : area.threads.filter((t) => t.state === "archived").length;
+  return [backButton("Topics", null), head, ul, ...(hidden ? [el("p", "hint", `${hidden} archived. Show archived to see ${hidden === 1 ? "it" : "them"}.`)] : [])];
+}
+
+function threadPageNodes(area: TopicArea, thread: TopicThread, sessions: typeof history): Node[] {
+  const page = threadPage(area, thread, sessions);
+  const head = el("h3", "", page.title);
+  head.append(" ", el("span", `badge ${badge(thread)}`, badge(thread)));
+  const left = page.leftOff;
+  return [
+    backButton(area.name, { area: area.id }),
+    head,
+    el("p", "now", page.status ?? "No status yet. The next reply on this thread writes one."),
+    el("h4", "", "Where you left off"),
+    jumpList(left ? [{ key: left.key, day: left.day, text: `You: ${left.you}${left.reply ? `\nBeep: ${left.reply}` : ""}` }] : [], "Nothing yet."),
+    el("h4", "", "Unsettled"),
+    jumpList(page.unsettled, "Nothing open."),
+    el("h4", "", "Status lines"),
+    jumpList(page.timeline, "None yet."),
+  ];
 }
 
 /** Beep's real bill since the meter started, next to a classic chat that resends everything, at both cache lifetimes. */
@@ -624,35 +709,51 @@ const stat = (value: string | number, label: string) => {
   return d;
 };
 
-/** Turns matching the search box, or a topic's turns when one is given. */
-function renderResults(topicTurns?: TurnRef[]) {
-  const q = search.value.trim().toLowerCase();
+// Dig mode: core's searchResults, the search the packet and search_history run, over everything (side threads and
+// archived topics included), with more hits than the tool returns.
+const DIG_RESULTS = 20;
+$("dig").addEventListener("click", () => {
+  const box = $("dig-box");
+  box.hidden = !box.hidden;
+  $("dig").setAttribute("aria-expanded", String(!box.hidden));
+  if (box.hidden) search.value = "";
+  else search.focus();
+  renderResults();
+});
+
+function renderResults() {
+  const q = search.value.trim();
   const list = $("results");
   list.replaceChildren();
-  if (!q && !topicTurns) return;
-  const hits: { key: string; day: string; text: string }[] = [];
-  const hit = (s: Session, i: number) => hits.push({ key: keyOf(s.id, i), day: `${dayName(s.id)} · ${s.turns[i]!.role === "user" ? "you" : "Beep"}`, text: s.turns[i]!.content });
-  // A topic's turns in side threads aren't in the main chat to jump to, so only the main chat's are listed.
-  if (topicTurns) for (const r of topicTurns) { const s = history.find((x) => x.id === r.sessionId); if (s?.turns[r.turn]) hit(s, r.turn); }
-  else for (const s of history) s.turns.forEach((t, i) => t.content.toLowerCase().includes(q) && hit(s, i));
-  if (!hits.length) list.append(el("li", "hint", "Nothing yet."));
-  for (const h of hits.slice(-30).reverse()) {
-    const b = btn();
-    b.append(el("small", "", h.day), q ? snippet(h.text, q) : el("span", "", h.text.length > 140 ? `${h.text.slice(0, 140)}…` : h.text));
-    b.addEventListener("click", () => jumpTo(h.key));
+  if (!q) return;
+  const sessions = topicSessions();
+  const hits = digHits(searchResults(sessions, q, { ...PROFILE, searchResults: DIG_RESULTS }, embedLoaded), q, currentTree(sessions), sessions);
+  if (!hits.length) list.append(el("li", "hint", "Nothing found."));
+  for (const h of hits) {
+    const b = btn(h.weak ? "weak" : "");
+    b.append(el("small", "", [h.day, ...h.threads].join(" · ")));
+    const text = el("span", "", h.snippet.before);
+    if (h.snippet.match) text.append(el("mark", "", h.snippet.match), h.snippet.after);
+    b.append(text);
+    b.addEventListener("click", () => jumpAny(h.key));
     const li = el("li");
     li.append(b);
     list.append(li);
   }
 }
-search.addEventListener("input", () => renderResults());
+let digTimer: ReturnType<typeof setTimeout> | undefined;
+search.addEventListener("input", () => {
+  clearTimeout(digTimer);
+  digTimer = setTimeout(renderResults, 200);
+});
 
-function snippet(text: string, q: string) {
-  const at = text.toLowerCase().indexOf(q);
-  const start = Math.max(0, at - 40);
-  const span = el("span", "", (start ? "…" : "") + text.slice(start, at));
-  span.append(el("mark", "", text.slice(at, at + q.length)), text.slice(at + q.length, at + q.length + 60) + (at + q.length + 60 < text.length ? "…" : ""));
-  return span;
+/** Jumps to a turn: in the main chat, or opens the side thread it's in. */
+function jumpAny(key: string) {
+  const sessionId = key.slice(0, key.lastIndexOf("#"));
+  const side = threads.find((t) => T.threadSessions([t])[0]?.id === sessionId);
+  if (!side) return jumpTo(key);
+  if (narrow.matches) setSidebar(false);
+  showThread(side);
 }
 
 function jumpTo(key: string) {
@@ -970,6 +1071,16 @@ async function ask(message: string, voice = false, signal?: AbortSignal): Promis
   return mainLane.run(() => reply(message, files, voice, apiKey, pending, signal));
 }
 
+/** The welcome back's settings for this message: the gap setting, when the last message went out, and last time's wildcard. */
+async function welcomeOptions() {
+  const gapHours = welcomeHours(localStorage);
+  if (!gapHours) return undefined;
+  await packetsLoaded; // the last message's time is in the saved packets
+  const lastAt = lastMessageAt(packets);
+  const previous = localStorage.getItem("beep:welcome-wildcard");
+  return { gapHours, ...(lastAt !== undefined && { lastAt }), ...(previous && { previous }) };
+}
+
 async function reply(message: string, files: Attachment[], voice: boolean, apiKey: string, pending: HTMLElement, signal?: AbortSignal): Promise<string | null> {
   if (signal?.aborted) return null;
   if (mainLane.state.failed) {
@@ -997,8 +1108,10 @@ async function reply(message: string, files: Attachment[], voice: boolean, apiKe
       apiKey, model, voice, rawTurns: Number(rawSelect.value), onStep, embed: await embedder(),
       permissions: perms, approve: approver(log, signal), spend,
       extraSessions: T.threadSessions(threads), note: T.threadsNote(threads, today),
-      attachments: files, mutedRules, signal, topicMarks, topicSettings: topicSettings(localStorage),
+      attachments: files, mutedRules, signal, topicMarks, topicSettings: topicSettings(localStorage), welcome: await welcomeOptions(),
     });
+    // So the next welcome back brings a different older thread.
+    if (result.welcome?.wildcard) localStorage.setItem("beep:welcome-wildcard", result.welcome.wildcard.id);
     if (files.length) await keepFiles(keyOf(result.sessionId, result.turn), files, result.sessionId, result.turn);
     // Whole tool records go to IndexedDB (and from there to GitHub); this browser's packets keep trimmed copies.
     if (result.steps.length) await Files.saveSteps(keyOf(result.sessionId, result.turn), result.steps).catch(() => {});

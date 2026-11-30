@@ -1,7 +1,8 @@
 // The sidebar's topics: core's topicTree (areas with their threads, each active, quiet or archived), plus the user's
-// done and reopen marks, which live in this browser. No DOM here, so it tests in Node.
+// done and reopen marks, which live in this browser. A thread opens as a status page; dig mode lists core's history
+// search hits. No DOM here, so it tests in Node.
 
-import { TOPIC_SETTINGS, type Session, type TopicArea, type TopicMark, type TopicSettings, type TopicThread, type TopicTree } from "@beep/core";
+import { buildRegisters, refKey, TOPIC_SETTINGS, WELCOME, type SearchResult, type Session, type TopicArea, type TopicMark, type TopicSettings, type TopicThread, type TopicTree } from "@beep/core";
 import { dayLabel } from "./chat.ts";
 
 /** What the sidebar shows: archived areas and threads only with the toggle on. */
@@ -52,6 +53,96 @@ export function topicSettings(store: Pick<Storage, "getItem">): TopicSettings {
     return n > 0 ? n : fallback;
   };
   return { quietDays: read("beep:topic-quiet", TOPIC_SETTINGS.quietDays), archiveDays: read("beep:topic-archive", TOPIC_SETTINGS.archiveDays) };
+}
+
+/** Hours since the last message before a welcome back, as saved in this browser; 0 is off. */
+export function welcomeHours(store: Pick<Storage, "getItem">): number {
+  const n = Number(store.getItem("beep:welcome-hours") ?? WELCOME.gapHours);
+  return n >= 0 ? n : WELCOME.gapHours;
+}
+
+/** When the last message went out: the newest API call any saved turn records. Undefined before the cost meter. */
+export function lastMessageAt(packets: Record<string, { calls?: { at: number }[] }>): number | undefined {
+  let last: number | undefined;
+  for (const p of Object.values(packets)) for (const c of p.calls ?? []) if (last === undefined || c.at > last) last = c.at;
+  return last;
+}
+
+const clip = (text: string, n: number) => {
+  const t = text.replace(/\s+/g, " ").trim();
+  return t.length > n ? `${t.slice(0, n - 1).trimEnd()}…` : t;
+};
+
+/** A thread's status page: where it stands, where it was left off, what's unsettled, and its status lines. */
+export interface ThreadPage {
+  title: string;
+  status?: string;
+  /** The thread's last exchange, short, keyed to its user turn. */
+  leftOff?: { key: string; day: string; you: string; reply?: string };
+  /** Offers and questions still open from replies in this thread, oldest first, keyed to the reply. */
+  unsettled: { key: string; text: string }[];
+  /** Status lines, newest first, each keyed to the user turn whose reply wrote it. */
+  timeline: { key: string; day: string; text: string }[];
+}
+
+/** `sessions` is everything the tree was built from, side threads included. */
+export function threadPage(area: TopicArea, thread: TopicThread, sessions: Session[], now = new Date()): ThreadPage {
+  const turnAt = (key: { sessionId: string; turn: number }) => sessions.find((s) => s.id === key.sessionId)?.turns[key.turn];
+  const last = thread.turns.at(-1);
+  const you = last && turnAt(last);
+  const reply = last && turnAt({ ...last, turn: last.turn + 1 });
+  const mine = new Set(thread.turns.map(refKey));
+  const { openLoops } = buildRegisters(sessions, 0);
+  return {
+    title: `${area.name} / ${thread.name}`,
+    ...(thread.status ? { status: thread.status } : {}),
+    ...(last && you ? { leftOff: { key: refKey(last), day: dayName(last.sessionId, now), you: clip(you.content, 160), ...(reply?.role === "assistant" ? { reply: clip(reply.content, 200) } : {}) } } : {}),
+    unsettled: openLoops.filter((l) => mine.has(refKey({ ...l.from, turn: l.from.turn - 1 }))).map((l) => ({ key: refKey(l.from), text: clip(l.text, 200) })),
+    timeline: [...thread.statuses].reverse().map((s) => ({ key: refKey(s.ref), day: dayName(s.ref.sessionId, now), text: s.text })),
+  };
+}
+
+/** One dig-mode hit: the turn to jump to, its day, the threads it was filed under, and a snippet around the match. */
+export interface DigHit {
+  key: string;
+  day: string;
+  threads: string[];
+  snippet: { before: string; match: string; after: string };
+  /** The search marks it low confidence, as search_history would. */
+  weak: boolean;
+}
+
+/** core's searchResults as dig-mode hits, best first. The snippet comes from the unit's turn with most of the query's words. */
+export function digHits(results: SearchResult[], query: string, tree: TopicTree, sessions: Session[], now = new Date()): DigHit[] {
+  // Word starts, so "merging" still finds "merge" the way the search's stemmer does.
+  const words = [...new Set(query.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? [])].map((w) => w.slice(0, 5));
+  const areaName = new Map(tree.areas.map((a) => [a.id, a.name]));
+  return results.map(({ segment, strong }) => {
+    const turns = sessions.find((s) => s.id === segment.sessionId)?.turns ?? segment.turns;
+    let best = segment.start;
+    let score = -1;
+    for (let i = segment.start; i <= segment.end && i < turns.length; i++) {
+      const text = turns[i]!.content.toLowerCase();
+      const n = words.filter((w) => text.includes(w)).length;
+      if (n > score) (best = i), (score = n);
+    }
+    const names = new Set<string>();
+    for (let i = segment.start; i <= segment.end; i++) {
+      const user = turns[i]?.role === "user" ? i : i - 1;
+      for (const t of tree.byTurn.get(`${segment.sessionId}#${user}`) ?? []) names.add(`${areaName.get(t.area)} / ${t.name}`);
+    }
+    const text = (turns[best]?.content ?? "").replace(/\s+/g, " ");
+    const low = text.toLowerCase();
+    const at = Math.min(...words.map((w) => low.indexOf(w)).filter((i) => i >= 0));
+    const snippet = Number.isFinite(at)
+      ? (() => {
+          const end = at + (low.slice(at).match(/^[\p{L}\p{N}]+/u)?.[0].length ?? 0);
+          const start = Math.max(0, at - 50);
+          return { before: (start ? "…" : "") + text.slice(start, at), match: text.slice(at, end), after: text.slice(end, end + 90) + (end + 90 < text.length ? "…" : "") };
+        })()
+      : { before: clip(text, 140), match: "", after: "" };
+    return { key: `${segment.sessionId}#${best}`, day: dayName(segment.sessionId, now), threads: [...names], snippet, weak: !strong };
+  });
 }
 
 /** "Today", "Yesterday", or "Wed, Nov 25" for a session id like "2026/11/25 (Wed)". */

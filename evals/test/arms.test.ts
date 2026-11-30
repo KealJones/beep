@@ -184,3 +184,13 @@ test("the eval reader gets the app's topics note and topic list, and its topics 
   const app = messagePrompt({ system: SYSTEM, history: tagged.sessions, message: tagged.question, profile, embed: embedderFor(profile), topics: { now: sessionTime({ id: tagged.date }) } });
   assert.equal(text(readers[0]!.messages[0]!), text(app.prompt.messages[0]!));
 });
+
+test("the eval packet arm sends the app's welcome back after a long gap, timed from the newest session", () => {
+  // A history whose last tagged thread is still active at the question's date, with a status line.
+  const sessions = question.sessions.map((s) => (s.id === "a" ? { ...s, date: "2023/05/27 (Sat) 09:00", turns: [{ ...s.turns[0]!, topics: ["family / sister move: moving to Denver next month"] }, s.turns[1]!] } : s));
+  const tagged: Question = { ...question, sessions };
+  const [msg] = firstMessages("packet", tagged, profile).messages;
+  assert.match(text(msg!), /Welcome back: the user's last message was 3 days ago\.[\s\S]*- family \/ sister move: moving to Denver next month/);
+  const app = messagePrompt({ system: SYSTEM, history: sessions, message: tagged.question, profile, embed: embedderFor(profile), topics: { now: sessionTime({ id: tagged.date }), welcome: { lastAt: sessionTime(sessions.at(-1)!) } } });
+  assert.equal(text(msg!), text(app.prompt.messages[0]!), "the same packet the web chat sends when its last message was then");
+});

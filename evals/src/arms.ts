@@ -79,8 +79,9 @@ export function firstMessages(
     case "packet": {
       // core's messagePrompt with the profile as is: exactly what the web chat sends, which builds a packet on every
       // message (no switchAt fallback to the whole chat) and makes its lookups real tool calls.
-      // The topic list is judged at the question's date, as the app judges it at the time of the message.
-      const { tokens, prompt, search } = messagePrompt({ system: SYSTEM, history: q.sessions, message: q.question, sendAs: ask(q), profile, embed: embedderFor(profile), topics: { now: sessionTime({ id: q.date }) } });
+      // The topic list is judged at the question's date, as the app judges it at the time of the message. The welcome
+      // back runs as in the app, timing the gap from the newest session's date (the app passes its last message's time).
+      const { tokens, prompt, search } = messagePrompt({ system: SYSTEM, history: q.sessions, message: q.question, sendAs: ask(q), profile, embed: embedderFor(profile), topics: { now: sessionTime({ id: q.date }), welcome: {} } });
       return { messages: [...prompt.messages, ...prompt.prefetch] as Anthropic.MessageParam[], contextTokens: tokens, search };
     }
     // Ablations: the same packet with one part of its head left out. The builder drops it, so the freed tokens go back to the budget.

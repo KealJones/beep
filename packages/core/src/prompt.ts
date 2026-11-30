@@ -6,7 +6,7 @@ import { buildPacket, searchHistory, type BuildPacketInput, type Packet, type Se
 import type { Profile } from "./profiles.ts";
 import { lookupSymbols, type SymbolIndex, type SymbolItem, type SymbolLookup } from "./symbols.ts";
 import { estimateTokens } from "./text.ts";
-import { topicList, topicSystem, topicTree, type TopicOptions } from "./topics.ts";
+import { sessionTime, topicList, topicSystem, topicTree, welcomeBack, type TopicOptions, type Welcome, type WelcomeOptions } from "./topics.ts";
 
 export interface PromptParts {
   system: string;
@@ -60,8 +60,11 @@ export interface MessagePromptInput extends BuildPacketInput {
   sendAs?: string;
   /** A note added to the end of the packet, like the web chat's list of open side threads. */
   note?: string;
-  /** For the topic list, when the profile names topics: the user's done marks, the time and the settings (topics.ts). */
-  topics?: Omit<TopicOptions, "embed">;
+  /**
+   * For the topic list, when the profile names topics: the user's done marks, the time and the settings (topics.ts).
+   * With `welcome` and `now`, on a profile with status lines, a long gap since the last message adds the welcome back.
+   */
+  topics?: Omit<TopicOptions, "embed"> & { welcome?: WelcomeOptions };
 }
 
 /** Said on a forced last round (tools off), so the model reports where it got to instead of returning nothing. */
@@ -115,6 +118,8 @@ export interface MessagePromptResult {
   code?: (query: string) => string;
   /** Definitions the model was handed, in the block or through find_code. */
   codeItems: SymbolItem[];
+  /** The welcome back added to the packet, when there was one. */
+  welcome?: Welcome;
 }
 
 /**
@@ -124,9 +129,14 @@ export interface MessagePromptResult {
  */
 export function messagePrompt({ system: base, sendAs, note: extra, topics, ...input }: MessagePromptInput): MessagePromptResult {
   // With profile.topics the model names each message's topics on a hidden last line, reusing the packet's list.
+  // With profile.statuses each name carries a status line, and a long gap since the last message adds a welcome back.
   const system = topicSystem(base, input.profile);
-  const list = input.profile.topics ? topicList(topicTree(input.history, { ...topics, embed: input.embed })) : "";
-  const note = [extra, list].filter(Boolean).join("\n\n") || undefined;
+  const { welcome: welcomeOptions, ...treeOptions } = topics ?? {};
+  const tree = input.profile.topics ? topicTree(input.history, { ...treeOptions, embed: input.embed }) : undefined;
+  const list = tree ? topicList(tree) : "";
+  const lastAt = welcomeOptions?.lastAt ?? Math.max(-Infinity, ...input.history.filter((s) => s.turns.length).map((s) => sessionTime(s) ?? -Infinity));
+  const welcome = tree && input.profile.statuses && welcomeOptions && topics?.now !== undefined && lastAt > -Infinity ? welcomeBack(tree, topics.now, { ...welcomeOptions, lastAt }) : undefined;
+  const note = [extra, list, welcome?.text].filter(Boolean).join("\n\n") || undefined;
   const tools = input.profile.packetAs === "tools" && input.profile.maxToolRounds > 0;
   // In tools mode the code lookup is its own call, so the block gets no Code section.
   const packet = buildPacket(tools ? { ...input, code: undefined } : input);
@@ -141,7 +151,7 @@ export function messagePrompt({ system: base, sendAs, note: extra, topics, ...in
     const sent = [packetEmpty(packet.text) ? "" : packet.text, note ?? ""].filter(Boolean).join("\n\n");
     const prompt = assemblePrompt({ system, packet: sent, recentTurns: packet.recentTurns, message });
     if (!sent) prompt.messages.shift();
-    return { packet, sent, tokens: sent ? packet.tokens : 0, block: sent, prefetched: [], prompt, search, code, codeItems: packet.code };
+    return { packet, sent, tokens: sent ? packet.tokens : 0, block: sent, prefetched: [], prompt, search, code, codeItems: packet.code, welcome };
   }
 
   const calls: { id: string; name: string; query: string; result: string }[] = [];
@@ -164,5 +174,5 @@ export function messagePrompt({ system: base, sendAs, note: extra, topics, ...in
     ];
   const sent = [block, ...calls.map((c) => `${c.name} "${c.query}" returned:\n${c.result}`)].filter(Boolean).join("\n\n");
   const prefetched = calls.map((c) => ({ id: c.id, name: c.name, input: { query: c.query }, result: c.result }));
-  return { packet, sent, tokens: estimateTokens(sent), block, prefetched, prompt, search, code, codeItems: lookup?.items ?? [] };
+  return { packet, sent, tokens: estimateTokens(sent), block, prefetched, prompt, search, code, codeItems: lookup?.items ?? [], welcome };
 }

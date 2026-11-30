@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { topicTree, TOPIC_SETTINGS } from "@beep/core";
-import { badge, cleanTopics, dayName, markSession, markThread, topicSettings, visibleTopics } from "../src/topics.ts";
+import { PROFILES, searchResults, topicTree, TOPIC_SETTINGS, type Session } from "@beep/core";
+import { badge, cleanTopics, dayName, digHits, lastMessageAt, markSession, markThread, threadPage, topicSettings, visibleTopics, welcomeHours } from "../src/topics.ts";
 import { dayLabel } from "../src/chat.ts";
 
 const DAY = 86_400_000;
@@ -73,4 +73,59 @@ test("dayName reads session ids as friendly days", () => {
   assert.equal(dayName("2026/11/25 (Wed)", now), "Yesterday");
   assert.equal(dayName("2026/11/20 (Fri)", now), "Fri, Nov 20");
   assert.equal(dayName("2025/12/31 (Wed)", now), "Wed, Dec 31, 2025");
+});
+
+const chat = (d: number, ...pairs: [user: string, reply: string, topics?: string[]][]): Session => {
+  const id = `2026/11/${String(d).padStart(2, "0")} (x)`;
+  return { id, date: id, turns: pairs.flatMap(([user, reply, topics]) => [{ role: "user" as const, content: user, ...(topics && { topics }) }, { role: "assistant" as const, content: reply }]) };
+};
+
+test("a thread's status page: its status, the last exchange, its open offers, and its status lines newest first", () => {
+  const history = [
+    chat(20, ["start the sidebar", "Sketched it. Want me to add a search box too?", ["beep / sidebar: layout sketched"]], ["what's for dinner", "Tacos. Want me to find a recipe?", ["life / dinner"]]),
+    chat(21, ["ship the sidebar PR", "Opened PR #28. Should I ping for review once CI is green?", ["beep / sidebar: PR #28 open, CI running"]]),
+  ];
+  const tree = topicTree(history, { now: new Date(2026, 10, 21).getTime() });
+  const area = tree.areas.find((a) => a.name === "beep")!;
+  const page = threadPage(area, area.threads[0]!, history, new Date(2026, 10, 21, 12));
+  assert.deepEqual(page, {
+    title: "beep / sidebar",
+    status: "PR #28 open, CI running",
+    leftOff: { key: `${history[1]!.id}#0`, day: "Today", you: "ship the sidebar PR", reply: "Opened PR #28. Should I ping for review once CI is green?" },
+    unsettled: [
+      { key: `${history[0]!.id}#1`, text: "Want me to add a search box too?" },
+      { key: `${history[1]!.id}#1`, text: "Should I ping for review once CI is green?" },
+    ],
+    timeline: [
+      { key: `${history[1]!.id}#0`, day: "Today", text: "PR #28 open, CI running" },
+      { key: `${history[0]!.id}#0`, day: "Yesterday", text: "layout sketched" },
+    ],
+  }, "the dinner offer belongs to another thread");
+});
+
+test("dig mode lists core's search hits with their day, threads and a snippet around the match, keyed to the best turn", () => {
+  const history = [
+    chat(10, ["the kokoro voice clicks between sentences", "Likely the buffer seam; crossfade 5 ms.", ["tilde / voice clicks: crossfade next"]]),
+    chat(12, ["garden is fine", "Nice."], ["tomatoes are splitting", "Water evenly."]),
+    chat(20, ["anything new on kokoro?", "Nothing since the crossfade idea."]),
+  ];
+  const tree = topicTree(history, { now: new Date(2026, 10, 21).getTime(), settings: { archiveDays: 5 } });
+  const query = "kokoro clicks";
+  const hits = digHits(searchResults(history, query, { ...PROFILES.claude, searchResults: 20 }), query, tree, history, new Date(2026, 10, 21));
+  const first = hits.find((h) => h.key === `${history[0]!.id}#0`)!;
+  assert.ok(first, "the turn with both words is the one to jump to");
+  assert.deepEqual(first.threads, ["tilde / voice clicks"], "archived threads still name their hits");
+  assert.equal(first.day, dayName(history[0]!.id, new Date(2026, 10, 21)));
+  assert.deepEqual(first.snippet, { before: "the ", match: "kokoro", after: " voice clicks between sentences" });
+  assert.ok(!hits.some((h) => h.key.startsWith(history[1]!.id)), "only units that match");
+});
+
+test("the last message time is the newest metered call; the welcome-back gap reads from storage, 0 is off", () => {
+  assert.equal(lastMessageAt({ a: { calls: [{ at: 5 }, { at: 9 }] }, b: {}, c: { calls: [{ at: 7 }] } }), 9);
+  assert.equal(lastMessageAt({ a: {} }), undefined);
+  const store = (v: string | null) => ({ getItem: () => v });
+  assert.equal(welcomeHours(store(null)), 8);
+  assert.equal(welcomeHours(store("24")), 24);
+  assert.equal(welcomeHours(store("0")), 0);
+  assert.equal(welcomeHours(store("junk")), 8);
 });

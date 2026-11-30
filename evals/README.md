@@ -34,7 +34,8 @@ End-to-end evals have to match the app, or they measure something nobody runs. T
 - **Tools:** the reader is offered `search_history` only. The web chat also offers `bash`, `find_code`, `web_search` and `web_fetch`. LongMemEval has no files, so the app wouldn't prefetch `find_code` here either.
 - **Model:** the reader defaults to Claude Haiku 5.5; the web chat lets you pick, Sonnet first.
 - **Rounds:** the reader gets the profile's `maxToolRounds` searches (3 on claude); the web chat has no round cap (only its hourly spending cap and the stop button). Both retry an empty answer once with tools off and end a forced last round with core's `LAST_ROUND_NOTE`.
-- **Topics:** every arm gets the app's topics note and strips the hidden line from the answer with the app's `splitTopics`, and the packet arm gets the app's topic list. But LongMemEval's turns carry no topic names, so that list is always empty here, and the sidebar's done marks never apply.
+- **Topics:** every arm gets the app's topics note (with the status note on claude) and strips the hidden line from the answer with the app's `splitTopics`, and the packet arm gets the app's topic list. But LongMemEval's turns carry no topic names, so that list is always empty here, and the sidebar's done marks never apply.
+- **Welcome back:** the packet arm asks for it like the app, but times the gap from the newest session's date, where the app uses its last API call's time. With no tagged turns in LongMemEval it never fires there, and the evals keep no last wildcard between questions, so the rotation is only covered by unit tests.
 - **Code lookup:** `loop/code-pathline.ts --packet` runs `messagePrompt` like the app. Its default mode scores `lookupSymbols` alone at the block shape: a unit test of that piece, not what the app sends.
 
 ## Metrics

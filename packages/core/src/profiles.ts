@@ -103,6 +103,11 @@ export interface Profile {
    * use (topics.ts). Off when absent.
    */
   topics?: boolean;
+  /**
+   * With topics on: each name on that line carries a one-line status of where its thread stands, and after a long gap
+   * the packet gets a welcome back naming the open threads (topics.ts). Off when absent.
+   */
+  statuses?: boolean;
 }
 
 export const PROFILES = {
@@ -162,6 +167,7 @@ export const PROFILES = {
     answerTokens: 4000,
     compactAt: 30_000,
     topics: true,
+    statuses: true,
   },
   // LFM3 1.7B in the browser, with about 6K tokens of context to spend.
   smallLocal: {
@@ -209,7 +215,7 @@ export const PROFILES = {
     searchResults: 1,
     answerTokens: 600,
     compactAt: 2500,
-    // Off: a 1.7B model writing the hidden line is untested, and the list would spend its small budget.
+    // Topics and statuses off: a 1.7B model writing the hidden line is untested, and the list would spend its small budget.
   },
 } satisfies Record<string, Profile>;
 

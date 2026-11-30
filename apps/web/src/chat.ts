@@ -1,7 +1,7 @@
 // One chat turn: build the packet from history, send it to Claude, and add both turns to history.
 // No DOM here, so the test can run it in Node with a fake fetch.
 
-import { estimateTokens, LAST_ROUND_NOTE, messagePrompt, PROFILES, splitTopics, withNote, type CostCall, type Embed, type Profile, type Session, type TopicMark, type TopicSettings } from "@beep/core";
+import { estimateTokens, LAST_ROUND_NOTE, messagePrompt, PROFILES, splitTopics, withNote, type CostCall, type Embed, type Profile, type Session, type TopicMark, type TopicSettings, type Welcome, type WelcomeOptions } from "@beep/core";
 import { costOf, usageOf, decide, DEFAULT_PERMISSIONS, githubRule, offeredTools, siteOf, spentLastHour, type Permissions, type Spend, type Usage } from "./permissions.ts";
 import { codeIndex, runTool, toolDefs, type ToolContext } from "./tools.ts";
 
@@ -71,6 +71,8 @@ export interface TurnOptions {
   topicMarks?: TopicMark[];
   /** When threads go quiet and get archived; core's TOPIC_SETTINGS when left out. */
   topicSettings?: Partial<TopicSettings>;
+  /** Turns on the welcome back after a long gap: when the last message went out, the gap, and last time's wildcard. */
+  welcome?: WelcomeOptions;
 }
 
 /** A file sent with a message: base64 data, as the Messages API takes it. */
@@ -133,6 +135,8 @@ export interface TurnResult {
   calls: CostCall[];
   /** Tokens of packet and raw turns sent in place of the history. */
   context: number;
+  /** The welcome back the packet carried, when it carried one. */
+  welcome?: Welcome;
 }
 
 /** Sends one message. Only changes `history` once the answer is back, so a failed call loses nothing. */
@@ -143,8 +147,8 @@ export async function sendTurn(history: Session[], message: string, opts: TurnOp
   const searchable = opts.extraSessions?.length ? [...history, ...opts.extraSessions] : history;
   // core's messagePrompt, the code the evals run: a packet that found nothing older isn't sent at all.
   const system = `${SYSTEM}${opts.voice ? `\n\n${VOICE_NOTE}` : ""}\n\nToday is ${today}.`;
-  const topics = { marks: opts.topicMarks, settings: opts.topicSettings, now: (opts.now ?? new Date()).getTime() };
-  const { packet, block, prefetched, tokens, prompt, search, code } = messagePrompt({ system, history: searchable, message, profile, currentSessionId: today, embed: opts.embed, note: opts.note, mutedRules: opts.mutedRules, code: await codeIndex(opts.disk, opts.store), topics });
+  const topics = { marks: opts.topicMarks, settings: opts.topicSettings, now: (opts.now ?? new Date()).getTime(), welcome: opts.welcome };
+  const { packet, block, prefetched, tokens, prompt, search, code, welcome } = messagePrompt({ system, history: searchable, message, profile, currentSessionId: today, embed: opts.embed, note: opts.note, mutedRules: opts.mutedRules, code: await codeIndex(opts.disk, opts.store), topics });
   const messages: unknown[] = [...prompt.messages];
   withAttachments(messages, opts.attachments);
   messages.push(...prompt.prefetch);
@@ -158,7 +162,7 @@ export async function sendTurn(history: Session[], message: string, opts: TurnOp
   let session = history.find((s) => s.id === today);
   if (!session) history.push((session = { id: today, date: today, turns: [] }));
   session.turns.push({ role: "user", content: message + attachedNote(opts.attachments), ...(named && { topics: named }) }, { role: "assistant", content: answer });
-  return { answer, packet: block, prefetch: prefetchSteps(prefetched), packetTokens: tokens, rawTurns: packet.recentTurns.length, sessionId: today, turn: session.turns.length - 2, steps, calls, context };
+  return { answer, packet: block, prefetch: prefetchSteps(prefetched), packetTokens: tokens, rawTurns: packet.recentTurns.length, sessionId: today, turn: session.turns.length - 2, steps, calls, context, ...(welcome ? { welcome } : {}) };
 }
 
 /** The packet's prefetched calls as steps, labeled the way the same tools label the model's own calls. */

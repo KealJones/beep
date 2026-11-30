@@ -5,6 +5,8 @@
 // archived as time passes since it was last mentioned; marked done, it archives at once; mentioned again, it's active.
 // No model call and nothing deleted. Turns from before replies named topics stay untagged: Potion filing them under
 // named topics was right only about 40% of the time on real chats (evals/results/topic-sort.md).
+// With profile.statuses the same line gives each thread a one-line status after a colon; the newest wins, and each
+// thread keeps every status with the turn it came from. welcomeBack picks what a note after a long gap names.
 
 import type { Session, TurnRef } from "./chat.ts";
 import { cosine, type Embed } from "./embed.ts";
@@ -16,8 +18,13 @@ export const TOPICS_NOTE =
   "Reuse an area and thread from the topic list whenever one fits; reuse the area and make a new thread when it's a new piece of the same project; only make a new area for something genuinely new. " +
   "Write [done] after a thread when this message finishes it, like a merged PR or something shipped: `area / thread [done]`.";
 
-/** The system prompt a profile sends: with the topics note when the profile names topics. */
-export const topicSystem = (system: string, profile: { topics?: boolean }) => (profile.topics ? `${system}\n\n${TOPICS_NOTE}` : system);
+/** Added after TOPICS_NOTE on profiles with status lines. */
+export const STATUS_NOTE =
+  "After each thread, add a colon and a short status saying exactly where that thread stands now, after this reply: what's done, what's next, or what it's waiting on, in under 15 words and with no semicolons, like `beep / nested topics: PR #28 open, merge threshold under test`.";
+
+/** The system prompt a profile sends: with the topics note when the profile names topics, and the status note with it. */
+export const topicSystem = (system: string, profile: { topics?: boolean; statuses?: boolean }) =>
+  profile.topics ? `${system}\n\n${TOPICS_NOTE}${profile.statuses ? ` ${STATUS_NOTE}` : ""}` : system;
 
 /** Two area names, or two thread names in one area, are one at or above this cosine. */
 export const SAME_TOPIC = 0.85;
@@ -27,22 +34,36 @@ export interface TopicName {
   thread: string;
   /** Written `[done]`: this message finished the thread. */
   done: boolean;
+  /** Where the thread stands now, written after a colon: "beep / nested topics: PR #28 open". */
+  status?: string;
 }
 
-/** Reads one name as written, like "beep / nested topics [done]". A name with no slash is an area's "general" thread. */
+/** A status is one line; longer ones are cut here. */
+const STATUS_CHARS = 160;
+const DONE = /\s*\[done\]\s*/gi;
+
+/**
+ * Reads one name as written, like "beep / nested topics [done]: merged". A name with no slash is an area's "general"
+ * thread. Everything after the first colon is the status, kept in its own case.
+ */
 export function parseTopic(text: unknown): TopicName | undefined {
   // Saved or imported data can hold anything; one bad entry mustn't throw inside every send.
   if (typeof text !== "string") return undefined;
-  let t = text.toLowerCase().replace(/[`*"“”]/g, "").replace(/\s+/g, " ").trim();
-  const done = /\[done\]/.test(t);
-  t = t.replace(/\[done\]/g, "").trim();
+  const colon = text.indexOf(":");
+  const head = colon < 0 ? text : text.slice(0, colon);
+  let t = head.toLowerCase().replace(/[`*"“”]/g, "").replace(/\s+/g, " ").trim();
+  const said = colon < 0 ? "" : text.slice(colon + 1).replace(/\s+/g, " ").trim();
+  const done = /\[done\]/i.test(t) || /\[done\]/i.test(said);
+  t = t.replace(DONE, " ").trim();
   const [area = "", ...rest] = t.split("/").map((p) => p.trim());
   const thread = rest.filter(Boolean).join(" ") || "general";
   if (!area || area.length > 40 || thread.length > 80) return undefined;
-  return { area, thread, done };
+  const line = said.replace(DONE, " ").trim();
+  const status = line.length > STATUS_CHARS ? `${line.slice(0, STATUS_CHARS - 1).trimEnd()}…` : line;
+  return status ? { area, thread, done, status } : { area, thread, done };
 }
 
-export const formatTopic = (t: TopicName) => `${t.area} / ${t.thread}${t.done ? " [done]" : ""}`;
+export const formatTopic = (t: TopicName) => `${t.area} / ${t.thread}${t.done ? " [done]" : ""}${t.status ? `: ${t.status}` : ""}`;
 
 // The line's tail: names (no "<"), then a closing tag that may be cut off anywhere, then stray backticks
 // or punctuation. A cut opening tag ("<topi" at max_tokens) is a reply that ends in a prefix of "<topics".
@@ -98,6 +119,14 @@ export interface TopicMark {
   turns?: number;
 }
 
+/** One status line, with the user turn whose reply wrote it. */
+export interface TopicStatus {
+  text: string;
+  ref: TurnRef;
+  /** The session's time, in ms. */
+  at: number;
+}
+
 export interface TopicThread {
   /** Stable while history only grows: `area id / first name used`. */
   id: string;
@@ -114,6 +143,10 @@ export interface TopicThread {
   turns: TurnRef[];
   /** When it was last mentioned or reopened, in ms. */
   lastAt: number;
+  /** The newest status line, when any reply gave one. */
+  status?: string;
+  /** Every status line, oldest first: the thread's timeline. */
+  statuses: TopicStatus[];
 }
 
 export interface TopicArea {
@@ -186,6 +219,7 @@ interface Mention {
   seq: number;
   at: number;
   done: boolean;
+  status?: string;
 }
 
 /** Areas and threads from the names on user turns, merged, with each one's state. Deterministic: no model call. */
@@ -208,10 +242,14 @@ export function topicTree(history: Session[], options: TopicOptions = {}): Topic
         const area = groupOf(areas, t.area, embed, same, () => [])!;
         const thread = groupOf(area.items, t.thread, embed, same, () => [])!;
         for (const [g, name] of [[area, t.area], [thread, t.thread]] as const) g.counts.set(name, [g.counts.get(name)![0] + 1, seq]);
-        if (named.includes(thread)) continue;
+        if (named.includes(thread)) {
+          // Two names for one thread in one line: the first status given counts.
+          thread.items.at(-1)!.status ??= t.status;
+          continue;
+        }
         // A side-thread turn carries its own day; a main-chat turn's is its session's.
         const at = (typeof turn.date === "string" ? sessionTime({ id: turn.date }) : undefined) ?? times[si] ?? now;
-        thread.items.push({ ref: { sessionId: s.id, turn: i }, seq, at, done: t.done });
+        thread.items.push({ ref: { sessionId: s.id, turn: i }, seq, at, done: t.done, status: t.status });
         named.push(thread);
       }
       if (named.length) byKey.set(`${s.id}#${i}`, named);
@@ -242,7 +280,8 @@ export function topicTree(history: Session[], options: TopicOptions = {}): Topic
         done = mark.done;
         if (!done) lastAt = Math.max(lastAt, mark.at);
       }
-      const thread: TopicThread = { id: `${a.id} / ${g.id}`, area: a.id, name: topName(g.counts), names: [...g.counts.keys()], state: done ? "archived" : stateAt(lastAt), done, turns: g.items.map((m) => m.ref), lastAt };
+      const statuses = g.items.flatMap((m) => (m.status ? [{ text: m.status, ref: m.ref, at: m.at }] : []));
+      const thread: TopicThread = { id: `${a.id} / ${g.id}`, area: a.id, name: topName(g.counts), names: [...g.counts.keys()], state: done ? "archived" : stateAt(lastAt), done, turns: g.items.map((m) => m.ref), lastAt, ...(statuses.length ? { status: statuses.at(-1)!.text } : {}), statuses };
       built.set(g, thread);
       return { thread, seq: last.seq };
     });
@@ -276,4 +315,64 @@ export function topicList(tree: TopicTree, caps = TOPIC_LIST): string {
   if (live.length) lines.push(`Recent: ${live.map((t) => `${names.get(t.area)} / ${t.name}`).join("; ")}`);
   if (other.length) lines.push(`Other areas: ${other.map((a) => a.name).join(", ")}`);
   return lines.join("\n");
+}
+
+/** The welcome back's settings. Hours are a setting in the web app. */
+export const WELCOME = { gapHours: 8, threads: 3 };
+
+export interface WelcomeOptions {
+  /** When the user's last message was sent, in ms. Default: the newest session's time (its date, and HH:MM when given). */
+  lastAt?: number;
+  /** Hours since the last message before a welcome back; WELCOME.gapHours by default. */
+  gapHours?: number;
+  /** The wildcard thread's id last time, so the same one never comes twice in a row. */
+  previous?: string;
+}
+
+export interface Welcome {
+  /** Hours since the last message. */
+  hours: number;
+  /** The most recently active threads, newest first, up to WELCOME.threads. */
+  threads: TopicThread[];
+  /** Active threads left unnamed. */
+  others: number;
+  /** An older thread still open (quiet, not done), rotated each time. */
+  wildcard?: TopicThread;
+  /** The packet's note. */
+  text: string;
+}
+
+const HOUR = 3_600_000;
+
+/**
+ * After a gap of `gapHours` or more: the active threads to catch up on and one quiet thread to bring back, as a note
+ * for the packet. Deterministic: threads by recency, and the wildcard is the quiet thread after `previous` in the same
+ * fixed order (most recently mentioned first), wrapping around. Undefined when the gap is short or nothing's open.
+ */
+export function welcomeBack(tree: TopicTree, now: number, options: WelcomeOptions & { lastAt: number }): Welcome | undefined {
+  const hours = (now - options.lastAt) / HOUR;
+  if (!(hours >= (options.gapHours ?? WELCOME.gapHours))) return undefined;
+  const areaName = new Map(tree.areas.map((a) => [a.id, a.name]));
+  const all = tree.areas.flatMap((a) => a.threads);
+  // Newest first; on the same day, the later turn first; then by id, so the order never depends on anything else.
+  const lastTurn = (t: TopicThread) => t.turns.at(-1)!;
+  const order = (x: TopicThread, y: TopicThread) =>
+    y.lastAt - x.lastAt || (lastTurn(x).sessionId === lastTurn(y).sessionId ? lastTurn(y).turn - lastTurn(x).turn : 0) || (x.id < y.id ? -1 : x.id > y.id ? 1 : 0);
+  const active = all.filter((t) => t.state === "active").sort(order);
+  const quiet = all.filter((t) => t.state === "quiet" && !t.done).sort(order);
+  const threads = active.slice(0, WELCOME.threads);
+  const after = quiet.findIndex((t) => t.id === options.previous);
+  const pick = quiet[(after + 1) % (quiet.length || 1)];
+  const wildcard = pick && pick.id !== options.previous ? pick : undefined;
+  if (!threads.length && !wildcard) return undefined;
+  const line = (t: TopicThread) => `${areaName.get(t.area)} / ${t.name}${t.status ? `: ${t.status}` : " (no status yet)"}`;
+  const others = active.length - threads.length;
+  const gap = hours < 48 ? `${Math.floor(hours)} hours` : `${Math.floor(hours / 24)} days`;
+  const text = [
+    `Welcome back: the user's last message was ${gap} ago. You may open with a short, friendly catch-up, a line or two like a friend would say it, not a list or a dashboard, then answer what they said.`,
+    ...(threads.length ? ["Where things stand, most recent first:", ...threads.map((t) => `- ${line(t)}`)] : []),
+    ...(others ? [`Plus ${others} other active ${others === 1 ? "thread" : "threads"}: don't name ${others === 1 ? "it" : "them"}, fold ${others === 1 ? "it" : "them"} into something like "plus a couple other things".`] : []),
+    ...(wildcard ? [`An older thread still open: ${line(wildcard)}. Bring it back only if it fits what the user just said, with a fresh angle, not a reminder or a nag.`] : []),
+  ].join("\n");
+  return { hours, threads, others, wildcard, text };
 }

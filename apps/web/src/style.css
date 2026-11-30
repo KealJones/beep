@@ -70,6 +70,19 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .results mark { background: color-mix(in srgb, var(--accent) 25%, transparent); color: inherit; border-radius: 3px; }
 .topics-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .topics-head .toggle { display: flex; align-items: center; gap: 4px; font-size: 0.75rem; color: var(--muted); }
+.topics-head h2 { flex: 1; }
+.topics-head .icon { align-self: center; color: var(--muted); padding: 4px; }
+.topics-head .icon svg { width: 16px; height: 16px; }
+#dig-box input { width: 100%; }
+.results li button.weak { opacity: 0.6; }
+.topic-tree .status { display: block; color: var(--muted); font-size: 0.75rem; }
+.topic-tree .area-head button { border: 0; background: none; padding: 0; font: inherit; }
+.topic-page h3 { font-size: 0.95rem; margin: 6px 0 2px; overflow-wrap: anywhere; }
+.topic-page h4 { font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin: 14px 0 4px; }
+.topic-page .now { margin: 0; font-size: 0.9rem; }
+.topic-page .results span { white-space: pre-line; }
+.topic-page ul { padding: 0; border: 0; }
+.topic-page .back { border: 0; background: none; padding: 4px 0; color: var(--muted); font-size: 0.8rem; }
 .topic-tree .area { margin-bottom: 10px; }
 .topic-tree .area-head { display: flex; align-items: center; gap: 6px; font-size: 0.9rem; font-weight: 600; }
 .topic-tree ul { list-style: none; margin: 4px 0 0; padding: 0 0 0 10px; border-left: 2px solid var(--line); }

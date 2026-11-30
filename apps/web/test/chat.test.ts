@@ -3,7 +3,7 @@ import { test } from "node:test";
 import fs from "node:fs";
 import path from "node:path";
 import type { Session } from "@beep/core";
-import { PREFETCH_ID, TOPICS_NOTE } from "@beep/core";
+import { PREFETCH_ID, STATUS_NOTE, TOPICS_NOTE } from "@beep/core";
 import { dayLabel, sendTurn, trimSteps } from "../src/chat.ts";
 import { DEFAULT_PERMISSIONS } from "../src/permissions.ts";
 import { tempDisk } from "./disk.ts";
@@ -84,6 +84,24 @@ test("the reply's hidden topics line is taken off, saved on the user turn, and i
   const marked = fakeApi("ok");
   await sendTurn(history, "anything else?", { apiKey: "k", model: "m", now, fetch: marked.fetch, topicMarks: [{ topic: "tilde / kernel crash", done: true, at: now.getTime(), sessionId: history[0]!.id, turns: 4 }] });
   assert.match(JSON.parse(String(marked.calls[0]!.init.body)).messages[0].content, /Other areas: tilde/);
+});
+
+test("status lines are saved with the names, and after a long gap the packet carries the welcome back", async () => {
+  const history: Session[] = [];
+  const then = new Date(2026, 10, 24, 9);
+  await sendTurn(history, "the tilde kernel crashed again", { apiKey: "k", model: "m", now: then, fetch: fakeApi("Ugh.\n<topics>tilde / kernel crash: repro found, fix next</topics>").fetch });
+  assert.deepEqual(history[0]!.turns[0]!.topics, ["tilde / kernel crash: repro found, fix next"]);
+  const api = fakeApi("Hey!");
+  const result = await sendTurn(history, "hey", { apiKey: "k", model: "m", now, fetch: api.fetch, welcome: { lastAt: then.getTime() } });
+  const body = JSON.parse(String(api.calls[0]!.init.body));
+  assert.ok(body.system[0].text.includes(STATUS_NOTE));
+  assert.match(body.messages[0].content, /Welcome back: the user's last message was 2 days ago\.[\s\S]*- tilde \/ kernel crash: repro found, fix next/);
+  assert.equal(result.welcome!.threads[0]!.status, "repro found, fix next");
+  // Within the gap there's none.
+  const soon = fakeApi("ok");
+  const quiet = await sendTurn(history, "and?", { apiKey: "k", model: "m", now, fetch: soon.fetch, welcome: { lastAt: now.getTime() - 60_000 } });
+  assert.equal(quiet.welcome, undefined);
+  assert.doesNotMatch(JSON.stringify(JSON.parse(String(soon.calls[0]!.init.body)).messages), /Welcome back/);
 });
 
 test("a reply that's only the topics line is retried once like an empty one, and its names still come from the answer", async () => {

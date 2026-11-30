@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { messagePrompt, parseTopic, PROFILES, splitTopics, topicList, topicTree, TOPICS_NOTE, type Session, type TopicTree } from "../src/index.ts";
+import { messagePrompt, parseTopic, PROFILES, splitTopics, STATUS_NOTE, topicList, topicSystem, topicTree, TOPICS_NOTE, welcomeBack, type Profile, type Session, type TopicTree } from "../src/index.ts";
 
 // A fake embedder with one axis per subject: a name points along each subject as often as it uses its words.
 const AXES = [/beep|packet|topic/g, /tilde|gpu|kernel/g, /garden|tomato|soil/g, /sidebar|ui/g, /crash|bug/g];
@@ -153,7 +153,7 @@ test("messagePrompt adds the topics note to the system prompt and the topic list
   const history = [day(1, ["beep / topic sidebar"]), { ...day(2), turns: [{ role: "user" as const, content: "the topic sidebar again", topics: ["beep / topic sidebar"] }, { role: "assistant" as const, content: "ok" }] }];
   const input = { system: "S", history, message: "and the sidebar?", currentSessionId: history[1]!.id, embed, topics: { now: at(2) } };
   const on = messagePrompt({ ...input, profile: PROFILES.claude });
-  assert.equal(on.prompt.system, `S\n\n${TOPICS_NOTE}`);
+  assert.equal(on.prompt.system, `S\n\n${TOPICS_NOTE} ${STATUS_NOTE}`);
   assert.match(String(on.prompt.messages[0]!.content), /^<packet>[\s\S]*Topic list \(area \/ thread\):\nRecent: beep \/ topic sidebar\n<\/packet>$/);
   // Saved turns go out as role and content only: the API refuses the topics field.
   assert.ok(on.prompt.messages.every((m) => !("topics" in m)));
@@ -168,4 +168,99 @@ test("the topic list's time is the caller's: an old thread drops out of it once 
   const late = messagePrompt({ system: "S", history, message: "hi", profile: PROFILES.claude, topics: { now: at(1) + 40 * DAY } });
   assert.match(late.block, /Other areas: garden$/);
   assert.doesNotMatch(late.block, /Recent:/);
+});
+
+test("a status after a colon rides on the topics line, keeps its case, and comes off with the rest", () => {
+  assert.deepEqual(splitTopics("Merged.\n<topics>Beep / Nested Topics: PR #28 open,  merge threshold under test; tilde / kernel crash [done]: fixed in v2; garden: waiting on the soil test [done]</topics>"), {
+    reply: "Merged.",
+    topics: ["beep / nested topics: PR #28 open, merge threshold under test", "tilde / kernel crash [done]: fixed in v2", "garden / general [done]: waiting on the soil test"],
+  });
+  assert.deepEqual(parseTopic("beep / docs:"), { area: "beep", thread: "docs", done: false }, "an empty status is none");
+  assert.deepEqual(parseTopic("beep / docs: see a/b"), { area: "beep", thread: "docs", done: false, status: "see a/b" }, "a slash in the status stays in it");
+  assert.equal(parseTopic(`beep / docs: ${"x".repeat(300)}`)!.status!.length, 160);
+  // The duplicate check is by name, so a second status for the same thread doesn't add a fourth topic.
+  assert.deepEqual(splitTopics("x <topics>a / b: one; a / b: two</topics>").topics, ["a / b: one"]);
+});
+
+test("each thread keeps its status lines in order with their turns, and the newest wins", () => {
+  const history = [
+    day(1, ["beep / topic sidebar: sketching the layout"]),
+    day(2, ["beep / sidebar topic: PR #28 open"], ["garden / tomato soil"]),
+    day(3, ["beep / topic sidebar"]),
+  ];
+  const t = find(topicTree(history, { embed }), "beep", "topic sidebar")!;
+  assert.equal(t.status, "PR #28 open", "a later mention with no status keeps the last one");
+  assert.deepEqual(t.statuses, [
+    { text: "sketching the layout", ref: { sessionId: history[0]!.id, turn: 0 }, at: at(1) },
+    { text: "PR #28 open", ref: { sessionId: history[1]!.id, turn: 0 }, at: at(2) },
+  ]);
+  const g = find(topicTree(history, { embed }), "garden", "tomato soil")!;
+  assert.equal(g.status, undefined);
+  assert.deepEqual(g.statuses, []);
+});
+
+test("the status note goes with the topics note only on profiles with status lines", () => {
+  assert.equal(topicSystem("S", PROFILES.claude), `S\n\n${TOPICS_NOTE} ${STATUS_NOTE}`);
+  assert.equal(topicSystem("S", { topics: true }), `S\n\n${TOPICS_NOTE}`);
+  assert.equal(topicSystem("S", PROFILES.smallLocal as Profile), "S");
+});
+
+const HOUR = 3_600_000;
+
+test("welcome back names the newest active threads, counts the rest, and picks one quiet thread that isn't done", () => {
+  const history = [
+    day(1, ["garden / tomato soil: waiting on the soil test"]),
+    day(2, ["tilde / kernel crash [done]: fixed"]),
+    day(15, ["beep / docs: plan rewritten"], ["beep / evals"]),
+    day(16, ["tilde / webgpu port: shaders compile"], ["beep / topic sidebar: PR #28 open"]),
+  ];
+  const tree = topicTree(history, { embed, now: at(17) });
+  const w = welcomeBack(tree, at(17), { lastAt: at(16) })!;
+  assert.deepEqual(w.threads.map((t) => t.name), ["topic sidebar", "webgpu port", "evals"], "newest first; same day, the later turn first");
+  assert.equal(w.others, 1);
+  assert.equal(w.wildcard!.name, "tomato soil", "quiet and open; the done thread is never one");
+  assert.equal(w.hours, 24);
+  assert.equal(
+    w.text,
+    [
+      "Welcome back: the user's last message was 24 hours ago. You may open with a short, friendly catch-up, a line or two like a friend would say it, not a list or a dashboard, then answer what they said.",
+      "Where things stand, most recent first:",
+      "- beep / topic sidebar: PR #28 open",
+      "- tilde / webgpu port: shaders compile",
+      "- beep / evals (no status yet)",
+      'Plus 1 other active thread: don\'t name it, fold it into something like "plus a couple other things".',
+      "An older thread still open: garden / tomato soil: waiting on the soil test. Bring it back only if it fits what the user just said, with a fresh angle, not a reminder or a nag.",
+    ].join("\n"),
+  );
+  assert.equal(welcomeBack(tree, at(17), { lastAt: at(17) - 7 * HOUR }), undefined, "under the gap");
+  assert.ok(welcomeBack(tree, at(17), { lastAt: at(17) - 7 * HOUR, gapHours: 6 }), "the gap is a setting");
+  assert.equal(welcomeBack(topicTree([day(1)], { now: at(5) }), at(5), { lastAt: at(1) }), undefined, "nothing open, no note");
+});
+
+test("the wildcard rotates through the quiet threads in a fixed order and never comes twice in a row", () => {
+  const history = [day(1, ["garden / tomato soil"]), day(2, ["house / gutters"]), day(3, ["car / brakes"]), day(20, ["beep / docs"])];
+  const tree = topicTree(history, { embed, now: at(21) });
+  const pick = (previous?: string) => welcomeBack(tree, at(21), { lastAt: at(20), previous })!.wildcard?.id;
+  const seen = [pick()];
+  for (let i = 0; i < 4; i++) seen.push(pick(seen.at(-1)));
+  assert.deepEqual(seen, ["car / brakes", "house / gutters", "garden / tomato soil", "car / brakes", "house / gutters"], "most recently mentioned first, wrapping around");
+  assert.equal(pick("gone / thread"), seen[0], "a previous pick that's no longer quiet starts the order over");
+  // With one quiet thread, it isn't brought back twice in a row.
+  const one = topicTree([day(1, ["garden / tomato soil"]), day(20, ["beep / docs"])], { embed, now: at(21) });
+  const only = welcomeBack(one, at(21), { lastAt: at(20) })!.wildcard!;
+  assert.equal(welcomeBack(one, at(21), { lastAt: at(20), previous: only.id })!.wildcard, undefined);
+});
+
+test("messagePrompt adds the welcome back to the packet after a long gap, only when asked, and only with status lines", () => {
+  const history = [day(1, ["garden / tomato soil: waiting on the soil test"]), day(10, ["beep / docs: plan rewritten"])];
+  const input = { system: "S", history, message: "hey, I'm back", profile: PROFILES.claude, embed };
+  const back = messagePrompt({ ...input, topics: { now: at(12), welcome: {} } });
+  assert.match(back.block, /\n\nWelcome back: the user's last message was 2 days ago\.[\s\S]*- beep \/ docs: plan rewritten\nAn older thread still open: garden \/ tomato soil: waiting on the soil test\./);
+  assert.equal(back.welcome!.wildcard!.name, "tomato soil");
+  assert.match(String(back.prompt.messages[0]!.content), /Welcome back/);
+  assert.equal(messagePrompt({ ...input, topics: { now: at(12) } }).welcome, undefined, "not asked for: side threads don't ask");
+  assert.equal(messagePrompt({ ...input, topics: { now: at(10) + 2 * HOUR, welcome: {} } }).welcome, undefined, "the gap defaults to the newest session's time");
+  assert.ok(messagePrompt({ ...input, topics: { now: at(10) + 2 * HOUR, welcome: { lastAt: at(9) } } }).welcome, "the caller's last message time wins");
+  assert.equal(messagePrompt({ ...input, profile: { ...PROFILES.claude, statuses: false }, topics: { now: at(12), welcome: {} } }).welcome, undefined);
+  assert.doesNotMatch(messagePrompt({ ...input, profile: PROFILES.smallLocal, topics: { now: at(12), welcome: {} } }).sent, /Welcome back/);
 });
