@@ -118,19 +118,31 @@ async function token(env: Env): Promise<string> {
   return auth.access_token;
 }
 
-async function gh(env: Env, path: string, method = "GET", body?: unknown) {
+/** A GitHub REST call. `accept` and `text` are for diffs (the shell's `gh pr diff`). */
+export async function gh(env: Env, path: string, method = "GET", body?: unknown, opts: { accept?: string; text?: boolean } = {}) {
   const res = await (env.fetch ?? fetch)(REST + path, {
     method,
     cache: "no-store",
-    headers: { Authorization: `Bearer ${await token(env)}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", ...(body ? { "Content-Type": "application/json" } : {}) },
+    headers: { Authorization: `Bearer ${await token(env)}`, Accept: opts.accept ?? "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", ...(body ? { "Content-Type": "application/json" } : {}) },
     body: body ? JSON.stringify(body) : undefined,
   });
+  if (opts.text && res.ok) return res.text();
   const data = await res.json().catch(() => null);
   if (!res.ok) throw Object.assign(new Error(data?.message ?? `GitHub API error ${res.status}`), { status: res.status });
   return data;
 }
 
 export const login = async (env: Env): Promise<string> => (await gh(env, "/user")).login;
+
+/** For isomorphic-git: the token as a password. Throws "Sign in to GitHub in Settings first." when signed out. */
+export const gitAuth = async (env: Env) => ({ username: "x-access-token", password: await token(env) });
+
+/** Who the shell's commits are by: the GitHub account, with its private noreply address; signed out, just "Beep". */
+export async function commitAuthor(env: Env): Promise<{ name: string; email: string }> {
+  if (!signedIn(env)) return { name: "Beep", email: "beep@users.noreply.github.com" };
+  const u = await gh(env, "/user");
+  return { name: u.name || u.login, email: `${u.id}+${u.login}@users.noreply.github.com` };
+}
 
 interface GhRepo {
   name: string;

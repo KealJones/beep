@@ -2,7 +2,7 @@
 // No DOM here, so the test can run it in Node with a fake fetch.
 
 import { estimateTokens, messagePrompt, PROFILES, type CostCall, type Embed, type Session } from "@beep/core";
-import { costOf, usageOf, decide, DEFAULT_PERMISSIONS, offeredTools, siteOf, spentLastHour, type Permissions, type Spend, type Usage } from "./permissions.ts";
+import { costOf, usageOf, decide, DEFAULT_PERMISSIONS, githubRule, offeredTools, siteOf, spentLastHour, type Permissions, type Spend, type Usage } from "./permissions.ts";
 import { runTool, toolDefs, type ToolContext } from "./tools.ts";
 
 // The "best guess" trust note is off here: the R&D loop's 50-question run found it about tripled searches and doubled tokens with no accuracy gain.
@@ -12,7 +12,7 @@ export const PROFILE = PROFILES.claude;
 export const MAX_ROUNDS = 12;
 
 export const SYSTEM =
-  "You are a helpful assistant in a long-running chat with the user. Each message comes with a packet of what seemed relevant from your past chats with them. Use it when it helps. If it doesn't say and you don't know, say so instead of guessing. You also have tools: a bash shell whose /home files stay in this browser, a search of all your past chats, and web search and fetch. Write like you're texting a friend: plain and conversational, no headings or tables.";
+  "You are a helpful assistant in a long-running chat with the user. Each message comes with a packet of what seemed relevant from your past chats with them. Use it when it helps. If it doesn't say and you don't know, say so instead of guessing. You also have tools: a bash shell (with git and gh) whose /home and /repos files stay in this browser, a search of all your past chats, and web search and fetch. Write like you're texting a friend: plain and conversational, no headings or tables.";
 
 export const VOICE_NOTE =
   "You're on a voice call: your reply is read aloud. Keep it short and spoken, with no lists, links, code or markdown. Their message was dictated by speech recognition, so words may be misheard (\"get\" for \"git\"): read it charitably and only ask if it's truly unclear.";
@@ -31,8 +31,10 @@ export interface TurnOptions {
   model: string;
   now?: Date;
   fetch?: typeof fetch;
-  /** Where the shell keeps /home (localStorage when left out). */
+  /** localStorage when left out: the GitHub sign-in, and where /home used to be kept. */
   store?: ToolContext["store"];
+  /** Where the shell keeps /home and /repos (the browser's LightningFS when left out). */
+  disk?: ToolContext["disk"];
   /** On a voice call the reply is read aloud, so the model is asked to keep it short and speakable. */
   voice?: boolean;
   /** How many of today's latest turns go word for word; the packet searches everything else. */
@@ -72,6 +74,10 @@ export interface Ask {
   label: string;
   detail: string;
   site?: string;
+  /** What "Always allow" remembers for a GitHub write (Permissions.grants). */
+  grant?: string;
+  /** Ask every time: no "Always allow". */
+  fresh?: boolean;
 }
 
 /** One tool call in a turn, as the chat shows it. */
@@ -109,7 +115,7 @@ export async function sendTurn(history: Session[], message: string, opts: TurnOp
   const { packet, sent, prompt } = messagePrompt({ system, history: searchable, message, profile, currentSessionId: today, embed: opts.embed, note: opts.note, mutedRules: opts.mutedRules });
   const messages: unknown[] = [...prompt.messages];
   withAttachments(messages, opts.attachments);
-  const { answer, steps, calls } = await runModel(prompt.system, messages, opts, { history: searchable, profile, store: opts.store, fetch: opts.fetch, embed: opts.embed });
+  const { answer, steps, calls } = await runModel(prompt.system, messages, opts, { history: searchable, profile, store: opts.store, disk: opts.disk, fetch: opts.fetch, embed: opts.embed });
   // What stood in for the history: the packet and the turns sent raw (the cost meter takes these out for a classic chat).
   const context = (sent ? packet.tokens : 0) + packet.recentTurns.reduce((n, t) => n + estimateTokens(t.content), 0);
 
@@ -220,7 +226,14 @@ async function gated(name: string, input: Record<string, unknown>, perms: Permis
   if (rule === "deny") return { output: "The user's settings block this tool.", isError: true, label };
   if (rule === "ask" && !(await opts.approve?.({ tool: name, label: name === "bash" ? "Run this command?" : "Search your past chats?", detail: name === "bash" ? String(input.command ?? "") : String(input.query ?? "") })))
     return { output: "The user said no to this.", isError: true, label };
-  return runTool(name, input, ctx);
+  // A push or GitHub write inside the command asks on its own; `fresh` (workflow changes) asks even after "Always allow".
+  // "Always allow" there remembers that one grant (repo + branch, or repo + action), not every GitHub write.
+  const askGitHub = async (ask: { label: string; detail: string; grant?: string; fresh?: boolean }) => {
+    const r = githubRule(perms, ask);
+    if (r !== "ask") return r === "allow";
+    return Boolean(await opts.approve?.({ tool: "github_write", ...ask }));
+  };
+  return runTool(name, input, { ...ctx, approve: opts.approve ? askGitHub : undefined });
 }
 
 interface Block {

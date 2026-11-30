@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import fs from "node:fs";
+import path from "node:path";
 import type { Session } from "@beep/core";
 import { dayLabel, sendTurn } from "../src/chat.ts";
+import { tempDisk } from "./disk.ts";
 
 function fakeApi(answer: string, status = 200) {
   const calls: { url: string; init: RequestInit }[] = [];
@@ -85,11 +88,12 @@ test("tool calls run and go back until the model answers", async () => {
     sent.push(JSON.parse(String(init.body)));
     return new Response(JSON.stringify(replies[sent.length - 1]), { status: 200 });
   }) as unknown as typeof globalThis.fetch;
+  const disk = tempDisk();
   const store = new Map<string, string>();
   const history: Session[] = [];
   const seen: string[] = [];
   const result = await sendTurn(history, "what's 6 times 7?", {
-    apiKey: "k", model: "claude-sonnet-5-5", now, fetch,
+    apiKey: "k", model: "claude-sonnet-5-5", now, fetch, disk,
     store: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => void store.set(k, v) },
     onStep: (steps) => seen.push(steps.map((s) => `${s.label}${s.running ? " (running)" : ""}`).join(" | ")),
   });
@@ -105,7 +109,7 @@ test("tool calls run and go back until the model answers", async () => {
   const bashLabel = "$ echo 6*7 | bc > /home/n.txt; cat /home/n.txt";
   assert.deepEqual(seen, [`${bashLabel} (running)`, bashLabel, `${bashLabel} | searched the web for “answer”`]);
   assert.deepEqual(result.steps[0], { label: bashLabel, output: "42\n" });
-  assert.deepEqual(JSON.parse(store.get("beep:files")!), { "/home/n.txt": "42\n" });
+  assert.equal(fs.readFileSync(path.join(disk.root, "home/n.txt"), "utf8"), "42\n");
   // Only the question and the final answer join the history.
   assert.deepEqual(history[0]!.turns.map((t) => t.content), ["what's 6 times 7?", "It's 42."]);
 });

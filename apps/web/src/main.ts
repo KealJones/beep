@@ -8,7 +8,7 @@ import * as T from "./threads.ts";
 import { extractRules } from "@beep/core";
 import * as Voice from "./voice.ts";
 import * as GH from "./github.ts";
-import { FILES_KEY, resetShell } from "./tools.ts";
+import { clearFiles, FILES_KEY, homeFiles, replaceHome } from "./tools.ts";
 import { dayName, topics } from "./topics.ts";
 import { loadEmbedder } from "./embedder.ts";
 import type { Embed } from "@beep/core";
@@ -133,6 +133,14 @@ function renderRules() {
     });
     row.append(el("span", "", name), sel);
     return row;
+  }), ...(perms.grants ?? []).map((grant) => {
+    // Remembered GitHub writes ("Always allow" on a push or merge), each removable.
+    const row = el("div", "rule-row");
+    const del = btn("", "✕");
+    del.setAttribute("aria-label", `Stop allowing ${grant}`);
+    del.addEventListener("click", () => ((perms.grants = perms.grants!.filter((g) => g !== grant)), savePerms(), renderRules()));
+    row.append(el("span", "", `Always allowed: ${grant}`), del);
+    return row;
   }));
   $("site-rules").replaceChildren(...Object.entries(perms.sites).map(([host, rule]) => {
     const row = el("div", "rule-row");
@@ -168,16 +176,20 @@ const approver = (where: HTMLElement, signal?: AbortSignal) => (ask: Ask) =>
     const acts = el("div", "acts");
     const choose = (ok: boolean, always = false) => {
       if (always) {
-        if (ask.site) perms.sites[ask.site] = "allow";
+        // A GitHub write remembers only its own grant (one repo + branch or action), never the whole rule.
+        if (ask.grant) perms.grants = [...new Set([...(perms.grants ?? []), ask.grant])];
+        else if (ask.site) perms.sites[ask.site] = "allow";
         else perms.tools[ask.tool] = "allow";
         savePerms();
         renderRules();
       }
-      acts.replaceWith(el("div", "done", ok ? (always ? `Allowed, and won't ask again for ${ask.site ?? P.TOOL_NAMES[ask.tool] ?? ask.tool}.` : "Allowed.") : "Not allowed."));
+      acts.replaceWith(el("div", "done", ok ? (always ? `Allowed, and won't ask again for ${ask.grant ?? ask.site ?? P.TOOL_NAMES[ask.tool] ?? ask.tool}.` : "Allowed.") : "Not allowed."));
       resolve(ok);
     };
     const yes = action("Allow", () => choose(true), true);
-    acts.append(yes, action(ask.site ? `Always allow ${ask.site}` : "Always allow", () => choose(true, true)), action("Don't", () => choose(false)));
+    acts.append(yes);
+    if (!ask.fresh) acts.append(action(ask.site ? `Always allow ${ask.site}` : "Always allow", () => choose(true, true)));
+    acts.append(action("Don't", () => choose(false)));
     card.append(acts);
     row.append(card);
     where.append(row);
@@ -465,6 +477,7 @@ function renderSidebar() {
 
   // Data
   const messages = history.reduce((n, s) => n + s.turns.length, 0);
+  // shortcut: counts localStorage only, not the shell's files and clones in IndexedDB; add navigator.storage.estimate() if that matters.
   const bytes = ["beep:history", "beep:packets", FILES_KEY].reduce((n, k) => n + (localStorage.getItem(k)?.length ?? 0), 0);
   $("stats").replaceChildren(stat(messages, "messages"), stat(history.length, "days"), stat(`${bytes ? Math.max(1, Math.round(bytes / 1024)) : 0} KB`, "stored"));
   renderCost();
@@ -563,8 +576,9 @@ function jumpTo(key: string) {
   setTimeout(() => row.classList.remove("flash"), 1600);
 }
 
-$("export").addEventListener("click", () => {
-  const blob = new Blob([JSON.stringify({ history, packets, files: load(FILES_KEY, {}) }, null, 2)], { type: "application/json" });
+$("export").addEventListener("click", async () => {
+  const files = await homeFiles().catch(() => ({}));
+  const blob = new Blob([JSON.stringify({ history, packets, files }, null, 2)], { type: "application/json" });
   const a = el("a") as HTMLAnchorElement;
   a.href = URL.createObjectURL(blob);
   a.download = `beep-${new Date().toISOString().slice(0, 10)}.json`;
@@ -588,8 +602,7 @@ $<HTMLInputElement>("import").addEventListener("change", async (e) => {
     for (const k of Object.keys(packets)) delete packets[k];
     Object.assign(packets, typeof data.packets === "object" && data.packets ? data.packets : {});
     const files = data.files && typeof data.files === "object" ? Object.entries(data.files).filter(([p, c]) => p.startsWith("/home/") && typeof c === "string") : [];
-    localStorage.setItem(FILES_KEY, JSON.stringify(Object.fromEntries(files)));
-    resetShell();
+    await replaceHome(Object.fromEntries(files) as Record<string, string>);
     saveChat();
     GH.resend(ghEnv);
     saveToGitHub();
@@ -600,12 +613,12 @@ $<HTMLInputElement>("import").addEventListener("change", async (e) => {
   }
 });
 
-$("clear").addEventListener("click", () => {
-  if (!confirm("Delete the whole chat and its files from this browser? This can't be undone. Export first if you want a copy.")) return;
+$("clear").addEventListener("click", async () => {
+  if (!confirm("Delete the whole chat and its files (and the shell's git clones) from this browser? This can't be undone. Export first if you want a copy.")) return;
   GH.skipDays(ghEnv, history.map((s) => s.id));
   history.length = 0;
   localStorage.removeItem(FILES_KEY);
-  resetShell();
+  await clearFiles().catch((e) => alert(`The shell's files couldn't be deleted: ${e?.message ?? e}`));
   for (const k of Object.keys(packets)) delete packets[k];
   saveChat();
   GH.resend(ghEnv);
