@@ -60,6 +60,18 @@ export interface MessagePromptInput extends BuildPacketInput {
   note?: string;
 }
 
+/** Said on a forced last round (tools off), so the model reports where it got to instead of returning nothing. */
+export const LAST_ROUND_NOTE =
+  "No more tool calls this turn. Reply to the user now in plain text: what you did, where it stands, and what's left.";
+
+/** The messages with a note added to the end of the last user message (or as one), for that one request only. */
+export function withNote<T extends { role: string; content: unknown }>(messages: T[], note: string): T[] {
+  const last = messages.at(-1);
+  if (last?.role !== "user") return [...messages, { role: "user", content: note } as unknown as T];
+  const blocks = typeof last.content === "string" ? [{ type: "text", text: last.content }] : (last.content as unknown[]);
+  return [...messages.slice(0, -1), { ...last, content: [...blocks, { type: "text", text: note }] }];
+}
+
 export const PREFETCH_ID = "toolu_beep_prefetch";
 export const CODE_PREFETCH_ID = "toolu_beep_prefetch_code";
 export const PREFETCH_NOTE =

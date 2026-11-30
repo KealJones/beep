@@ -10,8 +10,9 @@ import type { Pfs } from "./workspace.ts";
 
 export interface Author { name: string; email: string }
 /** One thing to ask the user about. `grant`: what "Always allow" remembers (one repo + branch, or one repo + action).
- *  `fresh`: ask every time, never remembered (pushes that change .github/workflows/). */
-export interface Ask { label: string; detail: string; grant?: string; fresh?: boolean }
+ *  `fresh`: ask every time, never remembered (pushes that change .github/workflows/).
+ *  `branch`: set on pushes, so "Do whatever" can let anything but main/master/gh-pages through (workflow changes still ask). */
+export interface Ask { label: string; detail: string; grant?: string; fresh?: boolean; branch?: string }
 
 /** The grant for pushing one branch of one repo. */
 export const pushGrant = (repo: string, branch: string) => `push ${repo.toLowerCase()} ${branch}`;
@@ -208,7 +209,7 @@ export async function push(d: GitDeps, name: string, named?: string): Promise<Re
   if (workflows.length || pushPolicy(branch) === "ask") {
     if (!d.approve) return no(`Pushing to ${branch} needs the user's OK, and no one is here to give it. Push an ${AGENT_PREFIX} branch instead.`);
     const detail = [...commits.map((c) => `${c.oid.slice(0, 7)} ${c.message}`), ...(workflows.length ? ["", `Changes GitHub Actions workflows: ${workflows.join(", ")}`] : [])].join("\n");
-    if (!(await d.approve({ label: `Push ${commits.length} ${commits.length === 1 ? "commit" : "commits"} to ${branch} in ${where}?`, detail, ...(workflows.length ? { fresh: true } : { grant: pushGrant(where, branch) }) })))
+    if (!(await d.approve({ label: `Push ${commits.length} ${commits.length === 1 ? "commit" : "commits"} to ${branch} in ${where}?`, detail, branch, ...(workflows.length ? { fresh: true } : { grant: pushGrant(where, branch) }) })))
       return no(`The user didn't allow pushing to ${branch} in ${where}. Don't try again; ask them how they'd like to go on (for example, push an ${AGENT_PREFIX} branch and open a pull request).`);
   }
   let r;

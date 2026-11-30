@@ -39,7 +39,7 @@ for (const old of Object.keys(localStorage).filter((k) => k.startsWith("long-con
   }
 }
 
-// shortcut: localStorage caps out around 5 MB; move to IndexedDB once a chat gets near that.
+// History and threads stay in localStorage (it caps out around 5 MB); packets live in IndexedDB (see loadPackets).
 const load = <T>(key: string, fallback: T): T => {
   try {
     return JSON.parse(localStorage.getItem(key) ?? "null") ?? fallback;
@@ -50,12 +50,18 @@ const load = <T>(key: string, fallback: T): T => {
 const saveChat = () => {
   try {
     localStorage.setItem("beep:history", JSON.stringify(history));
-    localStorage.setItem("beep:packets", JSON.stringify(packets));
     localStorage.setItem("beep:threads", JSON.stringify(threads));
   } catch {
     setStatus("Couldn't save to this browser's storage. Export your chat so nothing is lost.");
   }
+  // Packets go to IndexedDB, and only once the saved ones are in, so an early save can't write over them.
+  if (packetsReady)
+    Files.savePackets(packets).then(
+      () => localStorage.removeItem("beep:packets"),
+      () => setStatus("Couldn't save packets to this browser's storage. Export your chat so nothing is lost."),
+    );
 };
+let packetsReady = false;
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const app = document.querySelector<HTMLElement>(".app")!;
@@ -73,7 +79,19 @@ const scrim = $("scrim");
 const search = $<HTMLInputElement>("search");
 
 const history: Session[] = load("beep:history", []);
+// Packets from before they moved to IndexedDB come from localStorage once; loadPackets merges them in and clears it.
 const packets: Packets = load("beep:packets", {});
+const packetsLoaded = Files.loadPackets<Packets>()
+  .then((saved) => {
+    // What this page already has (old localStorage packets, a pull, a reply) is newer than what was saved.
+    for (const [k, v] of Object.entries(saved ?? {})) packets[k] ??= v;
+  })
+  .catch(() => setStatus("Couldn't read packets from this browser's storage; older packets may not show."))
+  .finally(() => {
+    packetsReady = true;
+    saveChat();
+    renderLog();
+  });
 const threads: T.Thread[] = load("beep:threads", []);
 const perms: P.Permissions = { ...P.DEFAULT_PERMISSIONS, ...load<Partial<P.Permissions>>("beep:permissions", {}) };
 // shortcut: undone rules live in this browser only; sync them with the chat if undo on one device should hold on all.
@@ -408,7 +426,8 @@ function signOut() {
 }
 
 // One sync at a time; each one sends whatever is new by then.
-let ghQueue = Promise.resolve();
+// Waits for the saved packets, so a startup pull or sync never works from a half-loaded set.
+let ghQueue: Promise<unknown> = packetsLoaded;
 /** Threads with each turn's whole tool records in place of the trimmed copies they keep here. */
 async function withFullSteps(list: T.Thread[]): Promise<T.Thread[]> {
   return Promise.all(

@@ -38,6 +38,19 @@ test("Always allow on a GitHub write covers that one repo + branch (or action); 
   assert.equal(siteOf("not a url"), null);
 });
 
+test("Do whatever pushes any branch but main/master/gh-pages without asking; workflow changes still ask", () => {
+  const auto = perms({ preset: "auto" });
+  assert.equal(githubRule(auto, { branch: "feature/x", grant: "push k/demo feature/x" }), "allow");
+  assert.equal(githubRule(auto, { branch: "feature/x", fresh: true }), "ask", "a workflow change can run with the repo's secrets");
+  assert.equal(githubRule(auto, { branch: "gh-pages", grant: "push k/demo gh-pages" }), "ask", "gh-pages deploys a live site");
+  assert.equal(githubRule(auto, { branch: "main", grant: "push k/demo main" }), "ask");
+  assert.equal(githubRule(auto, { branch: "master", fresh: true }), "ask");
+  assert.equal(githubRule(auto, { grant: "merge k/demo" }), "ask", "merges still ask");
+  assert.equal(githubRule(perms({ preset: "risky" }), { branch: "feature/x" }), "ask", "only under Do whatever");
+  assert.equal(githubRule(perms({ preset: "auto", tools: { github_write: "ask" } }), { branch: "feature/x" }), "ask", "an explicit GitHub rule wins");
+  assert.equal(githubRule(perms({ preset: "auto", tools: { github_write: "deny" } }), { branch: "feature/x" }), "deny");
+});
+
 test("web tools that need asking become stand-ins, and an OK turns the real one on for that site", () => {
   const defs = toolDefs("claude-sonnet-5-5");
   const names = (p: Permissions, a = new Set<string>()) => offeredTools(defs, p, a).map((d) => d.name);
@@ -94,9 +107,8 @@ test("approving a site turns web_fetch on for it in the next call", async () => 
 test("the spending cap stops a turn before the next call, under every preset", async () => {
   const a = api({ name: "search_history", input: { query: "x" } });
   const log = [{ at: Date.now(), usd: 0.998 }];
-  await assert.rejects(
-    sendTurn([], "hi", { apiKey: "k", model: "claude-opus-5-5", fetch: a.fetch, permissions: perms({ preset: "auto", capPerHour: 1 }), spend: { log, record: (s) => log.push(s) } }),
-    /spending cap of \$1 an hour/,
-  );
+  // The tool already ran, so the turn is kept, saying the cap is where it stopped.
+  const r = await sendTurn([], "hi", { apiKey: "k", model: "claude-opus-5-5", fetch: a.fetch, permissions: perms({ preset: "auto", capPerHour: 1 }), spend: { log, record: (s) => log.push(s) } });
+  assert.match(r.answer, /Stopped before finishing: .*spending cap of \$1 an hour/);
   assert.equal(a.bodies.length, 1, "the first call went, the second was stopped");
 });
