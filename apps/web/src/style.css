@@ -156,6 +156,12 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
   background: linear-gradient(to bottom, transparent, var(--bg) 85%);
 }
 .composer > * { pointer-events: auto; }
+/* Sits just above the composer, out of its flow, so showing it doesn't change --composer-h. */
+.to-bottom {
+  position: absolute; top: -26px; left: 50%; transform: translateX(-50%); width: 36px; height: 36px; border-radius: 50%;
+  display: grid; place-items: center; border: 1px solid var(--line); background: var(--panel); color: var(--fg); box-shadow: var(--shadow);
+}
+.to-bottom[hidden] { display: none; }
 .composer > * { max-width: 720px; margin-inline: auto; }
 .status { margin: 0 auto 6px; min-height: 0; font-size: 0.82rem; color: var(--danger); text-align: center; }
 .status:empty { display: none; }
@@ -176,6 +182,8 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .pill .dictate { background: none; color: var(--muted, #888); }
 .pill .dictate[aria-pressed="true"] { color: var(--danger); }
 #call[aria-pressed="true"] { background: var(--danger); }
+#call.pending { background: var(--muted); animation: pulse 1.2s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: 0.45; } }
 
 /* Settings */
 dialog {
@@ -184,7 +192,7 @@ dialog {
 dialog::backdrop { background: rgb(0 0 0 / 0.35); backdrop-filter: blur(2px); }
 dialog h2 { margin: 0 0 14px; font-size: 1.1rem; }
 dialog label { display: block; font-size: 0.85rem; font-weight: 600; margin-top: 12px; }
-dialog input, dialog select { display: block; width: 100%; margin-top: 5px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--bg); font-weight: 400; }
+dialog input, dialog select, dialog textarea { display: block; width: 100%; margin-top: 5px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--bg); font-weight: 400; }
 dialog h3 { margin: 20px 0 0; padding-top: 14px; border-top: 1px solid var(--line); font-size: 0.95rem; }
 dialog a { color: var(--accent); }
 .gh-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
@@ -217,6 +225,8 @@ dialog a { color: var(--accent); }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 .bubble.still { animation: none; }
 .row.pending .bubble { opacity: 0.7; }
+/* What a call is hearing, before it's sent. */
+.row.ghost .bubble { background: none; color: var(--muted); font-style: italic; box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--me) 35%, transparent); }
 /* Long-press opens the message menu, so the phone's own text callout stays out of the way (Copy is in the menu). */
 .bubble { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 @media (hover: hover) { .bubble { -webkit-user-select: text; user-select: text; } }

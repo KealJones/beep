@@ -158,8 +158,8 @@ $("site-add").addEventListener("click", () => {
   renderRules();
 });
 
-/** Shows an ask as a card in a chat log and waits for a tap. "Always" saves the rule, so it's not asked again. */
-const approver = (where: HTMLElement) => (ask: Ask) =>
+/** Shows an ask as a card in a chat log and waits for a tap. "Always" saves the rule, so it's not asked again. A cancelled turn counts as "Don't". */
+const approver = (where: HTMLElement, signal?: AbortSignal) => (ask: Ask) =>
   new Promise<boolean>((resolve) => {
     const row = el("div", "row assistant");
     const card = el("div", "approval");
@@ -183,6 +183,7 @@ const approver = (where: HTMLElement) => (ask: Ask) =>
     where.append(row);
     where.scrollTop = where.scrollHeight;
     yes.focus();
+    signal?.addEventListener("abort", () => acts.isConnected && choose(false), { once: true });
   });
 $("show-key").addEventListener("click", (e) => {
   const show = keyInput.type === "password";
@@ -722,8 +723,8 @@ form.addEventListener("submit", (event) => {
   void ask(input.value.trim());
 });
 
-/** Sends one message and shows the reply. Returns the reply, or null when nothing was sent or it failed. */
-async function ask(message: string, voice = false): Promise<string | null> {
+/** Sends one message and shows the reply. Returns the reply, or null when nothing was sent, it failed, or `signal` cancelled it. */
+async function ask(message: string, voice = false, signal?: AbortSignal): Promise<string | null> {
   const files = voice ? [] : mainFiles.files.slice();
   if (!message && !files.length) return null;
   const apiKey = keyInput.value.trim();
@@ -743,10 +744,13 @@ async function ask(message: string, voice = false): Promise<string | null> {
   log.querySelector(".empty")?.remove();
   log.append(pending);
   log.scrollTop = log.scrollHeight;
-  return mainLane.run(() => reply(message, files, voice, apiKey, pending));
+  // A cancelled turn (a call heard more words before the reply came) leaves no bubble; the call sends it again whole.
+  signal?.addEventListener("abort", () => pending.remove(), { once: true });
+  return mainLane.run(() => reply(message, files, voice, apiKey, pending, signal));
 }
 
-async function reply(message: string, files: Attachment[], voice: boolean, apiKey: string, pending: HTMLElement): Promise<string | null> {
+async function reply(message: string, files: Attachment[], voice: boolean, apiKey: string, pending: HTMLElement, signal?: AbortSignal): Promise<string | null> {
+  if (signal?.aborted) return null;
   if (mainLane.state.failed) {
     pending.remove();
     putBack(input, message);
@@ -763,9 +767,9 @@ async function reply(message: string, files: Attachment[], voice: boolean, apiKe
     const today = dayLabel(new Date());
     const result = await sendTurn(history, message, {
       apiKey, model, voice, rawTurns: Number(rawSelect.value), onStep, embed: await embedder(),
-      permissions: perms, approve: approver(log), spend,
+      permissions: perms, approve: approver(log, signal), spend,
       extraSessions: T.threadSessions(threads), note: T.threadsNote(threads, today),
-      attachments: files, mutedRules,
+      attachments: files, mutedRules, signal,
     });
     if (files.length) await keepFiles(keyOf(result.sessionId, result.turn), files, result.sessionId, result.turn);
     packets[keyOf(result.sessionId, result.turn)] = { text: result.packet, tokens: result.packetTokens, model, raw: result.rawTurns, ...(result.steps.length ? { steps: result.steps } : {}), calls: result.calls, context: result.context };
@@ -781,6 +785,7 @@ async function reply(message: string, files: Attachment[], voice: boolean, apiKe
   } catch (err) {
     pending.remove();
     showTyping(false);
+    if (signal?.aborted) return null;
     // Put the message and its files back so nothing is lost.
     mainLane.state.failed = true;
     putBack(input, message);
@@ -1026,20 +1031,45 @@ function recordCard(t: T.Thread, opens = true) {
 
 // Voice calls: tap the mic to start, tap again to hang up. Talking over a reply stops it.
 const callButton = $<HTMLButtonElement>("call");
-const voiceSelect = $<HTMLSelectElement>("voice");
-for (const [id, name] of Object.entries(Voice.VOICES)) voiceSelect.append(new Option(name, id));
-voiceSelect.value = localStorage.getItem("beep:voice") ?? "af_heart";
-voiceSelect.addEventListener("change", () => localStorage.setItem("beep:voice", voiceSelect.value));
+/** A settings select, saved in this browser as beep:<id>. */
+function choice(id: string, options: Record<string, string>, fallback: string) {
+  const sel = $<HTMLSelectElement>(id);
+  for (const [value, name] of Object.entries(options)) sel.append(new Option(name, value));
+  sel.value = localStorage.getItem(`beep:${id}`) ?? fallback;
+  sel.addEventListener("change", () => localStorage.setItem(`beep:${id}`, sel.value));
+  return sel;
+}
+const voiceSelect = choice("voice", Voice.VOICES, "af_heart");
+const speedSelect = choice("speed", { "0.85": "Slower", "1": "Normal", "1.2": "Faster", "1.4": "Fastest" }, "1");
+const pauseSelect = choice("pause", { "0.6": "Shorter", "1": "Normal", "1.6": "Longer" }, "1");
+const vocabInput = $<HTMLTextAreaElement>("vocab");
+vocabInput.value = localStorage.getItem("beep:vocab") ?? "";
+vocabInput.addEventListener("input", () => localStorage.setItem("beep:vocab", vocabInput.value));
+/** A call's words with known mishearings fixed, the user's own list over the built-in one. */
+const fixHeard = (text: string) => Voice.fixWords(text, { ...Voice.VOCAB, ...Voice.parseVocab(vocabInput.value) });
 let hangUp: (() => void) | null = null;
 const CALL_STATES = { loading: "getting ready…", listening: "listening…", thinking: "thinking…", speaking: "speaking…" };
 function endCall() {
   hangUp?.();
   hangUp = null;
+  callButton.classList.remove("pending");
   callButton.setAttribute("aria-pressed", "false");
   callButton.setAttribute("aria-label", "Start a voice call");
   showTyping(false);
-  input.value = "";
+  showHeard("");
   sync();
+}
+
+// What a call is hearing shows as a faint bubble at the bottom of the chat, not in the box, so nothing resizes as the
+// words come in. Sending the turn swaps it for the real message.
+const ghost = el("div", "row user ghost");
+ghost.append(el("div", "bubble last still"));
+function showHeard(text: string) {
+  if (!text) return ghost.remove();
+  ghost.firstElementChild!.textContent = text;
+  log.querySelector(".empty")?.remove();
+  if (!ghost.isConnected) log.append(ghost);
+  log.scrollTop = log.scrollHeight;
 }
 
 // The mic in the box types what you say; it doesn't send.
@@ -1109,7 +1139,7 @@ menu.addEventListener("click", (e) => {
   if (act === "copy") void navigator.clipboard.writeText(menuText);
   if (act === "read") {
     if (hangUp) endCall();
-    reading = Voice.readAloud(menuText, voiceSelect.value, (s) => {
+    reading = Voice.readAloud(menuText, voiceSelect.value, Number(speedSelect.value), (s) => {
       reader.hidden = s === "done";
       readerState.textContent = s === "loading" ? "Loading the voice…" : s === "paused" ? "Paused" : "Reading aloud";
       reader.classList.toggle("paused", s === "paused");
@@ -1129,27 +1159,32 @@ callButton.addEventListener("click", () => {
     setStatus("Add your Anthropic API key in Settings first.");
     return settings.showModal();
   }
-  callButton.setAttribute("aria-pressed", "true");
+  // Pulses while getting ready; turns red once it's really listening.
+  callButton.classList.add("pending");
   callButton.setAttribute("aria-label", "Hang up");
   let note = "";
   hangUp = Voice.startCall({
     voice: () => voiceSelect.value,
-    ask: (text) => {
+    speed: () => Number(speedSelect.value),
+    pause: () => Number(pauseSelect.value),
+    ask: async (text, cancel) => {
+      showHeard("");
       // A reply that was talked over stays whole; the note on this message says where they stopped hearing it.
-      const message = note ? `${note}\n\n${text}` : text;
-      note = "";
-      return ask(message, true);
+      text = fixHeard(text);
+      const answer = await ask(note ? `${note}\n\n${text}` : text, true, cancel);
+      if (answer) note = ""; // a cancelled turn goes again with the note
+      return answer;
     },
     interrupted: (n) => (note = n),
     spoken: () => saveToGitHub(),
-    heard: (text) => {
-      input.value = text;
-      sync();
-    },
+    heard: (text) => showHeard(fixHeard(text)),
     state: (s, detail) => {
       presence.textContent = detail ? `${CALL_STATES[s]} ${detail}` : CALL_STATES[s];
       presence.classList.add("typing");
-      if (s === "listening") input.value = "";
+      if (s !== "loading" && callButton.classList.contains("pending")) {
+        callButton.classList.remove("pending");
+        callButton.setAttribute("aria-pressed", "true");
+      }
     },
   });
 });
@@ -1157,6 +1192,18 @@ callButton.addEventListener("click", () => {
 // The composers float over their logs; the logs' bottom padding follows their height.
 for (const f of document.querySelectorAll<HTMLElement>(".composer"))
   new ResizeObserver(() => f.parentElement!.style.setProperty("--composer-h", `${f.offsetHeight}px`)).observe(f);
+// A down arrow over each composer whenever its log is scrolled up from the newest message.
+for (const f of document.querySelectorAll<HTMLElement>(".composer")) {
+  const box = f.parentElement!.querySelector<HTMLElement>(".log")!;
+  const down = Object.assign(document.createElement("button"), { type: "button", className: "to-bottom", hidden: true });
+  down.setAttribute("aria-label", "Scroll to the latest message");
+  down.innerHTML = '<svg viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6" /></svg>';
+  down.addEventListener("click", () => box.scrollTo({ top: box.scrollHeight, behavior: "smooth" }));
+  const check = () => (down.hidden = box.scrollHeight - box.scrollTop - box.clientHeight < 80);
+  box.addEventListener("scroll", check, { passive: true });
+  new MutationObserver(check).observe(box, { childList: true, subtree: true, characterData: true });
+  f.prepend(down);
+}
 renderRules();
 renderSpent();
 sync();
