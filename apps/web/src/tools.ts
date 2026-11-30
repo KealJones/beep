@@ -5,7 +5,7 @@
 // Files: /home is kept in this browser (localStorage) between chats; /tmp and the rest live for the page.
 // shortcut: no git or gh yet (Squiggle's need isomorphic-git and a GitHub sign-in); add them if Keal wants them here.
 
-import { SEARCH_TOOL, searchHistory, type Embed, type Profile, type Session } from "@beep/core";
+import { CODE_TOOL, findCode, languageOf, NO_CODE, SEARCH_TOOL, searchHistory, SymbolIndex, type Embed, type Profile, type Session } from "@beep/core";
 import { calculate } from "./calc.ts";
 
 export const FILES_KEY = "beep:files";
@@ -47,6 +47,7 @@ export function toolDefs(model: string) {
       },
     },
     SEARCH_TOOL,
+    CODE_TOOL,
     { type: basic ? "web_search_20250305" : "web_search_20260209", name: "web_search", max_uses: 5 },
     { type: basic ? "web_fetch_20250910" : "web_fetch_20260209", name: "web_fetch", max_uses: 5 },
   ];
@@ -61,6 +62,15 @@ export interface ToolContext {
   embed?: Embed;
   /** This turn's search_history (core's messagePrompt), so a prefetched call and the model's own agree word for word. */
   search?: (query: string) => string;
+  /** This turn's find_code, the same way. */
+  code?: (query: string) => string;
+}
+
+/** The symbol index over the code files in /home, as the shell keeps them; none when there's no code. */
+export function codeIndex(store?: Pick<Storage, "getItem">): SymbolIndex | undefined {
+  const saved = JSON.parse((store ?? globalThis.localStorage)?.getItem(FILES_KEY) ?? "{}") as Record<string, string>;
+  const files = Object.entries(saved).filter(([path]) => languageOf(path)).map(([path, text]) => ({ path, text }));
+  return files.length ? new SymbolIndex(files) : undefined;
 }
 
 export interface ToolRun {
@@ -75,6 +85,12 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
   if (name === "search_history") {
     const query = String(input.query ?? "");
     return { output: ctx.search ? ctx.search(query) : searchHistory(ctx.history, query, ctx.profile, ctx.embed), isError: false, label: `searched past chats for “${query}”` };
+  }
+  if (name === "find_code") {
+    const query = String(input.query ?? "");
+    const index = ctx.code ? undefined : codeIndex(ctx.store);
+    const output = ctx.code ? ctx.code(query) : index ? findCode(index, query, ctx.profile).text || NO_CODE : NO_CODE;
+    return { output, isError: false, label: `looked up code for “${query.replace(/\s+/g, " ").slice(0, 60)}”` };
   }
   if (name === "bash") return bash(String(input.command ?? "").trim(), ctx);
   return { output: `No tool named ${name}.`, isError: true, label: name };

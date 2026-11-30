@@ -46,7 +46,7 @@ function render(req: ModelRequest): string {
   return `[system]\n${req.system}\n\n${body}\n`;
 }
 
-/** Tool calls as plain lines (packet-tools sends one with --no-tools), so a subagent reads them as a transcript, not JSON. */
+/** Tool calls as plain lines (the packet's prefetched lookups), so a subagent reads them as a transcript, not JSON. */
 function block(b: Exclude<ModelRequest["messages"][number]["content"], string>[number]): string {
   if (b.type === "text") return b.text;
   if (b.type === "tool_use") return `(called ${b.name} with ${JSON.stringify(b.input)})`;

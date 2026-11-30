@@ -4,7 +4,10 @@ Newest first. Each entry says what was decided and, where it matters, what it re
 
 ## 2026-11-30
 
-- **The packet's search is a real tool call** (`packetAs: "tools"`, on in the web chat). It runs as a `search_history` call placed after the message with its query showing, and its result comes from the same per-turn search function the model's own `search_history` calls use, so the same query in the same turn returns the same text. The packet isn't privileged: it's a demo of what the tool returns, and the model can judge the query and search again. That turn's search leaves out the turns riding along raw. Replaces the eval-only `packet-tools` arm, which rendered the packet's units as a fake result the tool wouldn't actually return.
+- **The app and the evals never differ.** End-to-end evals and tests run exactly what the app runs, same code, defaults and settings; only unit tests of one piece, or evals labeled as testing something not in the app yet, may differ. The evals README lists the gaps still open.
+- **The packet's lookups are real tool calls,** in every shipped profile (`packetAs: "tools"`). `search_history` runs with the resolved query, and `find_code` runs when the message names code defined in the user's files, both placed after the message with their queries showing. Each result comes from the same per-turn function the model's own calls use, so the same query in the same turn returns the same text. The packet isn't privileged: it's a demo of what the tools return, and the model can judge a query and run it again. That turn's search leaves out the turns riding along raw. The block form stays only as the `packet-block` ablation. Replaces the eval-only `packet-tools` arm, which rendered the packet's units as a fake result the tool wouldn't return.
+- **Code lookup runs in the web chat,** over the code files saved in `/home`. Before, only the evals gave the packet a symbol index.
+- **The `packet` arm builds a packet on every question,** like the app, with no `switchAt` fallback to the whole chat.
 
 ## 2026-11-26
 

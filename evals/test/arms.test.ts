@@ -1,4 +1,4 @@
-// The packet variants: packet-tools is a valid Messages API request carrying the packet's own content, and each
+// The packet arm is the web chat's prompt (lookups as real tool calls) and a valid Messages API request, and each
 // ablation differs from `packet` only in the part it leaves out.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -64,9 +64,9 @@ function assertValidRequest(sent: Anthropic.MessageParam[]) {
   });
 }
 
-test("packet-tools: the packet's search is a real search_history call after the question, and running it again gives the same text", () => {
+test("packet: the packet's search is a real search_history call after the question, and running it again gives the same text", () => {
   const packet = buildPacket({ history: question.sessions, message: question.question, profile });
-  const { messages, contextTokens, search } = firstMessages("packet-tools", question, profile);
+  const { messages, contextTokens, search } = firstMessages("packet", question, profile);
   assertValidRequest(messages);
   assert.deepEqual(messages.map((m) => m.role), ["user", "user", "assistant", "user"]);
   const [head, asked, call, result] = messages;
@@ -84,10 +84,10 @@ test("packet-tools: the packet's search is a real search_history call after the 
   assert.ok(contextTokens > 0);
 });
 
-test("packet-tools: a closed gate makes no call, and a search that finds nothing shows the tool's own empty result", () => {
-  const thanks = firstMessages("packet-tools", { ...question, question: "thanks!!" }, profile).messages;
+test("packet: a closed gate makes no call, and a search that finds nothing shows the tool's own empty result", () => {
+  const thanks = firstMessages("packet", { ...question, question: "thanks!!" }, profile).messages;
   assert.ok(!JSON.stringify(thanks).includes("tool_use"));
-  const nothing = firstMessages("packet-tools", { ...question, question: "zyxwv qwertyuiop?" }, profile).messages;
+  const nothing = firstMessages("packet", { ...question, question: "zyxwv qwertyuiop?" }, profile).messages;
   assertValidRequest(nothing);
   assert.equal(((nothing.at(-1)!.content as Anthropic.ContentBlockParam[])[0] as Anthropic.ToolResultBlockParam).content, "No matches.");
 });
@@ -103,10 +103,10 @@ class Capture extends EstimatingModel {
   }
 }
 
-test("every packet-tools reader request stays valid through search rounds; with no searches it falls back to the block", async () => {
+test("every packet reader request stays valid through search rounds; with no searches it falls back to the block", async () => {
   for (const maxToolRounds of [2, 0]) {
     const model = new Capture(true);
-    const [answer] = await runEval([question], { model, arms: ["packet-tools"], reader: "claude-haiku-5-5", judgeModel: "claude-opus-5-5", profile: { ...profile, maxToolRounds }, concurrency: 1 });
+    const [answer] = await runEval([question], { model, arms: ["packet"], reader: "claude-haiku-5-5", judgeModel: "claude-opus-5-5", profile: { ...profile, maxToolRounds }, concurrency: 1 });
     assert.ok(!answer!.error, answer!.error);
     const readers = model.reqs.filter((r) => r.purpose === "reader");
     assert.equal(readers.length, maxToolRounds + 1);

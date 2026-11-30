@@ -89,7 +89,7 @@ export interface Profile {
    * How the packet's search reaches the model. "block" (default): retrieved units sit in the <packet> block. "tools": the
    * same search runs as a real search_history call placed after the message, as if the model had made it, and its result
    * is exactly what that tool returns for that query this turn, so the model can judge the query and search again.
-   * Needs maxToolRounds > 0.
+   * Needs maxToolRounds > 0. Both shipped profiles use "tools", the way the web chat runs; "block" is the eval ablation.
    */
   packetAs?: "block" | "tools";
   /** Units one search returns. */
@@ -152,6 +152,7 @@ export const PROFILES = {
     // Off, as in the web chat: one setup for every entry point.
     trustNote: false,
     maxToolRounds: 3,
+    packetAs: "tools",
     searchResults: 3,
     answerTokens: 4000,
     compactAt: 30_000,
@@ -198,6 +199,7 @@ export const PROFILES = {
     gate: true,
     trustNote: true,
     maxToolRounds: 1,
+    packetAs: "tools",
     searchResults: 1,
     answerTokens: 600,
     compactAt: 2500,

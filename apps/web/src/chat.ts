@@ -3,18 +3,19 @@
 
 import { estimateTokens, messagePrompt, PROFILES, type CostCall, type Embed, type Profile, type Session } from "@beep/core";
 import { costOf, usageOf, decide, DEFAULT_PERMISSIONS, offeredTools, siteOf, spentLastHour, type Permissions, type Spend, type Usage } from "./permissions.ts";
-import { runTool, toolDefs, type ToolContext } from "./tools.ts";
+import { codeIndex, runTool, toolDefs, type ToolContext } from "./tools.ts";
 
 // The "best guess" trust note is off here: the R&D loop's 50-question run found it about tripled searches and doubled tokens with no accuracy gain.
 // The same profile the evals use, so every entry point runs the same packet.
 export const PROFILE = PROFILES.claude;
 /**
- * The profile a turn runs: the packet's search arrives as a real search_history call the model can judge and run
- * again. When the user's settings block that tool it can't be offered, so the search goes back in the packet block.
+ * The profile a turn runs: the claude profile the evals run, whose packet lookups arrive as real tool calls the model
+ * can judge and run again. When the user's settings block search_history or find_code, a call to it can't be sent, so
+ * the lookups go back in the packet block.
  */
 export function turnProfile(opts: Pick<TurnOptions, "permissions">, rawTurns = PROFILE.rawTurns): Profile {
-  const blocked = opts.permissions && decide(opts.permissions, "search_history") === "deny";
-  return { ...PROFILE, rawTurns, packetAs: blocked ? "block" : "tools" };
+  const blocked = opts.permissions && ["search_history", "find_code"].some((t) => decide(opts.permissions!, t) === "deny");
+  return { ...PROFILE, rawTurns, ...(blocked ? { packetAs: "block" as const } : {}) };
 }
 
 /** Model calls per message at most; the last one gets no tools, so it has to answer. */
@@ -113,11 +114,11 @@ export async function sendTurn(history: Session[], message: string, opts: TurnOp
   const searchable = opts.extraSessions?.length ? [...history, ...opts.extraSessions] : history;
   // core's messagePrompt, the code the evals run: a packet that found nothing older isn't sent at all.
   const system = `${SYSTEM}${opts.voice ? `\n\n${VOICE_NOTE}` : ""}\n\nToday is ${today}.`;
-  const { packet, sent, tokens, prompt, search } = messagePrompt({ system, history: searchable, message, profile, currentSessionId: today, embed: opts.embed, note: opts.note, mutedRules: opts.mutedRules });
+  const { packet, sent, tokens, prompt, search, code } = messagePrompt({ system, history: searchable, message, profile, currentSessionId: today, embed: opts.embed, note: opts.note, mutedRules: opts.mutedRules, code: codeIndex(opts.store) });
   const messages: unknown[] = [...prompt.messages];
   withAttachments(messages, opts.attachments);
   messages.push(...prompt.prefetch);
-  const { answer, steps, calls } = await runModel(prompt.system, messages, opts, { history: searchable, profile, store: opts.store, fetch: opts.fetch, embed: opts.embed, search });
+  const { answer, steps, calls } = await runModel(prompt.system, messages, opts, { history: searchable, profile, store: opts.store, fetch: opts.fetch, embed: opts.embed, search, code });
   // What stood in for the history: the packet and the turns sent raw (the cost meter takes these out for a classic chat).
   const context = tokens + packet.recentTurns.reduce((n, t) => n + estimateTokens(t.content), 0);
 
@@ -220,7 +221,7 @@ async function gated(name: string, input: Record<string, unknown>, perms: Permis
   const rule = decide(perms, name, input);
   const label = name === "bash" ? `$ ${String(input.command ?? "").replace(/\s+/g, " ").slice(0, 80)}` : name;
   if (rule === "deny") return { output: "The user's settings block this tool.", isError: true, label };
-  if (rule === "ask" && !(await opts.approve?.({ tool: name, label: name === "bash" ? "Run this command?" : "Search your past chats?", detail: name === "bash" ? String(input.command ?? "") : String(input.query ?? "") })))
+  if (rule === "ask" && !(await opts.approve?.({ tool: name, label: name === "bash" ? "Run this command?" : name === "find_code" ? "Look up code in your files?" : "Search your past chats?", detail: name === "bash" ? String(input.command ?? "") : String(input.query ?? "") })))
     return { output: "The user said no to this.", isError: true, label };
   return runTool(name, input, ctx);
 }
