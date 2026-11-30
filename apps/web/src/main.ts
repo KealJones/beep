@@ -5,7 +5,7 @@ import { attachedNote, dayLabel, MODELS, PROFILE, sendTurn, trimSteps, type Ask,
 import * as Files from "./files.ts";
 import * as P from "./permissions.ts";
 import * as T from "./threads.ts";
-import { extractRules } from "@beep/core";
+import { extractRules, saidIn, type Hook } from "@beep/core";
 import * as Voice from "./voice.ts";
 import * as GH from "./github.ts";
 import { clearFiles, FILES_KEY, homeFiles, replaceHome, warmShell } from "./tools.ts";
@@ -98,6 +98,9 @@ const perms: P.Permissions = { ...P.DEFAULT_PERMISSIONS, ...load<Partial<P.Permi
 const mutedRules: string[] = load("beep:muted-rules", []);
 const saveMuted = () => localStorage.setItem("beep:muted-rules", JSON.stringify(mutedRules));
 const savePerms = () => localStorage.setItem("beep:permissions", JSON.stringify(perms));
+/** Hooks made from the user's rules (add_hook), kept with the chat: here, in the export, and in the GitHub repo as hooks.json. */
+const hooks: Hook[] = load<unknown[]>("beep:hooks", []).filter(isHook);
+const saveHooks = () => localStorage.setItem("beep:hooks", JSON.stringify(hooks));
 const spendLog: P.Spend[] = load<P.Spend[]>("beep:spend", []).filter((s) => Date.now() - s.at < 3_600_000);
 const spend = { log: spendLog, record: (s: P.Spend) => (spendLog.push(s), localStorage.setItem("beep:spend", JSON.stringify(spendLog)), renderSpent()) };
 /** Attached files not in the GitHub repo yet, path → base64. shortcut: kept for this page only; a reload before a save leaves them out of the repo (they stay in this browser). */
@@ -449,6 +452,8 @@ function saveToGitHub(loud = false) {
       // Side threads go up whole as one file whenever they've changed since the last save.
       // Changes are spotted on the trimmed copy kept here; what goes up carries the whole tool records.
       const threadsJson = JSON.stringify(threads, null, 2);
+      const hooksJson = JSON.stringify(hooks, null, 2);
+      if (hooksJson !== (localStorage.getItem("beep:hooks-saved") ?? "[]")) sending["hooks.json"] = Files.toBase64(new TextEncoder().encode(hooksJson + "\n"));
       if (threads.length && threadsJson !== localStorage.getItem("beep:threads-saved")) sending["threads.json"] = Files.toBase64(new TextEncoder().encode(JSON.stringify(await withFullSteps(threads), null, 2) + "\n"));
       // Turns saved from another browser come in first, so this save never writes over them.
       if (!replying() && (await GH.pull(ghEnv, history, packets, () => !replying(), (k, s) => void Files.saveSteps(k, s).catch(() => {})))) {
@@ -466,6 +471,7 @@ function saveToGitHub(loud = false) {
       await GH.sync(ghEnv, history, packets, new Date(), sending, full);
       for (const k of Object.keys(sending)) delete unsavedFiles[k];
       if (sending["threads.json"]) localStorage.setItem("beep:threads-saved", threadsJson);
+      if (sending["hooks.json"]) localStorage.setItem("beep:hooks-saved", hooksJson);
       ghSaved = new Date();
       renderGitHub();
     } catch (err) {
@@ -619,7 +625,7 @@ function jumpTo(key: string) {
 
 $("export").addEventListener("click", async () => {
   const files = await homeFiles().catch(() => ({}));
-  const blob = new Blob([JSON.stringify({ history, packets, files }, null, 2)], { type: "application/json" });
+  const blob = new Blob([JSON.stringify({ history, packets, files, hooks }, null, 2)], { type: "application/json" });
   const a = el("a") as HTMLAnchorElement;
   a.href = URL.createObjectURL(blob);
   a.download = `beep-${new Date().toISOString().slice(0, 10)}.json`;
@@ -644,6 +650,10 @@ $<HTMLInputElement>("import").addEventListener("change", async (e) => {
     Object.assign(packets, typeof data.packets === "object" && data.packets ? data.packets : {});
     const files = data.files && typeof data.files === "object" ? Object.entries(data.files).filter(([p, c]) => p.startsWith("/home/") && typeof c === "string") : [];
     await replaceHome(Object.fromEntries(files) as Record<string, string>);
+    // Only hooks whose rule is in the imported chat, so none can run without showing under its message.
+    const said = (h: Hook) => history.some((s) => s.turns.some((t) => t.role === "user" && saidIn(h.rule, t.content)));
+    hooks.splice(0, hooks.length, ...(Array.isArray(data.hooks) ? data.hooks.filter(isHook).filter(said) : []));
+    saveHooks();
     saveChat();
     GH.resend(ghEnv);
     saveToGitHub();
@@ -661,6 +671,8 @@ $("clear").addEventListener("click", async () => {
   localStorage.removeItem(FILES_KEY);
   await clearFiles().catch((e) => alert(`The shell's files couldn't be deleted: ${e?.message ?? e}`));
   for (const k of Object.keys(packets)) delete packets[k];
+  hooks.length = 0;
+  saveHooks();
   saveChat();
   GH.resend(ghEnv);
   renderLog();
@@ -723,6 +735,7 @@ function addTurn(sessionId: string, turn: number, role: "user" | "assistant", co
   if (packet?.steps?.length && role === "assistant") row.append(...toolCalls(packet.steps).parts);
   // A rule the packet will pin from now on says so under the message, with undo, so a stray "always" can't stick unseen.
   if (role === "user") for (const rule of extractRules(content)) row.append(ruleChip(rule));
+  if (role === "user") row.append(...hookChips(content));
   const branches = threads.filter((t) => t.parent === row.dataset.key && t.turns.length);
   for (const t of branches) {
     const chip = btn("replies", `${t.turns.length / 2} ${t.turns.length === 2 ? "reply" : "replies"} · ${t.title}`);
@@ -749,6 +762,33 @@ function ruleChip(rule: string) {
   });
   show();
   return chip;
+}
+
+/** Whether a saved or imported value has a hook's shape. */
+function isHook(h: unknown): h is Hook {
+  const o = h as Record<string, unknown> | null;
+  return !!o && (o.when === "before" || o.when === "after") && ["id", "match", "run", "rule", "scope"].every((k) => typeof o[k] === "string");
+}
+
+/** The hooks made from a rule in this message: what each runs, one tap to turn it off (or back on), one to remove it. */
+function hookChips(content: string) {
+  return hooks.filter((h) => saidIn(h.rule, content)).map((h) => {
+    const wrap = el("div", "hook");
+    const toggle = btn("replies");
+    const remove = btn("replies", "Remove");
+    const show = () => (toggle.textContent = `${h.off ? "Hook off" : "Hook"}: ${h.when} ${h.match}, runs ${h.run}${h.scope === "everywhere" ? "" : ` in ${h.scope}`} · ${h.off ? "Turn on" : "Turn off"}`);
+    const changed = () => (saveHooks(), saveToGitHub());
+    toggle.addEventListener("click", () => ((h.off ? delete h.off : (h.off = true)), changed(), show()));
+    remove.addEventListener("click", () => {
+      const i = hooks.indexOf(h);
+      if (i >= 0) hooks.splice(i, 1);
+      changed();
+      wrap.remove();
+    });
+    show();
+    wrap.append(toggle, remove);
+    return wrap;
+  });
 }
 
 /** The part of a call's input its one-line label leaves out: a long command or code, whole. */
@@ -949,7 +989,7 @@ async function reply(message: string, files: Attachment[], voice: boolean, apiKe
       apiKey, model, voice, rawTurns: Number(rawSelect.value), onStep, embed: await embedder(),
       permissions: perms, approve: approver(log, signal), spend,
       extraSessions: T.threadSessions(threads), note: T.threadsNote(threads, today),
-      attachments: files, mutedRules, signal,
+      attachments: files, mutedRules, signal, hooks, saveHooks,
     });
     if (files.length) await keepFiles(keyOf(result.sessionId, result.turn), files, result.sessionId, result.turn);
     // Whole tool records go to IndexedDB (and from there to GitHub); this browser's packets keep trimmed copies.
@@ -1101,6 +1141,7 @@ function addThreadTurn(t: T.Thread, i: number, animate: boolean) {
   bubble.append(richText(turn.content.replace(ATTACHED, "")));
   row.append(bubble);
   if (ATTACHED.test(turn.content)) showSavedFiles(row, `${t.id}#${i}`);
+  if (turn.role === "user") row.append(...hookChips(turn.content));
   const steps = turn.role === "assistant" ? t.steps?.[i - 1] : undefined;
   if (steps?.length) row.append(...toolCalls(steps).parts);
   threadLog.append(row);
@@ -1149,7 +1190,7 @@ async function threadReply(t: T.Thread, message: string, files: Attachment[], ap
   try {
     const wasWrapped = !!t.wrap;
     const { steps } = await T.sendThreadTurn(t, history, threads, message, {
-      apiKey, model: modelSelect.value, permissions: perms, approve: approver(threadLog), spend, attachments: files, mutedRules, embed: await embedder(),
+      apiKey, model: modelSelect.value, permissions: perms, approve: approver(threadLog), spend, attachments: files, mutedRules, embed: await embedder(), hooks, saveHooks,
       onStep: (steps) => live.update(steps),
     });
     if (steps.length) await Files.saveSteps(`${t.id}#${t.turns.length - 2}`, steps).catch(() => {});

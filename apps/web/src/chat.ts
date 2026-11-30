@@ -1,8 +1,8 @@
 // One chat turn: build the packet from history, send it to Claude, and add both turns to history.
 // No DOM here, so the test can run it in Node with a fake fetch.
 
-import { estimateTokens, LAST_ROUND_NOTE, messagePrompt, PROFILES, withNote, type CostCall, type Embed, type Profile, type Session } from "@beep/core";
-import { costOf, usageOf, decide, DEFAULT_PERMISSIONS, githubRule, offeredTools, siteOf, spentLastHour, type Permissions, type Spend, type Usage } from "./permissions.ts";
+import { estimateTokens, HOOK_NOTE, hooksIn, LAST_ROUND_NOTE, messagePrompt, PROFILES, withNote, type CostCall, type Embed, type Hook, type Profile, type Session } from "@beep/core";
+import { bashRule, costOf, usageOf, decide, DEFAULT_PERMISSIONS, githubRule, offeredTools, siteOf, spentLastHour, type Permissions, type Spend, type Usage } from "./permissions.ts";
 import { codeIndex, runTool, toolDefs, type ToolContext } from "./tools.ts";
 
 // The "best guess" trust note is off here: the R&D loop's 50-question run found it about tripled searches and doubled tokens with no accuracy gain.
@@ -20,7 +20,8 @@ export function turnProfile(opts: Pick<TurnOptions, "permissions">, rawTurns = P
 
 
 export const SYSTEM =
-  "You are a helpful assistant in a long-running chat with the user. Each message comes with a packet of what seemed relevant from your past chats with them. Use it when it helps. If it doesn't say and you don't know, say so instead of guessing. You also have tools: a bash shell (with git and gh) whose /home and /repos files stay in this browser, a search of all your past chats, and web search and fetch. Web search and fetch can run code in Anthropic's own sandbox: that's a different computer from your bash shell, so files made there aren't in your /home, /repos or /tmp. Write like you're texting a friend: plain and conversational, no headings or tables.";
+  "You are a helpful assistant in a long-running chat with the user. Each message comes with a packet of what seemed relevant from your past chats with them. Use it when it helps. If it doesn't say and you don't know, say so instead of guessing. You also have tools: a bash shell (with git and gh) whose /home and /repos files stay in this browser, a search of all your past chats, and web search and fetch. Web search and fetch can run code in Anthropic's own sandbox: that's a different computer from your bash shell, so files made there aren't in your /home, /repos or /tmp. Write like you're texting a friend: plain and conversational, no headings or tables. " +
+  HOOK_NOTE;
 
 export const VOICE_NOTE =
   "You're on a voice call: your reply is read aloud. Keep it short and spoken, with no lists, links, code or markdown. Their message was dictated by speech recognition, so words may be misheard (\"get\" for \"git\"): read it charitably and only ask if it's truly unclear.";
@@ -67,6 +68,10 @@ export interface TurnOptions {
   mutedRules?: string[];
   /** Cancels the turn: the call throws and history is left as it was. */
   signal?: AbortSignal;
+  /** The chat's hooks: bash runs the ones a command matches, after the same permission check; add_hook adds to them. */
+  hooks?: Hook[];
+  /** Called when add_hook changes `hooks`, to save them. */
+  saveHooks?: () => void;
 }
 
 /** A file sent with a message: base64 data, as the Messages API takes it. */
@@ -143,7 +148,7 @@ export async function sendTurn(history: Session[], message: string, opts: TurnOp
   const messages: unknown[] = [...prompt.messages];
   withAttachments(messages, opts.attachments);
   messages.push(...prompt.prefetch);
-  const { answer, steps, calls } = await runModel(prompt.system, messages, opts, { history: searchable, profile, store: opts.store, disk: opts.disk, fetch: opts.fetch, embed: opts.embed, search, code });
+  const { answer, steps, calls } = await runModel(prompt.system, messages, opts, { history: searchable, profile, store: opts.store, disk: opts.disk, fetch: opts.fetch, embed: opts.embed, search, code, said: [message] });
   // What stood in for the history: the packet and the turns sent raw (the cost meter takes these out for a classic chat).
   const context = tokens + packet.recentTurns.reduce((n, t) => n + estimateTokens(t.content), 0);
 
@@ -291,11 +296,13 @@ async function gated(name: string, input: Record<string, unknown>, perms: Permis
     approved.add(site ?? "web_search");
     return { output: `Allowed. ${web} is on now${site ? ` for ${site}` : ""}: call it.`, isError: false, label };
   }
-  const rule = decide(perms, name, input);
-  const label = name === "bash" ? `$ ${String(input.command ?? "").replace(/\s+/g, " ").slice(0, 80)}` : name;
+  // A command's hooks go through the same check as the command: if any of them would be asked about, the whole call is.
+  const command = String(input.command ?? "");
+  const firing = name === "bash" ? hooksIn(opts.hooks ?? [], command) : [];
+  const rule = name === "bash" ? bashRule(perms, command, firing) : decide(perms, name, input);
+  const label = name === "bash" ? `$ ${command.replace(/\s+/g, " ").slice(0, 80)}` : name;
   if (rule === "deny") return { output: "The user's settings block this tool.", isError: true, label };
-  if (rule === "ask" && !(await opts.approve?.({ tool: name, label: name === "bash" ? "Run this command?" : name === "find_code" ? "Look up code in your files?" : "Search your past chats?", detail: name === "bash" ? String(input.command ?? "") : String(input.query ?? "") })))
-    return { output: "The user said no to this.", isError: true, label };
+  if (rule === "ask" && !(await opts.approve?.(askFor(name, input, firing)))) return { output: "The user said no to this.", isError: true, label };
   // A push or GitHub write inside the command asks on its own; `fresh` (workflow changes) asks even after "Always allow".
   // "Always allow" there remembers that one grant (repo + branch, or repo + action), not every GitHub write.
   const askGitHub = async (ask: { label: string; detail: string; grant?: string; fresh?: boolean; branch?: string }) => {
@@ -303,7 +310,17 @@ async function gated(name: string, input: Record<string, unknown>, perms: Permis
     if (r !== "ask") return r === "allow";
     return Boolean(await opts.approve?.({ tool: "github_write", ...ask }));
   };
-  return runTool(name, input, { ...ctx, approve: opts.approve ? askGitHub : undefined });
+  return runTool(name, input, { ...ctx, approve: opts.approve ? askGitHub : undefined, hooks: opts.hooks, saveHooks: opts.saveHooks, firing });
+}
+
+/** The ask for one tool call. A command shows the hooks that may run with it. */
+function askFor(name: string, input: Record<string, unknown>, firing: Hook[]): Ask {
+  if (name === "bash") {
+    const hooks = firing.map((h) => `${h.when} \`${h.match}\`: ${h.run}`).join("\n");
+    return { tool: name, label: "Run this command?", detail: String(input.command ?? "") + (hooks ? `\n\nWith ${firing.length === 1 ? "this hook" : "these hooks"} from your rules:\n${hooks}` : "") };
+  }
+  if (name === "add_hook") return { tool: name, label: "Add this hook?", detail: `${input.when} \`${input.match}\`, run: ${input.run}\nFrom: "${input.rule}"` };
+  return { tool: name, label: name === "find_code" ? "Look up code in your files?" : "Search your past chats?", detail: String(input.query ?? "") };
 }
 
 interface Block {
@@ -342,6 +359,7 @@ function startLabel(b: Block): string {
   const input = b.input ?? {};
   if (b.name === "bash") return `$ ${String(input.command ?? "").replace(/\s+/g, " ").slice(0, 80)}`;
   if (b.name === "search_history") return `searching past chats for “${input.query ?? ""}”`;
+  if (b.name === "add_hook") return "adding a hook";
   if (b.name === "ask_web_search") return `asking to search the web for “${input.query ?? ""}”`;
   if (b.name === "ask_web_fetch") return `asking to read ${input.url ?? "a page"}`;
   return String(b.name);

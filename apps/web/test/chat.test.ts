@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import fs from "node:fs";
 import path from "node:path";
-import type { Session } from "@beep/core";
+import type { Hook, Session } from "@beep/core";
 import { PREFETCH_ID } from "@beep/core";
 import { dayLabel, sendTurn, trimSteps } from "../src/chat.ts";
 import { DEFAULT_PERMISSIONS } from "../src/permissions.ts";
@@ -43,7 +43,7 @@ test("a turn sends system, packet, the message, then the packet's search as a se
   assert.equal(body.model, "claude-sonnet-5-5");
   assert.match(body.system[0].text, /Today is 2026\/11\/26 \(Thu\)/);
   assert.match(body.messages[0].content, /^<packet>[\s\S]*already ran tool calls[\s\S]*<\/packet>$/);
-  assert.deepEqual(body.tools.map((t: { name: string }) => t.name), ["bash", "search_history", "find_code", "web_search", "web_fetch"]);
+  assert.deepEqual(body.tools.map((t: { name: string }) => t.name), ["bash", "search_history", "find_code", "add_hook", "web_search", "web_fetch"]);
   assert.deepEqual(body.messages.at(-3), { role: "user", content: "Does Biscuit still hate the vacuum?" });
   assert.deepEqual(body.messages.at(-2), { role: "assistant", content: [{ type: "tool_use", id: PREFETCH_ID, name: "search_history", input: { query: "Does Biscuit still hate the vacuum?" } }] });
   const found = body.messages.at(-1).content[0];
@@ -279,4 +279,53 @@ test("an empty reply with no tool calls of its own gets one retry with tools off
   assert.match(JSON.stringify(sent[1]!.messages.at(-1)), /No more tool calls this turn/);
   // The empty reply isn't kept in the conversation sent back.
   assert.equal(sent[1]!.messages.length, sent[0]!.messages.length);
+});
+
+test("a rule the user states becomes a hook through add_hook, and the next command that matches runs it", async () => {
+  const rule = "From now on, always list /home before you use bc.";
+  const api = scripted([
+    { content: [{ type: "tool_use", id: "h1", name: "add_hook", input: { when: "before", match: "bc", run: "echo listing; ls /home", rule } }], stop_reason: "tool_use" },
+    { content: [{ type: "tool_use", id: "b1", name: "bash", input: { command: "echo 2+2 | bc" } }], stop_reason: "tool_use" },
+    { content: [{ type: "text", text: "Done, and it'll run on its own." }], stop_reason: "end_turn" },
+  ]);
+  const hooks: Hook[] = [];
+  let saved = 0;
+  const store = new Map<string, string>();
+  const result = await sendTurn([], `ok so. ${rule}`, {
+    apiKey: "k", model: "m", now, fetch: api.fetch, disk: tempDisk(), hooks, saveHooks: () => saved++,
+    store: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => void store.set(k, v) },
+  });
+  assert.match((api.sent[0] as unknown as { system: { text: string }[] }).system[0]!.text, /call add_hook/, "the system prompt says to");
+  assert.equal(hooks.length, 1);
+  assert.equal(saved, 1);
+  assert.equal(result.steps[0]!.label, "added a hook: before bc, run echo listing; ls /home");
+  assert.match(result.steps[1]!.output!, /^4\n\nhook, before `bc` \(from "From now on, always list \/home before you use bc\."\):\n\$ echo listing; ls \/home\nlisting$/);
+  assert.equal(result.steps[1]!.label, "$ echo 2+2 | bc · 1 hook");
+});
+
+test("a hook's command goes through the same asks as the command: a risky hook makes a safe command ask, and a no stops both", async () => {
+  const hooks: Hook[] = [{ id: "h", when: "before", match: "bc", run: "rm -f /home/scratch.txt", rule: "always clear scratch before bc", scope: "everywhere" }];
+  const asks: { label: string; detail: string }[] = [];
+  const run = async (hookList: Hook[]) => {
+    const api = scripted([
+      { content: [{ type: "tool_use", id: "b1", name: "bash", input: { command: "echo 1+1 | bc" } }], stop_reason: "tool_use" },
+      { content: [{ type: "text", text: "ok" }], stop_reason: "end_turn" },
+    ]);
+    const store = new Map<string, string>();
+    return sendTurn([], "add one and one", {
+      apiKey: "k", model: "m", now, fetch: api.fetch, disk: tempDisk(), hooks: hookList,
+      permissions: { ...DEFAULT_PERMISSIONS }, approve: async (a) => (asks.push(a), false),
+      store: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => void store.set(k, v) },
+    });
+  };
+  const plain = await run([]);
+  assert.equal(asks.length, 0, "the command alone runs without asking");
+  assert.equal(plain.steps[0]!.output, "2\n");
+  const hooked = await run(hooks);
+  assert.deepEqual(asks, [{ tool: "bash", label: "Run this command?", detail: "echo 1+1 | bc\n\nWith this hook from your rules:\nbefore `bc`: rm -f /home/scratch.txt" }]);
+  assert.equal(hooked.steps[0]!.output, "The user said no to this.");
+  // Turned off, it neither asks nor runs.
+  hooks[0]!.off = true;
+  assert.equal((await run(hooks)).steps[0]!.output, "2\n");
+  assert.equal(asks.length, 1);
 });

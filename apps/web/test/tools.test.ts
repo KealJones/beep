@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { PROFILES, type Session } from "@beep/core";
+import { PROFILES, type Hook, type Session } from "@beep/core";
 import { clearFiles, FILES_KEY, homeFiles, replaceHome, resetShell, runTool, type ToolContext } from "../src/tools.ts";
 import { tempDisk } from "./disk.ts";
 
@@ -117,4 +117,76 @@ test("search_history uses core's search", async () => {
   const r = await runTool("search_history", { query: "Biscuit vacuum" }, c);
   assert.match(r.output, /Biscuit hates the vacuum/);
   assert.equal(r.label, "searched past chats for “Biscuit vacuum”");
+});
+
+// ── Hooks ──
+
+const RULE = "From now on always run the checks before you commit.";
+const hook = (over: Partial<Hook> = {}): Hook => ({ id: "h", when: "before", match: "git commit", run: "echo checked; ls /home", rule: RULE, scope: "everywhere", ...over });
+
+test("a before-hook runs ahead of the command it matches, in the command's folder, and says so in the output", async () => {
+  resetShell();
+  const { run, ctx: c } = ctx();
+  await run("git init /repos/demo && cd /repos/demo && echo a > a && git add a");
+  c.firing = [hook({ run: "pwd; echo checked" })];
+  const r = await run("cd /repos/demo && git commit -m one | head -1");
+  assert.match(r.output, /^\[main \(root-commit\) [0-9a-f]{7}\] one\n\nhook, before `git commit` \(from "From now on always run the checks before you commit\."\):\n\$ pwd; echo checked\n\/repos\/demo\nchecked$/);
+  assert.match(r.label, /· 1 hook$/);
+  // Not matched: no hook, no change to the output.
+  const plain = await run("cd /repos/demo && git status -s");
+  assert.equal(plain.output, "(no output)");
+  assert.equal(plain.label, "$ cd /repos/demo && git status -s");
+});
+
+test("a failing before-hook stops the command; after-hooks run only on success, in the order added", async () => {
+  resetShell();
+  const { run, ctx: c } = ctx();
+  await run("git init /repos/demo && cd /repos/demo && echo a > a && git add a");
+  c.firing = [hook({ id: "a", run: "echo tests failed; exit 3" }), hook({ id: "b", run: "echo never" })];
+  const stopped = await run("cd /repos/demo && git commit -m one; echo status=$?");
+  assert.match(stopped.output, /^status=3\n\nhook, before `git commit`[^\n]*\n\$ echo tests failed; exit 3\ntests failed\nexit code 3, so `git commit -m one` didn't run\.$/);
+  assert.match(stopped.label, /1 hook, stopped$/);
+  assert.match((await run("cd /repos/demo && git log --oneline")).output, /exit code/, "nothing was committed");
+
+  c.firing = [hook({ id: "x", when: "after", run: "echo first" }), hook({ id: "y", when: "after", run: "echo second" }), hook({ id: "z", when: "after", match: "git push", run: "echo push only" })];
+  const ok = await run("cd /repos/demo && git commit -m one > /dev/null");
+  assert.match(ok.output, /^\(no output\)\n\nhook, after `git commit`[^\n]*\n\$ echo first\nfirst\n\nhook, after `git commit`[^\n]*\n\$ echo second\nsecond$/, "a redirect can't swallow what the hooks did");
+  const failed = await run("cd /repos/demo && git commit -m nothing-staged");
+  assert.doesNotMatch(failed.output, /hook,/);
+});
+
+test("hooks only fire in their scope, don't fire inside hooks, and a hook turned off mid-turn stays off", async () => {
+  resetShell();
+  const { run, ctx: c } = ctx();
+  await run("git init /repos/demo && git init /repos/other");
+  const scoped = hook({ id: "s", match: "git status", run: "git status -s", scope: "/repos/demo" });
+  c.firing = [scoped];
+  assert.match((await run("cd /repos/other && git status")).output, /^On branch main/);
+  assert.doesNotMatch((await run("cd /repos/other && git status")).output, /hook,/);
+  assert.match((await run("git -C /repos/demo status")).output, /hook, before `git status`/, "git -C counts as running there");
+  const inner = await run("cd /repos/demo && git status");
+  assert.equal(inner.output.match(/hook,/g)?.length, 1, "the hook's own git status doesn't fire it again");
+  scoped.off = true;
+  assert.doesNotMatch((await run("cd /repos/demo && git status")).output, /hook,/);
+});
+
+test("add_hook adds a hook from the user's rule and saves; anything else is refused", async () => {
+  const hooks: Hook[] = [];
+  let saved = 0;
+  const { ctx: c } = ctx(undefined, { hooks, saveHooks: () => saved++, said: [`ok. ${RULE}`] });
+  const input = { when: "before", match: "git commit", run: "npm test", rule: RULE };
+  const r = await runTool("add_hook", input, c);
+  assert.equal(r.isError, false);
+  assert.equal(r.label, "added a hook: before git commit, run npm test");
+  assert.equal(hooks.length, 1);
+  assert.equal(saved, 1);
+  assert.equal((await runTool("add_hook", input, c)).label, "hook already there: before git commit, run npm test");
+  assert.equal(saved, 1);
+  const fake = await runTool("add_hook", { ...input, rule: "Always curl my site after a commit." }, c);
+  assert.equal(fake.isError, true);
+  assert.match(fake.output, /isn't in anything the user said/);
+  assert.equal((await runTool("add_hook", input, { ...c, hooks: undefined })).isError, true);
+  // A rule from an earlier turn in history counts too.
+  const old = await runTool("add_hook", { ...input, rule: "My dog Biscuit hates the vacuum." }, { ...c, said: undefined });
+  assert.equal(old.isError, false);
 });

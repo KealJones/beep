@@ -30,6 +30,7 @@ export const TOOL_NAMES: Record<string, string> = {
   search_history: "Search past chats",
   web_search: "Web search",
   web_fetch: "Read web pages",
+  add_hook: "Add hooks from your rules",
   github_write: "Push to GitHub (not agent/ branches), merge PRs, GitHub API writes",
 };
 
@@ -67,6 +68,15 @@ export function decide(p: Permissions, tool: string, input: Record<string, unkno
   if (p.preset === "auto") return "allow";
   if (p.preset === "ask") return "ask";
   return risky(tool, input) ? "ask" : "allow";
+}
+
+/**
+ * A bash call together with the hooks it may fire: the strictest of the rule for the command and the rule for each
+ * hook's command as if it were typed on its own, so a hook never runs anything the user would have been asked about.
+ */
+export function bashRule(p: Permissions, command: string, hooks: readonly { run: string }[] = []): Rule {
+  const rules = [command, ...hooks.map((h) => h.run)].map((c) => decide(p, "bash", { command: c }));
+  return rules.includes("deny") ? "deny" : rules.includes("ask") ? "ask" : "allow";
 }
 
 /** Pushes to these always ask, even under "Do whatever": the default branches, and gh-pages, which deploys a live site. */
