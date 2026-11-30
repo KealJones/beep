@@ -1,7 +1,7 @@
 // The page: a texting-style chat, a settings dialog, and a sidebar for topics and your data.
 
 import { compareCost, MINUTE, priceOf, type CostTurn, type Session } from "@beep/core";
-import { attachedNote, dayLabel, MODELS, PROFILE, sendTurn, type Ask, type Attachment } from "./chat.ts";
+import { attachedNote, dayLabel, MODELS, PROFILE, sendTurn, type Ask, type Attachment, type Step } from "./chat.ts";
 import * as Files from "./files.ts";
 import * as P from "./permissions.ts";
 import * as T from "./threads.ts";
@@ -297,11 +297,75 @@ async function createRepo() {
 async function pickRepo() {
   show(hint("Loading your repos…"));
   try {
-    const repos = (await GH.accessibleRepos(ghEnv)).filter((r) => r.private);
-    const list = el("div", "gh-repos");
-    list.append(...repos.map((r) => action(r.full_name, () => connect(r.full_name))));
+    const repos = (await GH.accessibleRepos(ghEnv)).filter((r) => r.private).map((r) => r.full_name);
+    // Type to filter what the app can see, or type any owner/name: useRepo checks it either way,
+    // so a repo missing from the list (just renamed, not shared with the app yet) can still be tried.
+    // An ARIA combobox (WAI-ARIA APG "list autocomplete"): focus stays in the field, arrows move through the list.
+    const label = Object.assign(hint(repos.length ? "Type a private repo (owner/name), or pick one:" : "The GitHub app can't see any private repos yet. You can still type one (owner/name)."), { id: "gh-repo-label" });
+    const input = Object.assign(el("input") as HTMLInputElement, { type: "text", placeholder: "owner/repo", autocomplete: "off", autocapitalize: "off", spellcheck: false });
+    const list = Object.assign(el("div", "gh-repos"), { id: "gh-repo-list" });
+    // The match count is spoken once per change here, not the whole list (the box itself is a live region).
+    const status = el("span", "sr-only");
+    for (const [k, v] of Object.entries({ role: "combobox", "aria-autocomplete": "list", "aria-controls": list.id, "aria-labelledby": label.id, "aria-expanded": "false" })) input.setAttribute(k, v);
+    for (const [k, v] of Object.entries({ role: "listbox", "aria-labelledby": label.id, "aria-live": "off" })) list.setAttribute(k, v);
+    status.setAttribute("role", "status");
+    let shown: string[] = [];
+    let active = -1;
+    const matches = () => {
+      const q = input.value.trim().toLowerCase();
+      return repos.filter((r) => r.toLowerCase().includes(q));
+    };
+    const mark = (i: number) => {
+      active = i;
+      [...list.children].forEach((o, j) => o.setAttribute("aria-selected", String(j === i)));
+      const opt = list.children[i];
+      if (opt) {
+        input.setAttribute("aria-activedescendant", opt.id);
+        opt.scrollIntoView({ block: "nearest" });
+      } else input.removeAttribute("aria-activedescendant");
+    };
+    const filter = () => {
+      shown = matches();
+      list.replaceChildren(
+        ...shown.map((r, i) => {
+          const o = Object.assign(el("div", "gh-option", r), { id: `gh-repo-${i}` });
+          o.setAttribute("role", "option");
+          o.addEventListener("mousedown", (e) => e.preventDefault()); // Keep focus in the field.
+          o.addEventListener("click", () => connect(r));
+          return o;
+        }),
+      );
+      mark(-1);
+      input.setAttribute("aria-expanded", String(shown.length > 0));
+      status.textContent = repos.length ? `${shown.length} ${shown.length === 1 ? "repo matches" : "repos match"}` : "";
+    };
+    // Enter takes the highlighted repo, else the only match, else whatever was typed.
+    const go = () => {
+      const typed = input.value.trim();
+      if (shown[active]) return connect(shown[active]);
+      if (shown.length === 1 && shown[0].toLowerCase() !== typed.toLowerCase()) return connect(shown[0]);
+      if (typed) connect(typed);
+    };
+    input.addEventListener("input", filter);
+    input.addEventListener("keydown", (e) => {
+      const n = shown.length;
+      if (e.key === "ArrowDown" && n) mark((active + 1) % n);
+      else if (e.key === "ArrowUp" && n) mark(active <= 0 ? n - 1 : active - 1);
+      else if (e.key === "Home" && n && active >= 0) mark(0);
+      else if (e.key === "End" && n && active >= 0) mark(n - 1);
+      else if (e.key === "Enter") go();
+      else if (e.key === "Escape" && (active >= 0 || input.value)) active >= 0 ? mark(-1) : ((input.value = ""), filter());
+      else return;
+      e.preventDefault();
+      e.stopPropagation(); // Escape shouldn't also close the settings dialog.
+    });
+    const row = el("div", "key-row gh-pick");
+    row.append(input, action("Use", go));
+    filter();
     show(
-      hint(repos.length ? "Pick a private repo:" : "The GitHub app can't see any private repos yet."),
+      label,
+      row,
+      status,
       list,
       actions(away("Give the app access to another", GH.INSTALL_URL), action("Refresh", pickRepo), action("Back", () => ((ghStep = false), renderGitHub()))),
     );
@@ -593,11 +657,7 @@ function addTurn(sessionId: string, turn: number, role: "user" | "assistant", co
   if (packet && role === "user") {
     row.append(...peek(`<path d="M21 16V8l-9-5-9 5v8l9 5 9-5zM3.3 7L12 12l8.7-5M12 22V12"/>`, GH.packetLabel(packet), packet.text || "Nothing older matched, so no packet went to the model, only today's latest turns and your message."));
   }
-  if (packet?.steps?.length && role === "assistant") {
-    const n = packet.steps.length;
-    const text = packet.steps.map((s) => (s.output === undefined ? s.label : `${s.label}\n${s.output}`)).join("\n\n");
-    row.append(...peek(`<path d="M4 17l6-5-6-5M12 19h8"/>`, `${n} tool ${n === 1 ? "call" : "calls"}`, text));
-  }
+  if (packet?.steps?.length && role === "assistant") row.append(...toolCalls(packet.steps).parts);
   // A rule the packet will pin from now on says so under the message, with undo, so a stray "always" can't stick unseen.
   if (role === "user") for (const rule of extractRules(content)) row.append(ruleChip(rule));
   const branches = threads.filter((t) => t.parent === row.dataset.key && t.turns.length);
@@ -626,6 +686,43 @@ function ruleChip(rule: string) {
   });
   show();
   return chip;
+}
+
+const TOOLS_ICON = `<path d="M4 17l6-5-6-5M12 19h8"/>`;
+
+/**
+ * The ">_ N tool calls" chip under a bubble, opening a list with one row per call: the label, and its output behind
+ * its own toggle. `update` redraws it in place as a live turn's calls start and finish, keeping open rows open.
+ */
+function toolCalls(steps: readonly Step[]) {
+  const chip = btn("packet-chip");
+  chip.setAttribute("aria-expanded", "false");
+  const list = el("div", "steps");
+  list.hidden = true;
+  chip.addEventListener("click", () => {
+    list.hidden = !list.hidden;
+    chip.setAttribute("aria-expanded", String(!list.hidden));
+  });
+  const update = (now: readonly Step[]) => {
+    chip.innerHTML = `<svg viewBox="0 0 24 24">${TOOLS_ICON}</svg>`;
+    chip.append(`${now.length} tool ${now.length === 1 ? "call" : "calls"}`);
+    chip.hidden = !now.length;
+    const open = new Set([...list.children].flatMap((c, i) => ((c as HTMLDetailsElement).open ? [i] : [])));
+    list.replaceChildren(
+      ...now.map((s, i) => {
+        const item = document.createElement("details");
+        item.className = `step${s.running ? " running" : ""}${s.output === undefined ? " bare" : ""}`;
+        item.open = open.has(i) && s.output !== undefined;
+        const summary = el("summary", "", s.label);
+        item.append(summary);
+        if (s.output === undefined) summary.addEventListener("click", (e) => e.preventDefault());
+        else item.append(el("div", "step-out", s.output || "(no output)"));
+        return item;
+      }),
+    );
+  };
+  update(steps);
+  return { parts: [chip, list], update };
 }
 
 /** A small chip under a bubble that opens a monospace box. */
@@ -762,7 +859,14 @@ async function reply(message: string, files: Attachment[], voice: boolean, apiKe
   log.append(pending);
   showTyping(true);
   try {
-    const onStep = (label: string) => (presence.textContent = label.length > 40 ? label.slice(0, 39) + "…" : label);
+    // Tool calls show live under the typing bubble, counting up as each starts; the header just says typing.
+    const live = toolCalls([]);
+    log.querySelector(".typing-row")?.append(...live.parts);
+    const onStep = (steps: readonly Step[]) => {
+      const pinned = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+      live.update(steps);
+      if (pinned) log.scrollTop = log.scrollHeight;
+    };
     const model = modelSelect.value;
     const today = dayLabel(new Date());
     const result = await sendTurn(history, message, {
@@ -919,7 +1023,7 @@ function addThreadTurn(t: T.Thread, i: number, animate: boolean) {
   row.append(bubble);
   if (ATTACHED.test(turn.content)) showSavedFiles(row, `${t.id}#${i}`);
   const steps = turn.role === "assistant" ? t.steps?.[i - 1] : undefined;
-  if (steps?.length) row.append(...peek(`<path d="M4 17l6-5-6-5M12 19h8"/>`, `${steps.length} tool ${steps.length === 1 ? "call" : "calls"}`, steps.map((s) => (s.output === undefined ? s.label : `${s.label}\n${s.output}`)).join("\n\n")));
+  if (steps?.length) row.append(...toolCalls(steps).parts);
   threadLog.append(row);
 }
 
@@ -958,12 +1062,16 @@ async function threadReply(t: T.Thread, message: string, files: Attachment[], ap
     if (shown()) putBack(threadInput, message), threadFiles.restore([...threadFiles.files, ...files]);
     return;
   }
-  if (shown()) threadLog.append(pending), (threadPresence.textContent = "typing…");
+  // Tool calls show live under the message while Beep works, the same list the finished reply keeps.
+  const live = toolCalls([]);
+  const liveRow = el("div", "row assistant");
+  liveRow.append(...live.parts);
+  if (shown()) threadLog.append(pending, liveRow), (threadPresence.textContent = "typing…");
   try {
     const wasWrapped = !!t.wrap;
     await T.sendThreadTurn(t, history, threads, message, {
       apiKey, model: modelSelect.value, permissions: perms, approve: approver(threadLog), spend, attachments: files, mutedRules, embed: await embedder(),
-      onStep: (label) => (threadPresence.textContent = label.length > 40 ? label.slice(0, 39) + "…" : label),
+      onStep: (steps) => live.update(steps),
     });
     if (!threads.includes(t)) threads.push(t);
     if (files.length) {
@@ -972,6 +1080,7 @@ async function threadReply(t: T.Thread, message: string, files: Attachment[], ap
     }
     saveThreads();
     pending.remove();
+    liveRow.remove();
     // The person may have opened another thread while this one waited; its log isn't on screen then.
     if (shown() && wasWrapped) showThread(t);
     else if (shown()) {
@@ -983,6 +1092,7 @@ async function threadReply(t: T.Thread, message: string, files: Attachment[], ap
   } catch (err) {
     threadLane.state.failed = true;
     pending.remove();
+    liveRow.remove();
     if (shown()) {
       putBack(threadInput, message);
       threadFiles.restore([...threadFiles.files, ...files]);
