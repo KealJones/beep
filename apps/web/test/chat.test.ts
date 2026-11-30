@@ -95,7 +95,7 @@ test("tool calls run and go back until the model answers", async () => {
   const result = await sendTurn(history, "what's 6 times 7?", {
     apiKey: "k", model: "claude-sonnet-5-5", now, fetch, disk,
     store: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => void store.set(k, v) },
-    onStep: (l) => seen.push(l),
+    onStep: (steps) => seen.push(steps.map((s) => `${s.label}${s.running ? " (running)" : ""}`).join(" | ")),
   });
 
   assert.equal(sent.length, 3);
@@ -105,8 +105,10 @@ test("tool calls run and go back until the model answers", async () => {
   // pause_turn resends with no new user turn.
   assert.deepEqual(sent[2]!.messages.at(-1), { role: "assistant", content: replies[1]!.content });
   assert.equal(result.answer, "It's 42.");
-  assert.deepEqual(seen, ["$ echo 6*7 | bc > /home/n.txt; cat /home/n.txt", "searched the web for “answer”"]);
-  assert.deepEqual(result.steps[0], { label: seen[0], output: "42\n" });
+  // Each call shows up as it starts, then settles with its output; the count goes up live.
+  const bashLabel = "$ echo 6*7 | bc > /home/n.txt; cat /home/n.txt";
+  assert.deepEqual(seen, [`${bashLabel} (running)`, bashLabel, `${bashLabel} | searched the web for “answer”`]);
+  assert.deepEqual(result.steps[0], { label: bashLabel, output: "42\n" });
   assert.equal(fs.readFileSync(path.join(disk.root, "home/n.txt"), "utf8"), "42\n");
   // Only the question and the final answer join the history.
   assert.deepEqual(history[0]!.turns.map((t) => t.content), ["what's 6 times 7?", "It's 42."]);
