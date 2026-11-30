@@ -12,7 +12,7 @@ import { cosine, type Embed } from "./embed.ts";
 /** Added to the system prompt (topicSystem); the packet's topic list (topicList) gives the names to reuse. */
 export const TOPICS_NOTE =
   "End every reply with one last line the user never sees: <topics>area / thread; area / thread</topics>. " +
-  "Name what the user's message was about as one to three topics, each written `area / thread`: the area is the broad project or part of life it belongs to (one or two lowercase words, like a project name), and the thread is the specific piece of work or subject inside that area (two to five lowercase words). " +
+  "Name what the user's message was about as one to three topics, each written `area / thread`: the area is the broad project or part of life it belongs to (one or two lowercase words, like a project name), and the thread is the specific piece of work or subject inside that area (two to five lowercase words). A thread is work that lasts days, like a PR or a feature, not one question. " +
   "Reuse an area and thread from the topic list whenever one fits; reuse the area and make a new thread when it's a new piece of the same project; only make a new area for something genuinely new. " +
   "Write [done] after a thread when this message finishes it, like a merged PR or something shipped: `area / thread [done]`.";
 

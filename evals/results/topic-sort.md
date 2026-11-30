@@ -14,7 +14,7 @@ of names so far. Numbers only; the chats are private, and the script and its out
 | flat (closed PR #5) | 47 names, about 8 per chat, 12 of them spanning chats: fragmented and mixed |
 | `area / thread` | 7 areas, matching the real projects; a clean project landed in one area 20 of 20 times. But 73 threads, far too fine |
 
-The instruction that worked is core's `TOPICS_NOTE`. The threads need a merge step, so `topicTree` treats names Potion
+The instruction that worked is core's `TOPICS_NOTE`, which has since gained one unmeasured sentence asking for coarser threads (below). The threads need a merge step, so `topicTree` treats names Potion
 (potion-base-8M) reads as the same at cosine 0.85 or above as one thread within an area, and areas likewise. That bar
 only merges near-identical names:
 
@@ -48,6 +48,16 @@ that come from one chat (higher is cleaner; exact names start at 85.6%, since a 
 | first word (not in core) | 7 | 76 | 1 | 1 | 83.9% of 218 |
 | any word (not in core) | 7 | 49 | 9 | 1 | 37.3% of 1545 |
 | new name after same area joins it (not in core) | 7 | 23 | 14 | 6 | 52.9% of 1395 |
+| content 0.9 (not in core) | 7 | 77 | 1 | 0 | 85.7% of 210 |
+| content 0.85 (not in core) | 7 | 77 | 1 | 0 | 85.7% of 210 |
+| content 0.8 (not in core) | 7 | 75 | 2 | 0 | 87.4% of 239 |
+| content 0.75 (not in core) | 7 | 68 | 4 | 1 | 65.4% of 534 |
+| content 0.7 (not in core) | 7 | 63 | 4 | 1 | 55.6% of 879 |
+| content + reply 0.9 (not in core) | 7 | 77 | 1 | 0 | 85.7% of 210 |
+| content + reply 0.85 (not in core) | 7 | 76 | 2 | 1 | 85.6% of 216 |
+| content + reply 0.8 (not in core) | 7 | 67 | 4 | 1 | 49.5% of 778 |
+| content + reply 0.75 (not in core) | 7 | 58 | 5 | 1 | 32.9% of 1610 |
+| content + reply 0.7 (not in core) | 7 | 50 | 5 | 2 | 34.2% of 2071 |
 
 - **No cosine bar works.** From 0.85 down to 0.70 not one thread merges: the 78 aren't look-alike names, they're
   differently worded pieces of work (about 10 per chat for 20 turns). The first merge comes at 0.6, and it's a wrong one. The default stays 0.85: it's harmless here and still catches true near-duplicates.
@@ -55,12 +65,17 @@ that come from one chat (higher is cleaner; exact names start at 85.6%, since a 
   word chains most of one area into a single thread across 5 chats (78 to 49, but only 37% of same-thread pairs from one chat).
   Joining a new name to the area's previous thread gets 23 threads but 53%, since in an interleaved stream the turn
   before is often another chat in the same project.
+- **Content merging doesn't either.** Within an area, the two threads whose turns' Potion centroids are closest join
+  while that cosine reaches the bar (it would fit core: it runs on saved turns after a reply, with no model call). At
+  0.8 on the user's words it's clean but saves only 3 threads; at 0.75 it saves 10 by chaining turns from several chats
+  into one thread (65% of pairs from one chat). Mixing in the reply (truncated to about 350 characters in this run)
+  makes it worse at every bar. Short casual turns sit too close together in Potion for one bar to separate pieces of
+  work from chats.
 - The run already showed the model the list of names so far, so offering names alone didn't stop the splitting.
 
-Next steps, cheapest first: ask for coarser threads at the source (a thread is a piece of work that lasts days, like
-a PR or a feature, not one question) and re-run the same Haiku test on a Claude plan; then, if still too fine, merge
-threads within an area by their turns' content (centroid cosine of the turns and replies, like the filing eval below)
-rather than by their names.
+Next step: coarser threads at the source. `TOPICS_NOTE` now says a thread is work that lasts days, like a PR or a
+feature, not one question. That wording is unmeasured: re-run the same Haiku test with it on a Claude plan and run this
+script on the new labels.
 
 ## Filing unnamed turns: research, not shipped
 

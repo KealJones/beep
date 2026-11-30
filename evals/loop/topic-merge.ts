@@ -1,5 +1,6 @@
 // How many threads core's topicTree leaves at each merge cosine, on the reply model's real `area / thread` names, and
-// how many merged threads mix source chats (wrong merges). Reads a folder from the Haiku topic-naming run: stream.json
+// how many merged threads mix source chats (wrong merges), next to candidate rules not in core (name words, turn order,
+// turn content). Reads a folder from the Haiku topic-naming run: stream.json
 // (the turns, each with its source `chat` and project `group`) and nested-*.jsonl ({"i": turn, "topics": [...]}).
 // Prints counts only: the folder holds private chat text and stays out of git.
 //
@@ -10,21 +11,21 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { contentWords, topicTree, type Session } from "@beep/core";
+import { contentWords, cosine, topicTree, type Session } from "@beep/core";
 import { loadEmbedder } from "../src/embedder.ts";
 
 const { values, positionals } = parseArgs({ allowPositionals: true, options: { model: { type: "string", default: "potion-base-8M" }, same: { type: "string", default: "2,0.85,0.8,0.75,0.7" } } });
 const dir = positionals[0];
 if (!dir) throw new Error("usage: topic-merge.ts <folder with stream.json and nested-*.jsonl>");
-const stream: { i: number; chat: string; group: string }[] = JSON.parse(readFileSync(join(dir, "stream.json"), "utf8"));
+const stream: { i: number; chat: string; group: string; msg: string; reply: string }[] = JSON.parse(readFileSync(join(dir, "stream.json"), "utf8"));
 const labels = new Map<number, string[]>();
 for (const f of readdirSync(dir).filter((f) => /^nested-\d+\.jsonl$/.test(f)))
   for (const line of readFileSync(join(dir, f), "utf8").split("\n").filter((l) => l.trim())) {
     const r = JSON.parse(line);
     labels.set(r.i, r.topics);
   }
-// One session in stream order; only the names matter here, not the words.
-const history: Session[] = [{ id: "2026/11/30", turns: stream.flatMap((x) => [{ role: "user" as const, content: "", topics: labels.get(x.i) ?? [] }, { role: "assistant" as const, content: "" }]) }];
+// One session in stream order, each user turn followed by (the start of) its reply.
+const history: Session[] = [{ id: "2026/11/30", turns: stream.flatMap((x) => [{ role: "user" as const, content: x.msg, topics: labels.get(x.i) ?? [] }, { role: "assistant" as const, content: x.reply }]) }];
 const embed = loadEmbedder(values.model!);
 const chatOf = (r: { turn: number }) => stream[r.turn / 2]!.chat;
 /** Of all pairs of turns sharing a thread, the share from the same chat: 1 means no thread mixes chats. */
@@ -103,3 +104,43 @@ for (const mode of ["first word", "any word"] as const) {
   const wrong = joined.filter((r) => new Set(turnsOf.get(r)!.map(chatOf)).size > 1).length;
   console.log(`| new name after same area joins it (not in core) | ${tree.areas.length} | ${groups.length} | ${joined.length} | ${wrong} | ${purity(groups)} |`);
 }
+
+// Content merging: within an area, the two threads whose turns' centroids are closest join, again and again, while
+// that cosine reaches the bar. A turn's vector is its text, or its text mixed with the reply after it (`+ reply`).
+for (const withReply of [false, true])
+  for (const bar of [0.9, 0.85, 0.8, 0.75, 0.7]) {
+    const vec = (turn: number) => {
+      const v = embed(history[0]!.turns[turn]!.content);
+      if (!withReply) return v;
+      const r = embed(history[0]!.turns[turn + 1]!.content);
+      const out = v.map((x, j) => x + r[j]!);
+      const n = Math.hypot(...out) || 1;
+      return out.map((x) => x / n);
+    };
+    const tree = topicTree(history, { embed });
+    const groups: { turn: number }[][] = [];
+    let merged = 0, wrong = 0;
+    for (const a of tree.areas) {
+      let clusters = a.threads.map((t) => ({ n: 1, turns: t.turns as { turn: number }[], sum: t.turns.reduce((s, r) => s.map((x, j) => x + vec(r.turn)[j]!), new Float32Array(vec(0).length)) }));
+      const unit = (v: Float32Array) => {
+        const n = Math.hypot(...v) || 1;
+        return v.map((x) => x / n);
+      };
+      for (;;) {
+        let best = -Infinity, bi = -1, bj = -1;
+        for (let i = 0; i < clusters.length; i++) for (let j = 0; j < i; j++) {
+          const c = cosine(unit(clusters[i]!.sum), unit(clusters[j]!.sum));
+          if (c > best) (best = c), (bi = i), (bj = j);
+        }
+        if (best < bar) break;
+        const [x, y] = [clusters[bi]!, clusters[bj]!];
+        clusters = clusters.filter((_, k) => k !== bi && k !== bj);
+        clusters.push({ n: x.n + y.n, turns: [...x.turns, ...y.turns], sum: x.sum.map((v, k) => v + y.sum[k]!) });
+      }
+      for (const c of clusters) {
+        groups.push(c.turns);
+        if (c.n > 1) (merged++, new Set(c.turns.map(chatOf)).size > 1 && wrong++);
+      }
+    }
+    console.log(`| content${withReply ? " + reply" : ""} ${bar} (not in core) | ${tree.areas.length} | ${groups.length} | ${merged} | ${wrong} | ${purity(groups)} |`);
+  }
