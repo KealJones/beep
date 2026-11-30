@@ -6,7 +6,7 @@
 // Threads never wrapped up are listed in every main-chat packet as loose ends.
 
 import { messagePrompt, type Session, type Turn } from "@beep/core";
-import { attachedNote, dayLabel, PROFILE, runModel, SYSTEM, trimSteps, turnProfile, withAttachments, type TurnOptions, type Step } from "./chat.ts";
+import { ATTACHED, attachedNote, dayLabel, PROFILE, runModel, SYSTEM, trimSteps, turnProfile, withAttachments, type TurnOptions, type Step } from "./chat.ts";
 import { codeIndex } from "./tools.ts";
 
 export interface Thread {
@@ -28,6 +28,12 @@ export interface Thread {
 }
 
 const clip = (text: string, n: number) => (text.length > n ? `${text.slice(0, n - 1).trimEnd()}…` : text);
+
+/** A main-chat message's markdown source by its key, without the attached-files note: what Copy and "Branch from here" use. */
+export function turnText(history: Session[], key: string): string | undefined {
+  const at = key.lastIndexOf("#");
+  return history.find((s) => s.id === key.slice(0, at))?.turns[Number(key.slice(at + 1))]?.content.replace(ATTACHED, "");
+}
 
 export function newThread(parent: string, parentRole: Thread["parentRole"], parentText: string, now = new Date()): Thread {
   return { id: `t${now.getTime().toString(36)}`, parent, parentRole, parentText, title: "", day: dayLabel(now), turns: [] };

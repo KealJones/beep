@@ -124,21 +124,21 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .row.user + .row.assistant, .row.assistant + .row.user { margin-top: 10px; }
 .row.user .bubble.last { border-bottom-right-radius: 6px; }
 .row.assistant .bubble.last { border-bottom-left-radius: 6px; }
-.bubble code { font: 0.88em ui-monospace, SFMono-Regular, Menlo, monospace; background: color-mix(in srgb, currentColor 12%, transparent); padding: 1px 4px; border-radius: 4px; }
-/* Rendered markdown. The HTML carries the line breaks, so the bubble no longer keeps raw whitespace. */
-.bubble > :first-child { margin-top: 0; }
-.bubble > :last-child { margin-bottom: 0; }
-.bubble p, .bubble ul, .bubble ol, .bubble pre, .bubble blockquote, .bubble table { margin: 0.5em 0; }
-.bubble h1, .bubble h2, .bubble h3, .bubble h4, .bubble h5, .bubble h6 { font-size: 1em; margin: 0.6em 0 0.3em; }
-.bubble ul, .bubble ol { padding-left: 1.4em; }
-.bubble li + li { margin-top: 0.15em; }
-.bubble a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
-.bubble pre { white-space: pre; overflow-x: auto; background: color-mix(in srgb, currentColor 10%, transparent); padding: 8px 10px; border-radius: 10px; }
-.bubble pre code { background: none; padding: 0; font-size: 0.85em; }
-.bubble blockquote { padding-left: 0.8em; border-left: 3px solid color-mix(in srgb, currentColor 30%, transparent); opacity: 0.85; }
-.bubble hr { border: none; border-top: 1px solid color-mix(in srgb, currentColor 25%, transparent); margin: 0.7em 0; }
-.bubble table { border-collapse: collapse; display: block; overflow-x: auto; }
-.bubble th, .bubble td { border: 1px solid color-mix(in srgb, currentColor 20%, transparent); padding: 3px 8px; text-align: left; }
+:is(.bubble, .quote) code { font: 0.88em ui-monospace, SFMono-Regular, Menlo, monospace; background: color-mix(in srgb, currentColor 12%, transparent); padding: 1px 4px; border-radius: 4px; }
+/* Rendered markdown, in bubbles and a side thread's parent quote. The HTML carries the line breaks, so neither keeps raw whitespace. */
+:is(.bubble, .quote) > :first-child { margin-top: 0; }
+:is(.bubble, .quote) > :last-child { margin-bottom: 0; }
+:is(.bubble, .quote) p, :is(.bubble, .quote) ul, :is(.bubble, .quote) ol, :is(.bubble, .quote) pre, :is(.bubble, .quote) blockquote, :is(.bubble, .quote) table { margin: 0.5em 0; }
+:is(.bubble, .quote) h1, :is(.bubble, .quote) h2, :is(.bubble, .quote) h3, :is(.bubble, .quote) h4, :is(.bubble, .quote) h5, :is(.bubble, .quote) h6 { font-size: 1em; margin: 0.6em 0 0.3em; }
+:is(.bubble, .quote) ul, :is(.bubble, .quote) ol { padding-left: 1.4em; }
+:is(.bubble, .quote) li + li { margin-top: 0.15em; }
+:is(.bubble, .quote) a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+:is(.bubble, .quote) pre { white-space: pre; overflow-x: auto; background: color-mix(in srgb, currentColor 10%, transparent); padding: 8px 10px; border-radius: 10px; }
+:is(.bubble, .quote) pre code { background: none; padding: 0; font-size: 0.85em; }
+:is(.bubble, .quote) blockquote { padding-left: 0.8em; border-left: 3px solid color-mix(in srgb, currentColor 30%, transparent); opacity: 0.85; }
+:is(.bubble, .quote) hr { border: none; border-top: 1px solid color-mix(in srgb, currentColor 25%, transparent); margin: 0.7em 0; }
+:is(.bubble, .quote) table { border-collapse: collapse; display: block; overflow-x: auto; }
+:is(.bubble, .quote) th, :is(.bubble, .quote) td { border: 1px solid color-mix(in srgb, currentColor 20%, transparent); padding: 3px 8px; text-align: left; }
 .flash .bubble { outline: 3px solid color-mix(in srgb, var(--accent) 55%, transparent); }
 
 .packet-chip {
@@ -283,7 +283,7 @@ dialog a { color: var(--accent); }
 .thread .bubble { max-width: 88%; }
 .wrap-button { border: 1px solid var(--line); background: var(--panel); border-radius: 999px; padding: 5px 12px; font-size: 0.85rem; color: var(--accent); }
 .wrap-button:disabled { opacity: 0.4; cursor: default; }
-.parent { margin: 4px auto 14px; padding: 10px 12px; border-left: 3px solid var(--accent); border-radius: 6px; background: var(--panel); font-size: 0.88rem; color: var(--muted); white-space: pre-wrap; max-height: 30vh; overflow: auto; }
+.parent { margin: 4px auto 14px; padding: 10px 12px; border-left: 3px solid var(--accent); border-radius: 6px; background: var(--panel); font-size: 0.88rem; color: var(--muted); max-height: 30vh; overflow: auto; }
 .parent b { display: block; font-size: 0.72rem; color: var(--accent); margin-bottom: 2px; }
 .replies { margin: 3px 4px 0; border: 0; background: none; padding: 2px 4px; font-size: 0.75rem; font-weight: 600; color: var(--accent); }
 .record { margin: 10px auto; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); font-size: 0.85rem; text-align: left; display: block; width: 100%; color: inherit; }

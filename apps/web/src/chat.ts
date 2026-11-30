@@ -165,6 +165,8 @@ export const prefetchSteps = (calls: { id: string; name: string; input: { query:
 
 /** "[Attached: a.png, b.pdf]" on the saved turn, so later packets and searches know a file came with it. */
 export const attachedNote = (files?: Attachment[]) => (files?.length ? `\n\n[Attached: ${files.map((f) => f.name).join(", ")}]` : "");
+/** The marker attachedNote leaves on a saved turn. */
+export const ATTACHED = /\n\n\[Attached: [^\]]*\]$/;
 
 /** Puts the files in front of the text of the last user message, as image and document blocks. */
 export function withAttachments(messages: unknown[], files?: Attachment[]) {

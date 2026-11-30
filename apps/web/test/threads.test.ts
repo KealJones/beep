@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Session } from "@beep/core";
 import { sendTurn } from "../src/chat.ts";
-import { newThread, sendThreadTurn, threadSessions, threadsNote, wrapUp } from "../src/threads.ts";
+import { newThread, sendThreadTurn, threadSessions, threadsNote, turnText, wrapUp } from "../src/threads.ts";
 
 function fakeApi(...answers: string[]) {
   const bodies: any[] = [];
@@ -38,6 +38,22 @@ test("a thread hangs off its message, keeps its own turns, and searches the main
   assert.ok(!msgs.includes("Should I repaint the garage?"));
   assert.equal(t.turns.length, 4);
   assert.equal(history[1]!.turns.length, 2, "the main chat is untouched");
+});
+
+test("Copy and Branch from here take a message's markdown source, not its rendered text", async () => {
+  const reply = "Here's [the PR](https://github.com/KealJones/beep/pull/33):\n\n```\nnpm test\n```\n\n- one\n- two";
+  const history: Session[] = [{ id: day, date: day, turns: [{ role: "user", content: "Where's the PR?\n\n[Attached: shot.png]" }, { role: "assistant", content: reply }] }];
+  assert.equal(turnText(history, `${day}#1`), reply);
+  assert.equal(turnText(history, `${day}#0`), "Where's the PR?", "the attached-files note isn't part of the message");
+  assert.equal(turnText(history, `${day}#5`), undefined);
+  assert.equal(turnText(history, "2026/01/01 (Thu)#0"), undefined);
+
+  // Branching off it sends the model the link and the code block whole.
+  const t = newThread(`${day}#1`, "assistant", turnText(history, `${day}#1`)!, now);
+  const api = fakeApi("Sure.");
+  await sendThreadTurn(t, history, [t], "Is it merged?", { apiKey: "k", model: "m", now, fetch: api.fetch });
+  assert.match(api.bodies[0].system[0].text, /\[the PR\]\(https:\/\/github\.com\/KealJones\/beep\/pull\/33\)/);
+  assert.match(api.bodies[0].system[0].text, /```\nnpm test\n```\n\n- one\n- two/);
 });
 
 test("open threads ride on the main chat's packet as loose ends, wrapped ones as records", async () => {
