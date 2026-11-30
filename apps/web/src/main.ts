@@ -816,14 +816,15 @@ function showTyping(on: boolean) {
 }
 
 const sync = () => {
-  input.style.height = "auto";
-  input.style.height = `${input.scrollHeight}px`;
   const typed = !!input.value.trim() || mainFiles.files.length > 0;
   // An empty box offers a call; the first character swaps in send. A call in progress keeps its hang-up button.
   callButton.hidden = !Voice.canCall || (typed && !hangUp);
   send.hidden = !callButton.hidden;
   input.closest(".pill")!.classList.toggle("typed", typed && !hangUp);
   send.disabled = !typed;
+  // Measure after the class flips: .typed adds padding, and a height taken before clearing it leaves the empty box too tall.
+  input.style.height = "auto";
+  input.style.height = `${input.scrollHeight}px`;
 };
 
 /**
