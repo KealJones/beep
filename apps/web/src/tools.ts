@@ -72,7 +72,8 @@ For a web search use the web_search tool; for a page curl can't reach, the web_f
   (and, for plain code, the value of the last expression). fetch is off; it can't reach the web.
   import/require work: packages load from esm.sh at the version in the nearest package.json (see npm), Node's own
   modules (path, events, util, …) are esm.sh's browser versions, and ./relative files come from the shell's files.
-  node:fs is a stub that throws: programs can't read or write files. process.argv and Buffer are there when used.`,
+  node:fs works on the shell's files, async only (fs/promises or callbacks; readFileSync and friends throw). Writes
+  stay under the folder node ran in and /tmp. process.argv and Buffer are there when used.`,
   npm: `npm install <pkg>[@range] … [-D]   npm uninstall <pkg> …   npm ls
   Nothing is downloaded: install checks the package is on esm.sh and writes its version into the nearest
   package.json (making one here if there's none); node then imports it from esm.sh at that version.`,
@@ -577,14 +578,28 @@ function pageText(html: string): string {
  * Runs JavaScript in a throwaway Worker with fetch and friends switched off. Plain code is eval'd (the last expression's
  * value is printed); a linked module (esm.ts) is imported after its setup code, so its imports still load from esm.sh.
  */
-function runJs(job: string | { pre: string; main: string }, ms = 10_000): Promise<Result> {
+function runJs(
+  job: string | { pre: string; main: string },
+  ms = 10_000,
+  onFs?: (op: string, args: unknown[]) => Promise<unknown>,
+): Promise<Result> {
   if (typeof Worker === "undefined") return Promise.resolve(fail("node: no JavaScript sandbox here"));
   const src = `
     for (const k of ["fetch", "XMLHttpRequest", "WebSocket", "EventSource", "importScripts"]) self[k] = () => { throw new Error(k + " is off here"); };
     const out = [];
     const show = (v) => typeof v === "string" ? v : (() => { try { return JSON.stringify(v); } catch { return String(v); } })();
     console.log = console.info = console.warn = console.error = (...a) => out.push(a.map(show).join(" "));
+    // node:fs (nodefs.ts) asks the page: each call is a message, answered by id.
+    const pending = new Map();
+    let nextId = 0;
+    self.__beep_fs = (op, args) => new Promise((ok, no) => { const id = ++nextId; pending.set(id, { ok, no }); postMessage({ fs: id, op, args }); });
     self.onmessage = async (e) => {
+      if (e.data && e.data.fsReply) {
+        const p = pending.get(e.data.fsReply);
+        pending.delete(e.data.fsReply);
+        if (p) e.data.error ? p.no(Object.assign(new Error(e.data.error.message), e.data.error)) : p.ok(e.data.value);
+        return;
+      }
       try {
         let value;
         if (typeof e.data === "string") value = await (0, eval)(e.data);
@@ -603,7 +618,18 @@ function runJs(job: string | { pre: string; main: string }, ms = 10_000): Promis
   return new Promise((done) => {
     const finish = (r: Result) => { clearTimeout(timer); worker.terminate(); URL.revokeObjectURL(url); done(r); };
     const timer = setTimeout(() => finish(fail(`node: stopped after ${ms / 1000} seconds`)), ms);
-    worker.onmessage = (e: MessageEvent<{ out: string[]; value?: string; error?: string; exit?: number }>) => {
+    type Msg = { out: string[]; value?: string; error?: string; exit?: number } | { fs: number; op: string; args: unknown[] };
+    worker.onmessage = (e: MessageEvent<Msg>) => {
+      if ("fs" in e.data) {
+        const { fs: id, op, args } = e.data;
+        const answer = onFs ? onFs(op, args) : Promise.reject(Object.assign(new Error("fs isn't available here"), { code: "ENOSYS" }));
+        answer.then(
+          (value) => worker.postMessage({ fsReply: id, value }),
+          (err: Error & { code?: string; syscall?: string; path?: string }) =>
+            worker.postMessage({ fsReply: id, error: { message: err.message, code: err.code, syscall: err.syscall, path: err.path } }),
+        );
+        return;
+      }
       const { out, value, error, exit } = e.data;
       const stdout = [...out, ...(value !== undefined && !out.length ? [value] : [])].join("\n");
       const text = stdout ? stdout + "\n" : "";
