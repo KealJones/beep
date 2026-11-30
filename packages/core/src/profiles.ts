@@ -96,8 +96,8 @@ export interface Profile {
 export const PROFILES = {
   claude: {
     name: "claude",
-    // shortcut: 200K is the common Claude window; set per model once the reader ladder runs other Claude models.
-    contextWindow: 200_000,
+    // Sonnet 5.5, Opus 5.5 and Haiku 5.5 all have a 1M window, on by default.
+    contextWindow: 1_000_000,
     // Packets only save money once history passes roughly 80-100K tokens, given prompt caching.
     switchAt: 80_000,
     packetTokens: 8000,
