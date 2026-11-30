@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { imageNote, imageTools, PROFILES } from "@long-con/core";
+import { imageNote, imageTools, PROFILES } from "@beep/core";
 import { runAskImage, type AskImage } from "../src/vision.ts";
 
 const images = new Map([["img-1", { ref: { id: "img-1", name: "dog.jpg" }, blob: new Blob(["x"]) }]]);

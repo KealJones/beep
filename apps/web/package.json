@@ -1,5 +1,5 @@
 {
-  "name": "@long-con/web",
+  "name": "@beep/web",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -9,10 +9,10 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@beep/core": "0.0.0",
     "@huggingface/transformers": "^3.8.1",
-    "@long-con/core": "0.0.0",
     "just-bash": "3.6.0",
-    "kokoro-js": "^1.2.1"
+    "phonemizer": "^1.2.1"
   },
   "devDependencies": {
     "vite": "8.3.8"

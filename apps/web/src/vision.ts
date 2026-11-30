@@ -1,7 +1,7 @@
 // The ask_image tool for models that can't see (core's ASK_IMAGE_TOOL): SmolVLM-256M answers questions about an
 // attached image, in the browser. Loads on first use, then stays in the browser's cache.
 
-import type { ImageRef } from "@long-con/core";
+import type { ImageRef } from "@beep/core";
 
 /** The smallest SmolVLM: about 180 MB with these dtypes, small enough for a phone tab. 500M is ~2.5x the download. */
 export const VISION_MODEL = "HuggingFaceTB/SmolVLM-256M-Instruct";

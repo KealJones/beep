@@ -26,12 +26,12 @@ Nothing is summarized away. The packet is rebuilt from the log on every turn, an
 Once a chat is past its model's threshold, the model never sees a running transcript. Every turn the context is rebuilt from scratch, so nothing grows and nothing ever gets compacted. That's what makes the chat endless. Short chats just run as normal chats, since a packet only pays off once history is long.
 
 - **A normal chat** sends the whole conversation every turn. It grows until it has to be summarized, and summaries lose things, like a standing rule.
-- **Long Con** treats every message as brand new, then pulls in only what that message needs: your rules, the state of the threads it touches, and the raw words from the past that matter.
+- **Beep** treats every message as brand new, then pulls in only what that message needs: your rules, the state of the threads it touches, and the raw words from the past that matter.
 - **So the packet builder is the product.** Choosing what goes in, and what stays out, within a fixed size is the core problem, not a side detail.
 
 ## Model profiles
 
-Long Con is for every model, not just Claude, and the right amount of context differs a lot between them. Each model gets a profile:
+Beep is for every model, not just Claude, and the right amount of context differs a lot between them. Each model gets a profile:
 
 | Setting | What it controls |
 | --- | --- |
@@ -156,7 +156,7 @@ Why this matters: after a compaction, a standing "run this before every build" r
 
 Anything the assistant offers or says it will do becomes an open loop. Loops never get silently dropped, and you never have to say no.
 
-- **Always in the packet.** Open loops ride along every turn, so "go", "yes" or "now do all that" resolve against them. "All that" means every open offer since the last go, not just the latest.
+- **There when they're taken up.** Every offer is tagged when it's written, so "go", "yes" or "now do all that" resolve against the open ones. "Go" takes up the newest reply's offer, or asks which if it made more than one. "All that" means every open offer this session, not just the latest. Loops show in the packet only when the message takes them up, so other turns don't pay for them.
 - **Ignoring isn't no.** You might have interrupted before hearing it, or skimmed past it. In voice the harness knows where you cut in, so anything after that was never heard.
 - **Brought up gently.** Unseen offers come back once, bundled, at a natural break, then live in the sidebar.
 - **Last call, then archive.** After one or two unanswered mentions: "Last time I'll bring this up. If you don't say anything, I'll archive it." One tap keeps it. Silence archives it, which is reversible, never a delete. There is no snooze.
