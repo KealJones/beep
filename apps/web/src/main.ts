@@ -1,14 +1,14 @@
 // The page: a texting-style chat, a settings dialog, and a sidebar for topics and your data.
 
 import { compareCost, MINUTE, priceOf, type CostTurn, type Session } from "@beep/core";
-import { attachedNote, dayLabel, MODELS, PROFILE, sendTurn, type Ask, type Attachment } from "./chat.ts";
+import { attachedNote, dayLabel, MODELS, PROFILE, sendTurn, trimSteps, type Ask, type Attachment, type Step } from "./chat.ts";
 import * as Files from "./files.ts";
 import * as P from "./permissions.ts";
 import * as T from "./threads.ts";
 import { extractRules } from "@beep/core";
 import * as Voice from "./voice.ts";
 import * as GH from "./github.ts";
-import { FILES_KEY, resetShell } from "./tools.ts";
+import { clearFiles, FILES_KEY, homeFiles, replaceHome, warmShell } from "./tools.ts";
 import { dayName, topics } from "./topics.ts";
 import { loadEmbedder } from "./embedder.ts";
 import type { Embed } from "@beep/core";
@@ -21,6 +21,8 @@ const embedder = () =>
     throw new Error(`Couldn't load the search model: ${err instanceof Error ? err.message : err}`);
   }));
 embedder().catch(() => {});
+// The shell's code loads now, while this deploy's files are still there, not on the first bash call hours later.
+setTimeout(warmShell, 1500);
 
 /** Per user turn: the packet it went with, the model, and the tools the answer used. */
 type Packets = GH.Packets;
@@ -133,6 +135,14 @@ function renderRules() {
     });
     row.append(el("span", "", name), sel);
     return row;
+  }), ...(perms.grants ?? []).map((grant) => {
+    // Remembered GitHub writes ("Always allow" on a push or merge), each removable.
+    const row = el("div", "rule-row");
+    const del = btn("", "✕");
+    del.setAttribute("aria-label", `Stop allowing ${grant}`);
+    del.addEventListener("click", () => ((perms.grants = perms.grants!.filter((g) => g !== grant)), savePerms(), renderRules()));
+    row.append(el("span", "", `Always allowed: ${grant}`), del);
+    return row;
   }));
   $("site-rules").replaceChildren(...Object.entries(perms.sites).map(([host, rule]) => {
     const row = el("div", "rule-row");
@@ -168,16 +178,20 @@ const approver = (where: HTMLElement, signal?: AbortSignal) => (ask: Ask) =>
     const acts = el("div", "acts");
     const choose = (ok: boolean, always = false) => {
       if (always) {
-        if (ask.site) perms.sites[ask.site] = "allow";
+        // A GitHub write remembers only its own grant (one repo + branch or action), never the whole rule.
+        if (ask.grant) perms.grants = [...new Set([...(perms.grants ?? []), ask.grant])];
+        else if (ask.site) perms.sites[ask.site] = "allow";
         else perms.tools[ask.tool] = "allow";
         savePerms();
         renderRules();
       }
-      acts.replaceWith(el("div", "done", ok ? (always ? `Allowed, and won't ask again for ${ask.site ?? P.TOOL_NAMES[ask.tool] ?? ask.tool}.` : "Allowed.") : "Not allowed."));
+      acts.replaceWith(el("div", "done", ok ? (always ? `Allowed, and won't ask again for ${ask.grant ?? ask.site ?? P.TOOL_NAMES[ask.tool] ?? ask.tool}.` : "Allowed.") : "Not allowed."));
       resolve(ok);
     };
     const yes = action("Allow", () => choose(true), true);
-    acts.append(yes, action(ask.site ? `Always allow ${ask.site}` : "Always allow", () => choose(true, true)), action("Don't", () => choose(false)));
+    acts.append(yes);
+    if (!ask.fresh) acts.append(action(ask.site ? `Always allow ${ask.site}` : "Always allow", () => choose(true, true)));
+    acts.append(action("Don't", () => choose(false)));
     card.append(acts);
     row.append(card);
     where.append(row);
@@ -297,11 +311,75 @@ async function createRepo() {
 async function pickRepo() {
   show(hint("Loading your repos…"));
   try {
-    const repos = (await GH.accessibleRepos(ghEnv)).filter((r) => r.private);
-    const list = el("div", "gh-repos");
-    list.append(...repos.map((r) => action(r.full_name, () => connect(r.full_name))));
+    const repos = (await GH.accessibleRepos(ghEnv)).filter((r) => r.private).map((r) => r.full_name);
+    // Type to filter what the app can see, or type any owner/name: useRepo checks it either way,
+    // so a repo missing from the list (just renamed, not shared with the app yet) can still be tried.
+    // An ARIA combobox (WAI-ARIA APG "list autocomplete"): focus stays in the field, arrows move through the list.
+    const label = Object.assign(hint(repos.length ? "Type a private repo (owner/name), or pick one:" : "The GitHub app can't see any private repos yet. You can still type one (owner/name)."), { id: "gh-repo-label" });
+    const input = Object.assign(el("input") as HTMLInputElement, { type: "text", placeholder: "owner/repo", autocomplete: "off", autocapitalize: "off", spellcheck: false });
+    const list = Object.assign(el("div", "gh-repos"), { id: "gh-repo-list" });
+    // The match count is spoken once per change here, not the whole list (the box itself is a live region).
+    const status = el("span", "sr-only");
+    for (const [k, v] of Object.entries({ role: "combobox", "aria-autocomplete": "list", "aria-controls": list.id, "aria-labelledby": label.id, "aria-expanded": "false" })) input.setAttribute(k, v);
+    for (const [k, v] of Object.entries({ role: "listbox", "aria-labelledby": label.id, "aria-live": "off" })) list.setAttribute(k, v);
+    status.setAttribute("role", "status");
+    let shown: string[] = [];
+    let active = -1;
+    const matches = () => {
+      const q = input.value.trim().toLowerCase();
+      return repos.filter((r) => r.toLowerCase().includes(q));
+    };
+    const mark = (i: number) => {
+      active = i;
+      [...list.children].forEach((o, j) => o.setAttribute("aria-selected", String(j === i)));
+      const opt = list.children[i];
+      if (opt) {
+        input.setAttribute("aria-activedescendant", opt.id);
+        opt.scrollIntoView({ block: "nearest" });
+      } else input.removeAttribute("aria-activedescendant");
+    };
+    const filter = () => {
+      shown = matches();
+      list.replaceChildren(
+        ...shown.map((r, i) => {
+          const o = Object.assign(el("div", "gh-option", r), { id: `gh-repo-${i}` });
+          o.setAttribute("role", "option");
+          o.addEventListener("mousedown", (e) => e.preventDefault()); // Keep focus in the field.
+          o.addEventListener("click", () => connect(r));
+          return o;
+        }),
+      );
+      mark(-1);
+      input.setAttribute("aria-expanded", String(shown.length > 0));
+      status.textContent = repos.length ? `${shown.length} ${shown.length === 1 ? "repo matches" : "repos match"}` : "";
+    };
+    // Enter takes the highlighted repo, else the only match, else whatever was typed.
+    const go = () => {
+      const typed = input.value.trim();
+      if (shown[active]) return connect(shown[active]);
+      if (shown.length === 1 && shown[0].toLowerCase() !== typed.toLowerCase()) return connect(shown[0]);
+      if (typed) connect(typed);
+    };
+    input.addEventListener("input", filter);
+    input.addEventListener("keydown", (e) => {
+      const n = shown.length;
+      if (e.key === "ArrowDown" && n) mark((active + 1) % n);
+      else if (e.key === "ArrowUp" && n) mark(active <= 0 ? n - 1 : active - 1);
+      else if (e.key === "Home" && n && active >= 0) mark(0);
+      else if (e.key === "End" && n && active >= 0) mark(n - 1);
+      else if (e.key === "Enter") go();
+      else if (e.key === "Escape" && (active >= 0 || input.value)) active >= 0 ? mark(-1) : ((input.value = ""), filter());
+      else return;
+      e.preventDefault();
+      e.stopPropagation(); // Escape shouldn't also close the settings dialog.
+    });
+    const row = el("div", "key-row gh-pick");
+    row.append(input, action("Use", go));
+    filter();
     show(
-      hint(repos.length ? "Pick a private repo:" : "The GitHub app can't see any private repos yet."),
+      label,
+      row,
+      status,
       list,
       actions(away("Give the app access to another", GH.INSTALL_URL), action("Refresh", pickRepo), action("Back", () => ((ghStep = false), renderGitHub()))),
     );
@@ -331,6 +409,18 @@ function signOut() {
 
 // One sync at a time; each one sends whatever is new by then.
 let ghQueue = Promise.resolve();
+/** Threads with each turn's whole tool records in place of the trimmed copies they keep here. */
+async function withFullSteps(list: T.Thread[]): Promise<T.Thread[]> {
+  return Promise.all(
+    list.map(async (t) => {
+      if (!t.steps) return t;
+      const steps: Record<number, Step[]> = {};
+      for (const [i, s] of Object.entries(t.steps)) steps[Number(i)] = (await Files.loadSteps(`${t.id}#${i}`).catch(() => undefined)) ?? s;
+      return { ...t, steps };
+    }),
+  );
+}
+
 function saveToGitHub(loud = false) {
   if (!GH.signedIn(ghEnv) || !GH.savedRepo(ghEnv)) return;
   if (loud) renderGitHub("Saving…");
@@ -338,15 +428,21 @@ function saveToGitHub(loud = false) {
     try {
       const sending = { ...unsavedFiles };
       // Side threads go up whole as one file whenever they've changed since the last save.
+      // Changes are spotted on the trimmed copy kept here; what goes up carries the whole tool records.
       const threadsJson = JSON.stringify(threads, null, 2);
-      if (threads.length && threadsJson !== localStorage.getItem("beep:threads-saved")) sending["threads.json"] = Files.toBase64(new TextEncoder().encode(threadsJson + "\n"));
+      if (threads.length && threadsJson !== localStorage.getItem("beep:threads-saved")) sending["threads.json"] = Files.toBase64(new TextEncoder().encode(JSON.stringify(await withFullSteps(threads), null, 2) + "\n"));
       // Turns saved from another browser come in first, so this save never writes over them.
-      if (!replying() && (await GH.pull(ghEnv, history, packets, () => !replying()))) {
+      if (!replying() && (await GH.pull(ghEnv, history, packets, () => !replying(), (k, s) => void Files.saveSteps(k, s).catch(() => {})))) {
         saveChat();
         renderLog();
         renderSidebar();
       }
-      await GH.sync(ghEnv, history, packets, new Date(), sending);
+      const full: Record<string, Step[]> = {};
+      for (const k of GH.unsyncedKeys(ghEnv, history)) {
+        const steps = await Files.loadSteps(k).catch(() => undefined);
+        if (steps) full[k] = steps;
+      }
+      await GH.sync(ghEnv, history, packets, new Date(), sending, full);
       for (const k of Object.keys(sending)) delete unsavedFiles[k];
       if (sending["threads.json"]) localStorage.setItem("beep:threads-saved", threadsJson);
       ghSaved = new Date();
@@ -401,6 +497,7 @@ function renderSidebar() {
 
   // Data
   const messages = history.reduce((n, s) => n + s.turns.length, 0);
+  // shortcut: counts localStorage only, not the shell's files and clones in IndexedDB; add navigator.storage.estimate() if that matters.
   const bytes = ["beep:history", "beep:packets", FILES_KEY].reduce((n, k) => n + (localStorage.getItem(k)?.length ?? 0), 0);
   $("stats").replaceChildren(stat(messages, "messages"), stat(history.length, "days"), stat(`${bytes ? Math.max(1, Math.round(bytes / 1024)) : 0} KB`, "stored"));
   renderCost();
@@ -499,8 +596,9 @@ function jumpTo(key: string) {
   setTimeout(() => row.classList.remove("flash"), 1600);
 }
 
-$("export").addEventListener("click", () => {
-  const blob = new Blob([JSON.stringify({ history, packets, files: load(FILES_KEY, {}) }, null, 2)], { type: "application/json" });
+$("export").addEventListener("click", async () => {
+  const files = await homeFiles().catch(() => ({}));
+  const blob = new Blob([JSON.stringify({ history, packets, files }, null, 2)], { type: "application/json" });
   const a = el("a") as HTMLAnchorElement;
   a.href = URL.createObjectURL(blob);
   a.download = `beep-${new Date().toISOString().slice(0, 10)}.json`;
@@ -524,8 +622,7 @@ $<HTMLInputElement>("import").addEventListener("change", async (e) => {
     for (const k of Object.keys(packets)) delete packets[k];
     Object.assign(packets, typeof data.packets === "object" && data.packets ? data.packets : {});
     const files = data.files && typeof data.files === "object" ? Object.entries(data.files).filter(([p, c]) => p.startsWith("/home/") && typeof c === "string") : [];
-    localStorage.setItem(FILES_KEY, JSON.stringify(Object.fromEntries(files)));
-    resetShell();
+    await replaceHome(Object.fromEntries(files) as Record<string, string>);
     saveChat();
     GH.resend(ghEnv);
     saveToGitHub();
@@ -536,12 +633,12 @@ $<HTMLInputElement>("import").addEventListener("change", async (e) => {
   }
 });
 
-$("clear").addEventListener("click", () => {
-  if (!confirm("Delete the whole chat and its files from this browser? This can't be undone. Export first if you want a copy.")) return;
+$("clear").addEventListener("click", async () => {
+  if (!confirm("Delete the whole chat and its files (and the shell's git clones) from this browser? This can't be undone. Export first if you want a copy.")) return;
   GH.skipDays(ghEnv, history.map((s) => s.id));
   history.length = 0;
   localStorage.removeItem(FILES_KEY);
-  resetShell();
+  await clearFiles().catch((e) => alert(`The shell's files couldn't be deleted: ${e?.message ?? e}`));
   for (const k of Object.keys(packets)) delete packets[k];
   saveChat();
   GH.resend(ghEnv);
@@ -593,11 +690,7 @@ function addTurn(sessionId: string, turn: number, role: "user" | "assistant", co
   if (packet && role === "user") {
     row.append(...peek(`<path d="M21 16V8l-9-5-9 5v8l9 5 9-5zM3.3 7L12 12l8.7-5M12 22V12"/>`, GH.packetLabel(packet), packet.text || "Nothing older matched, so no packet went to the model, only today's latest turns and your message."));
   }
-  if (packet?.steps?.length && role === "assistant") {
-    const n = packet.steps.length;
-    const text = packet.steps.map((s) => (s.output === undefined ? s.label : `${s.label}\n${s.output}`)).join("\n\n");
-    row.append(...peek(`<path d="M4 17l6-5-6-5M12 19h8"/>`, `${n} tool ${n === 1 ? "call" : "calls"}`, text));
-  }
+  if (packet?.steps?.length && role === "assistant") row.append(...toolCalls(packet.steps).parts);
   // A rule the packet will pin from now on says so under the message, with undo, so a stray "always" can't stick unseen.
   if (role === "user") for (const rule of extractRules(content)) row.append(ruleChip(rule));
   const branches = threads.filter((t) => t.parent === row.dataset.key && t.turns.length);
@@ -626,6 +719,53 @@ function ruleChip(rule: string) {
   });
   show();
   return chip;
+}
+
+/** The part of a call's input its one-line label leaves out: a long command or code, whole. */
+function fullInput(s: Step): string {
+  const command = typeof s.input?.command === "string" ? s.input.command : "";
+  if ((s.tool === "bash" || s.tool === "bash_code_execution") && command && !s.label.includes(command)) return `$ ${command}`;
+  if (s.tool === "code_execution" && typeof s.input?.code === "string") return s.input.code;
+  return "";
+}
+
+const TOOLS_ICON = `<path d="M4 17l6-5-6-5M12 19h8"/>`;
+
+/**
+ * The ">_ N tool calls" chip under a bubble, opening a list with one row per call: the label, and its output behind
+ * its own toggle. `update` redraws it in place as a live turn's calls start and finish, keeping open rows open.
+ */
+function toolCalls(steps: readonly Step[]) {
+  const chip = btn("packet-chip");
+  chip.setAttribute("aria-expanded", "false");
+  const list = el("div", "steps");
+  list.hidden = true;
+  chip.addEventListener("click", () => {
+    list.hidden = !list.hidden;
+    chip.setAttribute("aria-expanded", String(!list.hidden));
+  });
+  const update = (now: readonly Step[]) => {
+    chip.innerHTML = `<svg viewBox="0 0 24 24">${TOOLS_ICON}</svg>`;
+    chip.append(`${now.length} tool ${now.length === 1 ? "call" : "calls"}`);
+    chip.hidden = !now.length;
+    const open = new Set([...list.children].flatMap((c, i) => ((c as HTMLDetailsElement).open ? [i] : [])));
+    list.replaceChildren(
+      ...now.map((s, i) => {
+        const item = document.createElement("details");
+        const input = fullInput(s);
+        const body = s.output === undefined && !input ? undefined : [input, s.output === undefined ? "" : s.output || "(no output)", s.truncated ? "(cut short here; the whole output is in your GitHub copy)" : ""].filter(Boolean).join("\n\n");
+        item.className = `step${s.running ? " running" : ""}${body === undefined ? " bare" : ""}${s.isError ? " error" : ""}`;
+        item.open = open.has(i) && body !== undefined;
+        const summary = el("summary", "", s.label);
+        item.append(summary);
+        if (body === undefined) summary.addEventListener("click", (e) => e.preventDefault());
+        else item.append(el("div", "step-out", body));
+        return item;
+      }),
+    );
+  };
+  update(steps);
+  return { parts: [chip, list], update };
 }
 
 /** A small chip under a bubble that opens a monospace box. */
@@ -762,7 +902,14 @@ async function reply(message: string, files: Attachment[], voice: boolean, apiKe
   log.append(pending);
   showTyping(true);
   try {
-    const onStep = (label: string) => (presence.textContent = label.length > 40 ? label.slice(0, 39) + "…" : label);
+    // Tool calls show live under the typing bubble, counting up as each starts; the header just says typing.
+    const live = toolCalls([]);
+    log.querySelector(".typing-row")?.append(...live.parts);
+    const onStep = (steps: readonly Step[]) => {
+      const pinned = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+      live.update(steps);
+      if (pinned) log.scrollTop = log.scrollHeight;
+    };
     const model = modelSelect.value;
     const today = dayLabel(new Date());
     const result = await sendTurn(history, message, {
@@ -772,7 +919,9 @@ async function reply(message: string, files: Attachment[], voice: boolean, apiKe
       attachments: files, mutedRules, signal,
     });
     if (files.length) await keepFiles(keyOf(result.sessionId, result.turn), files, result.sessionId, result.turn);
-    packets[keyOf(result.sessionId, result.turn)] = { text: result.packet, tokens: result.packetTokens, model, raw: result.rawTurns, ...(result.steps.length ? { steps: result.steps } : {}), calls: result.calls, context: result.context };
+    // Whole tool records go to IndexedDB (and from there to GitHub); this browser's packets keep trimmed copies.
+    if (result.steps.length) await Files.saveSteps(keyOf(result.sessionId, result.turn), result.steps).catch(() => {});
+    packets[keyOf(result.sessionId, result.turn)] = { text: result.packet, tokens: result.packetTokens, model, raw: result.rawTurns, ...(result.steps.length ? { steps: trimSteps(result.steps) } : {}), calls: result.calls, context: result.context };
     saveChat();
     if (!voice) saveToGitHub(); // A call saves once the reply has been spoken.
     pending.remove();
@@ -919,7 +1068,7 @@ function addThreadTurn(t: T.Thread, i: number, animate: boolean) {
   row.append(bubble);
   if (ATTACHED.test(turn.content)) showSavedFiles(row, `${t.id}#${i}`);
   const steps = turn.role === "assistant" ? t.steps?.[i - 1] : undefined;
-  if (steps?.length) row.append(...peek(`<path d="M4 17l6-5-6-5M12 19h8"/>`, `${steps.length} tool ${steps.length === 1 ? "call" : "calls"}`, steps.map((s) => (s.output === undefined ? s.label : `${s.label}\n${s.output}`)).join("\n\n")));
+  if (steps?.length) row.append(...toolCalls(steps).parts);
   threadLog.append(row);
 }
 
@@ -958,13 +1107,18 @@ async function threadReply(t: T.Thread, message: string, files: Attachment[], ap
     if (shown()) putBack(threadInput, message), threadFiles.restore([...threadFiles.files, ...files]);
     return;
   }
-  if (shown()) threadLog.append(pending), (threadPresence.textContent = "typing…");
+  // Tool calls show live under the message while Beep works, the same list the finished reply keeps.
+  const live = toolCalls([]);
+  const liveRow = el("div", "row assistant");
+  liveRow.append(...live.parts);
+  if (shown()) threadLog.append(pending, liveRow), (threadPresence.textContent = "typing…");
   try {
     const wasWrapped = !!t.wrap;
-    await T.sendThreadTurn(t, history, threads, message, {
+    const { steps } = await T.sendThreadTurn(t, history, threads, message, {
       apiKey, model: modelSelect.value, permissions: perms, approve: approver(threadLog), spend, attachments: files, mutedRules, embed: await embedder(),
-      onStep: (label) => (threadPresence.textContent = label.length > 40 ? label.slice(0, 39) + "…" : label),
+      onStep: (steps) => live.update(steps),
     });
+    if (steps.length) await Files.saveSteps(`${t.id}#${t.turns.length - 2}`, steps).catch(() => {});
     if (!threads.includes(t)) threads.push(t);
     if (files.length) {
       await Files.saveFiles(`${t.id}#${t.turns.length - 2}`, files).catch(() => {});
@@ -972,6 +1126,7 @@ async function threadReply(t: T.Thread, message: string, files: Attachment[], ap
     }
     saveThreads();
     pending.remove();
+    liveRow.remove();
     // The person may have opened another thread while this one waited; its log isn't on screen then.
     if (shown() && wasWrapped) showThread(t);
     else if (shown()) {
@@ -983,6 +1138,7 @@ async function threadReply(t: T.Thread, message: string, files: Attachment[], ap
   } catch (err) {
     threadLane.state.failed = true;
     pending.remove();
+    liveRow.remove();
     if (shown()) {
       putBack(threadInput, message);
       threadFiles.restore([...threadFiles.files, ...files]);

@@ -31,7 +31,7 @@ export class EstimatingModel implements ModelClient {
 
 /** The question, which ends the last plain user message in every arm, so every search has a real query and bills real results. */
 function lastUserText(req: ModelRequest): string {
-  // packet-tools puts the question in a text block after a tool_result, so block contents count too.
+  // A user turn can be blocks (a prefetched tool_result), so block contents count too.
   const texts = req.messages.filter((m) => m.role === "user").flatMap((m) => (typeof m.content === "string" ? [m.content] : m.content.flatMap((b) => (b.type === "text" ? [b.text] : []))));
   return (texts.at(-1) ?? "").slice(-500);
 }

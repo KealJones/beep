@@ -49,6 +49,11 @@ export interface PacketPointer extends PacketSegment {
 export interface Packet {
   /** The packet as the model reads it. */
   text: string;
+  /**
+   * The packet without its search output (retrieved units, pointers, the not-found line): the notice, rules, registers,
+   * code and notes. With profile.packetAs "tools" this is the block, and the search arrives as a real search_history call.
+   */
+  head: string;
   tokens: number;
   /** Recent turns that ride along raw after the packet. */
   recentTurns: Turn[];
@@ -223,10 +228,9 @@ export function buildPacket({ history, message, profile, currentSessionId, code,
   chosen.sort((a, b) => order(history, a.segment).localeCompare(order(history, b.segment)));
   pointed.sort((a, b) => order(history, a.segment).localeCompare(order(history, b.segment)));
   const body = chosen.map((c) => renderSegment(c.segment, registers, c.confidence, c.hit.matched, history));
+  const headLines = [...head, ...codeLines, ...(noteLines.length ? ["", NOTES, ...noteLines] : [])];
   const text = [
-    ...head,
-    ...codeLines,
-    ...(noteLines.length ? ["", NOTES, ...noteLines] : []),
+    ...headLines,
     ...(body.length ? ["", RETRIEVED, ...body] : []),
     ...(pointed.length ? ["", POINTERS, ...pointed.map((p) => p.line)] : []),
     ...(gateOpen && profile.notFound && hasOlder && !body.length && !pointed.length && !noteLines.length && !codeLines.length ? notFoundLine(message) : []),
@@ -242,6 +246,7 @@ export function buildPacket({ history, message, profile, currentSessionId, code,
 
   return {
     text,
+    head: headLines.join("\n"),
     tokens: estimateTokens(text),
     recentTurns,
     resolution,
@@ -370,8 +375,8 @@ export interface SearchResult {
  * abstains, the tool still answers: a unit the packet would leave out comes back marked low confidence. With an embedder,
  * that includes the packet's embedding veto (embedFloor): on dev it marked no evidence hit low on either profile.
  */
-export function searchHistory(history: Session[], query: string, profile: Profile, embed?: Embed): string {
-  const results = searchResults(history, query, profile, embed);
+export function searchHistory(history: Session[], query: string, profile: Profile, embed?: Embed, skip?: SearchSkip): string {
+  const results = searchResults(history, query, profile, embed, skip);
   if (!results.length) return "No matches.";
   const registers = buildRegisters(history, profile.recentAnswers);
   return results
@@ -382,9 +387,15 @@ export function searchHistory(history: Session[], query: string, profile: Profil
     .join("\n\n");
 }
 
+/** Turns the model already has word for word this turn: a session's turns from `from` on, left out of search_history. */
+export interface SearchSkip {
+  sessionId: string;
+  from: number;
+}
+
 /** The units search_history returns, best first, with their marks. */
-export function searchResults(history: Session[], query: string, profile: Profile, embed?: Embed): SearchResult[] {
-  const { hits } = searchUnits(history, query, profile.segmentTokens, undefined, 0, profile.stemmer, profile.gateKey);
+export function searchResults(history: Session[], query: string, profile: Profile, embed?: Embed, skip?: SearchSkip): SearchResult[] {
+  const { hits } = searchUnits(history, query, profile.segmentTokens, skip?.sessionId, skip?.from ?? 0, profile.stemmer, profile.gateKey);
   return markResults(hits, profile, embed && profile.embedSim ? unitSimilarity(embed, query, profile.embedSim) : undefined);
 }
 

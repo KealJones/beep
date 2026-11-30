@@ -1,6 +1,6 @@
 // Attachments in the browser: shrink images before they're sent, and keep files in IndexedDB (too big for localStorage).
 
-import type { Attachment } from "./chat.ts";
+import type { Attachment, Step } from "./chat.ts";
 
 /** The longest side the model gets; bigger images cost more and aren't seen better. */
 const MAX_SIDE = 1568;
@@ -60,3 +60,7 @@ const run = async <T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRe
 export const saveFiles = (key: string, files: Attachment[]) => run("readwrite", (s) => s.put(files, key));
 export const loadFiles = (key: string) => run<Attachment[] | undefined>("readonly", (s) => s.get(key));
 export const clearFiles = () => run("readwrite", (s) => s.clear());
+
+// Whole tool records ("steps:<key>"): localStorage keeps trimmed copies, GitHub gets these.
+export const saveSteps = (key: string, steps: Step[]) => run("readwrite", (s) => s.put(steps, `steps:${key}`));
+export const loadSteps = (key: string) => run<Step[] | undefined>("readonly", (s) => s.get(`steps:${key}`));

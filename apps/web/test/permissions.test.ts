@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Session } from "@beep/core";
 import { sendTurn, type Ask } from "../src/chat.ts";
-import { costOf, decide, DEFAULT_PERMISSIONS, offeredTools, risky, siteOf, spentLastHour, type Permissions } from "../src/permissions.ts";
+import { costOf, decide, DEFAULT_PERMISSIONS, githubRule, offeredTools, risky, siteOf, spentLastHour, type Permissions } from "../src/permissions.ts";
 import { toolDefs } from "../src/tools.ts";
 
 const perms = (over: Partial<Permissions> = {}): Permissions => ({ ...DEFAULT_PERMISSIONS, ...over });
@@ -19,6 +19,19 @@ test("presets, then tool overrides, then sites, with a block anywhere winning", 
   assert.equal(decide(perms({ preset: "risky" }), "bash", { command: "rm a" }), "ask");
   assert.equal(decide(perms({ preset: "risky" }), "bash", { command: "ls" }), "allow");
   assert.equal(decide(perms({ preset: "ask", tools: { bash: "allow" } }), "bash", { command: "rm a" }), "allow");
+  // GitHub writes (a push that isn't to agent/, a merge) ask under every preset until "Always allow".
+  assert.equal(decide(perms({ preset: "auto" }), "github_write"), "ask");
+  assert.equal(decide(perms({ preset: "auto", tools: { github_write: "allow" } }), "github_write"), "allow");
+});
+
+test("Always allow on a GitHub write covers that one repo + branch (or action); workflow pushes always ask", () => {
+  const p = perms({ preset: "auto", grants: ["push k/demo main", "merge k/demo"] });
+  assert.equal(githubRule(p, { grant: "push k/demo main" }), "allow");
+  assert.equal(githubRule(p, { grant: "push k/demo release" }), "ask", "another branch");
+  assert.equal(githubRule(p, { grant: "push k/other main" }), "ask", "another repo");
+  assert.equal(githubRule(p, { grant: "merge k/demo and delete-branch" }), "ask", "another action");
+  assert.equal(githubRule(p, { fresh: true }), "ask");
+  assert.equal(githubRule(perms({ tools: { github_write: "deny" }, grants: ["push k/demo main"] }), { grant: "push k/demo main" }), "deny");
   assert.equal(decide(perms({ preset: "auto", tools: { web_fetch: "deny" }, sites: { "example.com": "allow" } }), "web_fetch", { url: "https://example.com" }), "deny");
   assert.equal(decide(perms({ preset: "auto", sites: { "example.com": "ask" } }), "web_fetch", { url: "https://docs.example.com/a" }), "ask");
   assert.equal(decide(perms({ preset: "ask", sites: { "example.com": "allow" } }), "web_fetch", { url: "https://www.example.com/" }), "allow");
@@ -28,12 +41,12 @@ test("presets, then tool overrides, then sites, with a block anywhere winning", 
 test("web tools that need asking become stand-ins, and an OK turns the real one on for that site", () => {
   const defs = toolDefs("claude-sonnet-5-5");
   const names = (p: Permissions, a = new Set<string>()) => offeredTools(defs, p, a).map((d) => d.name);
-  assert.deepEqual(names(perms({ preset: "auto" })), ["bash", "search_history", "web_search", "web_fetch"]);
-  assert.deepEqual(names(perms({ preset: "ask" })), ["bash", "search_history", "ask_web_search", "ask_web_fetch"]);
-  assert.deepEqual(names(perms({ preset: "ask" }), new Set(["web_search", "a.com"])), ["bash", "search_history", "web_search", "web_fetch", "ask_web_fetch"]);
+  assert.deepEqual(names(perms({ preset: "auto" })), ["bash", "search_history", "find_code", "web_search", "web_fetch"]);
+  assert.deepEqual(names(perms({ preset: "ask" })), ["bash", "search_history", "find_code", "ask_web_search", "ask_web_fetch"]);
+  assert.deepEqual(names(perms({ preset: "ask" }), new Set(["web_search", "a.com"])), ["bash", "search_history", "find_code", "web_search", "web_fetch", "ask_web_fetch"]);
   assert.deepEqual(offeredTools(defs, perms({ preset: "ask" }), new Set(["a.com"])).find((d) => d.name === "web_fetch")?.allowed_domains, ["a.com"]);
   const auto = offeredTools(defs, perms({ preset: "auto", tools: { bash: "deny" }, sites: { "bad.com": "deny", "careful.com": "ask" } }), new Set());
-  assert.deepEqual(auto.map((d) => d.name), ["search_history", "web_search", "web_fetch", "ask_web_fetch"]);
+  assert.deepEqual(auto.map((d) => d.name), ["search_history", "find_code", "web_search", "web_fetch", "ask_web_fetch"]);
   assert.deepEqual(auto.find((d) => d.name === "web_fetch")?.blocked_domains, ["bad.com", "careful.com"]);
   assert.deepEqual(auto.find((d) => d.name === "web_search")?.blocked_domains, ["bad.com"]);
 });
