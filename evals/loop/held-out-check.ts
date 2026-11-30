@@ -144,9 +144,12 @@ const fmt = (x: number) => Math.round(x).toLocaleString("en-US");
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const { values } = parseArgs({ options: { out: { type: "string", default: "evals/results/longmemeval-s-heldout100-check.md" } } });
-  const all = loadLongMemEval(DATA);
-  const dev = devSlice(all);
-  const text = report(dev, heldOutSlice(all, dev));
+  // Only the 150 questions are kept, so the other 350 histories can be freed.
+  const [dev, heldOut] = ((all) => {
+    const dev = devSlice(all);
+    return [dev, heldOutSlice(all, dev)];
+  })(loadLongMemEval(DATA));
+  const text = report(dev, heldOut);
   writeFileSync(values.out!, text);
   console.log(text);
 }
