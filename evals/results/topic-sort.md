@@ -1,10 +1,46 @@
 # Topic sort
 
-`evals/loop/topic-sort.ts`, potion-base-8M. Short version: Potion alone sorts LongMemEval's long, tidy turns fine and
+Topics are named by the reply model now (each reply ends with a hidden `<topics>` line), and Potion only files turns
+without names (older history, side threads) under the named topic closest to them. Why: Potion finding topics on its
+own sorted real chats into mush (second half of this file).
+
+## Filing unnamed turns
+
+`evals/loop/topic-sort.ts`, potion-base-8M. Every other labeled user turn gets its true topic as its name, standing in
+for the reply model, and the rest are scored. `route` is the cosine a turn needs to be filed at all; `reply` mixes in
+the assistant turn being answered. Shipped: reply 3, route 0.5.
+
+Real chats: 20 chats, 2,858 user turns; 236 turns in 3 of them hand-labeled with 19 topics, 118 scored:
+
+| reply | route | right | wrong | unlabeled | right when filed |
+|---|---|---|---|---|---|
+| 0 | 0.3 | 40.3% | 54.6% | 5.0% | 42.5% |
+| 0 | 0.5 | 29.4% | 28.6% | 42.0% | 50.7% |
+| 3 | 0.3 | 63.0% | 36.1% | 0.8% | 63.6% |
+| **3** | **0.5** | **58.0%** | **31.9%** | **10.1%** | **64.5%** |
+| 3 | 0.6 | 54.6% | 22.7% | 22.7% | 70.7% |
+
+LongMemEval: 20 dev haystacks, sessions glued in threes, a session standing in for a topic (about 50 per haystack):
+
+| reply | route | right | wrong | unlabeled | right when filed |
+|---|---|---|---|---|---|
+| 0 | 0.3 | 83.5% | 14.3% | 2.2% | 85.4% |
+| 0 | 0.5 | 76.5% | 8.8% | 14.7% | 89.7% |
+| 3 | 0.3 | 79.8% | 20.0% | 0.1% | 79.9% |
+| **3** | **0.5** | **79.1%** | **18.8%** | **2.1%** | **80.8%** |
+
+Mixing in the reply is what makes real chats work (42% to 63%) and costs LongMemEval a little. Not measured: how well
+the reply model names topics, and how often it reuses a name. That needs real use or an API run.
+
+The hand labels are private, in the beep-eval-chats dataset (`topic-sort/gold-labels.json`).
+
+## Before: Potion finding topics on its own
+
+`git show dd773ab:evals/loop/topic-sort.ts`, potion-base-8M. Short version: Potion alone sorts LongMemEval's long, tidy turns fine and
 real casual chat badly. Every setting tried on real chats either splits them into hundreds of fragments or pulls most
 turns into a few huge topics named after filler words.
 
-## Real chats (hand labels)
+### Real chats (hand labels)
 
 20 of the longest real chats (`evals/data/picked`, 2,858 user turns, 320 sessions after 30-minute gap splits). In 3 of
 them, 236 user turns were hand-labeled with 19 topics (`--gold`). Pairwise scores are over those turns only, while
@@ -30,7 +66,7 @@ peaked at F1 0.39.
 
 The hand labels come from one labeler, cover 3 chats, and were also used to pick the setting, so 0.46 is optimistic.
 
-## LongMemEval
+### LongMemEval
 
 The first 20 dev haystacks, sessions glued in threes so the topic changes mid-session. A session stands in for a topic.
 
@@ -44,7 +80,7 @@ The first 20 dev haystacks, sessions glued in threes so the topic changes mid-se
 The setting that is best on real chats merges nearly everything here: LongMemEval's long, formal turns sit closer
 together, so one cosine cutoff can't fit both kinds of writing.
 
-## What it would take
+### What it would take
 
 Finding topics needs something that can read casual speech: the reply model naming the topic as part of its turn (the
 plan's "tagging rides on the reply call"), with Potion only matching each turn to topics that already have names.
