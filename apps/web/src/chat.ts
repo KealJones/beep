@@ -15,7 +15,7 @@ export const SYSTEM =
   "You are a helpful assistant in a long-running chat with the user. Each message comes with a packet of what seemed relevant from your past chats with them. Use it when it helps. If it doesn't say and you don't know, say so instead of guessing. You also have tools: a bash shell (with git and gh) whose /home and /repos files stay in this browser, a search of all your past chats, and web search and fetch. Write like you're texting a friend: plain and conversational, no headings or tables.";
 
 export const VOICE_NOTE =
-  "You're on a voice call: your reply is read aloud. Keep it short and spoken, with no lists, links, code or markdown.";
+  "You're on a voice call: your reply is read aloud. Keep it short and spoken, with no lists, links, code or markdown. Their message was dictated by speech recognition, so words may be misheard (\"get\" for \"git\"): read it charitably and only ask if it's truly unclear.";
 
 export const MODELS = ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"];
 
@@ -57,6 +57,8 @@ export interface TurnOptions {
   attachments?: Attachment[];
   /** Standing rules the user undid, word for word; the packet leaves them out. */
   mutedRules?: string[];
+  /** Cancels the turn: the call throws and history is left as it was. */
+  signal?: AbortSignal;
 }
 
 /** A file sent with a message: base64 data, as the Messages API takes it. */
@@ -154,6 +156,7 @@ export async function runModel(system: string, messages: unknown[], opts: TurnOp
     const at = Date.now();
     const res = await doFetch("https://api.anthropic.com/v1/messages", {
       method: "POST",
+      signal: opts.signal,
       headers: {
         "content-type": "application/json",
         "x-api-key": opts.apiKey,
