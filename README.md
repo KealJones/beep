@@ -8,11 +8,11 @@ The bet: a good packet beats classic compaction, and matches the full long conve
 
 ## Status
 
-Early, but the core works end to end. The packet builder runs in the web app every turn and is tuned on a LongMemEval dev slice. It hasn't been scored on held-out yet, or against compaction with a real reader.
+Early, but the core works end to end. The packet builder runs in the web app every turn and is tuned on a LongMemEval dev slice. A free recall check on 100 held-out questions held its overall recall but not its edge over plain retrieval ([results](evals/results/longmemeval-s-heldout100-check.md)). It hasn't been scored against compaction with a real reader yet.
 
 | Step | What | State |
 | --- | --- | --- |
-| 1 | Eval harness, canary set and scorer, run from the CLI | LongMemEval harness, free recall and should-be-empty scorers, and the nightly R&D loop are built. Canaries and the pain-mined set are waiting on a real chat export |
+| 1 | Eval harness, canary set and scorer, run from the CLI | LongMemEval harness, free recall and should-be-empty scorers, a bad-query set, and the nightly R&D loop are built. The real-chat runner is built and waits on the private chats being run locally; canaries are waiting on a real chat export |
 | 2 | Core log, session splitter and sorter | log and size-based splitter built; the topic sorter isn't |
 | 3 | Packet builder v1 on a frontier model, tuned until it beats compaction | built: hybrid BM25, unit gate, registers (rules, open offers, results, corrections, updates), resolver, interest notes, code lookup. Beating compaction isn't shown yet |
 | 4 | Web app on the same core | chat with packets, tools, side threads, voice and GitHub sync, live at [kealjones.com/beep](https://kealjones.com/beep/) |

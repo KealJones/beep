@@ -1,7 +1,7 @@
 // `beep eval <command>`: recall, estimate, run. See evals/README.md.
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { Bm25, buildPacket, contentWords, estimateTokens, PROFILES, profileByName, searchHistory, splitIntoSegments, type Profile, type Segment } from "@beep/core";
 import { ARMS, DEFAULT_ARMS, firstMessages, SEARCH_TOOL, SYSTEM, type ArmName } from "./arms.ts";
@@ -11,13 +11,17 @@ import { heldOutSplit, loadLongMemEval, stratifiedSlice, type Question } from ".
 import { AnthropicModel, PRICES } from "./model.ts";
 import { packetRecall, readableRecall } from "./recall.ts";
 import { embedderFor } from "./embedder.ts";
-import { bootstrap, runEval, summarize, summaryTable, writeSummary, type RunOptions } from "./run.ts";
+import { bootstrap, runEval, summarize, summaryTable, writeSummary, type Answer, type RunOptions } from "./run.ts";
+import { badQueryQuestions, badQueryTable, checkCases, loadCases, type CaseCheck } from "./bad-query.ts";
+import { clozeQuestions, draftQuestions, handQuestions, loadCandidates, loadHandWritten, loadPicked, padChat } from "./real-chats.ts";
 import { SubagentModel } from "./subagent.ts";
 
 const ROOT = new URL("../..", import.meta.url).pathname;
 const DATA = join(ROOT, "evals/data/longmemeval/longmemeval_s_cleaned.json");
 const SLICE = join(ROOT, "evals/slices/longmemeval-s-dev50.json");
 const HELD_OUT_SLICE = join(ROOT, "evals/slices/longmemeval-s-heldout100.json");
+const BAD_QUERY = join(ROOT, "evals/sets/bad-query/cases.json");
+const SETS = ["longmemeval", "bad-query", "real-chats"];
 const RESULTS = join(ROOT, "evals/results");
 const PROFILE_NAMES = Object.values(PROFILES).map((p) => p.name);
 const COST_CAVEATS = "Cost caveats: Haiku 5.5 bills prompts over 100K tokens at 5x, which every full-history call crosses; prompt caching isn't modeled, though in a long chat a cached history costs about a tenth; each question pays for its own compaction summaries, which a real chat spreads over many turns.";
@@ -26,12 +30,19 @@ const SWEEP = [1000, 1500, 2000, 2500, 3000, 4000, 6000, 8000];
 const usage = `Usage: beep eval <command> [options]
 
 Commands:
-  recall     Free check: is each question's evidence in the packet? No model calls.
+  recall     Free check: is each question's evidence in the packet? No model calls. With --set bad-query, checks
+             that every case's prefetched query misses its evidence and the original question finds it.
   estimate   Dry run of the arms with a stand-in model, to price a real run.
-  run        Answer and judge the dev slice. --backend subagent (default) runs on a Claude plan through
+  run        Answer and judge the set's questions. --backend subagent (default) runs on a Claude plan through
              subagents; --backend api uses ANTHROPIC_API_KEY and stops if the estimate passes --max-cost.
 
 Options:
+  --set <name>         longmemeval (default), bad-query (dev questions reworded so the packet's prefetched search
+                       misses; api backend only) or real-chats (needs --chats)
+  --chats <dir>        real-chats: the unzipped private chats (picked/*.json, pain/candidates.jsonl, questions.jsonl)
+  --questions <kind>   real-chats: hand (questions.jsonl, the default when it exists) or cloze (built from the chats)
+  --draft              real-chats: write questions.draft.jsonl, stubs from the pain-mined moments to hand-write
+  --pad-to <tokens>    real-chats: pad each chat with filler to this size first, to price a run on the synthetic fixture
   --profile <name>     Model profile: ${PROFILE_NAMES.join(", ")} (recall runs all of them by default; others default to claude)
   --data <path>        LongMemEval_S file (default evals/data/longmemeval/longmemeval_s_cleaned.json)
   --arms <list>        Arms for estimate/run (default ${DEFAULT_ARMS.join(",")}; also ${ARMS.filter((a) => !DEFAULT_ARMS.includes(a)).join(",")})
@@ -45,25 +56,28 @@ Options:
   --out <dir>          Where a run writes its prompts, answers and summary
   --max-cost <usd>     Refuse an API run whose estimate is higher, and stop starting new answers once a run has spent it (default 5)`;
 
+const OPTIONS = {
+  profile: { type: "string" },
+  data: { type: "string", default: DATA },
+  set: { type: "string", default: "longmemeval" },
+  chats: { type: "string" },
+  questions: { type: "string" },
+  draft: { type: "boolean", default: false },
+  "pad-to": { type: "string" },
+  arms: { type: "string" },
+  reader: { type: "string", default: "claude-haiku-5-5" },
+  judge: { type: "string", default: "claude-opus-5-5" },
+  split: { type: "string", default: "dev" },
+  limit: { type: "string" },
+  repeats: { type: "string", default: "1" },
+  backend: { type: "string", default: "subagent" },
+  "no-tools": { type: "boolean", default: false },
+  out: { type: "string" },
+  "max-cost": { type: "string", default: "5" },
+} as const;
+
 export async function main(argv: string[]): Promise<number> {
-  const { values, positionals } = parseArgs({
-    args: argv,
-    allowPositionals: true,
-    options: {
-      profile: { type: "string" },
-      data: { type: "string", default: DATA },
-      arms: { type: "string", default: DEFAULT_ARMS.join(",") },
-      reader: { type: "string", default: "claude-haiku-5-5" },
-      judge: { type: "string", default: "claude-opus-5-5" },
-      split: { type: "string", default: "dev" },
-      limit: { type: "string" },
-      repeats: { type: "string", default: "1" },
-      backend: { type: "string", default: "subagent" },
-      "no-tools": { type: "boolean", default: false },
-      out: { type: "string" },
-      "max-cost": { type: "string", default: "5" },
-    },
-  });
+  const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: OPTIONS });
   const command = positionals[0];
   if (!command || !["recall", "estimate", "run"].includes(command)) {
     console.log(usage);
@@ -74,6 +88,15 @@ export async function main(argv: string[]): Promise<number> {
     console.error(`No profile named ${values.profile}. Profiles: ${PROFILE_NAMES.join(", ")}`);
     return 1;
   }
+  if (!SETS.includes(values.set)) {
+    console.error(`Unknown set ${values.set}: use ${SETS.join(", ")}.`);
+    return 1;
+  }
+  if (values.set !== "longmemeval" && (values.split !== "dev" || values.limit)) {
+    console.error(`--split and --limit are for the longmemeval set; ${values.set} has its own questions.`);
+    return 1;
+  }
+  if (values.set === "real-chats") return realChats(command, values, picked);
   if (!existsSync(values.data)) {
     console.error(`No LongMemEval data at ${values.data}. Run evals/scripts/fetch-longmemeval.sh first.`);
     return 1;
@@ -89,6 +112,7 @@ export async function main(argv: string[]): Promise<number> {
     return 1;
   }
   const all = loadLongMemEval(values.data);
+  if (values.set === "bad-query") return badQuery(command, values, picked, all);
   let dev = devSlice(all);
   if (values.split === "held-out") {
     // Held-out shares no evidence with dev (siblings and identical chats are grouped), so tuning on dev can't leak into it.
@@ -119,11 +143,37 @@ export async function main(argv: string[]): Promise<number> {
     return 0;
   }
 
+  return armsCommand(command, values, picked, dev, {
+    name: `LongMemEval_S ${values.split}`,
+    arms: DEFAULT_ARMS,
+    // Only the full dev slice is the committed estimate; other splits and picks just print.
+    estimateFile: (p) => (values.split === "dev" && !values.limit && values.repeats === "1" ? join(RESULTS, `longmemeval-s-dev50-estimate-${p}.md`) : undefined),
+    subagentOut: (p) => join(RESULTS, "smoke", p),
+  });
+}
+
+type Values = ReturnType<typeof parseArgs<{ options: typeof OPTIONS; allowPositionals: true }>>["values"];
+
+interface SetRun {
+  /** What the questions are, for report headers. */
+  name: string;
+  /** Arms run when --arms isn't given. */
+  arms: ArmName[];
+  /** Where estimate writes its report, by profile name; undefined prints only. */
+  estimateFile: (profile: string) => string | undefined;
+  /** Where the subagent backend writes by default; undefined refuses that backend. */
+  subagentOut?: (profile: string) => string;
+  /** More summary below the arms table, from the answers. */
+  extra?: (answers: Answer[], profile: Profile) => string;
+}
+
+/** estimate and run, the same for every set: the arms, the cost check, the backends and the summary. */
+async function armsCommand(command: string, values: Values, picked: Profile | undefined, dev: Question[], set: SetRun): Promise<number> {
   const chosen = picked ?? PROFILES.claude;
   // Every arm gets the same tools, so turning them off turns them off for all.
   const profile: Profile = values["no-tools"] ? { ...chosen, maxToolRounds: 0 } : chosen;
   const tools = profile.maxToolRounds ? `up to ${profile.maxToolRounds} searches per arm` : "no tools for any arm";
-  const arms = values.arms.split(",") as ArmName[];
+  const arms = (values.arms?.split(",") ?? set.arms) as ArmName[];
   const repeats = Number(values.repeats);
   const unknown = arms.filter((a) => !ARMS.includes(a));
   // An unpriced model would make every estimate $0 and slip past --max-cost, so it stops here.
@@ -150,25 +200,29 @@ export async function main(argv: string[]): Promise<number> {
     const floor = summarize(await runEval(dev, { ...base, model: new EstimatingModel(false) }), arms);
     const floorTotal = floor.reduce((a, r) => a + r.totalCost, 0);
     const report = [
-      `# Cost estimate: ${dev.length} LongMemEval_S ${values.split} questions × ${repeats} run(s), ${profile.name} profile`,
+      `# Cost estimate: ${dev.length} ${set.name} questions × ${repeats} run(s), ${profile.name} profile`,
       `Reader ${values.reader}, judge ${values.judge}. Token counts are estimates (about 3.5 characters per token). A real run lands between the two tables: readers search when they need to, not always or never. The --max-cost check uses the ceiling. ${COST_CAVEATS}`,
       `## Ceiling: every arm that can search uses every search it's allowed. Total **$${estimatedTotal.toFixed(2)}**`,
       summaryTable(estimate, false),
       `## Floor: no arm searches. Total **$${floorTotal.toFixed(2)}**`,
       summaryTable(floor, false),
     ].join("\n\n");
-    // Only the full dev slice is the committed estimate; other splits and picks just print.
-    if (values.split === "dev" && !values.limit && repeats === 1) writeFileSync(join(RESULTS, `longmemeval-s-dev50-estimate-${profile.name}.md`), `${report}\n`);
+    const file = set.estimateFile(profile.name);
+    if (file) writeFileSync(file, `${report}\n`);
     console.log(report);
     return 0;
   }
 
   if (values.backend === "subagent") {
+    if (!set.subagentOut) {
+      console.error(`The ${set.name} set needs the search tool, so it runs on --backend api only. Nothing was run.`);
+      return 1;
+    }
     if (profile.maxToolRounds > 0) {
       console.error("The subagent backend can't run the search tool. Add --no-tools. Nothing was run.");
       return 1;
     }
-    const outDir = values.out ?? join(RESULTS, "smoke", profile.name);
+    const outDir = values.out ?? set.subagentOut(profile.name);
     const model = new SubagentModel(outDir);
     const answers = await runEval(dev, { ...base, model, concurrency: 1 });
     const waiting = answers.filter((a) => a.error?.includes("Pending")).length;
@@ -181,7 +235,7 @@ export async function main(argv: string[]): Promise<number> {
     writeSummary(
       outDir,
       rows,
-      `# Smoke run: ${dev.length} LongMemEval_S ${values.split} questions, ${profile.name} profile\n\nBackend: subagents on a Claude plan, reader ${values.reader}, judge ${values.judge}, ${tools}. Token counts are estimates of the prompt alone. Cost and latency are not comparable with API runs, and this sample is small.`,
+      `# Smoke run: ${dev.length} ${set.name} questions, ${profile.name} profile\n\nBackend: subagents on a Claude plan, reader ${values.reader}, judge ${values.judge}, ${tools}. Token counts are estimates of the prompt alone. Cost and latency are not comparable with API runs, and this sample is small.`,
       true,
       answers,
     );
@@ -215,13 +269,100 @@ export async function main(argv: string[]): Promise<number> {
   writeSummary(
     outDir,
     rows,
-    `# LongMemEval_S ${values.split} run: ${dev.length} questions × ${values.repeats} run(s), ${profile.name} profile\n\nBackend: Anthropic API. Reader ${values.reader}, judge ${values.judge} reading LongMemEval's own judge prompts, ${tools}. ${COST_CAVEATS}${stopped}`,
+    `# ${set.name} run: ${dev.length} questions × ${values.repeats} run(s), ${profile.name} profile\n\nBackend: Anthropic API. Reader ${values.reader}, judge ${values.judge} reading LongMemEval's own judge prompts, ${tools}. ${COST_CAVEATS}${stopped}${set.extra ? `\n\n${set.extra(answers, profile)}` : ""}`,
     true,
     answers,
   );
   console.log(summaryTable(rows));
   console.error(`Answers and summary in ${outDir}`);
   return 0;
+}
+
+/** The bad-query set: checked free before anything else, so a paid run never starts on a case that doesn't test anything. */
+async function badQuery(command: string, values: Values, picked: Profile | undefined, all: Question[]): Promise<number> {
+  const profile = picked ?? PROFILES.claude;
+  const questions = badQueryQuestions(devSlice(all), loadCases(BAD_QUERY));
+  const checks = checkCases(questions, profile);
+  const failing = checks.filter((c) => c.kind !== "original" && !(c.misses && c.findable));
+  const report = checkReport(checks, profile.name);
+  if (command === "recall") {
+    writeFileSync(join(RESULTS, `bad-query-check-${profile.name}.md`), report);
+    console.log(report);
+    return failing.length ? 1 : 0;
+  }
+  if (failing.length) {
+    console.error(`${failing.length} bad-query cases fail the free check (${failing.map((c) => c.id).join(", ")}): see \`beep eval recall --set bad-query\`. Nothing was run.`);
+    return 1;
+  }
+  return armsCommand(command, values, picked, questions, {
+    name: "bad-query",
+    arms: ["packet"],
+    estimateFile: (p) => (values.repeats === "1" ? join(RESULTS, `bad-query-estimate-${p}.md`) : undefined),
+    extra: (answers, p) => `## Bad-query: did the reader search again?\n\n${badQueryTable(answers, questions, p)}`,
+  });
+}
+
+function checkReport(checks: CaseCheck[], profile: string): string {
+  const cases = checks.filter((c) => c.kind !== "original");
+  const ok = cases.filter((c) => c.misses && c.findable).length;
+  return [
+    `# Bad-query set: free check, ${profile} profile`,
+    "",
+    `${ok} of ${cases.length} cases pass: the prefetched search_history call (the app's own query for the message) leaves out every piece of the evidence, and the original question run through the same search brings all of it back. A run refuses to start until every case passes. Controls (the original questions) are listed for reference.`,
+    "",
+    "| Case | Kind | Prefetched query | Evidence left out of everything sent | Original question finds it |",
+    "| --- | --- | --- | --- | --- |",
+    ...checks.map((c) => `| ${c.id} | ${c.kind} | ${c.prefetchQuery.replaceAll("|", "\\|")} | ${c.misses ? "yes" : "no"} | ${c.findable ? "yes" : "no"} |`),
+    "",
+  ].join("\n");
+}
+
+/** The real-chat set, from a local folder of the private chats (or the committed synthetic fixture). Never writes them into the repo. */
+async function realChats(command: string, values: Values, picked: Profile | undefined): Promise<number> {
+  if (!values.chats) {
+    console.error("--set real-chats needs --chats <dir>: the unzipped kealjones/beep-eval-chats folder, or evals/sets/real-chats/fixture.");
+    return 1;
+  }
+  const loaded = loadPicked(values.chats);
+  if (values.draft) {
+    const drafts = draftQuestions(loaded, loadCandidates(values.chats));
+    writeFileSync(join(values.chats, "questions.draft.jsonl"), drafts.map((d) => JSON.stringify(d)).join("\n") + "\n");
+    console.log(`${drafts.length} stubs in ${join(values.chats, "questions.draft.jsonl")}. Fill in question and answer, drop the rest, and save as questions.jsonl.`);
+    return 0;
+  }
+  const pad = Number(values["pad-to"] ?? 0);
+  if (!Number.isFinite(pad) || pad < 0) {
+    console.error("--pad-to must be a number of tokens.");
+    return 1;
+  }
+  const chats = pad ? new Map([...loaded].map(([k, c]) => [k, padChat(c, pad)])) : loaded;
+  const shift = (key: string) => (chats.get(key)?.turns.length ?? 0) - (loaded.get(key)?.turns.length ?? 0);
+  const written = loadHandWritten(values.chats);
+  const kind = values.questions ?? (written.length ? "hand" : "cloze");
+  if (!["hand", "cloze"].includes(kind) || (kind === "hand" && !written.length)) {
+    console.error(kind === "hand" ? `No questions.jsonl in ${values.chats}: write some (--draft helps), or use --questions cloze.` : `Unknown --questions ${kind}: use hand or cloze.`);
+    return 1;
+  }
+  const questions = kind === "hand" ? handQuestions(chats, written.map((w) => ({ ...w, at: w.at === undefined ? undefined : w.at + shift(w.chat) }))) : clozeQuestions(chats);
+  if (!questions.length) {
+    console.error("No questions came out of these chats.");
+    return 1;
+  }
+  console.error(`${questions.length} ${kind} questions from ${chats.size} chats${pad ? `, each padded to ${pad} tokens with filler` : ""}.`);
+  if (command === "recall") {
+    const profile = picked ?? PROFILES.claude;
+    const runs = recallRuns(questions.filter((q) => q.evidence.turns.length), profile);
+    console.log(`${runs.length} questions with labeled evidence, ${profile.name} profile: all evidence in packet ${pct(mean(runs.map((r) => (r.complete ? 1 : 0))))}, mean packet tokens ${fmt(mean(runs.map((r) => r.tokens)))}.`);
+    return 0;
+  }
+  // Only the committed synthetic fixture's estimate is written into the repo; anything from real chats only prints.
+  const fixture = resolve(values.chats).startsWith(join(ROOT, "evals/sets/"));
+  return armsCommand(command, values, picked, questions, {
+    name: `real-chat (${kind}${pad ? `, each chat padded with filler to ${fmt(pad)} tokens` : ""})`,
+    arms: ["packet", "compaction", "full"],
+    estimateFile: (p) => (fixture && values.repeats === "1" ? join(RESULTS, `real-chats-fixture-estimate-${p}${pad ? `-${pad / 1000}k` : ""}.md`) : undefined),
+    subagentOut: (p) => join(ROOT, "evals/runs", `real-chats-${p}`),
+  });
 }
 
 /** The fixed dev slice. Its question ids are committed, so it never moves even if the picking code changes. */
@@ -267,7 +408,7 @@ export interface RecallRun {
 // Every LongMemEval_S history (about 140K tokens) is past both profiles' switch points, so the packet always runs.
 export function recallRuns(questions: Question[], profile: Profile): RecallRun[] {
   return questions.map((q) => {
-    const packet = buildPacket({ history: q.sessions, message: q.question, profile, embed: embedderFor(profile) });
+    const packet = buildPacket({ history: q.sessions, message: q.question, profile, currentSessionId: q.current, embed: embedderFor(profile) });
     const readable = profile.pointerGate > 0 ? readableRecall(q, packet, profile) : undefined;
     return { q, tokens: packet.tokens, readable, ...packetRecall(q, packet, profile.segmentTokens) };
   });

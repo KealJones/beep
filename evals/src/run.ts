@@ -69,7 +69,7 @@ async function answerOne(q: Question, arm: ArmName, repeat: number, opts: RunOpt
       return { ...base, ...result, pass: false, judgeReply: "", error: String(err), ...(isOutage(err) ? { outage: true } : {}) };
     }
     const calls = (err as { calls?: Answer["calls"] }).calls ?? [];
-    return { ...base, answer: "", calls, contextTokens: 0, toolCalls: 0, pass: false, judgeReply: "", error: String(err), ...(isOutage(err) ? { outage: true } : {}) };
+    return { ...base, answer: "", calls, contextTokens: 0, toolCalls: 0, queries: [], pass: false, judgeReply: "", error: String(err), ...(isOutage(err) ? { outage: true } : {}) };
   }
 }
 

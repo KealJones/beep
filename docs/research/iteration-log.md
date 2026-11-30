@@ -2,6 +2,14 @@
 
 One entry per idea tried by the hourly packet R&D loop. Newest run first. Numbers are dev unless marked held-out. Backlog: [prefetch-ideas-ranked.md](prefetch-ideas-ranked.md).
 
+## Held-out check of the dev-tuned bars: 2026-11-30
+
+The milestone check the backlog kept deferring. Free recall on 100 held-out questions (slice and overfit rule committed before the run), at main's shipped settings, each bar turned off in turn. Held-out, run once; nothing retuned. [Results](../../evals/results/longmemeval-s-heldout100-check.md).
+
+- **Held:** whole recall, claude 78.7% dev / 78.9% held-out, small-local 66.0 / 67.4%. The embedding veto, pointer floor, unit gate and tally gate cost no more recall on held-out than on dev.
+- **Didn't hold:** the packet against plain BM25 top-k goes from +2.1 to -4.2 points on claude (5 questions only BM25 gets whole, 1 only the packet) and +6.4 to -2.1 on small-local, though BM25 fills the whole ceiling at about twice the tokens.
+- **Looks overfit:** `minScore` on both profiles (claude loses 2 readable held-out questions, 0 on dev; small-local 6 against 2). Its false-inclusion gain is real on dev; the trade needs a fresh look on a different slice, not these 100.
+
 ## Note: 2026-11-27, 2:30 PM Arizona: entry points must match
 
 From now on the eval harness, the CLI and the web chat must run the same packet code with the same options, and a change counts as kept only once every entry point runs it. Today they don't match: the web chat (apps/web/src/chat.ts) calls the builder without the embedder, so the embedding veto kept in run 11 and the search tool's low-confidence marks from run 13 run only in the harness. Either the web chat gets the veto (the embedder is plain TypeScript, so it can run in the browser once the model file is served there) or the harness drops it; the web chat's thread decides. Until then those two results are "kept in core, waiting on web wiring".

@@ -25,9 +25,9 @@ export interface ArmConfig {
   /** Which repeat this is. Real models vary run to run; the subagent backend keys answers by it. */
   seed?: number;
   /**
-   * Compaction summaries by question and repeat, so `compaction` and `compaction-search` read the same summary
-   * and differ only in the tool. Each arm still reports the summary's cost as its own; the second arm's copy is
-   * marked reused, so run totals count it once.
+   * Compaction summaries by history and repeat, so `compaction` and `compaction-search` read the same summary and
+   * differ only in the tool, and real-chat questions asked at one point of a chat share one, as the chat would. Each
+   * arm still reports the summary's cost as its own; later copies are marked reused, so run totals count it once.
    */
   summaries?: Map<string, Promise<{ context: string; calls: Call[] }>>;
 }
@@ -49,6 +49,8 @@ export interface ArmResult {
   /** Tokens of context the reader saw on its first call: the history, summary or packet. */
   contextTokens: number;
   toolCalls: number;
+  /** The reader's own search queries, in order (not the packet's prefetched one). */
+  queries?: string[];
 }
 
 export const SYSTEM =
@@ -73,13 +75,14 @@ export function firstMessages(
 ): { messages: Anthropic.MessageParam[]; contextTokens: number; search?: (query: string) => string } {
   switch (arm) {
     case "full": {
-      const context = renderChats(q.sessions);
-      return { messages: [{ role: "user", content: `Past chats:\n\n${context}\n\n${ask(q)}` }], contextTokens: estimateTokens(context) };
+      const { context, cut } = fitFull(q.sessions);
+      const head = cut ? "Past chats (the oldest were left out to fit the context window):" : "Past chats:";
+      return { messages: [{ role: "user", content: `${head}\n\n${context}\n\n${ask(q)}` }], contextTokens: estimateTokens(context) };
     }
     case "packet": {
       // core's messagePrompt with the profile as is: exactly what the web chat sends, which builds a packet on every
       // message (no switchAt fallback to the whole chat) and makes its lookups real tool calls.
-      const { tokens, prompt, search } = messagePrompt({ system: SYSTEM, history: q.sessions, message: q.question, sendAs: ask(q), profile, embed: embedderFor(profile) });
+      const { tokens, prompt, search } = messagePrompt({ system: SYSTEM, history: q.sessions, message: q.question, sendAs: ask(q), profile, currentSessionId: q.current, embed: embedderFor(profile) });
       return { messages: [...prompt.messages, ...prompt.prefetch] as Anthropic.MessageParam[], contextTokens: tokens, search };
     }
     // Ablations: the same packet with one part of its head left out. The builder drops it, so the freed tokens go back to the budget.
@@ -122,7 +125,7 @@ export async function runArm(arm: ArmName, q: Question, cfg: ArmConfig): Promise
 }
 
 function summarize(q: Question, cfg: ArmConfig): Promise<{ context: string; calls: Call[] }> {
-  const key = `${q.id}#${cfg.seed ?? 0}`;
+  const key = `${q.historyKey ?? q.id}#${cfg.seed ?? 0}`;
   const cached = cfg.summaries?.get(key);
   if (cached) {
     const reuse = (calls: Call[]) => calls.map((c) => ({ ...c, reused: true }));
@@ -148,6 +151,7 @@ function summarize(q: Question, cfg: ArmConfig): Promise<{ context: string; call
 async function readerLoop(cfg: ArmConfig, calls: Call[], messages: Anthropic.MessageParam[], contextTokens: number, q: Question, search?: (query: string) => string): Promise<ArmResult> {
   const { maxToolRounds } = cfg.profile;
   let toolCalls = 0;
+  const queries: string[] = [];
   let retried = false;
   for (let round = 0; ; round++) {
     // As in the web chat's loop: an empty reply gets one more try with tools off, and a forced last round says so.
@@ -162,8 +166,9 @@ async function readerLoop(cfg: ArmConfig, calls: Call[], messages: Anthropic.Mes
       retried = true;
       continue;
     }
-    if (!res.toolCalls.length || !canSearch) return { answer: res.text, calls, contextTokens, toolCalls };
+    if (!res.toolCalls.length || !canSearch) return { answer: res.text, calls, contextTokens, toolCalls, queries };
     toolCalls += res.toolCalls.length;
+    queries.push(...res.toolCalls.map((tc) => String(tc.input.query ?? "")));
     messages = [
       ...messages,
       { role: "assistant", content: res.content },
@@ -217,7 +222,7 @@ async function compact(sessions: Session[], cfg: ArmConfig, calls: Call[]): Prom
     summary = res.text;
     pending = "";
   };
-  for (const chat of renderEach(sessions)) {
+  for (const chat of renderEach(sessions).flatMap(foldParts)) {
     if (pending && estimateTokens(summary + pending + chat) > compactAt) await fold();
     pending += chat + "\n\n";
   }
@@ -226,6 +231,57 @@ async function compact(sessions: Session[], cfg: ArmConfig, calls: Call[]): Prom
   return `${summary ? `Summary of earlier chats:\n${summary}\n\n` : ""}Recent chats:\n\n${pending.trim()}`;
 }
 
+
+/**
+ * Most a full-history reader is sent, in estimated tokens: a 200K window less the answer's room and the prompt. No
+ * LongMemEval_S history comes near it (the largest is about 149K); a real chat that passed the window does, and then
+ * the oldest turns drop, as a chat app with no compaction would cut them.
+ */
+export const FULL_TOKENS = 180_000;
+
+function fitFull(sessions: Session[]): { context: string; cut: boolean } {
+  // Newest turns first, until the next one wouldn't fit; a history that fits renders exactly as before.
+  let room = FULL_TOKENS;
+  let cut = false;
+  const kept: Session[] = [];
+  for (let i = sessions.length - 1; i >= 0 && !cut; i--) {
+    const s = sessions[i]!;
+    const turns: Session["turns"] = [];
+    room -= estimateTokens(`### Chat on ${s.date ?? "an unknown date"}\n`);
+    for (let j = s.turns.length - 1; j >= 0; j--) {
+      const cost = estimateTokens(`${s.turns[j]!.role}: ${s.turns[j]!.content}\n`);
+      if (cost > room) {
+        cut = true;
+        break;
+      }
+      room -= cost;
+      turns.unshift(s.turns[j]!);
+    }
+    if (turns.length) kept.unshift({ ...s, turns });
+  }
+  return { context: renderChats(kept), cut };
+}
+
+/**
+ * Most new chat one summary call reads, in estimated tokens. A chat bigger than this (a long real day; no LongMemEval_S
+ * chat is over 23K) is folded in parts split between turns, so no call runs past the model's window.
+ */
+export const FOLD_TOKENS = 100_000;
+
+function foldParts(chat: string): string[] {
+  if (estimateTokens(chat) <= FOLD_TOKENS) return [chat];
+  // Each later part keeps the chat's date line, so the summary still knows when it was said.
+  const [header, ...turns] = chat.split(/\n(?=user: |assistant: )/);
+  const parts: string[] = [];
+  let part = header!;
+  let empty = true;
+  for (const turn of turns) {
+    if (!empty && estimateTokens(`${part}\n${turn}`) > FOLD_TOKENS) parts.push(part), (part = `${header} (continued)`);
+    part = `${part}\n${turn}`;
+    empty = false;
+  }
+  return [...parts, part];
+}
 
 const renderEach = (sessions: Session[]) =>
   sessions.map((s) => `### Chat on ${s.date ?? "an unknown date"}\n${s.turns.map((t) => `${t.role}: ${t.content}`).join("\n")}`);
