@@ -7,6 +7,8 @@
 
 import { CODE_TOOL, findCode, languageOf, NO_CODE, SEARCH_TOOL, searchHistory, SymbolIndex, type Embed, type Profile, type Session } from "@beep/core";
 import { calculate } from "./calc.ts";
+import { ESM, findDeps, globalsFor, link, pickedVersion, splitSpec, usesModules, type Loader } from "./esm.ts";
+import { FS_SPECS, fsCall, fsShim, type FsLike } from "./nodefs.ts";
 import * as GH from "./github.ts";
 import { runGit } from "./gitcli.js";
 import { runGh } from "./ghcli.js";
@@ -18,7 +20,7 @@ export const FILES_KEY = "beep:files";
 
 export const BASH_DESCRIPTION =
   "Run bash: pipes, cat, ls, grep, sed, awk, find, jq, the usual tools. Files: /home (kept in this browser), /repos (git clones), /tmp. " +
-  "Custom commands: git, gh, curl, wiki, node, bc (`man` lists them, `<command> --help` explains one).";
+  "Custom commands: git, gh, curl, wiki, node, npm, bc (`man` lists them, `<command> --help` explains one).";
 
 export const HELP: Record<string, string> = {
   all: `Custom commands here (each has --help):
@@ -26,7 +28,8 @@ export const HELP: Record<string, string> = {
   gh       GitHub's CLI: pr list/view/create/merge/…, issue …, repo …, run …, release …, api
   curl     curl URL: a web page as readable text (pipe it: curl URL | grep -i word)
   wiki     wiki NAME: what Wikipedia says about something
-  node     node -e CODE: run JavaScript
+  node     node -e CODE or node file.js: run JavaScript (imports load from esm.sh)
+  npm      npm install <pkg>: write a dependency into package.json for node (nothing downloads)
   bc       echo "5*5/129" | bc -l: maths with decimals and %
 Everything else is ordinary bash: cat, ls, grep, sed, awk, find, head, tail, wc, sort, jq, pipes, loops.
 Files: /home (kept in this browser between chats), /repos/<name> (git clones, kept too), /tmp (this page only).
@@ -65,8 +68,14 @@ For a web search use the web_search tool; for a page curl can't reach, the web_f
   Many sites refuse requests from a browser page; use the web_fetch tool for those.
   curl https://example.com | grep -i -m5 word     find a line without reading the whole page`,
   wiki: `wiki NAME: the opening of the best-matching Wikipedia articles, with their links.   wiki "Emma Stone"`,
-  node: `node -e "CODE" | node file.js | echo CODE | node: run JavaScript in a sandbox; prints console.log output
-  and the value of the last expression. No network, no files.`,
+  node: `node -e "CODE" | node file.js [args] | echo CODE | node: run JavaScript in a sandbox; prints console.log output
+  (and, for plain code, the value of the last expression). fetch is off; it can't reach the web.
+  import/require work: packages load from esm.sh at the version in the nearest package.json (see npm), Node's own
+  modules (path, events, util, …) are esm.sh's browser versions, and ./relative files come from the shell's files.
+  node:fs is a stub that throws: programs can't read or write files. process.argv and Buffer are there when used.`,
+  npm: `npm install <pkg>[@range] … [-D]   npm uninstall <pkg> …   npm ls
+  Nothing is downloaded: install checks the package is on esm.sh and writes its version into the nearest
+  package.json (making one here if there's none); node then imports it from esm.sh at that version.`,
   bc: `echo "EXPR" | bc -l   (or bc "EXPR"): maths with decimals; also 15% of 240, $1,200 * 3, sqrt(2).
   bash's own $((…)) is whole numbers only.`,
 };
@@ -281,7 +290,7 @@ type Result = { stdout: string; stderr: string; exitCode: number };
 type Ctx = {
   stdin?: string;
   cwd: string;
-  fs: { readFile(p: string): Promise<string>; resolvePath(base: string, p: string): string };
+  fs: { readFile(p: string): Promise<string>; writeFile(p: string, data: string): Promise<void>; resolvePath(base: string, p: string): string };
   exec?: (cmd: string, opts: { cwd: string; stdin?: string }) => Promise<Result>;
 };
 /** just-bash hands stdin over as bytes, one character each; git and gh read it as UTF-8 text. */
@@ -434,12 +443,102 @@ function commands(defineCommand: JustBash["defineCommand"], ctx: ToolContext, di
   const node = cmd("node", async (argv, c) => {
     const f = flags(argv, ["e", "eval", "p", "print"]);
     let code = (f.e || f.eval || (f.p || f.print ? `console.log(${f.p || f.print})` : "")) as string;
+    let file: string | null = null;
     if (!code && f._[0]) {
-      try { code = await c.fs.readFile(c.fs.resolvePath(c.cwd, f._[0])); } catch { return fail(`node: cannot read ${f._[0]}`); }
+      file = c.fs.resolvePath(c.cwd, f._[0]);
+      try { code = await c.fs.readFile(file); } catch { return fail(`node: cannot read ${f._[0]}`); }
     }
     if (!code && c.stdin) code = c.stdin;
     if (!code) return fail('usage: node -e "<code>" | node <file.js>');
-    return runJs(code);
+    if (!usesModules(code) && !/\b(process|Buffer)\b/.test(code)) return runJs(code);
+
+    // Imports, require or Node's globals: link it (esm.ts) and run it as a module.
+    const texts = [code];
+    const read = async (p: string) => {
+      const t = await c.fs.readFile(p).catch(() => null);
+      if (t !== null) texts.push(t);
+      return t;
+    };
+    const urls: string[] = [];
+    const where = file ? file.slice(0, file.lastIndexOf("/")) || "/" : c.cwd;
+    try {
+      const { deps } = await findDeps(where, (p) => c.fs.readFile(p).catch(() => null));
+      const loader: Loader = {
+        read, deps, builtins: {},
+        url: (s) => {
+          const u = URL.createObjectURL(new Blob([s], { type: "text/javascript" }));
+          urls.push(u);
+          return u;
+        },
+      };
+      // node:fs is ours (nodefs.ts): async calls come back to the page and run on the shell's files.
+      const shims = { fs: loader.url(fsShim("fs")), "fs/promises": loader.url(fsShim("fs/promises")) };
+      for (const [spec, which] of Object.entries(FS_SPECS)) loader.builtins![spec] = shims[which];
+      const main = await link(code, file ?? `${where === "/" ? "" : where}/[eval].mjs`, loader);
+      const args = file ? [file, ...f._.slice(1)] : f._;
+      const onFs = (op: string, a: unknown[]) => fsCall(c.fs as unknown as FsLike, c.cwd, op, a);
+      // Packages load over the network the first time, so modules get longer than plain code.
+      return await runJs({ pre: globalsFor(texts.join("\n"), args, c.cwd), main }, 30_000, onFs);
+    } catch (e) {
+      return fail(`node: ${(e as Error).message}`);
+    } finally {
+      urls.forEach((u) => URL.revokeObjectURL(u));
+    }
+  });
+
+  // npm: nothing is downloaded. install/uninstall only edit the nearest package.json; node loads from esm.sh at that version.
+  const npm = cmd("npm", async (argv, c) => {
+    const [sub = "", ...rest] = argv;
+    const f = flags(rest);
+    const verb = ({ i: "install", install: "install", add: "install", uninstall: "uninstall", un: "uninstall", remove: "uninstall", rm: "uninstall", r: "uninstall", ls: "ls", list: "ls" } as Record<string, string>)[sub];
+    if (!verb) return fail(sub ? `npm ${sub}: not here. ${HELP.npm!.trim()}` : HELP.npm!.trim());
+    const found = await findDeps(c.cwd, (p) => c.fs.readFile(p).catch(() => null));
+    let pkg: Record<string, unknown> = {};
+    if (found.path) {
+      try { pkg = JSON.parse(await c.fs.readFile(found.path)); } catch { return fail(`npm: ${found.path} isn't valid JSON`); }
+    }
+    const listed = () =>
+      Object.entries(found.deps).map(([n, r]) => `${n}@${r}`).join("\n") || "(no dependencies)";
+    if (verb === "ls") return say(`${found.path ?? "no package.json"}\n${listed()}`);
+    const names = f._;
+    if (verb === "install" && !names.length)
+      return say(`Nothing to download: node loads packages from esm.sh at the versions in ${found.path ?? "package.json"}.\n${listed()}`);
+    if (!names.length) return fail("usage: npm uninstall <name> …");
+
+    const path = found.path ?? c.fs.resolvePath(c.cwd, "package.json");
+    if (!found.path) pkg = { name: c.cwd.split("/").pop() || "app", private: true, type: "module" };
+    const field = f.D || f["save-dev"] ? "devDependencies" : "dependencies";
+    const lines: string[] = [];
+    for (const spec of names) {
+      const [name, range] = splitSpec(spec);
+      if (verb === "uninstall") {
+        let had = false;
+        for (const k of ["dependencies", "devDependencies"]) {
+          const d = pkg[k] as Record<string, string> | undefined;
+          if (d && name in d) { delete d[name]; had = true; }
+        }
+        lines.push(had ? `removed ${name}` : `${name} wasn't in ${path}`);
+        continue;
+      }
+      if (/^(file|link|workspace|git|https?):/.test(range)) return fail(`npm: ${spec}: only registry packages (esm.sh) work here`);
+      let res: Response;
+      try {
+        res = await doFetch(`${ESM}/${name}${range ? "@" + range : ""}`);
+      } catch {
+        return fail(`npm: couldn't reach esm.sh for ${spec}`);
+      }
+      if (!res.ok) return fail(`npm: ${spec} isn't on npm (esm.sh said HTTP ${res.status})`);
+      const picked = pickedVersion(await res.text());
+      const save = range || (picked ? `^${picked}` : "latest");
+      for (const k of ["dependencies", "devDependencies"]) if (k !== field) delete (pkg[k] as Record<string, string> | undefined)?.[name];
+      const into = ((pkg[field] as Record<string, string> | undefined) ?? {});
+      into[name] = save;
+      pkg[field] = Object.fromEntries(Object.entries(into).sort(([a], [b]) => a.localeCompare(b)));
+      lines.push(`added ${name}@${save}${picked && picked !== save.replace(/^\^/, "") ? ` (esm.sh serves ${picked})` : ""}`);
+    }
+    for (const k of ["dependencies", "devDependencies"]) if (pkg[k] && !Object.keys(pkg[k] as object).length) delete pkg[k];
+    await c.fs.writeFile(path, JSON.stringify(pkg, null, 2) + "\n");
+    return say(`${lines.join("\n")}\nwrote ${path} (nothing downloaded; node loads these from esm.sh)`);
   });
 
   // bc: decimals and percentages (bash's own $((…)) is integers only: 5*5/129 → 0).
@@ -461,7 +560,7 @@ function commands(defineCommand: JustBash["defineCommand"], ctx: ToolContext, di
     return say(HELP[page ?? "all"].trim());
   });
 
-  return [git, gh, curl, wiki, node, bc, man];
+  return [git, gh, curl, wiki, node, npm, bc, man];
 }
 
 /** A page's readable text: no scripts, styles or hidden parts. Browser only (DOMParser). */
@@ -474,8 +573,11 @@ function pageText(html: string): string {
   return title ? `${title}\n\n${text}` : text;
 }
 
-/** Runs JavaScript in a throwaway Worker with the network switched off, for 10 seconds at most. */
-function runJs(code: string): Promise<Result> {
+/**
+ * Runs JavaScript in a throwaway Worker with fetch and friends switched off. Plain code is eval'd (the last expression's
+ * value is printed); a linked module (esm.ts) is imported after its setup code, so its imports still load from esm.sh.
+ */
+function runJs(job: string | { pre: string; main: string }, ms = 10_000): Promise<Result> {
   if (typeof Worker === "undefined") return Promise.resolve(fail("node: no JavaScript sandbox here"));
   const src = `
     for (const k of ["fetch", "XMLHttpRequest", "WebSocket", "EventSource", "importScripts"]) self[k] = () => { throw new Error(k + " is off here"); };
@@ -484,20 +586,30 @@ function runJs(code: string): Promise<Result> {
     console.log = console.info = console.warn = console.error = (...a) => out.push(a.map(show).join(" "));
     self.onmessage = async (e) => {
       try {
-        const value = await (0, eval)(e.data);
+        let value;
+        if (typeof e.data === "string") value = await (0, eval)(e.data);
+        else {
+          if (e.data.pre) await (0, eval)("(async () => {\\n" + e.data.pre + "\\n})()");
+          await import(e.data.main);
+        }
         postMessage({ out, value: value === undefined ? undefined : show(value) });
-      } catch (err) { postMessage({ out, error: String(err && err.stack || err) }); }
+      } catch (err) {
+        if (err && err.isExit) postMessage({ out, exit: err.exitCode });
+        else postMessage({ out, error: String(err && err.stack || err) });
+      }
     };`;
   const url = URL.createObjectURL(new Blob([src], { type: "text/javascript" }));
   const worker = new Worker(url);
   return new Promise((done) => {
     const finish = (r: Result) => { clearTimeout(timer); worker.terminate(); URL.revokeObjectURL(url); done(r); };
-    const timer = setTimeout(() => finish(fail("node: stopped after 10 seconds")), 10_000);
-    worker.onmessage = (e: MessageEvent<{ out: string[]; value?: string; error?: string }>) => {
-      const { out, value, error } = e.data;
+    const timer = setTimeout(() => finish(fail(`node: stopped after ${ms / 1000} seconds`)), ms);
+    worker.onmessage = (e: MessageEvent<{ out: string[]; value?: string; error?: string; exit?: number }>) => {
+      const { out, value, error, exit } = e.data;
       const stdout = [...out, ...(value !== undefined && !out.length ? [value] : [])].join("\n");
-      finish(error ? { stdout: stdout ? stdout + "\n" : "", stderr: error + "\n", exitCode: 1 } : say(stdout));
+      const text = stdout ? stdout + "\n" : "";
+      if (exit !== undefined) finish({ stdout: text, stderr: "", exitCode: exit });
+      else finish(error ? { stdout: text, stderr: error + "\n", exitCode: 1 } : say(stdout));
     };
-    worker.postMessage(code);
+    worker.postMessage(job);
   });
 }
