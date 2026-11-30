@@ -19,6 +19,9 @@ test("presets, then tool overrides, then sites, with a block anywhere winning", 
   assert.equal(decide(perms({ preset: "risky" }), "bash", { command: "rm a" }), "ask");
   assert.equal(decide(perms({ preset: "risky" }), "bash", { command: "ls" }), "allow");
   assert.equal(decide(perms({ preset: "ask", tools: { bash: "allow" } }), "bash", { command: "rm a" }), "allow");
+  // GitHub writes (a push that isn't to agent/, a merge) ask under every preset until "Always allow".
+  assert.equal(decide(perms({ preset: "auto" }), "github_write"), "ask");
+  assert.equal(decide(perms({ preset: "auto", tools: { github_write: "allow" } }), "github_write"), "allow");
   assert.equal(decide(perms({ preset: "auto", tools: { web_fetch: "deny" }, sites: { "example.com": "allow" } }), "web_fetch", { url: "https://example.com" }), "deny");
   assert.equal(decide(perms({ preset: "auto", sites: { "example.com": "ask" } }), "web_fetch", { url: "https://docs.example.com/a" }), "ask");
   assert.equal(decide(perms({ preset: "ask", sites: { "example.com": "allow" } }), "web_fetch", { url: "https://www.example.com/" }), "allow");

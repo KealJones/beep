@@ -2,27 +2,65 @@
 // just-bash (a bash interpreter in TypeScript), with custom commands for what a shell in a browser can't do on its
 // own. Plus search_history (core's search, the one the packet uses) and Anthropic's own web search and fetch.
 //
-// Files: /home is kept in this browser (localStorage) between chats; /tmp and the rest live for the page.
-// shortcut: no git or gh yet (Squiggle's need isomorphic-git and a GitHub sign-in); add them if Keal wants them here.
+// Files (workspace.ts): /home and /repos (git clones) are kept in this browser (IndexedDB) between chats; /tmp and
+// the rest live for the page. git and gh are Squiggle's (gitcli.js, ghcli.js) on isomorphic-git and Beep's GitHub sign-in.
 
 import { SEARCH_TOOL, searchHistory, type Embed, type Profile, type Session } from "@beep/core";
 import { calculate } from "./calc.ts";
+import * as GH from "./github.ts";
+import { runGit } from "./gitcli.js";
+import { runGh } from "./ghcli.js";
+import * as ops from "./gitops.ts";
+import { followLinks, normalize, openDisk, resolve, WorkspaceFs, written, type Disk } from "./workspace.ts";
 
+/** Where /home used to be kept (a path → text map in localStorage). Read once to move the files to the disk, then removed. */
 export const FILES_KEY = "beep:files";
 
 export const BASH_DESCRIPTION =
-  "Run bash: pipes, cat, ls, grep, sed, awk, find, jq, the usual tools. Files: /home (kept in this browser), /tmp. " +
-  "Custom commands: curl, wiki, node, bc (`man` lists them, `<command> --help` explains one).";
+  "Run bash: pipes, cat, ls, grep, sed, awk, find, jq, the usual tools. Files: /home (kept in this browser), /repos (git clones), /tmp. " +
+  "Custom commands: git, gh, curl, wiki, node, bc (`man` lists them, `<command> --help` explains one).";
 
 export const HELP: Record<string, string> = {
   all: `Custom commands here (each has --help):
+  git      real git on /repos/<name>: clone, status, add, commit, diff, log, show, branch, switch, merge, push, pull, …
+  gh       GitHub's CLI: pr list/view/create/merge/…, issue …, repo …, run …, release …, api
   curl     curl URL: a web page as readable text (pipe it: curl URL | grep -i word)
   wiki     wiki NAME: what Wikipedia says about something
   node     node -e CODE: run JavaScript
   bc       echo "5*5/129" | bc -l: maths with decimals and %
 Everything else is ordinary bash: cat, ls, grep, sed, awk, find, head, tail, wc, sort, jq, pipes, loops.
-Files: /home (kept in this browser between chats), /tmp (this page only).
-Not here: git, gh. For a web search use the web_search tool; for a page curl can't reach, the web_fetch tool.`,
+Files: /home (kept in this browser between chats), /repos/<name> (git clones, kept too), /tmp (this page only).
+For a web search use the web_search tool; for a page curl can't reach, the web_fetch tool.`,
+  git: `git: real git on clones in /repos/<name> (cd there first, or git -C /repos/<name> …).
+  git clone owner/name (or a github.com URL) clones into /repos/<name>. Public repos clone signed out;
+  private ones and pushes need GitHub sign-in in Settings.
+  Staging works as usual: git add, then git commit -m "…" (or git commit -am "…" for tracked files).
+  Not here: rebase, revert, reflog, bisect, submodules, force pushes, deleting branches on GitHub.
+  clone <owner/name>   init   status [-s] [-b]   add <paths>|.|-A|-u   rm [-r] [--cached]   mv
+  commit [-m] [-a] [--amend] [--no-edit] [--allow-empty] [-F file]
+  diff [--cached] [<rev>] [<a>..<b>] [<a>...<b>] [--stat|--name-only|--name-status|--numstat] [-- paths]
+  log [-n N] [--oneline] [--stat] [-p] [--author=] [--grep=] [--since=] [--format=…] [<a>..<b>] [-- path]
+  show [<rev>] [--stat] [--name-only]   show <rev>:<path>   blame <file>   grep [-n] [-i] <pattern>
+  branch [-a] [-r] [-v] [-vv] [--show-current] [<new>] [-d|-D <name>] [-m <new>]
+  checkout <branch>|-b <new>|-- <paths>   switch <branch>|-c <new>   restore [--staged] [--source=<rev>] <paths>
+  reset [--soft|--mixed|--hard] [<rev>]   reset -- <paths>   stash [push|pop|apply|list|drop|show|clear]
+  merge <branch> [--ff-only] [--no-ff]   cherry-pick <commit>   apply [-R] [--check] <patch>
+  fetch   pull   push [-u] [origin <branch>]   remote -v   rev-parse [--short] [--abbrev-ref] <rev>
+  tag [-a] [-m] [-d]   config user.name   clean -n|-f [-d]   ls-files   ls-tree   cat-file -p   shortlog -sn   describe
+  New branches get the agent/ prefix: pushing them needs no OK; pushing any other branch asks the user.`,
+  gh: `gh: GitHub's CLI for the repo you're in (or -R owner/name). --json fields and --jq work. Needs GitHub sign-in.
+  pr list [--state open|closed|merged|all] [--author @me] [--head b] [--base b] [-L n]
+  pr view [<n>|<branch>] [--comments]   pr diff [<n>] [--name-only]   pr checks [<n>]   pr status
+  pr create --title "…" [--body "…"|--fill] [--base main] [--head b] [--draft] [--label x] [--reviewer u]
+  pr edit <n> [--title] [--body] [--base] [--add-label] [--add-reviewer]   pr comment <n> --body "…"
+  pr review <n> --approve|--comment|--request-changes [--body]   pr ready <n>   pr checkout <n>
+  pr close <n> [--comment "…"] [--delete-branch]   pr reopen <n>   pr merge <n> [--merge|--squash|--rebase] [--delete-branch]
+  issue list|view|create|edit|comment|close|reopen   (same flags as pr; close --reason "not planned")
+  repo list   repo view [owner/name]   repo clone <owner/name>   browse
+  run list [--branch b] [--workflow f]   run view [<id>] [-v]   run rerun <id> [--failed]   workflow list
+  release list   release view [<tag>]   search repos|issues|prs <words>   auth status
+  api <path> [-X METHOD] [-f k=v] [-F k=v] [--jq expr] [--paginate]   ({owner} {repo} {branch} fill in)
+  Asks the user first: pr merge, deleting a branch, any gh api call that isn't a read.`,
   curl: `curl URL: fetch a web page and print it as readable text (not HTML). GET only.
   Many sites refuse requests from a browser page; use the web_fetch tool for those.
   curl https://example.com | grep -i -m5 word     find a line without reading the whole page`,
@@ -55,10 +93,14 @@ export function toolDefs(model: string) {
 export interface ToolContext {
   history: Session[];
   profile: Profile;
-  /** Where /home is kept; localStorage in the browser, a Map in tests. */
-  store?: Pick<Storage, "getItem" | "setItem">;
+  /** localStorage in the browser, a Map in tests: the GitHub sign-in, and the old /home (moved to the disk once). */
+  store?: Pick<Storage, "getItem" | "setItem"> & Partial<Pick<Storage, "removeItem">>;
+  /** Where /home and /repos are kept; the browser's LightningFS when left out. */
+  disk?: Disk;
   fetch?: typeof fetch;
   embed?: Embed;
+  /** Asks the user before a push to a branch that isn't agent/, a PR merge or a GitHub API write. Absent: those are refused. */
+  approve?: (ask: ops.Ask) => Promise<boolean>;
 }
 
 export interface ToolRun {
@@ -82,38 +124,99 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
 
 type JustBash = typeof import("just-bash/browser");
 let lib: Promise<JustBash> | null = null;
-let shellFs: InstanceType<JustBash["InMemoryFs"]> | null = null;
+/** The page's /tmp and directory links. */
+let tmpFs: InstanceType<JustBash["InMemoryFs"]> | null = null;
+const links = new Map<string, string>();
 
-/** Forget the page's shell, so it reloads /home from the store (after Delete everything or an import). */
+/** Forget the page's /tmp and links (after Delete everything or an import). */
 export function resetShell() {
-  shellFs = null;
+  tmpFs = null;
+  links.clear();
+  written.clear();
+}
+
+/** Moves the files /home used to keep in localStorage onto the disk, once. */
+async function migrate(disk: Disk, store: ToolContext["store"]) {
+  const saved = store?.getItem(FILES_KEY);
+  if (!saved) return;
+  let files = {};
+  try {
+    files = JSON.parse(saved);
+  } catch {
+    // Unreadable: nothing to move.
+  }
+  await writeHome(disk, files);
+  store?.removeItem?.(FILES_KEY);
+}
+
+async function writeHome(disk: Disk, files: Record<string, string>) {
+  for (const [p, text] of Object.entries(files)) {
+    const path = normalize(p);
+    if (!path.startsWith("/home/") || path.split("/").includes(".git") || typeof text !== "string") continue;
+    await ops.mkdirp(disk.fs, path.slice(0, path.lastIndexOf("/")));
+    await disk.fs.promises.writeFile(path, text, "utf8");
+  }
+  await disk.fs.promises.flush?.();
+}
+
+/** Every text file under /home, path → content (for the export). */
+export async function homeFiles(disk?: Disk, store: ToolContext["store"] = globalThis.localStorage): Promise<Record<string, string>> {
+  disk ??= await openDisk();
+  await migrate(disk, store);
+  const out: Record<string, string> = {};
+  const walk = async (dir: string): Promise<void> => {
+    for (const n of await disk.fs.promises.readdir(dir).catch(() => [])) {
+      const p = `${dir}/${n}`;
+      if ((await disk.fs.promises.stat(p)).isDirectory()) await walk(p);
+      else out[p] = await disk.fs.promises.readFile(p, "utf8");
+    }
+  };
+  await walk("/home");
+  return out;
+}
+
+/** Puts these files in /home in place of what's there (an import). */
+export async function replaceHome(files: Record<string, string>, disk?: Disk) {
+  disk ??= await openDisk();
+  await ops.rmrf(disk.fs, "/home");
+  await writeHome(disk, files);
+  resetShell();
+}
+
+/** Deletes /home and every clone in /repos (Delete everything). */
+export async function clearFiles(disk?: Disk) {
+  disk ??= await openDisk();
+  await ops.rmrf(disk.fs, "/home");
+  await ops.rmrf(disk.fs, "/repos");
+  await disk.fs.promises.flush?.();
+  resetShell();
 }
 
 async function bash(command: string, ctx: ToolContext): Promise<ToolRun> {
   const label = `$ ${command.replace(/\s+/g, " ").slice(0, 80)}`;
   if (!command) return { output: "The command was empty. Put the whole shell line in command, e.g. ls /home or man.", isError: true, label };
   const L = await (lib ??= import("just-bash/browser"));
-  const store = ctx.store ?? globalThis.localStorage;
-  if (!shellFs) {
-    const saved = JSON.parse(store?.getItem(FILES_KEY) ?? "{}") as Record<string, string>;
-    shellFs = new L.InMemoryFs({ "/tmp/.keep": "", ...saved });
-    await shellFs.mkdir("/home", { recursive: true });
+  let disk: Disk;
+  try {
+    disk = ctx.disk ?? (await openDisk());
+    await migrate(disk, ctx.store ?? globalThis.localStorage);
+    await ops.mkdirp(disk.fs, "/home");
+    await ops.mkdirp(disk.fs, "/repos");
+  } catch (e) {
+    return { output: `The shell's files couldn't open (this browser may block storage here): ${(e as Error)?.message ?? e}`, isError: true, label };
   }
-  const fs = shellFs;
-  const shell = new L.Bash({ fs, cwd: "/home", env: { HOME: "/home" }, customCommands: commands(L.defineCommand, ctx), executionLimits: { maxExecutionTimeMs: 60_000 } } as never);
+  tmpFs ??= new L.InMemoryFs({ "/tmp/.keep": "" });
+  const fs = new WorkspaceFs(disk, tmpFs, links);
+  await fs.refreshIndex();
+  const shell = new L.Bash({ fs, cwd: "/home", env: { HOME: "/home" }, customCommands: commands(L.defineCommand, ctx, disk), executionLimits: { maxExecutionTimeMs: 60_000 } } as never);
   let r: { stdout: string; stderr: string; exitCode: number };
   try {
     r = await shell.exec(command);
   } catch (e) {
     r = { stdout: "", stderr: String((e as Error)?.message ?? e), exitCode: 1 };
   }
-  // Keep /home: every text file under it, as a path → content map.
-  const files: Record<string, string> = {};
-  for (const p of fs.getAllPaths()) {
-    if (!p.startsWith("/home/")) continue;
-    if ((await fs.stat(p)).isFile) files[p] = await fs.readFile(p);
-  }
-  store?.setItem(FILES_KEY, JSON.stringify(files));
+  // LightningFS saves to IndexedDB after 500 ms idle; a reload inside that would lose the writes.
+  await disk.fs.promises.flush?.().catch(() => {});
   // The whole output, like Squiggle: keeping it short (head, grep, > /tmp/x) is the model's job.
   const parts = [r.stdout, r.stderr && `stderr:\n${r.stderr}`, r.exitCode ? `exit code ${r.exitCode}` : ""].filter(Boolean);
   return { output: parts.join("\n") || "(no output)", isError: false, label: r.exitCode ? `${label} (exit ${r.exitCode})` : label };
@@ -122,7 +225,14 @@ async function bash(command: string, ctx: ToolContext): Promise<ToolRun> {
 // ── Custom commands ──────────────────────────────────────────────────────
 
 type Result = { stdout: string; stderr: string; exitCode: number };
-type Ctx = { stdin?: string; cwd: string; fs: { readFile(p: string): Promise<string>; resolvePath(base: string, p: string): string } };
+type Ctx = {
+  stdin?: string;
+  cwd: string;
+  fs: { readFile(p: string): Promise<string>; resolvePath(base: string, p: string): string };
+  exec?: (cmd: string, opts: { cwd: string; stdin?: string }) => Promise<Result>;
+};
+/** just-bash hands stdin over as bytes, one character each; git and gh read it as UTF-8 text. */
+const utf8 = (s = "") => new TextDecoder().decode(Uint8Array.from(s, (c) => c.charCodeAt(0) & 255));
 
 const say = (stdout: string): Result => ({ stdout: stdout.endsWith("\n") ? stdout : stdout + "\n", stderr: "", exitCode: 0 });
 const fail = (stderr: string): Result => ({ stdout: "", stderr: stderr.endsWith("\n") ? stderr : stderr + "\n", exitCode: 1 });
@@ -139,10 +249,99 @@ export function flags(argv: string[], withValue: string[] = []) {
   return out;
 }
 
-function commands(defineCommand: JustBash["defineCommand"], ctx: ToolContext) {
+function commands(defineCommand: JustBash["defineCommand"], ctx: ToolContext, disk: Disk) {
   const doFetch = ctx.fetch ?? fetch;
   const cmd = (name: string, run: (argv: string[], c: Ctx) => Promise<Result>) =>
-    defineCommand(name, async (argv: string[], c: unknown) => (argv.includes("--help") || argv.includes("-h") ? say(HELP[name].trim()) : run(argv, c as Ctx)));
+    defineCommand(name, async (argv: string[], c: unknown) =>
+      // git commit -h and git log -h aren't asking for help.
+      (argv.includes("--help") || argv.includes("-h")) && !(name === "git" && ["commit", "log"].includes(argv[0]!)) ? say(HELP[name]!.trim()) : run(argv, c as Ctx),
+    );
+
+  // ── git and gh ──
+  const store = ctx.store ?? globalThis.localStorage;
+  const ghEnv: GH.Env = { store: { getItem: (k) => store.getItem(k), setItem: (k, v) => store.setItem(k, v), removeItem: (k) => store.removeItem?.(k) }, fetch: ctx.fetch };
+  // The chats repo is never reachable from the shell (clone, push, gh by name, -R, search or API path).
+  const chats = GH.savedRepo(ghEnv);
+  const isStorage = (o: string, n: string) => Boolean(chats && o.toLowerCase() === chats.owner.toLowerCase() && n.toLowerCase() === chats.name.toLowerCase());
+  const net = () => ({
+    // The token goes with the first request (signed out, none: public repos still clone through the relay).
+    http: {
+      async request(req: { headers?: Record<string, string> }) {
+        if (!Object.keys(req.headers ?? {}).some((k) => k.toLowerCase() === "authorization"))
+          try {
+            const a = await GH.gitAuth(ghEnv);
+            req = { ...req, headers: { ...req.headers, Authorization: "Basic " + btoa(`${a.username}:${a.password}`) } };
+          } catch {
+            // Signed out.
+          }
+        return (disk.http as { request(r: unknown): Promise<unknown> }).request(req);
+      },
+    },
+    corsProxy: `${GH.RELAY}/git`,
+    onAuth: () => GH.gitAuth(ghEnv),
+    onAuthFailure: () => ({ cancel: true }),
+  });
+  const deps: ops.GitDeps = {
+    git: disk.git, fs: disk.fs, net, approve: ctx.approve, isStorage,
+    author: () => GH.commitAuthor(ghEnv).catch(() => ({ name: "Beep", email: "beep@users.noreply.github.com" })),
+  };
+  /** The repo a command means: `-C dir`, else the folder under /repos the shell is in. */
+  const repoAt = (path: string) => /^\/repos\/([^/]+)/.exec(followLinks(path, links))?.[1] ?? null;
+  const gitEnv = async (cwd: string, stdin: string) => {
+    const name = repoAt(cwd);
+    const dir = name && (await ops.exists(disk.fs, `/repos/${name}/.git`)) ? `/repos/${name}` : null;
+    return {
+      git: disk.git, fs: disk.fs, dir, name, cwd: followLinks(cwd, links), author: deps.author, net, stdin, help: HELP.git,
+      written: () => (dir ? [...written].filter((p) => p.startsWith(dir + "/")).map((p) => p.slice(dir.length + 1)) : []),
+      noteWritten: (p: string) => void written.add(p),
+      agentBranchName: ops.agentBranchName,
+      call: async (tool: string, args: Record<string, unknown>, extra?: { pushBranch?: string }) =>
+        tool === "git_clone" ? ops.clone(deps, String(args.repo), args.branch as string | undefined) : tool === "git_pull" ? ops.pull(deps, String(args.repo)) : ops.push(deps, String(args.repo), extra?.pushBranch),
+      initDir: (arg?: string) => {
+        const m = /^\/repos\/([^/]+)$/.exec(resolve(cwd, arg || "."));
+        return m ? { dir: `/repos/${m[1]}`, path: `/repos/${m[1]}` } : null;
+      },
+      // `git clone URL DEST`: clones live in /repos/<name>; a DEST elsewhere becomes a link to it, as if cloned there.
+      linkClone: (dest: string, repoPath: string) => {
+        const p = resolve(cwd, dest);
+        if (p === repoPath || /^\/(repos|home)(\/|$)/.test(p)) return p === repoPath ? p : null;
+        links.set(p, repoPath);
+        return p;
+      },
+    };
+  };
+  const git = cmd("git", async (argv, c) => {
+    let args = [...argv];
+    let cwd = c.cwd;
+    while (args[0] === "-C" && args.length > 1) {
+      cwd = resolve(cwd, args[1]!);
+      args = args.slice(2);
+    }
+    return runGit(args, await gitEnv(cwd, utf8(c.stdin)));
+  });
+  const gh = cmd("gh", async (argv, c) => {
+    if (!GH.signedIn(ghEnv) && !["help", "--help", "version", "--version"].includes(argv[0] ?? "help")) return fail("gh: sign in to GitHub in Settings first.");
+    const genv = await gitEnv(c.cwd, utf8(c.stdin));
+    let repo = null;
+    let branch = null;
+    if (genv.dir) {
+      const o = (await disk.git.listRemotes({ fs: disk.fs, dir: genv.dir }).catch(() => [])).find((r) => r.remote === "origin");
+      const m = o?.url.match(/github\.com\/([^/]+)\/([^/]+?)(\.git)?$/);
+      if (m) repo = { owner: m[1]!, name: m[2]! };
+      branch = (await disk.git.currentBranch({ fs: disk.fs, dir: genv.dir, fullname: false }).catch(() => null)) ?? null;
+    }
+    return runGh(argv, {
+      gh: (path, o = {}) => GH.gh(ghEnv, path.replace(/^https:\/\/api\.github\.com/, ""), o.method, o.body, o),
+      repo, branch, login: () => GH.login(ghEnv), repos: () => GH.accessibleRepos(ghEnv),
+      approve: ctx.approve ? async (req) => ((await ctx.approve!({ label: `${req.title}?`, detail: (req.details ?? []).join("\n") })) ? "once" : "deny") : undefined,
+      call: (tool, args) => genv.call(tool, args),
+      stdin: genv.stdin, help: HELP.gh,
+      exec: c.exec ? (line, o = {}) => c.exec!(line, { cwd: c.cwd, ...o }) : null,
+      git: genv.dir ? (args) => runGit(args, genv) : null,
+      readFile: async (p) => c.fs.readFile(c.fs.resolvePath(c.cwd, p)).catch(() => null),
+      isStorage, storageName: chats?.name ?? null,
+    });
+  });
 
   const curl = cmd("curl", async (argv) => {
     const f = flags(argv, ["o", "H", "X", "d", "A", "m"]);
@@ -209,7 +408,7 @@ function commands(defineCommand: JustBash["defineCommand"], ctx: ToolContext) {
     return say(HELP[page ?? "all"].trim());
   });
 
-  return [curl, wiki, node, bc, man];
+  return [git, gh, curl, wiki, node, bc, man];
 }
 
 /** A page's readable text: no scripts, styles or hidden parts. Browser only (DOMParser). */

@@ -28,6 +28,7 @@ export const TOOL_NAMES: Record<string, string> = {
   search_history: "Search past chats",
   web_search: "Web search",
   web_fetch: "Read web pages",
+  github_write: "Push to GitHub (not agent/ branches), merge PRs, GitHub API writes",
 };
 
 /** "https://www.example.com/a" → "example.com". */
@@ -58,6 +59,8 @@ export function decide(p: Permissions, tool: string, input: Record<string, unkno
   if (site === "deny" || p.tools[tool] === "deny") return "deny";
   if (site) return site;
   if (p.tools[tool]) return p.tools[tool]!;
+  // Like Squiggle's push policy: what can't be undone on GitHub asks under every preset, until "Always allow".
+  if (tool === "github_write") return "ask";
   if (p.preset === "auto") return "allow";
   if (p.preset === "ask") return "ask";
   return risky(tool, input) ? "ask" : "allow";

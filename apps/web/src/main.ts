@@ -8,7 +8,7 @@ import * as T from "./threads.ts";
 import { extractRules } from "@beep/core";
 import * as Voice from "./voice.ts";
 import * as GH from "./github.ts";
-import { FILES_KEY, resetShell } from "./tools.ts";
+import { clearFiles, FILES_KEY, homeFiles, replaceHome } from "./tools.ts";
 import { dayName, topics } from "./topics.ts";
 import { loadEmbedder } from "./embedder.ts";
 import type { Embed } from "@beep/core";
@@ -400,6 +400,7 @@ function renderSidebar() {
 
   // Data
   const messages = history.reduce((n, s) => n + s.turns.length, 0);
+  // shortcut: counts localStorage only, not the shell's files and clones in IndexedDB; add navigator.storage.estimate() if that matters.
   const bytes = ["beep:history", "beep:packets", FILES_KEY].reduce((n, k) => n + (localStorage.getItem(k)?.length ?? 0), 0);
   $("stats").replaceChildren(stat(messages, "messages"), stat(history.length, "days"), stat(`${bytes ? Math.max(1, Math.round(bytes / 1024)) : 0} KB`, "stored"));
   renderCost();
@@ -498,8 +499,9 @@ function jumpTo(key: string) {
   setTimeout(() => row.classList.remove("flash"), 1600);
 }
 
-$("export").addEventListener("click", () => {
-  const blob = new Blob([JSON.stringify({ history, packets, files: load(FILES_KEY, {}) }, null, 2)], { type: "application/json" });
+$("export").addEventListener("click", async () => {
+  const files = await homeFiles().catch(() => ({}));
+  const blob = new Blob([JSON.stringify({ history, packets, files }, null, 2)], { type: "application/json" });
   const a = el("a") as HTMLAnchorElement;
   a.href = URL.createObjectURL(blob);
   a.download = `beep-${new Date().toISOString().slice(0, 10)}.json`;
@@ -523,8 +525,7 @@ $<HTMLInputElement>("import").addEventListener("change", async (e) => {
     for (const k of Object.keys(packets)) delete packets[k];
     Object.assign(packets, typeof data.packets === "object" && data.packets ? data.packets : {});
     const files = data.files && typeof data.files === "object" ? Object.entries(data.files).filter(([p, c]) => p.startsWith("/home/") && typeof c === "string") : [];
-    localStorage.setItem(FILES_KEY, JSON.stringify(Object.fromEntries(files)));
-    resetShell();
+    await replaceHome(Object.fromEntries(files) as Record<string, string>);
     saveChat();
     GH.resend(ghEnv);
     saveToGitHub();
@@ -535,12 +536,12 @@ $<HTMLInputElement>("import").addEventListener("change", async (e) => {
   }
 });
 
-$("clear").addEventListener("click", () => {
-  if (!confirm("Delete the whole chat and its files from this browser? This can't be undone. Export first if you want a copy.")) return;
+$("clear").addEventListener("click", async () => {
+  if (!confirm("Delete the whole chat and its files (and the shell's git clones) from this browser? This can't be undone. Export first if you want a copy.")) return;
   GH.skipDays(ghEnv, history.map((s) => s.id));
   history.length = 0;
   localStorage.removeItem(FILES_KEY);
-  resetShell();
+  await clearFiles().catch((e) => alert(`The shell's files couldn't be deleted: ${e?.message ?? e}`));
   for (const k of Object.keys(packets)) delete packets[k];
   saveChat();
   GH.resend(ghEnv);
