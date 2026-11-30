@@ -34,6 +34,35 @@ the reply model names topics, and how often it reuses a name. That needs real us
 
 The hand labels are private and belong in the beep-eval-chats dataset as `topic-sort/gold-labels.json`.
 
+## Stay margin: tried, left off
+
+`--stay` keeps an unnamed turn on the topic of the user turn before it unless another topic beats that by the margin,
+the rule that won the thread-sorting probe ([sorter-probe.md](sorter-probe.md)). It's in `labelTopics`, off by default.
+
+The table above names every other labeled turn, so an unnamed turn's turn before always carries its true topic. That
+hands `--stay` (and the short-turn rule) the answer. `--split late` names only each topic's later half and scores the
+earlier half, so every scored run starts right after another topic's named turn and must notice the switch.
+
+LongMemEval, reply 3:
+
+| split | route | stay | right | wrong | unlabeled | right when filed |
+|---|---|---|---|---|---|---|
+| alternate | 0.5 | 0 | 79.1% | 18.8% | 2.1% | 80.8% |
+| late | 0.5 | **0** | **62.0%** | 34.0% | 4.0% | 64.6% |
+| late | 0.5 | 0.05 | 62.0% | 34.4% | 3.6% | 64.4% |
+| late | 0.5 | 0.1 | 61.6% | 35.1% | 3.4% | 63.7% |
+| late | 0.5 | 0.2 | 59.4% | 37.4% | 3.2% | 61.4% |
+| late | 0.5 | 0.3 | 55.9% | 41.3% | 2.8% | 57.5% |
+| late | 0.3 | 0 | 63.8% | 35.9% | 0.3% | 64.0% |
+| late | 0.3 | 0.2 | 60.8% | 38.9% | 0.3% | 61.0% |
+
+- Staying only costs here: centroids plus the mixed-in reply already tell LongMemEval's tidy topics apart, so
+  stickiness adds no right answers and keeps turns on the old topic at every switch.
+- The alternate split flatters filing by about 17 points. Real-chat numbers above (58%) likely have the same lift.
+- Not run: `--split late --stay` on the hand-labeled real chats, where turns like "merge 19" barely name their topic and
+  stickiness helped in the probe. That needs `topic-sort/gold-labels.json`, which isn't in the dataset yet. Until then
+  `stay` stays 0.
+
 ## Before: Potion finding topics on its own
 
 `git show dd773ab:evals/loop/topic-sort.ts`, potion-base-8M. Short version: Potion alone sorts LongMemEval's long, tidy turns fine and
