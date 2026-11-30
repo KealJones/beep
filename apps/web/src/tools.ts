@@ -7,6 +7,7 @@
 
 import { CODE_TOOL, findCode, languageOf, NO_CODE, SEARCH_TOOL, searchHistory, SymbolIndex, type Embed, type Profile, type Session } from "@beep/core";
 import { calculate } from "./calc.ts";
+import { runJs } from "./sandbox.ts";
 import * as GH from "./github.ts";
 import { runGit } from "./gitcli.js";
 import { runGh } from "./ghcli.js";
@@ -66,7 +67,7 @@ For a web search use the web_search tool; for a page curl can't reach, the web_f
   curl https://example.com | grep -i -m5 word     find a line without reading the whole page`,
   wiki: `wiki NAME: the opening of the best-matching Wikipedia articles, with their links.   wiki "Emma Stone"`,
   node: `node -e "CODE" | node file.js | echo CODE | node: run JavaScript in a sandbox; prints console.log output
-  and the value of the last expression. No network, no files.`,
+  and the value of the last expression. No network, no files, no storage. Stops after 10 seconds; output is cut at 100,000 characters.`,
   bc: `echo "EXPR" | bc -l   (or bc "EXPR"): maths with decimals; also 15% of 240, $1,200 * 3, sqrt(2).
   bash's own $((…)) is whole numbers only.`,
 };
@@ -472,32 +473,4 @@ function pageText(html: string): string {
   const title = doc.title.trim();
   const text = (doc.body?.innerText || doc.body?.textContent || "").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
   return title ? `${title}\n\n${text}` : text;
-}
-
-/** Runs JavaScript in a throwaway Worker with the network switched off, for 10 seconds at most. */
-function runJs(code: string): Promise<Result> {
-  if (typeof Worker === "undefined") return Promise.resolve(fail("node: no JavaScript sandbox here"));
-  const src = `
-    for (const k of ["fetch", "XMLHttpRequest", "WebSocket", "EventSource", "importScripts"]) self[k] = () => { throw new Error(k + " is off here"); };
-    const out = [];
-    const show = (v) => typeof v === "string" ? v : (() => { try { return JSON.stringify(v); } catch { return String(v); } })();
-    console.log = console.info = console.warn = console.error = (...a) => out.push(a.map(show).join(" "));
-    self.onmessage = async (e) => {
-      try {
-        const value = await (0, eval)(e.data);
-        postMessage({ out, value: value === undefined ? undefined : show(value) });
-      } catch (err) { postMessage({ out, error: String(err && err.stack || err) }); }
-    };`;
-  const url = URL.createObjectURL(new Blob([src], { type: "text/javascript" }));
-  const worker = new Worker(url);
-  return new Promise((done) => {
-    const finish = (r: Result) => { clearTimeout(timer); worker.terminate(); URL.revokeObjectURL(url); done(r); };
-    const timer = setTimeout(() => finish(fail("node: stopped after 10 seconds")), 10_000);
-    worker.onmessage = (e: MessageEvent<{ out: string[]; value?: string; error?: string }>) => {
-      const { out, value, error } = e.data;
-      const stdout = [...out, ...(value !== undefined && !out.length ? [value] : [])].join("\n");
-      finish(error ? { stdout: stdout ? stdout + "\n" : "", stderr: error + "\n", exitCode: 1 } : say(stdout));
-    };
-    worker.postMessage(code);
-  });
 }
