@@ -341,3 +341,5 @@ dialog a { color: var(--accent); }
 .record.job code { display: block; font: 0.75rem/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
 .record.job.error b { color: var(--danger); }
 .record.job pre { margin: 8px 0 0; font: 0.72rem/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40vh; overflow-y: auto; color: var(--muted); }
+.job-ask { display: grid; gap: 4px; justify-items: center; }
+.job-ask .approval { margin-top: 0; }

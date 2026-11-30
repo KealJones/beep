@@ -5,7 +5,7 @@
 // Files (workspace.ts): /home and /repos (git clones) are kept in this browser (IndexedDB) between chats; /tmp and
 // the rest live for the page. git and gh are Squiggle's (gitcli.js, ghcli.js) on isomorphic-git and Beep's GitHub sign-in.
 
-import { CODE_TOOL, findCode, jobStarted, languageOf, NO_CODE, SEARCH_TOOL, searchHistory, SymbolIndex, type Embed, type JobStarter, type Profile, type Session } from "@beep/core";
+import { CODE_TOOL, findCode, JOBS_TOOL, jobStarted, jobStatus, languageOf, NO_CODE, SEARCH_TOOL, searchHistory, SymbolIndex, type Embed, type JobDesk, type Profile, type Session } from "@beep/core";
 import { calculate } from "./calc.ts";
 import * as GH from "./github.ts";
 import { runGit } from "./gitcli.js";
@@ -93,6 +93,7 @@ export function toolDefs(model: string) {
     },
     SEARCH_TOOL,
     CODE_TOOL,
+    JOBS_TOOL,
     { type: basic ? "web_search_20250305" : "web_search_20260209", name: "web_search", max_uses: 5 },
     { type: basic ? "web_fetch_20250910" : "web_fetch_20260209", name: "web_fetch", max_uses: 5 },
   ];
@@ -113,8 +114,13 @@ export interface ToolContext {
   search?: (query: string) => string;
   /** This turn's find_code, the same way. */
   code?: (query: string) => string;
-  /** Starts background jobs (core's Jobs); without it, a bash call asking for the background is refused. */
-  jobs?: JobStarter;
+  /** This turn's place in the job registry (core's Jobs.at); without it, a bash call asking for the background is refused. */
+  jobs?: JobDesk;
+  /**
+   * Asks the user about a background job's GitHub write, away from the turn (it may come long after the turn ended),
+   * until `signal` aborts. Absent: a job's GitHub writes are refused.
+   */
+  approveJob?: (jobId: string, ask: ops.Ask, signal: AbortSignal) => Promise<boolean>;
 }
 
 /**
@@ -151,6 +157,10 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
     const output = ctx.code ? ctx.code(query) : index ? findCode(index, query, ctx.profile).text || NO_CODE : NO_CODE;
     return { output, isError: false, label: `looked up code for “${query.replace(/\s+/g, " ").slice(0, 60)}”` };
   }
+  if (name === "job_status")
+    return ctx.jobs
+      ? { output: jobStatus(ctx.jobs, input), isError: false, label: input.id ? `checked background job ${input.id}` : "checked background jobs" }
+      : { output: "Background jobs aren't available here.", isError: true, label: "job_status" };
   if (name === "bash" && input.background === true) return background(String(input.command ?? "").trim(), ctx);
   if (name === "bash") return bash(String(input.command ?? "").trim(), ctx);
   return { output: `No tool named ${name}.`, isError: true, label: name };
@@ -268,8 +278,11 @@ function background(command: string, ctx: ToolContext): ToolRun {
   const label = `${shellLabel(command)} (background)`;
   if (!command) return { output: EMPTY_COMMAND, isError: true, label };
   if (!ctx.jobs) return { output: "Background jobs aren't available here. Run it without background.", isError: true, label };
-  const job = ctx.jobs.start(command, async (signal) => {
-    const r = await shell(command, ctx, JOB_LIMIT_MS, signal);
+  const job = ctx.jobs.start(command, async (stop, job) => {
+    // Stop or the time limit ends the shell, and any ask it's waiting on.
+    const signal = AbortSignal.any([stop, AbortSignal.timeout(JOB_LIMIT_MS)]);
+    const approve = ctx.approveJob && ((ask: ops.Ask) => ctx.approveJob!(job.id, ask, signal));
+    const r = await shell(command, { ...ctx, approve }, JOB_LIMIT_MS, signal);
     return "error" in r ? { output: r.error, exitCode: 1 } : r;
   });
   return { output: jobStarted(job), isError: false, label: `${shellLabel(command)} (background job ${job.id})` };

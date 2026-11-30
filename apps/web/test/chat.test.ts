@@ -3,9 +3,10 @@ import { test } from "node:test";
 import fs from "node:fs";
 import path from "node:path";
 import type { Session } from "@beep/core";
-import { Jobs, jobsNote, PREFETCH_ID } from "@beep/core";
+import { Jobs, JOBS_PREFETCH_ID, PREFETCH_ID, PROFILES } from "@beep/core";
 import { dayLabel, sendTurn, trimSteps } from "../src/chat.ts";
 import { DEFAULT_PERMISSIONS } from "../src/permissions.ts";
+import { runTool } from "../src/tools.ts";
 import { tempDisk } from "./disk.ts";
 
 function fakeApi(answer: string, status = 200) {
@@ -43,7 +44,7 @@ test("a turn sends system, packet, the message, then the packet's search as a se
   assert.equal(body.model, "claude-sonnet-5-5");
   assert.match(body.system[0].text, /Today is 2026\/11\/26 \(Thu\)/);
   assert.match(body.messages[0].content, /^<packet>[\s\S]*already ran tool calls[\s\S]*<\/packet>$/);
-  assert.deepEqual(body.tools.map((t: { name: string }) => t.name), ["bash", "search_history", "find_code", "web_search", "web_fetch"]);
+  assert.deepEqual(body.tools.map((t: { name: string }) => t.name), ["bash", "search_history", "find_code", "job_status", "web_search", "web_fetch"]);
   assert.deepEqual(body.messages.at(-3), { role: "user", content: "Does Biscuit still hate the vacuum?" });
   assert.deepEqual(body.messages.at(-2), { role: "assistant", content: [{ type: "tool_use", id: PREFETCH_ID, name: "search_history", input: { query: "Does Biscuit still hate the vacuum?" } }] });
   const found = body.messages.at(-1).content[0];
@@ -281,32 +282,65 @@ test("an empty reply with no tool calls of its own gets one retry with tools off
   assert.equal(sent[1]!.messages.length, sent[0]!.messages.length);
 });
 
-test("a background job doesn't hold the turn, and its result rides in the next turn's packet note", async () => {
-  const replies = [
+const said = (text: string) => ({ content: [{ type: "text", text }], stop_reason: "end_turn" });
+const until = async (done: () => boolean) => {
+  while (!done()) await new Promise((r) => setTimeout(r, 20));
+};
+
+test("a background job doesn't hold the turn; its result comes as a job_status call next turn, and only until a turn is saved", async () => {
+  const api = scripted([
     { content: [{ type: "tool_use", id: "t1", name: "bash", input: { command: "sleep 0.3; echo done", background: true } }], stop_reason: "tool_use" },
-    { content: [{ type: "text", text: "On it, job 1 is running." }], stop_reason: "end_turn" },
-    { content: [{ type: "text", text: "It printed done." }], stop_reason: "end_turn" },
-  ];
-  const sent: { messages: { role: string; content: any }[] }[] = [];
-  const fetch = (async (_url: string, init: RequestInit) => {
-    sent.push(JSON.parse(String(init.body)));
-    return new Response(JSON.stringify(replies[sent.length - 1]), { status: 200 });
-  }) as unknown as typeof globalThis.fetch;
+    said("On it, job 1 is running."),
+    529, // the second turn fails
+    said("It printed done."),
+    said("Nothing new."),
+  ]);
   const store = new Map<string, string>();
-  const opts = { apiKey: "k", model: "claude-sonnet-5-5", now, fetch, disk: tempDisk(), store: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) } };
+  const opts = { apiKey: "k", model: "claude-sonnet-5-5", now, fetch: api.fetch, disk: tempDisk(), store: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) } };
   const jobs = new Jobs([]);
   const history: Session[] = [];
-  const first = await sendTurn(history, "run it in the background", { ...opts, jobs: jobs.starter(), note: jobsNote(jobs.list).text });
+  const first = await sendTurn(history, "run it in the background", { ...opts, jobs });
   // The turn is over while the job still runs.
   assert.equal(first.answer, "On it, job 1 is running.");
   assert.equal(jobs.list[0]!.status, "running");
-  assert.match(sent[1]!.messages.at(-1)!.content[0].content, /^Started background job 1/);
+  assert.match((api.sent[1]!.messages.at(-1)!.content as any)[0].content, /^Started background job 1/);
   assert.equal(first.steps[0]!.label, "$ sleep 0.3; echo done (background job 1)");
 
-  while (jobs.running().length) await new Promise((done) => setTimeout(done, 20));
-  const note = jobsNote(jobs.list);
-  assert.deepEqual(note.ids, ["1"]);
-  await sendTurn(history, "how'd it go?", { ...opts, jobs: jobs.starter(), note: note.text });
-  const packet = sent[2]!.messages[0]!.content as string;
-  assert.match(packet, /^<packet>[\s\S]*Background job 1 finished \(exit 0\) after \d+s: sleep 0\.3; echo done\n {2}Output:\n {2}done\n<\/packet>$/);
+  await until(() => !jobs.running().length);
+  const jobCall = (body: { messages: { content: unknown }[] }): any => body.messages.flatMap((m) => (Array.isArray(m.content) ? m.content : [])).find((b: { tool_use_id?: string }) => b.tool_use_id === JOBS_PREFETCH_ID);
+  await assert.rejects(sendTurn(history, "how'd it go?", { ...opts, jobs }), /Overloaded/);
+  assert.match(jobCall(api.sent[2]!).content, /job 1 finished/);
+
+  // The failed turn didn't count: the next one carries the result again, after the message, outside the packet.
+  const second = await sendTurn(history, "how'd it go?", { ...opts, jobs });
+  const body = api.sent[3]!;
+  assert.match(jobCall(body).content, /^Background jobs[^\n]*\n- Background job 1 finished \(exit 0\) after \d+s: sleep 0\.3; echo done\n {2}Output:\n {2}done$/);
+  assert.doesNotMatch(JSON.stringify(body.messages.filter((m) => typeof m.content === "string")), /job 1 finished/);
+  assert.deepEqual(second.prefetch.at(-1), { tool: "job_status", id: JOBS_PREFETCH_ID, input: {}, label: "checked background jobs", output: jobCall(body).content });
+
+  // Once a turn carried it, the next one doesn't.
+  await sendTurn(history, "ok", { ...opts, jobs });
+  assert.equal(jobCall(api.sent[4]!), undefined);
+});
+
+test("a background job's GitHub write asks through approveJob, not the turn that started it", async () => {
+  const disk = tempDisk();
+  const store = new Map<string, string>();
+  const ctxStore = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) };
+  await runTool("bash", { command: "git init /repos/demo && cd /repos/demo && echo a > a && git add a && git commit -m one" }, { history: [], profile: PROFILES.claude, disk, store: ctxStore });
+  await disk.git.addRemote({ fs: disk.fs, dir: "/repos/demo", remote: "origin", url: "https://github.com/k/demo.git" });
+  const api = scripted([{ content: [{ type: "tool_use", id: "t1", name: "bash", input: { command: "cd /repos/demo && git push", background: true } }], stop_reason: "tool_use" }, said("Pushing in the background.")]);
+  const turnAsks: string[] = [];
+  const jobAsks: string[] = [];
+  const jobs = new Jobs([]);
+  await sendTurn([], "push it", {
+    apiKey: "k", model: "m", now, fetch: api.fetch, disk, store: ctxStore, jobs,
+    permissions: { ...DEFAULT_PERMISSIONS, preset: "auto", capPerHour: Infinity },
+    approve: async (a) => (turnAsks.push(a.label), true),
+    approveJob: async (id, a) => (jobAsks.push(`${id} ${a.tool}: ${a.label}`), false),
+  });
+  await until(() => !jobs.running().length);
+  assert.deepEqual(turnAsks, []);
+  assert.deepEqual(jobAsks, ["1 github_write: Push 1 commit to main in k/demo?"]);
+  assert.match(jobs.list[0]!.output!, /didn't allow pushing to main in k\/demo/);
 });

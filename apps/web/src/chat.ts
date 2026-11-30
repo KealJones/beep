@@ -1,7 +1,7 @@
 // One chat turn: build the packet from history, send it to Claude, and add both turns to history.
 // No DOM here, so the test can run it in Node with a fake fetch.
 
-import { estimateTokens, LAST_ROUND_NOTE, messagePrompt, PROFILES, withNote, type CostCall, type Embed, type JobStarter, type Profile, type Session } from "@beep/core";
+import { estimateTokens, LAST_ROUND_NOTE, messagePrompt, PROFILES, withNote, type CostCall, type Embed, type Jobs, type Profile, type Session } from "@beep/core";
 import { costOf, usageOf, decide, DEFAULT_PERMISSIONS, githubRule, offeredTools, siteOf, spentLastHour, type Permissions, type Spend, type Usage } from "./permissions.ts";
 import { codeIndex, runTool, toolDefs, type ToolContext } from "./tools.ts";
 
@@ -67,8 +67,14 @@ export interface TurnOptions {
   mutedRules?: string[];
   /** Cancels the turn: the call throws and history is left as it was. Background jobs it started keep running. */
   signal?: AbortSignal;
-  /** Where `bash` with background: true starts jobs (core's Jobs); without it, those calls are refused. */
-  jobs?: JobStarter;
+  /**
+   * The background-job registry. A turn hands the model its place's report (running jobs, unseen results) as a
+   * job_status call, starts jobs there, and marks what it carried as seen once the turn is saved. Without it, a bash
+   * call asking for the background is refused.
+   */
+  jobs?: Jobs;
+  /** Shows a background job's ask (a GitHub write) where it survives the chat being redrawn, until `signal` aborts. */
+  approveJob?: (jobId: string, ask: Ask, signal: AbortSignal) => Promise<boolean>;
 }
 
 /** A file sent with a message: base64 data, as the Messages API takes it. */
@@ -141,27 +147,32 @@ export async function sendTurn(history: Session[], message: string, opts: TurnOp
   const searchable = opts.extraSessions?.length ? [...history, ...opts.extraSessions] : history;
   // core's messagePrompt, the code the evals run: a packet that found nothing older isn't sent at all.
   const system = `${SYSTEM}${opts.voice ? `\n\n${VOICE_NOTE}` : ""}\n\nToday is ${today}.`;
-  const { packet, block, prefetched, tokens, prompt, search, code } = messagePrompt({ system, history: searchable, message, profile, currentSessionId: today, embed: opts.embed, note: opts.note, mutedRules: opts.mutedRules, code: await codeIndex(opts.disk, opts.store) });
+  const desk = opts.jobs?.at("main");
+  const { packet, block, prefetched, tokens, prompt, search, code } = messagePrompt({ system, history: searchable, message, profile, currentSessionId: today, embed: opts.embed, note: opts.note, jobs: desk?.report().text, mutedRules: opts.mutedRules, code: await codeIndex(opts.disk, opts.store) });
   const messages: unknown[] = [...prompt.messages];
   withAttachments(messages, opts.attachments);
   messages.push(...prompt.prefetch);
-  const { answer, steps, calls } = await runModel(prompt.system, messages, opts, { history: searchable, profile, store: opts.store, disk: opts.disk, fetch: opts.fetch, embed: opts.embed, search, code, jobs: opts.jobs });
+  const { answer, steps, calls } = await runModel(prompt.system, messages, opts, { history: searchable, profile, store: opts.store, disk: opts.disk, fetch: opts.fetch, embed: opts.embed, search, code, jobs: desk });
   // What stood in for the history: the packet and the turns sent raw (the cost meter takes these out for a classic chat).
   const context = tokens + packet.recentTurns.reduce((n, t) => n + estimateTokens(t.content), 0);
 
   let session = history.find((s) => s.id === today);
   if (!session) history.push((session = { id: today, date: today, turns: [] }));
   session.turns.push({ role: "user", content: message + attachedNote(opts.attachments) }, { role: "assistant", content: answer });
+  desk?.done();
   return { answer, packet: block, prefetch: prefetchSteps(prefetched), packetTokens: tokens, rawTurns: packet.recentTurns.length, sessionId: today, turn: session.turns.length - 2, steps, calls, context };
 }
 
 /** The packet's prefetched calls as steps, labeled the way the same tools label the model's own calls. */
-export const prefetchSteps = (calls: { id: string; name: string; input: { query: string }; result: string }[]): Step[] =>
+export const prefetchSteps = (calls: { id: string; name: string; input: Record<string, string>; result: string }[]): Step[] =>
   calls.map((c) => ({
     tool: c.name,
     id: c.id,
     input: c.input,
-    label: c.name === "search_history" ? `searched past chats for “${c.input.query}”` : `looked up code for “${c.input.query.replace(/\s+/g, " ").slice(0, 60)}”`,
+    label:
+      c.name === "search_history" ? `searched past chats for “${c.input.query}”`
+      : c.name === "job_status" ? "checked background jobs"
+      : `looked up code for “${String(c.input.query).replace(/\s+/g, " ").slice(0, 60)}”`,
     output: c.result,
   }));
 
@@ -300,12 +311,19 @@ async function gated(name: string, input: Record<string, unknown>, perms: Permis
     return { output: "The user said no to this.", isError: true, label };
   // A push or GitHub write inside the command asks on its own; `fresh` (workflow changes) asks even after "Always allow".
   // "Always allow" there remembers that one grant (repo + branch, or repo + action), not every GitHub write.
-  const askGitHub = async (ask: { label: string; detail: string; grant?: string; fresh?: boolean; branch?: string }) => {
+  // A background job's asks come long after this turn, so they go to approveJob, never to this turn's approve.
+  type GitHubAsk = { label: string; detail: string; grant?: string; fresh?: boolean; branch?: string };
+  const askGitHub = (prompt: (ask: Ask) => Promise<boolean>) => async (ask: GitHubAsk) => {
     const r = githubRule(perms, ask);
     if (r !== "ask") return r === "allow";
-    return Boolean(await opts.approve?.({ tool: "github_write", ...ask }));
+    return Boolean(await prompt({ tool: "github_write", ...ask }));
   };
-  return runTool(name, input, { ...ctx, approve: opts.approve ? askGitHub : undefined });
+  const job = opts.approveJob;
+  return runTool(name, input, {
+    ...ctx,
+    approve: opts.approve ? askGitHub(opts.approve) : undefined,
+    approveJob: job ? (id, ask, signal) => askGitHub((a) => job(id, a, signal))(ask) : undefined,
+  });
 }
 
 interface Block {

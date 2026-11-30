@@ -59,6 +59,7 @@ export function risky(tool: string, input: Record<string, unknown>): boolean {
 export function decide(p: Permissions, tool: string, input: Record<string, unknown> = {}): Rule {
   const site = tool === "web_fetch" ? siteRule(p, siteOf(String(input.url ?? ""))) : undefined;
   if (site === "deny" || p.tools[tool] === "deny") return "deny";
+  if (tool === "job_status") return "allow"; // Only reports what the chat already shows.
   if (site) return site;
   if (p.tools[tool]) return p.tools[tool]!;
   // Like Squiggle's push policy: what can't be undone on GitHub asks under every preset, until "Always allow"

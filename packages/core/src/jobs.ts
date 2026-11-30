@@ -1,7 +1,8 @@
 // Background jobs: long work the model starts without waiting on it. The call that starts one returns the job's id at
-// once, so the turn can finish. When the job ends its record is posted in the chat, and the next turn's packet note
-// carries the result to the model. Talking, interrupting or a failed turn never stops a job; only stop() does.
-// No shell and no DOM here: the front end hands in what to run.
+// once, so the turn can finish. When the job ends its record is posted in the chat, and the next turn hands the result
+// to the model as a job_status call after the message (messagePrompt's `jobs`), like the packet's lookups. Talking,
+// interrupting or a failed turn never stops a job; only stop() does. No shell and no DOM here: the front end hands in
+// what to run.
 
 export type JobStatus = "running" | "done" | "failed" | "stopped" | "lost";
 
@@ -26,22 +27,44 @@ export interface Job {
 }
 
 /** Runs the job's work. Abort the signal to stop it. */
-export type JobRun = (signal: AbortSignal) => Promise<{ output: string; exitCode: number }>;
+export type JobRun = (signal: AbortSignal, job: Job) => Promise<{ output: string; exitCode: number }>;
 
-/** What a turn's tools get: a way to start a job, already tied to where the turn runs. */
-export interface JobStarter {
+/** The registry as one turn's place sees it: the main chat ("main") or a side thread (its id). */
+export interface JobDesk {
   start(command: string, run: JobRun): Job;
+  /** The job_status result for this place now: what's running and the results it hasn't seen. Remembers what it carried. */
+  report(): { text: string; ids: string[] };
+  /** One job's whole record, or a line saying there's no such job. */
+  record(id: string): string;
+  /** Marks everything report() carried as seen here. Call it once the turn is saved, so a failed turn carries it again. */
+  done(): void;
 }
 
+/** The tool that reports on background jobs; each turn with news gets it as a call after the message. */
+export const JOBS_TOOL = {
+  name: "job_status",
+  description:
+    "Background jobs (bash with background: true): the ones running, and results not reported to you yet. With an id, that job's whole record: command, how it ended, output.",
+  input_schema: { type: "object" as const, properties: { id: { type: "string", description: 'A job id, like "3"' } } },
+};
+export const JOBS_PREFETCH_ID = "toolu_beep_prefetch_jobs";
+const NO_NEWS = "No background jobs running, and no new results.";
+
+/** What a job_status call returns. */
+export const jobStatus = (desk: JobDesk, input: { id?: unknown }) =>
+  input.id === undefined || input.id === "" ? desk.report().text || NO_NEWS : desk.record(String(input.id));
+
 export const JOB_OUTPUT_CHARS = 10_000;
-/** How much of a finished job's output the packet note carries: the end, where results and errors are. */
+/** How much of a finished job's output a report carries: the end, where results and errors are. */
 export const NOTE_OUTPUT_CHARS = 3_000;
-/** Unseen results the note carries with their output; older ones get their headline only. */
+/** Unseen results a report carries with their output; older ones get their headline only. */
 const NOTE_OUTPUTS = 3;
 
 /** The job registry: the list (saved by the caller) plus the running jobs' stop switches, which live only in this page. */
 export class Jobs {
   readonly list: Job[];
+  /** The highest id ever given out here, so ids carry on even if the saved list couldn't be read. */
+  lastId = 0;
   private stops = new Map<string, AbortController>();
   private onChange: (job: Job) => void;
   private now: () => number;
@@ -60,13 +83,27 @@ export class Jobs {
     this.list.unshift(...saved);
   }
 
-  /** A starter for one place: the main chat, or a side thread. */
-  starter(thread?: string): JobStarter {
-    return { start: (command, run) => this.start(command, run, thread) };
+  /** The desk for one place: the main chat ("main") or a side thread's id. */
+  at(where = "main"): JobDesk {
+    const carried = new Set<string>();
+    return {
+      start: (command, run) => this.start(command, run, where === "main" ? undefined : where),
+      report: () => {
+        const r = jobsReport(this.list, where, this.now());
+        for (const id of r.ids) carried.add(id);
+        return r;
+      },
+      record: (id) => {
+        const job = this.list.find((j) => j.id === id);
+        return job ? jobRecord(job, this.now()) : `No background job ${id}.`;
+      },
+      done: () => this.markSeen([...carried], where),
+    };
   }
 
   start(command: string, run: JobRun, thread?: string): Job {
-    const id = String(this.list.reduce((n, j) => Math.max(n, Number(j.id) || 0), 0) + 1);
+    this.lastId = this.list.reduce((n, j) => Math.max(n, Number(j.id) || 0), this.lastId) + 1;
+    const id = String(this.lastId);
     const job: Job = { id, command, ...(thread ? { thread } : {}), started: this.now(), status: "running" };
     const stop = new AbortController();
     this.list.push(job);
@@ -74,7 +111,7 @@ export class Jobs {
     this.onChange(job);
     // Settled on its own, never awaited by the turn.
     void Promise.resolve()
-      .then(() => run(stop.signal))
+      .then(() => run(stop.signal, job))
       .then(
         (r) => this.finish(job, r.exitCode ? "failed" : "done", r.output, r.exitCode),
         (e) => this.finish(job, "failed", String(e?.message ?? e)),
@@ -95,7 +132,7 @@ export class Jobs {
     return this.list.filter((j) => j.status === "running");
   }
 
-  /** Notes that a turn in `where` carried these jobs' results, so later notes leave them out. */
+  /** Notes that a turn in `where` carried these jobs' results, so later reports leave them out. */
   markSeen(ids: string[], where = "main") {
     for (const j of this.list) if (ids.includes(j.id) && !j.seen?.includes(where)) j.seen = [...(j.seen ?? []), where];
   }
@@ -159,13 +196,14 @@ export function jobRecord(job: Job, now = Date.now()): string {
 /** What the model gets back from the call that started a job. */
 export const jobStarted = (job: Job) =>
   `Started background job ${job.id}: ${job.command}\n` +
-  "It runs on its own, so don't wait for it: reply now and say it's running. When it ends, its result is posted in the chat and comes to you with the user's next message.";
+  "It runs on its own, so don't wait for it: reply now and say it's running. When it ends, its result is posted in the chat and comes to you as a job_status result with the user's next message.";
 
 /**
- * The packet note on jobs for one place ("main", or a side thread's id): the ones still running, and the results that
- * place's turns haven't seen yet, newest output last. `ids` are the results it carries, to mark seen once the turn is saved.
+ * The job_status report for one place ("main", or a side thread's id): the jobs still running, and the results that
+ * place's turns haven't seen yet, newest output last. The main chat's report includes side threads' jobs, since their
+ * records are posted there too. `ids` are the results it carries.
  */
-export function jobsNote(jobs: readonly Job[], where = "main", now = Date.now()): { text: string; ids: string[] } {
+export function jobsReport(jobs: readonly Job[], where = "main", now = Date.now()): { text: string; ids: string[] } {
   const mine = where === "main" ? jobs : jobs.filter((j) => j.thread === where);
   const running = mine.filter((j) => j.status === "running");
   const unseen = mine.filter((j) => j.status !== "running" && !j.seen?.includes(where));
