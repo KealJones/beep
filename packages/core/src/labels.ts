@@ -55,9 +55,11 @@ export interface LabelOptions {
   reply?: number;
   /** Turns with fewer content words than this keep the labels of the user turn before them in that session. */
   minWords?: number;
+  /** An unnamed turn keeps the labels of the user turn before it unless another topic beats them by this cosine. 0 is off. */
+  stay?: number;
 }
 
-const DEFAULTS: Required<LabelOptions> = { same: 0.85, route: 0.5, reply: 3, minWords: 3 };
+const DEFAULTS: Required<LabelOptions> = { same: 0.85, route: 0.5, reply: 3, minWords: 3, stay: 0 };
 
 export function labelTopics(history: Session[], embed: Embed, options: LabelOptions = {}): Labels {
   const o = { ...DEFAULTS, ...options };
@@ -109,12 +111,15 @@ export function labelTopics(history: Session[], embed: Embed, options: LabelOpti
       if (!ids && contentWords(turn.content).length < o.minWords) ids = prev.length ? prev : undefined;
       else if (!ids && sums.length) {
         const v = turnVec(s, i);
+        const sim = (t: number) => cosine(v, sums[t]!) / lengths[t]!;
         let best = -1, score = -Infinity;
-        sums.forEach((sum, t) => {
-          const c = cosine(v, sum) / lengths[t]!;
+        sums.forEach((_, t) => {
+          const c = sim(t);
           if (c > score) (best = t), (score = c);
         });
-        if (score >= o.route) ids = [best];
+        // Conversations mostly stay on topic, so the topic before wins unless another clearly beats it.
+        if (o.stay && prev.length && score - Math.max(...prev.map(sim)) < o.stay) ids = prev;
+        else if (score >= o.route) ids = [best];
       }
       if (ids) of.set(key, ids);
       prev = ids ?? [];

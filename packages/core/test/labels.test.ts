@@ -61,3 +61,16 @@ test("a short reply keeps the labels of the turn before it, only within its sess
   assert.equal(of.get("a#0")!.length, 2, "several names, several labels");
   assert.equal(of.has("b#0"), false);
 });
+
+test("with stay on, an unnamed turn keeps the topic before it unless another clearly wins", () => {
+  const history = [
+    { id: "g", turns: [user("Tomato soil for the garden", ["garden"])] },
+    // Mostly about the garden by words, but it follows a Dash turn.
+    { id: "a", turns: [user("Dash school homework", ["dash school"]), user("homework tomato tomato")] },
+  ];
+  const dash = labelTopics(history, embed).of.get("a#0")![0];
+  const garden = labelTopics(history, embed).of.get("g#0")![0];
+  assert.deepEqual(labelTopics(history, embed).of.get("a#1"), [garden], "off: closest topic wins");
+  assert.deepEqual(labelTopics(history, embed, { stay: 0.5 }).of.get("a#1"), [dash], "garden wins by 0.45, not enough");
+  assert.deepEqual(labelTopics(history, embed, { stay: 0.3 }).of.get("a#1"), [garden], "0.45 clears a 0.3 margin");
+});

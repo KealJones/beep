@@ -8,7 +8,11 @@
 // --gold FILE ({"<chat id>": {"<turn>": "<topic>"}}) hand labels. Real chats and their labels stay out of the repo.
 //
 //   node --experimental-strip-types evals/loop/topic-sort.ts [--model potion-base-8M] [--route 0.3,0.5] [--reply 0,3]
-//       [--chats evals/data/picked --gold evals/data/topic-gold.json]
+//       [--stay 0,0.1] [--split alternate|late] [--chats evals/data/picked --gold evals/data/topic-gold.json]
+//
+// --split alternate names every other labeled turn, so an unnamed turn's previous turn always carries its true topic:
+// fine for routing, but it hands --stay the answer. --split late names only each topic's later half, so the earlier
+// half is scored and its turn before is a guess or another topic's name, which --stay has to see past.
 //
 // Before names came from the reply model, this scored Potion finding topics on its own (git show dd773ab:evals/loop/topic-sort.ts).
 
@@ -27,6 +31,8 @@ const { values } = parseArgs({
     model: { type: "string", default: "potion-base-8M" },
     route: { type: "string", default: "0,0.2,0.3,0.4,0.5,0.6" },
     reply: { type: "string", default: "0,3" },
+    stay: { type: "string", default: "0" },
+    split: { type: "string", default: "alternate" },
     merge: { type: "string", default: "3" },
     chats: { type: "string" },
     gold: { type: "string" },
@@ -70,18 +76,21 @@ function realChats(dir: string, goldPath: string) {
   return { history, truth };
 }
 
-/** Names every other labeled user turn with its truth, then scores how the rest get filed. */
-function score(history: Session[], truth: Map<string, string>, route: number, reply: number) {
+/** Names some labeled user turns with their truth (see --split), then scores how the rest get filed. */
+function score(history: Session[], truth: Map<string, string>, route: number, reply: number, stay: number) {
+  const keys = history.flatMap((s) => s.turns.flatMap((t, i) => (t.role === "user" && truth.has(`${s.id}#${i}`) ? [{ t, key: `${s.id}#${i}` }] : [])));
+  const total = new Map<string, number>();
+  for (const { key } of keys) total.set(truth.get(key)!, (total.get(truth.get(key)!) ?? 0) + 1);
+  const seen = new Map<string, number>();
   const unnamed: string[] = [];
-  let k = 0;
-  for (const s of history)
-    s.turns.forEach((t, i) => {
-      const key = `${s.id}#${i}`;
-      if (t.role !== "user" || !truth.has(key)) return;
-      if (k++ % 2 === 0) t.topics = [truth.get(key)!];
-      else (delete t.topics, unnamed.push(key));
-    });
-  const { of, topics } = labelTopics(history, embed, { route, reply, same: 2 });
+  keys.forEach(({ t, key }, k) => {
+    const topic = truth.get(key)!;
+    const nth = seen.set(topic, (seen.get(topic) ?? 0) + 1).get(topic)!;
+    const named = values.split === "late" ? nth > total.get(topic)! / 2 : k % 2 === 0;
+    if (named) t.topics = [topic];
+    else (delete t.topics, unnamed.push(key));
+  });
+  const { of, topics } = labelTopics(history, embed, { route, reply, stay, same: 2 });
   const name = new Map(topics.map((t) => [t.id, t.name]));
   let right = 0, wrong = 0;
   for (const key of unnamed) {
@@ -98,18 +107,19 @@ const runs = values.chats
   : devQuestions(loadLongMemEval(DATA)).slice(0, 20).map((q) => glue(q.sessions, Number(values.merge)));
 const rows: string[] = [];
 for (const reply of list(values.reply!))
-  for (const route of list(values.route!)) {
-    let right = 0, wrong = 0, n = 0;
-    for (const { history, truth } of runs) {
-      const r = score(history, truth, route, reply);
-      (right += r.right), (wrong += r.wrong), (n += r.n);
+  for (const route of list(values.route!))
+    for (const stay of list(values.stay!)) {
+      let right = 0, wrong = 0, n = 0;
+      for (const { history, truth } of runs) {
+        const r = score(history, truth, route, reply, stay);
+        (right += r.right), (wrong += r.wrong), (n += r.n);
+      }
+      const pct = (x: number, of = n) => `${((100 * x) / Math.max(1, of)).toFixed(1)}%`;
+      rows.push(`| ${reply} | ${route} | ${stay} | ${pct(right)} | ${pct(wrong)} | ${pct(n - right - wrong)} | ${pct(right, right + wrong)} |`);
+      console.error(rows.at(-1));
     }
-    const pct = (x: number, of = n) => `${((100 * x) / Math.max(1, of)).toFixed(1)}%`;
-    rows.push(`| ${reply} | ${route} | ${pct(right)} | ${pct(wrong)} | ${pct(n - right - wrong)} | ${pct(right, right + wrong)} |`);
-    console.error(rows.at(-1));
-  }
 const truths = new Set(runs.flatMap((r) => [...r.truth.values()])).size;
-console.log(`Filing unnamed turns, ${values.model}: ${values.chats ? `real chats against ${truths} hand-labeled topics` : `${runs.length} LongMemEval dev haystacks, sessions glued in ${values.merge}s`}\n`);
-console.log("| reply | route | right | wrong | unlabeled | right when filed |");
-console.log("|---|---|---|---|---|---|");
+console.log(`Filing unnamed turns (split ${values.split}), ${values.model}: ${values.chats ? `real chats against ${truths} hand-labeled topics` : `${runs.length} LongMemEval dev haystacks, sessions glued in ${values.merge}s`}\n`);
+console.log("| reply | route | stay | right | wrong | unlabeled | right when filed |");
+console.log("|---|---|---|---|---|---|---|");
 console.log(rows.join("\n"));
