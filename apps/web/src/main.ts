@@ -1,7 +1,7 @@
 // The page: a texting-style chat, a settings dialog, and a sidebar for topics and your data.
 
 import { compareCost, MINUTE, priceOf, type CostTurn, type Session } from "@beep/core";
-import { attachedNote, dayLabel, MODELS, PROFILE, sendTurn, type Ask, type Attachment } from "./chat.ts";
+import { attachedNote, dayLabel, MODELS, PROFILE, sendTurn, type Ask, type Attachment, type Step } from "./chat.ts";
 import * as Files from "./files.ts";
 import * as P from "./permissions.ts";
 import * as T from "./threads.ts";
@@ -165,8 +165,8 @@ $("site-add").addEventListener("click", () => {
   renderRules();
 });
 
-/** Shows an ask as a card in a chat log and waits for a tap. "Always" saves the rule, so it's not asked again. */
-const approver = (where: HTMLElement) => (ask: Ask) =>
+/** Shows an ask as a card in a chat log and waits for a tap. "Always" saves the rule, so it's not asked again. A cancelled turn counts as "Don't". */
+const approver = (where: HTMLElement, signal?: AbortSignal) => (ask: Ask) =>
   new Promise<boolean>((resolve) => {
     const row = el("div", "row assistant");
     const card = el("div", "approval");
@@ -190,6 +190,7 @@ const approver = (where: HTMLElement) => (ask: Ask) =>
     where.append(row);
     where.scrollTop = where.scrollHeight;
     yes.focus();
+    signal?.addEventListener("abort", () => acts.isConnected && choose(false), { once: true });
   });
 $("show-key").addEventListener("click", (e) => {
   const show = keyInput.type === "password";
@@ -303,11 +304,75 @@ async function createRepo() {
 async function pickRepo() {
   show(hint("Loading your repos…"));
   try {
-    const repos = (await GH.accessibleRepos(ghEnv)).filter((r) => r.private);
-    const list = el("div", "gh-repos");
-    list.append(...repos.map((r) => action(r.full_name, () => connect(r.full_name))));
+    const repos = (await GH.accessibleRepos(ghEnv)).filter((r) => r.private).map((r) => r.full_name);
+    // Type to filter what the app can see, or type any owner/name: useRepo checks it either way,
+    // so a repo missing from the list (just renamed, not shared with the app yet) can still be tried.
+    // An ARIA combobox (WAI-ARIA APG "list autocomplete"): focus stays in the field, arrows move through the list.
+    const label = Object.assign(hint(repos.length ? "Type a private repo (owner/name), or pick one:" : "The GitHub app can't see any private repos yet. You can still type one (owner/name)."), { id: "gh-repo-label" });
+    const input = Object.assign(el("input") as HTMLInputElement, { type: "text", placeholder: "owner/repo", autocomplete: "off", autocapitalize: "off", spellcheck: false });
+    const list = Object.assign(el("div", "gh-repos"), { id: "gh-repo-list" });
+    // The match count is spoken once per change here, not the whole list (the box itself is a live region).
+    const status = el("span", "sr-only");
+    for (const [k, v] of Object.entries({ role: "combobox", "aria-autocomplete": "list", "aria-controls": list.id, "aria-labelledby": label.id, "aria-expanded": "false" })) input.setAttribute(k, v);
+    for (const [k, v] of Object.entries({ role: "listbox", "aria-labelledby": label.id, "aria-live": "off" })) list.setAttribute(k, v);
+    status.setAttribute("role", "status");
+    let shown: string[] = [];
+    let active = -1;
+    const matches = () => {
+      const q = input.value.trim().toLowerCase();
+      return repos.filter((r) => r.toLowerCase().includes(q));
+    };
+    const mark = (i: number) => {
+      active = i;
+      [...list.children].forEach((o, j) => o.setAttribute("aria-selected", String(j === i)));
+      const opt = list.children[i];
+      if (opt) {
+        input.setAttribute("aria-activedescendant", opt.id);
+        opt.scrollIntoView({ block: "nearest" });
+      } else input.removeAttribute("aria-activedescendant");
+    };
+    const filter = () => {
+      shown = matches();
+      list.replaceChildren(
+        ...shown.map((r, i) => {
+          const o = Object.assign(el("div", "gh-option", r), { id: `gh-repo-${i}` });
+          o.setAttribute("role", "option");
+          o.addEventListener("mousedown", (e) => e.preventDefault()); // Keep focus in the field.
+          o.addEventListener("click", () => connect(r));
+          return o;
+        }),
+      );
+      mark(-1);
+      input.setAttribute("aria-expanded", String(shown.length > 0));
+      status.textContent = repos.length ? `${shown.length} ${shown.length === 1 ? "repo matches" : "repos match"}` : "";
+    };
+    // Enter takes the highlighted repo, else the only match, else whatever was typed.
+    const go = () => {
+      const typed = input.value.trim();
+      if (shown[active]) return connect(shown[active]);
+      if (shown.length === 1 && shown[0].toLowerCase() !== typed.toLowerCase()) return connect(shown[0]);
+      if (typed) connect(typed);
+    };
+    input.addEventListener("input", filter);
+    input.addEventListener("keydown", (e) => {
+      const n = shown.length;
+      if (e.key === "ArrowDown" && n) mark((active + 1) % n);
+      else if (e.key === "ArrowUp" && n) mark(active <= 0 ? n - 1 : active - 1);
+      else if (e.key === "Home" && n && active >= 0) mark(0);
+      else if (e.key === "End" && n && active >= 0) mark(n - 1);
+      else if (e.key === "Enter") go();
+      else if (e.key === "Escape" && (active >= 0 || input.value)) active >= 0 ? mark(-1) : ((input.value = ""), filter());
+      else return;
+      e.preventDefault();
+      e.stopPropagation(); // Escape shouldn't also close the settings dialog.
+    });
+    const row = el("div", "key-row gh-pick");
+    row.append(input, action("Use", go));
+    filter();
     show(
-      hint(repos.length ? "Pick a private repo:" : "The GitHub app can't see any private repos yet."),
+      label,
+      row,
+      status,
       list,
       actions(away("Give the app access to another", GH.INSTALL_URL), action("Refresh", pickRepo), action("Back", () => ((ghStep = false), renderGitHub()))),
     );
@@ -602,11 +667,7 @@ function addTurn(sessionId: string, turn: number, role: "user" | "assistant", co
   if (packet && role === "user") {
     row.append(...peek(`<path d="M21 16V8l-9-5-9 5v8l9 5 9-5zM3.3 7L12 12l8.7-5M12 22V12"/>`, GH.packetLabel(packet), packet.text || "Nothing older matched, so no packet went to the model, only today's latest turns and your message."));
   }
-  if (packet?.steps?.length && role === "assistant") {
-    const n = packet.steps.length;
-    const text = packet.steps.map((s) => (s.output === undefined ? s.label : `${s.label}\n${s.output}`)).join("\n\n");
-    row.append(...peek(`<path d="M4 17l6-5-6-5M12 19h8"/>`, `${n} tool ${n === 1 ? "call" : "calls"}`, text));
-  }
+  if (packet?.steps?.length && role === "assistant") row.append(...toolCalls(packet.steps).parts);
   // A rule the packet will pin from now on says so under the message, with undo, so a stray "always" can't stick unseen.
   if (role === "user") for (const rule of extractRules(content)) row.append(ruleChip(rule));
   const branches = threads.filter((t) => t.parent === row.dataset.key && t.turns.length);
@@ -635,6 +696,43 @@ function ruleChip(rule: string) {
   });
   show();
   return chip;
+}
+
+const TOOLS_ICON = `<path d="M4 17l6-5-6-5M12 19h8"/>`;
+
+/**
+ * The ">_ N tool calls" chip under a bubble, opening a list with one row per call: the label, and its output behind
+ * its own toggle. `update` redraws it in place as a live turn's calls start and finish, keeping open rows open.
+ */
+function toolCalls(steps: readonly Step[]) {
+  const chip = btn("packet-chip");
+  chip.setAttribute("aria-expanded", "false");
+  const list = el("div", "steps");
+  list.hidden = true;
+  chip.addEventListener("click", () => {
+    list.hidden = !list.hidden;
+    chip.setAttribute("aria-expanded", String(!list.hidden));
+  });
+  const update = (now: readonly Step[]) => {
+    chip.innerHTML = `<svg viewBox="0 0 24 24">${TOOLS_ICON}</svg>`;
+    chip.append(`${now.length} tool ${now.length === 1 ? "call" : "calls"}`);
+    chip.hidden = !now.length;
+    const open = new Set([...list.children].flatMap((c, i) => ((c as HTMLDetailsElement).open ? [i] : [])));
+    list.replaceChildren(
+      ...now.map((s, i) => {
+        const item = document.createElement("details");
+        item.className = `step${s.running ? " running" : ""}${s.output === undefined ? " bare" : ""}`;
+        item.open = open.has(i) && s.output !== undefined;
+        const summary = el("summary", "", s.label);
+        item.append(summary);
+        if (s.output === undefined) summary.addEventListener("click", (e) => e.preventDefault());
+        else item.append(el("div", "step-out", s.output || "(no output)"));
+        return item;
+      }),
+    );
+  };
+  update(steps);
+  return { parts: [chip, list], update };
 }
 
 /** A small chip under a bubble that opens a monospace box. */
@@ -732,8 +830,8 @@ form.addEventListener("submit", (event) => {
   void ask(input.value.trim());
 });
 
-/** Sends one message and shows the reply. Returns the reply, or null when nothing was sent or it failed. */
-async function ask(message: string, voice = false): Promise<string | null> {
+/** Sends one message and shows the reply. Returns the reply, or null when nothing was sent, it failed, or `signal` cancelled it. */
+async function ask(message: string, voice = false, signal?: AbortSignal): Promise<string | null> {
   const files = voice ? [] : mainFiles.files.slice();
   if (!message && !files.length) return null;
   const apiKey = keyInput.value.trim();
@@ -753,10 +851,13 @@ async function ask(message: string, voice = false): Promise<string | null> {
   log.querySelector(".empty")?.remove();
   log.append(pending);
   log.scrollTop = log.scrollHeight;
-  return mainLane.run(() => reply(message, files, voice, apiKey, pending));
+  // A cancelled turn (a call heard more words before the reply came) leaves no bubble; the call sends it again whole.
+  signal?.addEventListener("abort", () => pending.remove(), { once: true });
+  return mainLane.run(() => reply(message, files, voice, apiKey, pending, signal));
 }
 
-async function reply(message: string, files: Attachment[], voice: boolean, apiKey: string, pending: HTMLElement): Promise<string | null> {
+async function reply(message: string, files: Attachment[], voice: boolean, apiKey: string, pending: HTMLElement, signal?: AbortSignal): Promise<string | null> {
+  if (signal?.aborted) return null;
   if (mainLane.state.failed) {
     pending.remove();
     putBack(input, message);
@@ -768,14 +869,21 @@ async function reply(message: string, files: Attachment[], voice: boolean, apiKe
   log.append(pending);
   showTyping(true);
   try {
-    const onStep = (label: string) => (presence.textContent = label.length > 40 ? label.slice(0, 39) + "…" : label);
+    // Tool calls show live under the typing bubble, counting up as each starts; the header just says typing.
+    const live = toolCalls([]);
+    log.querySelector(".typing-row")?.append(...live.parts);
+    const onStep = (steps: readonly Step[]) => {
+      const pinned = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+      live.update(steps);
+      if (pinned) log.scrollTop = log.scrollHeight;
+    };
     const model = modelSelect.value;
     const today = dayLabel(new Date());
     const result = await sendTurn(history, message, {
       apiKey, model, voice, rawTurns: Number(rawSelect.value), onStep, embed: await embedder(),
-      permissions: perms, approve: approver(log), spend,
+      permissions: perms, approve: approver(log, signal), spend,
       extraSessions: T.threadSessions(threads), note: T.threadsNote(threads, today),
-      attachments: files, mutedRules,
+      attachments: files, mutedRules, signal,
     });
     if (files.length) await keepFiles(keyOf(result.sessionId, result.turn), files, result.sessionId, result.turn);
     packets[keyOf(result.sessionId, result.turn)] = { text: result.packet, tokens: result.packetTokens, model, raw: result.rawTurns, ...(result.steps.length ? { steps: result.steps } : {}), calls: result.calls, context: result.context };
@@ -791,6 +899,7 @@ async function reply(message: string, files: Attachment[], voice: boolean, apiKe
   } catch (err) {
     pending.remove();
     showTyping(false);
+    if (signal?.aborted) return null;
     // Put the message and its files back so nothing is lost.
     mainLane.state.failed = true;
     putBack(input, message);
@@ -924,7 +1033,7 @@ function addThreadTurn(t: T.Thread, i: number, animate: boolean) {
   row.append(bubble);
   if (ATTACHED.test(turn.content)) showSavedFiles(row, `${t.id}#${i}`);
   const steps = turn.role === "assistant" ? t.steps?.[i - 1] : undefined;
-  if (steps?.length) row.append(...peek(`<path d="M4 17l6-5-6-5M12 19h8"/>`, `${steps.length} tool ${steps.length === 1 ? "call" : "calls"}`, steps.map((s) => (s.output === undefined ? s.label : `${s.label}\n${s.output}`)).join("\n\n")));
+  if (steps?.length) row.append(...toolCalls(steps).parts);
   threadLog.append(row);
 }
 
@@ -963,12 +1072,16 @@ async function threadReply(t: T.Thread, message: string, files: Attachment[], ap
     if (shown()) putBack(threadInput, message), threadFiles.restore([...threadFiles.files, ...files]);
     return;
   }
-  if (shown()) threadLog.append(pending), (threadPresence.textContent = "typing…");
+  // Tool calls show live under the message while Beep works, the same list the finished reply keeps.
+  const live = toolCalls([]);
+  const liveRow = el("div", "row assistant");
+  liveRow.append(...live.parts);
+  if (shown()) threadLog.append(pending, liveRow), (threadPresence.textContent = "typing…");
   try {
     const wasWrapped = !!t.wrap;
     await T.sendThreadTurn(t, history, threads, message, {
       apiKey, model: modelSelect.value, permissions: perms, approve: approver(threadLog), spend, attachments: files, mutedRules, embed: await embedder(),
-      onStep: (label) => (threadPresence.textContent = label.length > 40 ? label.slice(0, 39) + "…" : label),
+      onStep: (steps) => live.update(steps),
     });
     if (!threads.includes(t)) threads.push(t);
     if (files.length) {
@@ -977,6 +1090,7 @@ async function threadReply(t: T.Thread, message: string, files: Attachment[], ap
     }
     saveThreads();
     pending.remove();
+    liveRow.remove();
     // The person may have opened another thread while this one waited; its log isn't on screen then.
     if (shown() && wasWrapped) showThread(t);
     else if (shown()) {
@@ -988,6 +1102,7 @@ async function threadReply(t: T.Thread, message: string, files: Attachment[], ap
   } catch (err) {
     threadLane.state.failed = true;
     pending.remove();
+    liveRow.remove();
     if (shown()) {
       putBack(threadInput, message);
       threadFiles.restore([...threadFiles.files, ...files]);
@@ -1036,20 +1151,45 @@ function recordCard(t: T.Thread, opens = true) {
 
 // Voice calls: tap the mic to start, tap again to hang up. Talking over a reply stops it.
 const callButton = $<HTMLButtonElement>("call");
-const voiceSelect = $<HTMLSelectElement>("voice");
-for (const [id, name] of Object.entries(Voice.VOICES)) voiceSelect.append(new Option(name, id));
-voiceSelect.value = localStorage.getItem("beep:voice") ?? "af_heart";
-voiceSelect.addEventListener("change", () => localStorage.setItem("beep:voice", voiceSelect.value));
+/** A settings select, saved in this browser as beep:<id>. */
+function choice(id: string, options: Record<string, string>, fallback: string) {
+  const sel = $<HTMLSelectElement>(id);
+  for (const [value, name] of Object.entries(options)) sel.append(new Option(name, value));
+  sel.value = localStorage.getItem(`beep:${id}`) ?? fallback;
+  sel.addEventListener("change", () => localStorage.setItem(`beep:${id}`, sel.value));
+  return sel;
+}
+const voiceSelect = choice("voice", Voice.VOICES, "af_heart");
+const speedSelect = choice("speed", { "0.85": "Slower", "1": "Normal", "1.2": "Faster", "1.4": "Fastest" }, "1");
+const pauseSelect = choice("pause", { "0.6": "Shorter", "1": "Normal", "1.6": "Longer" }, "1");
+const vocabInput = $<HTMLTextAreaElement>("vocab");
+vocabInput.value = localStorage.getItem("beep:vocab") ?? "";
+vocabInput.addEventListener("input", () => localStorage.setItem("beep:vocab", vocabInput.value));
+/** A call's words with known mishearings fixed, the user's own list over the built-in one. */
+const fixHeard = (text: string) => Voice.fixWords(text, { ...Voice.VOCAB, ...Voice.parseVocab(vocabInput.value) });
 let hangUp: (() => void) | null = null;
 const CALL_STATES = { loading: "getting ready…", listening: "listening…", thinking: "thinking…", speaking: "speaking…" };
 function endCall() {
   hangUp?.();
   hangUp = null;
+  callButton.classList.remove("pending");
   callButton.setAttribute("aria-pressed", "false");
   callButton.setAttribute("aria-label", "Start a voice call");
   showTyping(false);
-  input.value = "";
+  showHeard("");
   sync();
+}
+
+// What a call is hearing shows as a faint bubble at the bottom of the chat, not in the box, so nothing resizes as the
+// words come in. Sending the turn swaps it for the real message.
+const ghost = el("div", "row user ghost");
+ghost.append(el("div", "bubble last still"));
+function showHeard(text: string) {
+  if (!text) return ghost.remove();
+  ghost.firstElementChild!.textContent = text;
+  log.querySelector(".empty")?.remove();
+  if (!ghost.isConnected) log.append(ghost);
+  log.scrollTop = log.scrollHeight;
 }
 
 // The mic in the box types what you say; it doesn't send.
@@ -1119,7 +1259,7 @@ menu.addEventListener("click", (e) => {
   if (act === "copy") void navigator.clipboard.writeText(menuText);
   if (act === "read") {
     if (hangUp) endCall();
-    reading = Voice.readAloud(menuText, voiceSelect.value, (s) => {
+    reading = Voice.readAloud(menuText, voiceSelect.value, Number(speedSelect.value), (s) => {
       reader.hidden = s === "done";
       readerState.textContent = s === "loading" ? "Loading the voice…" : s === "paused" ? "Paused" : "Reading aloud";
       reader.classList.toggle("paused", s === "paused");
@@ -1139,27 +1279,32 @@ callButton.addEventListener("click", () => {
     setStatus("Add your Anthropic API key in Settings first.");
     return settings.showModal();
   }
-  callButton.setAttribute("aria-pressed", "true");
+  // Pulses while getting ready; turns red once it's really listening.
+  callButton.classList.add("pending");
   callButton.setAttribute("aria-label", "Hang up");
   let note = "";
   hangUp = Voice.startCall({
     voice: () => voiceSelect.value,
-    ask: (text) => {
+    speed: () => Number(speedSelect.value),
+    pause: () => Number(pauseSelect.value),
+    ask: async (text, cancel) => {
+      showHeard("");
       // A reply that was talked over stays whole; the note on this message says where they stopped hearing it.
-      const message = note ? `${note}\n\n${text}` : text;
-      note = "";
-      return ask(message, true);
+      text = fixHeard(text);
+      const answer = await ask(note ? `${note}\n\n${text}` : text, true, cancel);
+      if (answer) note = ""; // a cancelled turn goes again with the note
+      return answer;
     },
     interrupted: (n) => (note = n),
     spoken: () => saveToGitHub(),
-    heard: (text) => {
-      input.value = text;
-      sync();
-    },
+    heard: (text) => showHeard(fixHeard(text)),
     state: (s, detail) => {
       presence.textContent = detail ? `${CALL_STATES[s]} ${detail}` : CALL_STATES[s];
       presence.classList.add("typing");
-      if (s === "listening") input.value = "";
+      if (s !== "loading" && callButton.classList.contains("pending")) {
+        callButton.classList.remove("pending");
+        callButton.setAttribute("aria-pressed", "true");
+      }
     },
   });
 });
@@ -1167,6 +1312,18 @@ callButton.addEventListener("click", () => {
 // The composers float over their logs; the logs' bottom padding follows their height.
 for (const f of document.querySelectorAll<HTMLElement>(".composer"))
   new ResizeObserver(() => f.parentElement!.style.setProperty("--composer-h", `${f.offsetHeight}px`)).observe(f);
+// A down arrow over each composer whenever its log is scrolled up from the newest message.
+for (const f of document.querySelectorAll<HTMLElement>(".composer")) {
+  const box = f.parentElement!.querySelector<HTMLElement>(".log")!;
+  const down = Object.assign(document.createElement("button"), { type: "button", className: "to-bottom", hidden: true });
+  down.setAttribute("aria-label", "Scroll to the latest message");
+  down.innerHTML = '<svg viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6" /></svg>';
+  down.addEventListener("click", () => box.scrollTo({ top: box.scrollHeight, behavior: "smooth" }));
+  const check = () => (down.hidden = box.scrollHeight - box.scrollTop - box.clientHeight < 80);
+  box.addEventListener("scroll", check, { passive: true });
+  new MutationObserver(check).observe(box, { childList: true, subtree: true, characterData: true });
+  f.prepend(down);
+}
 renderRules();
 renderSpent();
 sync();

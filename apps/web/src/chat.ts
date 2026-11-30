@@ -15,7 +15,7 @@ export const SYSTEM =
   "You are a helpful assistant in a long-running chat with the user. Each message comes with a packet of what seemed relevant from your past chats with them. Use it when it helps. If it doesn't say and you don't know, say so instead of guessing. You also have tools: a bash shell whose /home files stay in this browser, a search of all your past chats, and web search and fetch. Write like you're texting a friend: plain and conversational, no headings or tables.";
 
 export const VOICE_NOTE =
-  "You're on a voice call: your reply is read aloud. Keep it short and spoken, with no lists, links, code or markdown.";
+  "You're on a voice call: your reply is read aloud. Keep it short and spoken, with no lists, links, code or markdown. Their message was dictated by speech recognition, so words may be misheard (\"get\" for \"git\"): read it charitably and only ask if it's truly unclear.";
 
 export const MODELS = ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"];
 
@@ -37,8 +37,8 @@ export interface TurnOptions {
   voice?: boolean;
   /** How many of today's latest turns go word for word; the packet searches everything else. */
   rawTurns?: number;
-  /** Called as each tool runs, for a live "typing" line. */
-  onStep?: (label: string) => void;
+  /** Called with the turn's steps whenever one starts or finishes, for the live tool-call list under the typing bubble. */
+  onStep?: (steps: readonly Step[]) => void;
   /** What may run without asking; everything is allowed when left out. */
   permissions?: Permissions;
   /** Shows an ask and resolves true when the user allows it. With none, anything that needs asking is refused. */
@@ -55,6 +55,8 @@ export interface TurnOptions {
   attachments?: Attachment[];
   /** Standing rules the user undid, word for word; the packet leaves them out. */
   mutedRules?: string[];
+  /** Cancels the turn: the call throws and history is left as it was. */
+  signal?: AbortSignal;
 }
 
 /** A file sent with a message: base64 data, as the Messages API takes it. */
@@ -76,6 +78,8 @@ export interface Ask {
 export interface Step {
   label: string;
   output?: string;
+  /** Set while the call is still going; never saved. */
+  running?: boolean;
 }
 
 export interface TurnResult {
@@ -152,6 +156,7 @@ export async function runModel(system: string, messages: unknown[], opts: TurnOp
     const at = Date.now();
     const res = await doFetch("https://api.anthropic.com/v1/messages", {
       method: "POST",
+      signal: opts.signal,
       headers: {
         "content-type": "application/json",
         "x-api-key": opts.apiKey,
@@ -182,8 +187,14 @@ export async function runModel(system: string, messages: unknown[], opts: TurnOp
     const results = [];
     // One at a time, so asks come up in order.
     for (const b of calls) {
+      // Shown as soon as it starts, so the count goes up live; the label and output settle when it's done.
+      const step: Step = { label: startLabel(b), running: true };
+      steps.push(step);
+      opts.onStep?.(steps);
       const run = await gated(b.name!, b.input ?? {}, perms, approved, opts, toolCtx).catch((e) => ({ output: String(e?.message ?? e), isError: true, label: b.name! }));
-      report(steps, opts, run.label, run.output);
+      delete step.running;
+      Object.assign(step, settled(run.label, run.output));
+      opts.onStep?.(steps);
       results.push({ type: "tool_result", tool_use_id: b.id, content: run.output, ...(run.isError ? { is_error: true } : {}) });
     }
     messages.push({ role: "user", content: results });
@@ -225,9 +236,21 @@ interface Block {
 }
 
 function report(steps: Step[], opts: TurnOptions, label: string, output?: string) {
-  // shortcut: shown output capped at 4K characters to spare localStorage; the model still got all of it.
-  steps.push(output === undefined ? { label } : { label, output: output.length > 4000 ? `${output.slice(0, 4000)}\n…` : output });
-  opts.onStep?.(label);
+  steps.push(settled(label, output));
+  opts.onStep?.(steps);
+}
+
+// shortcut: shown output capped at 4K characters to spare localStorage; the model still got all of it.
+const settled = (label: string, output?: string): Step => (output === undefined ? { label } : { label, output: output.length > 4000 ? `${output.slice(0, 4000)}\n…` : output });
+
+/** What a call shows while it runs, before its tool names it. */
+function startLabel(b: Block): string {
+  const input = b.input ?? {};
+  if (b.name === "bash") return `$ ${String(input.command ?? "").replace(/\s+/g, " ").slice(0, 80)}`;
+  if (b.name === "search_history") return `searching past chats for “${input.query ?? ""}”`;
+  if (b.name === "ask_web_search") return `asking to search the web for “${input.query ?? ""}”`;
+  if (b.name === "ask_web_fetch") return `asking to read ${input.url ?? "a page"}`;
+  return String(b.name);
 }
 
 function serverLabel(b: Block): string {
