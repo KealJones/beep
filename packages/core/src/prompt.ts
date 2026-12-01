@@ -144,7 +144,7 @@ export const PREFETCH_NOTE =
 /** The shell tool's description. The web chat runs the shell (apps/web tools.ts); the evals run the same code on an empty disk. */
 export const BASH_DESCRIPTION =
   "Run bash: pipes, cat, ls, grep, sed, awk, find, jq, the usual tools. Files: /home (kept in this browser), /repos (git clones), /tmp. " +
-  "Custom commands: git, gh, curl, wiki, node, bc (`man` lists them, `<command> --help` explains one). " +
+  "Custom commands: git, gh, curl, wiki, node, npm, bc (`man` lists them, `<command> --help` explains one). " +
   "To find where something is in the files, search_files first; grep is for every match of exact text, or output to pipe. " +
   "For anything that may take more than a few seconds (a big clone, a long loop), set background: the call returns a job id at once, and the result comes with the user's next message.";
 

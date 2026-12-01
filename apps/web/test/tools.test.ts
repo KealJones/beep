@@ -112,6 +112,28 @@ test("custom commands: bc, man, --help, curl and wiki", async () => {
   assert.match(await run("wiki emma stone"), /^Emma Stone \(https:\/\/en\.wikipedia\.org\/wiki\/Emma_Stone\)\nAmerican actress\./);
 });
 
+test("npm install pins the exact version esm.sh serves; uninstall and ls edit and read package.json", async () => {
+  resetShell();
+  const asked: string[] = [];
+  const fetch = (async (url: string) => {
+    asked.push(url);
+    if (url.includes("no-such-pkg")) return new Response("not found", { status: 404 });
+    const v = url.includes("lodash@^3") ? "3.10.1" : url.includes("lodash") ? "4.17.21" : "2.30.0";
+    return new Response(`/* esm.sh - ${url.split("/").pop()!.split("@")[0]}@${v} */\nexport * from "/x.mjs";`);
+  }) as unknown as typeof globalThis.fetch;
+  const { disk, run } = ctx(fetch);
+  await run("mkdir -p app");
+  assert.match((await run("cd app && npm install lodash")).output, /added lodash@4\.17\.21\n/);
+  assert.match((await run("cd app && npm i lodash@^3 -D")).output, /added lodash@3\.10\.1 \(what \^3 gives today\)/);
+  assert.match((await run("cd app && npm i moment")).output, /added moment@2\.30\.0/);
+  const pkg = JSON.parse(fs.readFileSync(path.join(disk.root, "home/app/package.json"), "utf8"));
+  assert.deepEqual([pkg.dependencies, pkg.devDependencies], [{ moment: "2.30.0" }, { lodash: "3.10.1" }]);
+  assert.deepEqual(asked, ["https://esm.sh/lodash", "https://esm.sh/lodash@^3", "https://esm.sh/moment"]);
+  assert.match((await run("cd app && npm i no-such-pkg")).output, /isn't on npm \(esm\.sh said HTTP 404\)/);
+  assert.match((await run("cd app && npm uninstall moment && npm ls")).output, /removed moment[\s\S]*\/home\/app\/package\.json\nlodash@3\.10\.1/);
+  assert.match((await run("node --help")).output, /What it can't do: native addons, child processes/);
+});
+
 test("search_history uses core's search", async () => {
   const { ctx: c } = ctx();
   const r = await runTool("search_history", { query: "Biscuit vacuum" }, c);
