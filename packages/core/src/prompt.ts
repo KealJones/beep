@@ -2,7 +2,7 @@
 // system prompt and tools, then the packet, then the recent turns, then the new message.
 
 import type { Turn } from "./chat.ts";
-import { buildPacket, searchHistory, type BuildPacketInput, type Packet, type SearchSkip } from "./packet.ts";
+import { buildPacket, retrieveHistory, type BuildPacketInput, type Packet, type Retrieval, type SearchSkip } from "./packet.ts";
 import type { Profile } from "./profiles.ts";
 import { lookupSymbols, type SymbolIndex, type SymbolItem, type SymbolLookup } from "./symbols.ts";
 import { estimateTokens } from "./text.ts";
@@ -45,7 +45,7 @@ export function assemblePrompt({ system, packet, recentTurns, message }: PromptP
 /** A packet that found nothing older is only its one-line notice. */
 export const packetEmpty = (text: string) => !text.includes("\n");
 
-/** The search tool's definition, the same in every entry point; searchHistory runs it. */
+/** The search tool's definition, the same in every entry point; searchHistory (the packet builder's retrieval) runs it. */
 export const SEARCH_TOOL = {
   name: "search_history",
   description: "Search all past chats with the user. Returns the best-matching passages with their dates.",
@@ -101,12 +101,18 @@ export interface MessagePromptResult {
   block: string;
   /** The tool calls made for the model before it saw the message (packetAs "tools"), exactly as sent: name, input, result. */
   prefetched: { id: string; name: string; input: { query: string }; result: string }[];
+  /** The prefetched search_history call's units, for scoring what was sent. Undefined when no search was prefetched. */
+  searched?: Retrieval;
   prompt: AssembledPrompt;
   /**
-   * The search_history tool for this turn. The prefetched call came from it, so the model running the same query again
-   * gets the same text. It leaves out the turns that ride along raw, since the model already has them word for word.
+   * The search_history tool for this turn: the packet builder's retrieval for any query, within this turn's
+   * packet.searchBudget. The prefetched call came from it, so the model running the same query again gets the same
+   * text, and a different query gets a search of the same size. It leaves out the turns that ride along raw, since the
+   * model already has them word for word.
    */
   search: (query: string) => string;
+  /** `search` with its units, for scoring: the same call, structured. */
+  retrieve: (query: string) => Retrieval;
   /** The find_code tool for this turn, when there's a code index. */
   code?: (query: string) => string;
   /** Definitions the model was handed, in the block or through find_code. */
@@ -124,7 +130,9 @@ export function messagePrompt({ system, sendAs, note, ...input }: MessagePromptI
   const packet = buildPacket(tools ? { ...input, code: undefined } : input);
   const current = input.history.find((s) => s.id === input.currentSessionId);
   const skip: SearchSkip | undefined = current && { sessionId: current.id, from: current.turns.length - packet.recentTurns.length };
-  const search = (query: string) => searchHistory(input.history, query, input.profile, input.embed, skip);
+  // One function for the prefetched call and every call the model makes this turn.
+  const retrieve = (query: string) => retrieveHistory(input.history, query, input.profile, input.embed, { skip, budget: packet.searchBudget });
+  const search = (query: string) => retrieve(query).text;
   const index = input.code;
   const code = index && ((query: string) => findCode(index, query, input.profile).text || NO_CODE);
   const message = sendAs ?? input.message;
@@ -133,14 +141,16 @@ export function messagePrompt({ system, sendAs, note, ...input }: MessagePromptI
     const sent = [packetEmpty(packet.text) ? "" : packet.text, note ?? ""].filter(Boolean).join("\n\n");
     const prompt = assemblePrompt({ system, packet: sent, recentTurns: packet.recentTurns, message });
     if (!sent) prompt.messages.shift();
-    return { packet, sent, tokens: sent ? packet.tokens : 0, block: sent, prefetched: [], prompt, search, code, codeItems: packet.code };
+    return { packet, sent, tokens: sent ? packet.tokens : 0, block: sent, prefetched: [], prompt, search, retrieve, code, codeItems: packet.code };
   }
 
   const calls: { id: string; name: string; query: string; result: string }[] = [];
   // Search runs whenever the packet would have searched and there's older history to search: an empty result is the
-  // tool's own "No matches.", which tells the model as much as the block's not-found line did.
+  // tool's own "No matches.", which tells the model as much as the block's not-found line did. Same query, same budget:
+  // the result holds exactly the units the block would have.
   const older = (skip?.from ?? 0) > 0 || input.history.some((s) => s.id !== current?.id && s.turns.length);
-  if (packet.retrieved && older) calls.push({ id: PREFETCH_ID, name: SEARCH_TOOL.name, query: packet.resolution.query, result: search(packet.resolution.query) });
+  const searched = packet.retrieved && older ? retrieve(packet.resolution.query) : undefined;
+  if (searched) calls.push({ id: PREFETCH_ID, name: SEARCH_TOOL.name, query: packet.resolution.query, result: searched.text });
   // Code, like the block's Code section, sits behind no history bar, and only comes along when the message names something defined.
   const lookup = index ? findCode(index, input.message, input.profile) : undefined;
   if (lookup?.items.length) calls.push({ id: CODE_PREFETCH_ID, name: CODE_TOOL.name, query: input.message, result: lookup.text });
@@ -156,5 +166,5 @@ export function messagePrompt({ system, sendAs, note, ...input }: MessagePromptI
     ];
   const sent = [block, ...calls.map((c) => `${c.name} "${c.query}" returned:\n${c.result}`)].filter(Boolean).join("\n\n");
   const prefetched = calls.map((c) => ({ id: c.id, name: c.name, input: { query: c.query }, result: c.result }));
-  return { packet, sent, tokens: estimateTokens(sent), block, prefetched, prompt, search, code, codeItems: lookup?.items ?? [] };
+  return { packet, sent, tokens: estimateTokens(sent), block, prefetched, searched, prompt, search, retrieve, code, codeItems: lookup?.items ?? [] };
 }

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { CODE_PREFETCH_ID, messagePrompt, PREFETCH_ID, PREFETCH_NOTE, PROFILES, searchHistory, SymbolIndex, type Session } from "../src/index.ts";
+import { CODE_PREFETCH_ID, estimateTokens, messagePrompt, PREFETCH_ID, PREFETCH_NOTE, PROFILES, searchHistory, SymbolIndex, type Session } from "../src/index.ts";
 
 const history: Session[] = [{ id: "2026/01/02", date: "2026/01/02", turns: [{ role: "user", content: "My landlord Bob fixed the boiler." }, { role: "assistant", content: "Good to hear." }] }];
 // The block form (an ablation; the shipped profiles use tool calls) for the first two tests.
@@ -30,10 +30,52 @@ test("packetAs tools: the packet's search is a search_history call after the mes
   assert.deepEqual(call, { role: "assistant", content: [{ type: "tool_use", id: PREFETCH_ID, name: "search_history", input: { query: "Who fixed the boiler?" } }] });
   const output = (result!.content as { content: string }[])[0]!.content;
   assert.match(output, /Bob/);
-  // Same query, same turn: the model's own call gets exactly the prefetched text, and it's the plain tool's output.
+  // Same query, same turn: the model's own call gets exactly the prefetched text, and it's the tool's output at this turn's budget.
   assert.equal(search("Who fixed the boiler?"), output);
-  assert.equal(search("Who fixed the boiler?"), searchHistory(history, "Who fixed the boiler?", tools));
+  assert.equal(search("Who fixed the boiler?"), searchHistory(history, "Who fixed the boiler?", tools, undefined, { budget: packet.searchBudget }));
   assert.ok(sent.includes(output) && tokens > 0);
+});
+
+// Four chats, each holding one part of the answer: more than the old tool's top 3, all inside the packet's budget.
+const wedding: Session[] = [
+  ...Array.from({ length: 8 }, (_, i) => ({
+    id: `f${i}`,
+    date: `2023/01/1${i}`,
+    turns: [{ role: "user" as const, content: `A lentil and rice recipe for dinner ${i}?` }, { role: "assistant" as const, content: "Try a lentil curry with basmati rice." }],
+  })),
+  ...["picked a vineyard in Sonoma as the venue", "set the date for October 14", "chose a blue dress", "booked a jazz trio as the band"].map((fact, i) => ({
+    id: `w${i}`,
+    date: `2023/0${i + 2}/01`,
+    turns: [{ role: "user" as const, content: `For her wedding, Maria ${fact}.` }, { role: "assistant" as const, content: "Lovely wedding plans." }],
+  })),
+];
+const ask = "Tell me the venue, date, dress and band Maria picked for her wedding";
+
+test("packetAs tools: the prefetched result holds exactly the block's retrieved units, in the same order", () => {
+  const block = messagePrompt({ system: "S", history: wedding, message: ask, profile });
+  const viaTools = messagePrompt({ system: "S", history: wedding, message: ask, profile: tools });
+  assert.equal(block.packet.segments.length, 4);
+  assert.deepEqual(viaTools.searched!.segments, block.packet.segments);
+  // The block lists units one per line under its section line; the tool returns them a blank line apart.
+  const units = block.packet.text.split("Retrieved history, oldest first:\n")[1]!;
+  assert.equal(viaTools.prefetched[0]!.result, units.replaceAll("\n### ", "\n\n### "));
+});
+
+test("packetAs tools: a rerun and a different query both run the turn's one retrieval, at the packet's size", () => {
+  const { prefetched, search, packet } = messagePrompt({ system: "S", history: wedding, message: ask, profile: tools });
+  assert.equal(search(ask), prefetched[0]!.result, "rerun: identical text");
+  const other = search("Maria wedding band and dress");
+  assert.equal(other, searchHistory(wedding, "Maria wedding band and dress", tools, undefined, { budget: packet.searchBudget }));
+  assert.match(other, /jazz trio/);
+  assert.match(other, /blue dress/);
+});
+
+test("packetAs tools: the token estimate is what's sent, the head plus the prefetched call", () => {
+  const r = messagePrompt({ system: "S", history: wedding, message: ask, profile: tools });
+  assert.equal(r.sent, `${r.packet.head}\n\n${PREFETCH_NOTE}\n\nsearch_history "${ask}" returned:\n${r.prefetched[0]!.result}`);
+  assert.equal(r.tokens, estimateTokens(r.sent));
+  for (const fact of ["Sonoma", "October 14", "blue dress", "jazz trio"]) assert.ok(r.sent.includes(fact), fact);
+  assert.ok(r.tokens <= tools.packetTokens + estimateTokens(`${PREFETCH_NOTE}\n\nsearch_history "${ask}" returned:\n`));
 });
 
 test("packetAs tools: no call when the gate skips retrieval or there's nothing older, and the block form needs a tool", () => {
@@ -58,8 +100,10 @@ test("this turn's search leaves out the turns riding along raw, the same for the
   assert.equal(packet.recentTurns.length, 2);
   const output = (prompt.prefetch[1]!.content as { content: string }[])[0]!.content;
   assert.doesNotMatch(output, /Friday/, "turns already sent raw aren't searched");
-  assert.match(output, /quoted/, "earlier turns of today still are");
   assert.equal(search("Who fixed the boiler?"), output);
+  const dana = search("Dana quoted the boiler swap, says Friday");
+  assert.match(dana, /quoted/, "earlier turns of today still are");
+  assert.doesNotMatch(dana, /Friday it is/);
 });
 
 const code = new SymbolIndex([{ path: "/home/boiler.ts", text: "export function scheduleRepair(day: string): boolean {\n  return day === \"Friday\";\n}\n" }]);

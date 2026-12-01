@@ -62,6 +62,8 @@ export interface Packet {
   segments: PacketSegment[];
   /** Units shown as one-line pointers, not whole (profile.pointerGate). */
   pointers: PacketPointer[];
+  /** Tokens the retrieved units could take after the head, code and notes: this turn's search_history budget. */
+  searchBudget: number;
   /** Interest notes shown, newest value of each topic first. Their source turns stay reachable by search. */
   notes: Note[];
   /** Definitions in the Code section: a signature for a single match, pointers otherwise. */
@@ -116,25 +118,16 @@ export function buildPacket({ history, message, profile, currentSessionId, code,
   const symbols = code ? lookupSymbols(message, code, { blockTokens: 0, packetTokens: budget - estimateTokens(`\n\n${CODE}\n`), shape: "signature" }) : undefined;
   const codeLines = symbols?.text ? ["", CODE, symbols.text] : [];
   budget -= estimateTokens(codeLines.join("\n"));
-  const chosen: { segment: Segment; hit: Hit<Segment>; confidence: number; medium: boolean; p: number; sim?: number }[] = [];
-  const pointed: { segment: Segment; hit: Hit<Segment>; confidence: number; query: string; line: string }[] = [];
-  // A pointer is only worth its line when the reader can open it.
-  const pointing = canSearch && profile.pointerGate > 0;
-  let idfOf = (_: string) => 0;
   const noteLines: string[] = [];
   const shownNotes: Note[] = [];
+  let picked: Picked = { chosen: [], pointed: [] };
+  // What the search part of the packet may spend: the ceiling less the head, code and notes. search_history spends the
+  // same this turn (messagePrompt), so the prefetched call carries exactly the units this packet retrieved.
+  let searchBudget = budget;
 
   if (gateOpen) {
-    const seen = new Set<string>();
-    const { hits, idf } = searchUnits(history, resolution.query, profile.segmentTokens, current?.id, recentStart, profile.stemmer, profile.gateKey);
-    idfOf = idf;
-    // Embedding gate: the message's cosine to a unit (whole, or its best turn) vetoes units under embedFloor and, when the
-    // weights carry one more entry than the search's features, is one more unit-gate feature.
-    const sim = embed && profile.embedSim ? unitSimilarity(embed, resolution.query, profile.embedSim) : undefined;
-    if (sim && hits.length && (profile.unitWeights?.length ?? 0) > hits[0]!.features.length + 1) for (const h of hits) h.features = [...h.features, sim(h.hit.item)];
-    // The absolute bar asks whether history holds anything strong enough to answer at all. It judges the best unit
-    // only: per unit, it cut the weaker second piece multi-session questions need (P02 dev sweep).
-    const found = hits.some((h) => h.score >= profile.minScore);
+    const ranked = rankHistory(history, resolution.query, profile, embed, current?.id, recentStart);
+    const { found, idf } = ranked;
     // Interest notes come in only behind the same bar, and only when they cover enough of the message's weight,
     // so a note can never turn a should-be-empty packet into a non-empty one on its own.
     if (found && profile.noteCoverage > 0) {
@@ -157,52 +150,123 @@ export function buildPacket({ history, message, profile, currentSessionId, code,
         shownNotes.push(...g.notes);
       }
     }
-    // Counting questions take one small piece per matching user turn instead of whole segments (see tally.ts).
-    const tally = found && profile.tallyPieces > 0 && isTallyQuestion(message);
-    const ranked: { hit: Hit<Segment>; confidence: number; features?: number[] }[] = !found
-      ? []
-      : tally
-        ? tallySearch(history, resolution.query, current?.id, recentStart, hits, profile.unitWeights, profile.stemmer).slice(0, profile.tallyPieces)
-        : hits;
-    // A tally piece is judged by the best unit-gate probability of a segment holding its turn (or by an eval's logistic).
-    const gate = tally ? profile.tallyGate : profile.unitGate;
-    const probability = (f: number[]) =>
-      !tally ? unitProbability(f, profile.unitWeights) : profile.tallyWeights ? unitProbability(f, profile.tallyWeights) : f[SEG_GATE]!;
-    for (const { hit, confidence, features } of ranked) {
-      // The budget is a ceiling, not a target: weak matches stay out even when there's room.
-      if (confidence < profile.minConfidence) continue;
-      const p = features && gate > 0 ? probability(features) : 1;
-      if (p < gate) continue;
-      const s = sim?.(hit.item);
-      if (s !== undefined && (profile.embedFloor ?? 0) > 0 && s < profile.embedFloor!) continue;
-      // The same exchange saved twice only needs to come in once.
-      const text = hit.item.turns.map((t) => t.content).join("\n");
-      if (seen.has(text)) continue;
-      const cost = estimateTokens("\n" + renderSegment(hit.item, registers, confidence, hit.matched, history));
-      // Whole units only: a unit that doesn't fit is skipped, never trimmed.
-      if (cost > budget) continue;
-      seen.add(text);
-      budget -= cost;
-      // A medium unit whose best turn reads very close to the message stays whole (pointerPromote).
-      const promoted = s !== undefined && profile.pointerPromote !== undefined && s >= profile.pointerPromote;
-      chosen.push({ segment: hit.item, hit, confidence, medium: pointing && !tally && p < profile.pointerGate && !promoted, p, sim: s });
-    }
-    // A hit on a question brings its answer, since the value is in the reply, not the question. When a unit ends on a
-    // user turn, the unit right after it in that session (which opens with the reply) comes in too, if it fits.
-    // Tally mode wants one piece per turn, not the long answers, so it skips this.
-    for (const c of tally || !profile.answerFollows ? [] : [...chosen]) {
-      if (c.segment.turns.at(-1)?.role !== "user") continue;
-      const session = history.find((s) => s.id === c.segment.sessionId)!;
-      const searchable = session.id === current?.id ? { ...session, turns: session.turns.slice(0, recentStart) } : session;
-      const next = splitIntoSegments(searchable, profile.segmentTokens).find((s) => s.start === c.segment.end + 1 && s.turns[0]?.role === "assistant");
-      if (!next) continue;
-      const text = next.turns.map((t) => t.content).join("\n");
-      const cost = estimateTokens("\n" + renderSegment(next, registers, c.confidence, c.hit.matched, history));
-      if (seen.has(text) || cost > budget) continue;
-      seen.add(text);
-      budget -= cost;
-      chosen.push({ segment: next, hit: { item: next, score: 0, matched: c.hit.matched }, confidence: c.confidence, medium: false, p: c.p });
-    }
+    searchBudget = budget;
+    picked = pickUnits(ranked, { history, query: resolution.query, profile, registers, currentId: current?.id, recentStart, budget });
+  }
+
+  const body = picked.chosen.map((c) => c.text);
+  const headLines = [...head, ...codeLines, ...(noteLines.length ? ["", NOTES, ...noteLines] : [])];
+  const text = [
+    ...headLines,
+    ...(body.length ? ["", RETRIEVED, ...body] : []),
+    ...(picked.pointed.length ? ["", POINTERS, ...picked.pointed.map((p) => p.line)] : []),
+    ...(gateOpen && profile.notFound && hasOlder && !body.length && !picked.pointed.length && !noteLines.length && !codeLines.length ? notFoundLine(message) : []),
+  ].join("\n");
+
+  return {
+    text,
+    head: headLines.join("\n"),
+    tokens: estimateTokens(text),
+    recentTurns,
+    resolution,
+    retrieved: gateOpen,
+    segments: picked.chosen.map(shown),
+    pointers: picked.pointed.map((p) => ({ ...shown(p), query: p.query })),
+    searchBudget,
+    notes: shownNotes,
+    code: symbols?.items ?? [],
+    rules: profile.standingRules !== false ? registers.rules.map((r) => r.text) : [],
+  };
+}
+
+/** One search, ranked the builder's way: fused BM25 hits, the absolute bar, idf, and the embedding cosine when there's an embedder. */
+function rankHistory(history: Session[], query: string, profile: Profile, embed: Embed | undefined, currentId: string | undefined, recentStart: number) {
+  const { hits, idf } = searchUnits(history, query, profile.segmentTokens, currentId, recentStart, profile.stemmer, profile.gateKey);
+  // Embedding gate: the message's cosine to a unit (whole, or its best turn) vetoes units under embedFloor and, when the
+  // weights carry one more entry than the search's features, is one more unit-gate feature.
+  const sim = embed && profile.embedSim ? unitSimilarity(embed, query, profile.embedSim) : undefined;
+  if (sim && hits.length && (profile.unitWeights?.length ?? 0) > hits[0]!.features.length + 1) for (const h of hits) h.features = [...h.features, sim(h.hit.item)];
+  // The absolute bar asks whether history holds anything strong enough to answer at all. It judges the best unit
+  // only: per unit, it cut the weaker second piece multi-session questions need (P02 dev sweep).
+  const found = hits.some((h) => h.score >= profile.minScore);
+  return { hits, idf, sim, found };
+}
+
+interface PickedUnit {
+  segment: Segment;
+  hit: Hit<Segment>;
+  confidence: number;
+  /** The unit as the packet and search_history show it. */
+  text: string;
+}
+interface Picked {
+  /** Whole units, oldest first. */
+  chosen: PickedUnit[];
+  /** Units shown as one-line pointers, oldest first. */
+  pointed: (PickedUnit & { query: string; line: string })[];
+}
+
+/**
+ * The builder's pick over one ranked search: cutoff, unit gate, embedding veto, dedupe and whole units within `budget`,
+ * then the answer pull-in and the pointer tier, oldest first. The packet and search_history both run this, so the same
+ * query and budget bring the same units.
+ */
+function pickUnits(
+  { hits, idf, sim, found }: ReturnType<typeof rankHistory>,
+  { history, query, profile, registers, currentId, recentStart, budget }: { history: Session[]; query: string; profile: Profile; registers: Registers; currentId?: string; recentStart: number; budget: number },
+): Picked {
+  const chosen: (PickedUnit & { medium: boolean; p: number; sim?: number })[] = [];
+  const render = (segment: Segment, confidence: number, matched: string[]) => renderSegment(segment, registers, confidence, matched, history);
+  // A pointer is only worth its line when the reader can open it.
+  const pointing = profile.maxToolRounds > 0 && profile.pointerGate > 0;
+  const seen = new Set<string>();
+  // Counting questions take one small piece per matching user turn instead of whole segments (see tally.ts).
+  const tally = found && profile.tallyPieces > 0 && isTallyQuestion(query);
+  const ranked: { hit: Hit<Segment>; confidence: number; features?: number[] }[] = !found
+    ? []
+    : tally
+      ? tallySearch(history, query, currentId, recentStart, hits, profile.unitWeights, profile.stemmer).slice(0, profile.tallyPieces)
+      : hits;
+  // A tally piece is judged by the best unit-gate probability of a segment holding its turn (or by an eval's logistic).
+  const gate = tally ? profile.tallyGate : profile.unitGate;
+  const probability = (f: number[]) =>
+    !tally ? unitProbability(f, profile.unitWeights) : profile.tallyWeights ? unitProbability(f, profile.tallyWeights) : f[SEG_GATE]!;
+  for (const { hit, confidence, features } of ranked) {
+    // The budget is a ceiling, not a target: weak matches stay out even when there's room.
+    if (confidence < profile.minConfidence) continue;
+    const p = features && gate > 0 ? probability(features) : 1;
+    if (p < gate) continue;
+    const s = sim?.(hit.item);
+    if (s !== undefined && (profile.embedFloor ?? 0) > 0 && s < profile.embedFloor!) continue;
+    // The same exchange saved twice only needs to come in once.
+    const key = hit.item.turns.map((t) => t.content).join("\n");
+    if (seen.has(key)) continue;
+    const text = render(hit.item, confidence, hit.matched);
+    const cost = estimateTokens("\n" + text);
+    // Whole units only: a unit that doesn't fit is skipped, never trimmed.
+    if (cost > budget) continue;
+    seen.add(key);
+    budget -= cost;
+    // A medium unit whose best turn reads very close to the message stays whole (pointerPromote).
+    const promoted = s !== undefined && profile.pointerPromote !== undefined && s >= profile.pointerPromote;
+    chosen.push({ segment: hit.item, hit, confidence, text, medium: pointing && !tally && p < profile.pointerGate && !promoted, p, sim: s });
+  }
+  // A hit on a question brings its answer, since the value is in the reply, not the question. When a unit ends on a
+  // user turn, the unit right after it in that session (which opens with the reply) comes in too, if it fits.
+  // Tally mode wants one piece per turn, not the long answers, so it skips this.
+  for (const c of tally || !profile.answerFollows ? [] : [...chosen]) {
+    if (c.segment.turns.at(-1)?.role !== "user") continue;
+    const session = history.find((s) => s.id === c.segment.sessionId)!;
+    const searchable = session.id === currentId ? { ...session, turns: session.turns.slice(0, recentStart) } : session;
+    const next = splitIntoSegments(searchable, profile.segmentTokens).find((s) => s.start === c.segment.end + 1 && s.turns[0]?.role === "assistant");
+    if (!next) continue;
+    const key = next.turns.map((t) => t.content).join("\n");
+    const text = render(next, c.confidence, c.hit.matched);
+    const cost = estimateTokens("\n" + text);
+    if (seen.has(key) || cost > budget) continue;
+    seen.add(key);
+    budget -= cost;
+    chosen.push({ segment: next, hit: { item: next, score: 0, matched: c.hit.matched }, confidence: c.confidence, text, medium: false, p: c.p });
   }
 
   // Pointer tier (P15): the units above were picked exactly as before, at whole cost, so the pointer tier can't let in
@@ -215,49 +279,29 @@ export function buildPacket({ history, message, profile, currentSessionId, code,
     .map((c, rank) => ({ c, rank, query: "", line: "" }))
     .filter((m) => m.c.medium && !far(m.c))
     .filter((m) => {
-      m.query = pointerQuery(m.c.segment, idfOf, profile.stemmer);
+      m.query = pointerQuery(m.c.segment, idf, profile.stemmer);
       m.line = renderPointer(m.c.segment, m.query);
-      return estimateTokens(`\n${m.line}`) < estimateTokens("\n" + renderSegment(m.c.segment, registers, m.c.confidence, m.c.hit.matched, history));
+      return estimateTokens(`\n${m.line}`) < estimateTokens("\n" + m.c.text);
     });
   const kept = pickPointers(medium.map((m) => ({ rank: m.rank, p: m.c.p, sim: m.c.sim })), profile.pointerPick ?? "rank", profile.maxPointers);
+  const pointed: Picked["pointed"] = [];
   for (const m of medium) if (kept.has(m.rank)) pointed.push({ ...m.c, query: m.query, line: m.line });
   const gone = new Set([...medium.map((m) => m.c), ...chosen.filter((c) => c.medium && far(c))]);
-  for (let i = chosen.length - 1; i >= 0; i--) if (gone.has(chosen[i]!)) chosen.splice(i, 1);
+  const whole = chosen.filter((c) => !gone.has(c));
 
   // Oldest first reads like the chat did, and keeps dates in order for "how long ago" questions.
-  chosen.sort((a, b) => order(history, a.segment).localeCompare(order(history, b.segment)));
-  pointed.sort((a, b) => order(history, a.segment).localeCompare(order(history, b.segment)));
-  const body = chosen.map((c) => renderSegment(c.segment, registers, c.confidence, c.hit.matched, history));
-  const headLines = [...head, ...codeLines, ...(noteLines.length ? ["", NOTES, ...noteLines] : [])];
-  const text = [
-    ...headLines,
-    ...(body.length ? ["", RETRIEVED, ...body] : []),
-    ...(pointed.length ? ["", POINTERS, ...pointed.map((p) => p.line)] : []),
-    ...(gateOpen && profile.notFound && hasOlder && !body.length && !pointed.length && !noteLines.length && !codeLines.length ? notFoundLine(message) : []),
-  ].join("\n");
-  const shown = ({ segment, hit, confidence }: Pick<(typeof chosen)[number], "segment" | "hit" | "confidence">): PacketSegment => ({
-    sessionId: segment.sessionId,
-    date: segment.date,
-    start: segment.start,
-    end: segment.end,
-    confidence: round(confidence),
-    why: `matched ${hit.matched.slice(0, 3).join(", ")}`,
-  });
-
-  return {
-    text,
-    head: headLines.join("\n"),
-    tokens: estimateTokens(text),
-    recentTurns,
-    resolution,
-    retrieved: gateOpen,
-    segments: chosen.map(shown),
-    pointers: pointed.map((p) => ({ ...shown(p), query: p.query })),
-    notes: shownNotes,
-    code: symbols?.items ?? [],
-    rules: profile.standingRules !== false ? registers.rules.map((r) => r.text) : [],
-  };
+  const byDate = (a: PickedUnit, b: PickedUnit) => order(history, a.segment).localeCompare(order(history, b.segment));
+  return { chosen: whole.sort(byDate), pointed: pointed.sort(byDate) };
 }
+
+const shown = ({ segment, hit, confidence }: PickedUnit): PacketSegment => ({
+  sessionId: segment.sessionId,
+  date: segment.date,
+  start: segment.start,
+  end: segment.end,
+  confidence: round(confidence),
+  why: `matched ${hit.matched.slice(0, 3).join(", ")}`,
+});
 
 /**
  * Which medium units become pointers (the rest drop): the first `cap` by search rank, by gate probability, by the
@@ -359,32 +403,13 @@ export function unitSimilarity(embed: Embed, query: string, mode: "segment" | "m
   };
 }
 
-/** One search_history result: the unit, its labels, and whether the tool vouches for it. */
-export interface SearchResult {
-  segment: Segment;
-  confidence: number;
-  matched: string[];
-  /** False when the packet would have left the unit out; the tool then shows it marked low confidence. */
-  strong: boolean;
-  /** The query's cosine to the unit, when an embedder judged it. */
-  sim?: number;
-}
-
-/**
- * The search_history tool: the same fused search the packet uses, so a better ranking helps both. Where the packet
- * abstains, the tool still answers: a unit the packet would leave out comes back marked low confidence. With an embedder,
- * that includes the packet's embedding veto (embedFloor): on dev it marked no evidence hit low on either profile.
- */
-export function searchHistory(history: Session[], query: string, profile: Profile, embed?: Embed, skip?: SearchSkip): string {
-  const results = searchResults(history, query, profile, embed, skip);
-  if (!results.length) return "No matches.";
-  const registers = buildRegisters(history, profile.recentAnswers);
-  return results
-    .map(({ segment, confidence, matched, strong }) => {
-      const text = renderSegment(segment, registers, confidence, matched, history);
-      return strong ? text : text.replace("\n", " · low confidence, likely not what you asked about\n");
-    })
-    .join("\n\n");
+/** What one search_history call retrieved: the units and pointers, and the text the tool returns. */
+export interface Retrieval {
+  /** Whole units, oldest first. */
+  segments: PacketSegment[];
+  pointers: PacketPointer[];
+  /** The tool's output: the units as the packet renders them, then any pointers, or "No matches.". */
+  text: string;
 }
 
 /** Turns the model already has word for word this turn: a session's turns from `from` on, left out of search_history. */
@@ -393,25 +418,35 @@ export interface SearchSkip {
   from: number;
 }
 
-/** The units search_history returns, best first, with their marks. */
-export function searchResults(history: Session[], query: string, profile: Profile, embed?: Embed, skip?: SearchSkip): SearchResult[] {
-  const { hits } = searchUnits(history, query, profile.segmentTokens, skip?.sessionId, skip?.from ?? 0, profile.stemmer, profile.gateKey);
-  return markResults(hits, profile, embed && profile.embedSim ? unitSimilarity(embed, query, profile.embedSim) : undefined);
+export interface SearchOptions {
+  skip?: SearchSkip;
+  /** Tokens the units may take. messagePrompt passes the turn's packet.searchBudget; on its own it's the profile's packetTokens. */
+  budget?: number;
 }
 
 /**
- * The tool's marks over searchUnits hits, split out so an eval can sweep settings over one search. Order stays the
- * search's: re-ranking the top 10 or 20 by a mix of confidence and cosine lost evidence on dev (evals/loop/search-tool.ts).
+ * The search_history tool: the packet builder's own retrieval for any query, with the same ranking, gates, cutoffs and
+ * budget. The packet's prefetched call and every call the model makes run this, so a query brings what the packet
+ * would have retrieved for it. Where the packet abstains (minScore bar, gates, veto), the tool says "No matches.".
  */
-export function markResults(hits: ReturnType<typeof searchUnits>["hits"], profile: Profile, sim?: (seg: Segment) => number): SearchResult[] {
-  const found = hits.some((h) => h.score >= profile.minScore);
-  return hits.slice(0, profile.searchResults).map(({ hit, confidence, features }) => {
-    const s = sim?.(hit.item);
-    const vetoed = s !== undefined && (profile.embedFloor ?? 0) > 0 && s < profile.embedFloor!;
-    const gated = profile.unitGate > 0 && unitProbability(features, profile.unitWeights) < profile.unitGate;
-    return { segment: hit.item, confidence, matched: hit.matched, strong: found && confidence >= profile.minConfidence && !gated && !vetoed, sim: s };
-  });
+export function retrieveHistory(history: Session[], query: string, profile: Profile, embed?: Embed, { skip, budget = profile.packetTokens }: SearchOptions = {}): Retrieval {
+  const ranked = rankHistory(history, query, profile, embed, skip?.sessionId, skip?.from ?? 0);
+  const registers = buildRegisters(history, profile.recentAnswers);
+  const { chosen, pointed } = pickUnits(ranked, { history, query, profile, registers, currentId: skip?.sessionId, recentStart: skip?.from ?? 0, budget });
+  const parts = [...chosen.map((c) => c.text), ...(pointed.length ? [[POINTERS, ...pointed.map((p) => p.line)].join("\n")] : [])];
+  return {
+    segments: chosen.map(shown),
+    pointers: pointed.map((p) => ({ ...shown(p), query: p.query })),
+    text: parts.length ? parts.join("\n\n") : NO_MATCHES,
+  };
 }
+
+/** retrieveHistory's text: what search_history returns. */
+export function searchHistory(history: Session[], query: string, profile: Profile, embed?: Embed, options?: SearchOptions): string {
+  return retrieveHistory(history, query, profile, embed, options).text;
+}
+
+export const NO_MATCHES = "No matches.";
 
 /** Reciprocal-rank fusion, keeping the matched words from both lists. */
 function fuse<T>(...lists: Hit<T>[][]): Hit<T>[] {

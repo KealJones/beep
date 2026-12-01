@@ -118,8 +118,8 @@ test("every packet reader request stays valid through search rounds; with no sea
       else assert.ok(!r.tools && !JSON.stringify(r.messages).includes("tool_use"));
     }
     if (maxToolRounds) assert.equal(readers.at(-1)!.toolChoice, "none");
-    // The estimate's searches use the question, not the packet head.
-    if (maxToolRounds) assert.match(JSON.stringify(readers[1]!.messages), /"query":"Current date: [^"]*Where is my sister moving\?"/);
+    // The estimate's searches use the question alone: not the packet head, and not the date line above it.
+    if (maxToolRounds) assert.match(JSON.stringify(readers[1]!.messages.at(-2)), /"query":"Where is my sister moving\?"/);
   }
 });
 

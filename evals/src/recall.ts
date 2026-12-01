@@ -1,6 +1,7 @@
 // Packet recall: is the evidence for a question inside the packet? No model, no judge, free.
 
-import { searchUnits, splitTurn, type Packet, type PacketPointer, type Profile } from "@beep/core";
+import { messagePrompt, splitTurn, type Embed, type Packet, type PacketPointer, type Profile, type Retrieval } from "@beep/core";
+import { SYSTEM } from "./arms.ts";
 import type { Question } from "./longmemeval.ts";
 
 export interface RecallResult {
@@ -49,19 +50,21 @@ function foundTurns(question: Question, packet: Pick<Packet, "segments" | "text"
   });
 }
 
-type SearchProfile = Pick<Profile, "segmentTokens" | "stemmer" | "gateKey" | "searchResults" | "maxToolRounds">;
+type SearchProfile = Pick<Profile, "segmentTokens" | "maxToolRounds">;
 
-/** Does the pointer's query bring its unit back in the search_history tool's top results? Same search path as the tool. */
-export function pointerOpens(question: Pick<Question, "sessions">, p: PacketPointer, profile: SearchProfile): boolean {
-  const { hits } = searchUnits(question.sessions, p.query, profile.segmentTokens, undefined, 0, profile.stemmer, profile.gateKey);
-  return hits.slice(0, profile.searchResults).some(({ hit }) => hit.item.sessionId === p.sessionId && hit.item.start === p.start && hit.item.end === p.end);
+/** The turn's search_history, structured (messagePrompt's `retrieve`): the units one query brings back. */
+export type Retrieve = (query: string) => Pick<Retrieval, "segments">;
+
+/** Does the pointer's query open its unit? Runs the turn's search_history for it and looks for the unit among what comes back. */
+export function pointerOpens(p: PacketPointer, retrieve: Retrieve): boolean {
+  return retrieve(p.query).segments.some((s) => s.sessionId === p.sessionId && s.start === p.start && s.end === p.end);
 }
 
 /**
  * P15 "readable" all-evidence, the strict pointers-as-found: every evidence turn is whole in the packet or behind a
- * pointer, the pointers needed fit in the profile's search rounds, and each one's query brings its unit back.
+ * pointer, the pointers needed fit in the profile's search rounds, and each one's query opens its unit through `retrieve`.
  */
-export function readableRecall(question: Question, packet: Pick<Packet, "segments" | "text" | "pointers">, profile: SearchProfile): boolean {
+export function readableRecall(question: Question, packet: Pick<Packet, "segments" | "text" | "pointers">, profile: SearchProfile, retrieve: Retrieve): boolean {
   const found = foundTurns(question, packet, profile.segmentTokens);
   const needed = new Set<PacketPointer>();
   for (const [i, key] of question.evidence.turns.entries()) {
@@ -71,7 +74,27 @@ export function readableRecall(question: Question, packet: Pick<Packet, "segment
     if (!p) return false;
     needed.add(p);
   }
-  return needed.size <= profile.maxToolRounds && [...needed].every((p) => pointerOpens(question, p, profile));
+  return needed.size <= profile.maxToolRounds && [...needed].every((p) => pointerOpens(p, retrieve));
+}
+
+export interface SentRecall extends RecallResult {
+  /** Estimated tokens of everything handed in place of the history: the <packet> block plus any prefetched calls. */
+  tokens: number;
+  /** P15 readable all-evidence, when the profile has pointers. */
+  readable?: boolean;
+}
+
+/**
+ * Recall of what the packet arm actually sends: core's messagePrompt, as the web chat runs it. In tools mode that's the
+ * head plus the prefetched search_history call; in block mode, the block. Units count only where their text was sent.
+ */
+export function sentRecall(question: Question, profile: Profile, embed?: Embed): SentRecall {
+  const r = messagePrompt({ system: SYSTEM, history: question.sessions, message: question.question, profile, embed });
+  const tools = profile.packetAs === "tools" && profile.maxToolRounds > 0;
+  const units = tools ? { segments: r.searched?.segments ?? [], pointers: r.searched?.pointers ?? [] } : { segments: r.packet.segments, pointers: r.packet.pointers };
+  const sent = { ...units, text: r.sent };
+  const readable = profile.pointerGate > 0 ? readableRecall(question, sent, profile, r.retrieve) : undefined;
+  return { tokens: r.tokens, readable, ...packetRecall(question, sent, profile.segmentTokens) };
 }
 
 function splitKey(key: string): [string, number] {

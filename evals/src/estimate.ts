@@ -29,9 +29,13 @@ export class EstimatingModel implements ModelClient {
   }
 }
 
-/** The question, which ends the last plain user message in every arm, so every search has a real query and bills real results. */
+/**
+ * The question, which ends the last plain user message in every arm after a blank line, so every search has a real query
+ * and bills real results. The date line before it stays out: search_history abstains like the packet does, and the extra
+ * words sank most of these queries under the absolute bar.
+ */
 function lastUserText(req: ModelRequest): string {
   // A user turn can be blocks (a prefetched tool_result), so block contents count too.
   const texts = req.messages.filter((m) => m.role === "user").flatMap((m) => (typeof m.content === "string" ? [m.content] : m.content.flatMap((b) => (b.type === "text" ? [b.text] : []))));
-  return (texts.at(-1) ?? "").slice(-500);
+  return (texts.at(-1) ?? "").split("\n\n").at(-1)!.slice(-500);
 }

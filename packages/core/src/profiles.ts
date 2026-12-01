@@ -11,7 +11,10 @@ export interface Profile {
   contextWindow: number;
   /** History size in tokens before packets replace the plain chat. Below it the model gets the whole chat. */
   switchAt: number;
-  /** Ceiling on the packet, rules and registers included. A ceiling, not a target: see minConfidence. */
+  /**
+   * Ceiling on the packet, rules and registers included. A ceiling, not a target: see minConfidence. Every search_history
+   * call retrieves within it too (less the turn's head), so one search can cost up to a packet.
+   */
   packetTokens: number;
   /**
    * Retrieved units scoring below this share of the best match stay out, even with budget left,
@@ -90,10 +93,10 @@ export interface Profile {
    * same search runs as a real search_history call placed after the message, as if the model had made it, and its result
    * is exactly what that tool returns for that query this turn, so the model can judge the query and search again.
    * Needs maxToolRounds > 0. Both shipped profiles use "tools", the way the web chat runs; "block" is the eval ablation.
+   * Either way every search_history call returns the builder's retrieval within packetTokens, so one search costs up
+   * to a packet.
    */
   packetAs?: "block" | "tools";
-  /** Units one search returns. */
-  searchResults: number;
   /** Room kept for the model's answer, thinking included. */
   answerTokens: number;
   /** The compaction baseline folds history into a summary once the transcript passes this. */
@@ -153,7 +156,6 @@ export const PROFILES = {
     trustNote: false,
     maxToolRounds: 3,
     packetAs: "tools",
-    searchResults: 3,
     answerTokens: 4000,
     compactAt: 30_000,
   },
@@ -200,7 +202,6 @@ export const PROFILES = {
     trustNote: true,
     maxToolRounds: 1,
     packetAs: "tools",
-    searchResults: 1,
     answerTokens: 600,
     compactAt: 2500,
   },

@@ -3,8 +3,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Session } from "@beep/core";
 import type { Question } from "../src/longmemeval.ts";
-import { searchUnits } from "@beep/core";
-import { packetRecall, readableRecall } from "../src/recall.ts";
+import { messagePrompt, PROFILES } from "@beep/core";
+import { SYSTEM } from "../src/arms.ts";
+import { packetRecall, readableRecall, sentRecall } from "../src/recall.ts";
 
 const chat = (id: string, contents: string[]): Session => ({ id, turns: contents.map((content, i) => ({ role: i % 2 ? ("assistant" as const) : ("user" as const), content })) });
 const s1 = chat("chat-1", ["hi", "hello", "what's new?", "not much", "my sister is moving to Denver", "Exciting!"]);
@@ -53,17 +54,44 @@ test("a pointer to an evidence turn counts as found, needs a read, and only in t
   assert.equal(r.completeWithPointers, true);
 });
 
-test("readable recall: a pointer counts only if its query brings its unit back and the pointers fit the search rounds (P15)", () => {
-  const search = { segmentTokens: 400, stemmer: "suffix" as const, gateKey: "" as const, searchResults: 1, maxToolRounds: 1 };
-  const unit = searchUnits(q.sessions, "sister denver", 400).hits[0]!.hit.item;
-  assert.equal(unit.sessionId, "chat-1");
-  const pointer = (query: string, sessionId = unit.sessionId, start = unit.start, end = unit.end) => ({ sessionId, start, end, confidence: 0.5, why: "", query });
+test("readable recall: a pointer counts only if its query opens its unit through the search and the pointers fit the search rounds (P15)", () => {
+  const profile = { segmentTokens: 400, maxToolRounds: 1 };
+  // A stand-in search_history: "sister denver" brings back chat-1's unit, "June job luck" chat-2's.
+  const unit = (sessionId: string, end: number) => ({ segments: [{ sessionId, start: 0, end, confidence: 1, why: "" }] });
+  const search = (query: string) => (query.includes("sister") ? unit("chat-1", 5) : query.includes("June") ? unit("chat-2", 1) : { segments: [] });
+  const pointer = (query: string, sessionId = "chat-1", start = 0, end = 5) => ({ sessionId, start, end, confidence: 0.5, why: "", query });
   const half = packet([[s2, 0, 1]]);
-  assert.equal(readableRecall(q, { ...packet([[s1, 4, 5], [s2, 0, 1]]), pointers: [] }, search), true, "all whole needs no search");
-  assert.equal(readableRecall(q, { ...half, pointers: [pointer("sister denver")] }, search), true);
-  assert.equal(readableRecall(q, { ...half, pointers: [pointer("June job luck")] }, search), false, "the query brings back the other chat");
-  assert.equal(readableRecall(q, { ...half, pointers: [] }, search), false, "no pointer to the missing turn");
+  assert.equal(readableRecall(q, { ...packet([[s1, 4, 5], [s2, 0, 1]]), pointers: [] }, profile, search), true, "all whole needs no search");
+  assert.equal(readableRecall(q, { ...half, pointers: [pointer("sister denver")] }, profile, search), true);
+  assert.equal(readableRecall(q, { ...half, pointers: [pointer("June job luck")] }, profile, search), false, "the query brings back the other chat");
+  assert.equal(readableRecall(q, { ...half, pointers: [] }, profile, search), false, "no pointer to the missing turn");
   const none = { segments: [], text: "", pointers: [pointer("sister denver"), pointer("June job luck", "chat-2", 0, 1)] };
-  assert.equal(readableRecall(q, none, search), false, "two pointers, one search round");
-  assert.equal(readableRecall(q, none, { ...search, maxToolRounds: 2 }), true);
+  assert.equal(readableRecall(q, none, profile, search), false, "two pointers, one search round");
+  assert.equal(readableRecall(q, none, { ...profile, maxToolRounds: 2 }, search), true);
+});
+
+// Three chats, each holding one part of the answer. On small-local the old search_history sent its single best unit.
+const filler = (i: number) => chat(`chat-f${i}`, [`Can you suggest a recipe for dinner number ${i} with lentils and rice?`, `Try a lentil curry with basmati rice. ${"Simmer gently and season to taste. ".repeat(8)}`]);
+const wedding = [
+  chat("chat-w0", ["My sister Maria picked the venue for her wedding: a vineyard in Sonoma.", "A vineyard sounds lovely for Maria's wedding."]),
+  chat("chat-w1", ["Maria set her wedding date for October 14.", "October is a great month for a wedding."]),
+  chat("chat-w2", ["Maria chose a blue dress for her wedding instead of white.", "Blue is a bold choice for a wedding dress."]),
+];
+const wq = {
+  question: "Tell me the venue, date and dress Maria picked for her wedding",
+  sessions: [...Array.from({ length: 12 }, (_, i) => filler(i)), ...wedding],
+  evidence: { sessions: ["chat-w0", "chat-w1", "chat-w2"], turns: ["chat-w0#0", "chat-w1#0", "chat-w2#0"] },
+} as unknown as Question;
+
+test("recall in tools mode scores what's sent: the head plus the prefetched search_history call, and its tokens", () => {
+  const profile = PROFILES.smallLocal;
+  assert.equal(profile.packetAs, "tools");
+  const sent = messagePrompt({ system: SYSTEM, history: wq.sessions, message: wq.question, profile });
+  const r = sentRecall(wq, profile);
+  assert.equal(r.tokens, sent.tokens, "tokens of what's sent, not of the block");
+  assert.equal(r.complete, true, "every evidence turn came back in the prefetched call");
+  for (const fact of ["Sonoma", "October 14", "blue dress"]) assert.match(sent.prefetched[0]!.result, new RegExp(fact));
+  const block = { ...profile, packetAs: "block" as const };
+  assert.equal(sentRecall(wq, block).tokens, messagePrompt({ system: SYSTEM, history: wq.sessions, message: wq.question, profile: block }).tokens);
+  assert.equal(sentRecall(wq, block).complete, true);
 });

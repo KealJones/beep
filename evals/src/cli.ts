@@ -3,13 +3,13 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { Bm25, buildPacket, contentWords, estimateTokens, PROFILES, profileByName, searchHistory, splitIntoSegments, type Profile, type Segment } from "@beep/core";
+import { Bm25, contentWords, estimateTokens, PROFILES, profileByName, searchHistory, splitIntoSegments, type Profile, type Segment } from "@beep/core";
 import { ARMS, DEFAULT_ARMS, firstMessages, SEARCH_TOOL, SYSTEM, type ArmName } from "./arms.ts";
 import { recallChart, type Series } from "./chart.ts";
 import { EstimatingModel } from "./estimate.ts";
 import { heldOutSplit, loadLongMemEval, stratifiedSlice, type Question } from "./longmemeval.ts";
 import { AnthropicModel, PRICES } from "./model.ts";
-import { packetRecall, readableRecall } from "./recall.ts";
+import { packetRecall, sentRecall } from "./recall.ts";
 import { embedderFor } from "./embedder.ts";
 import { bootstrap, runEval, summarize, summaryTable, writeSummary, type RunOptions } from "./run.ts";
 import { SubagentModel } from "./subagent.ts";
@@ -248,12 +248,9 @@ interface RecallRun {
 }
 
 // Every LongMemEval_S history (about 140K tokens) is past both profiles' switch points, so the packet always runs.
+// Scored on what's sent: in tools mode the head plus the prefetched search_history call, not the block.
 function recallRuns(questions: Question[], profile: Profile): RecallRun[] {
-  return questions.map((q) => {
-    const packet = buildPacket({ history: q.sessions, message: q.question, profile, embed: embedderFor(profile) });
-    const readable = profile.pointerGate > 0 ? readableRecall(q, packet, profile) : undefined;
-    return { q, tokens: packet.tokens, readable, ...packetRecall(q, packet, profile.segmentTokens) };
-  });
+  return questions.map((q) => ({ q, ...sentRecall(q, profile, embedderFor(profile)) }));
 }
 
 /**
@@ -280,14 +277,18 @@ function bm25Runs(questions: Question[], profile: Profile): RecallRun[] {
   });
 }
 
-/** The reader's real input: system prompt, tool definition, packet and question, plus one search if it runs one. */
-function readerInput(q: Question, profile: Profile): { first: number; withSearch: number } {
-  const { messages } = firstMessages("packet", q, profile);
+/**
+ * The reader's real input: system prompt, tool definition, packet and question, plus one search of its own if it runs
+ * one. That search is the packet arm's own search_history for the question, so it's as big as the packet's retrieval.
+ */
+function readerInput(q: Question, profile: Profile): { first: number; withSearch: number; search: number } {
+  const { messages, search } = firstMessages("packet", q, profile);
   const text = messages.map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content))).join("\n");
   const tool = profile.maxToolRounds > 0 ? JSON.stringify(SEARCH_TOOL) : "";
   const first = estimateTokens(SYSTEM + tool + text);
-  const search = profile.maxToolRounds > 0 ? estimateTokens(searchHistory(q.sessions, q.question, profile, embedderFor(profile))) + 50 : 0;
-  return { first, withSearch: first + search };
+  const run = search ?? ((query: string) => searchHistory(q.sessions, query, profile, embedderFor(profile)));
+  const extra = profile.maxToolRounds > 0 ? estimateTokens(run(q.question)) + 50 : 0;
+  return { first, withSearch: first + extra, search: extra };
 }
 
 function recallReport(dev: Question[], profiles: Profile[]): { report: string; chart: string } {
@@ -304,10 +305,12 @@ function recallReport(dev: Question[], profiles: Profile[]): { report: string; c
   for (const profile of profiles) {
     const runs = recallRuns(answerable, profile);
     const complete = mean(runs.map((r) => (r.complete ? 1 : 0)));
-    const tokens = mean(runs.map((r) => r.tokens));
-    main.push(
-      `| ${profile.name} | ${fmt(profile.packetTokens)} | ${pct(mean(runs.map((r) => r.sessionRecall)))} | ${pct(mean(runs.map((r) => r.turnRecall)))} | ${pct(complete)} | ${interval(completes(runs))} | ${fmt(tokens)} | ${fmt(Math.max(...runs.map((r) => r.tokens)))} |`,
-    );
+    const row = (name: string, r: RecallRun[]) =>
+      `| ${name} | ${fmt(profile.packetTokens)} | ${pct(mean(r.map((x) => x.sessionRecall)))} | ${pct(mean(r.map((x) => x.turnRecall)))} | ${pct(mean(r.map((x) => (x.complete ? 1 : 0))))} | ${interval(completes(r))} | ${fmt(mean(r.map((x) => x.tokens)))} | ${fmt(Math.max(...r.map((x) => x.tokens)))} |`;
+    main.push(row(`${profile.name} (${profile.packetAs ?? "block"}, as sent)`, runs));
+    // The packet-block ablation: the same packet with its lookups inside the block. With every search the builder's own
+    // retrieval, the two should carry the same units; the tokens differ by the tool call's framing.
+    if (profile.packetAs === "tools") main.push(row(`${profile.name}: block (packet-block ablation)`, recallRuns(answerable, { ...profile, packetAs: "block" })));
 
     // P15: a pointer to an evidence turn counts as found, needs a read. Shown apart so it can't hide a whole-unit loss.
     if (profile.pointerGate > 0) {
@@ -333,7 +336,7 @@ function recallReport(dev: Question[], profiles: Profile[]): { report: string; c
     const inputs = dev.map((q) => readerInput(q, profile));
     const room = profile.contextWindow - profile.answerTokens;
     input.push(
-      `| ${profile.name} | ${fmt(profile.contextWindow)} | ${fmt(mean(inputs.map((i) => i.first)))} | ${fmt(Math.max(...inputs.map((i) => i.first)))} | ${fmt(mean(inputs.map((i) => i.withSearch)))} | ${fmt(Math.max(...inputs.map((i) => i.withSearch)))} | ${inputs.filter((i) => i.withSearch <= room).length} of ${inputs.length} |`,
+      `| ${profile.name} | ${fmt(profile.contextWindow)} | ${fmt(mean(inputs.map((i) => i.first)))} | ${fmt(Math.max(...inputs.map((i) => i.first)))} | ${fmt(mean(inputs.map((i) => i.search)))} | ${fmt(Math.max(...inputs.map((i) => i.search)))} | ${fmt(mean(inputs.map((i) => i.withSearch)))} | ${fmt(Math.max(...inputs.map((i) => i.withSearch)))} | ${inputs.filter((i) => i.withSearch <= room).length} of ${inputs.length} |`,
     );
 
     const types = [...new Set(runs.map((r) => r.q.type))].sort();
@@ -390,7 +393,7 @@ function recallReport(dev: Question[], profiles: Profile[]): { report: string; c
   const report = [
     `# Packet recall: LongMemEval_S dev slice`,
     "",
-    `${answerable.length} answerable questions of the ${dev.length}-question dev slice (${dev.length - answerable.length} abstention questions have no evidence to find). Full history averages ${fmt(fullTokens)} tokens per question. Builder: BM25 search, size-based segments, ${profiles.every((p) => embedderFor(p)) ? "and a static-embedder veto on the units the gate keeps (embedModel in each profile)" : "and no embedding veto (model files not fetched; run evals/scripts/fetch-embedders.sh)"}. No model calls. "All evidence in packet" means every labeled evidence turn is in it.`,
+    `${answerable.length} answerable questions of the ${dev.length}-question dev slice (${dev.length - answerable.length} abstention questions have no evidence to find). Full history averages ${fmt(fullTokens)} tokens per question. Builder: BM25 search, size-based segments, ${profiles.every((p) => embedderFor(p)) ? "and a static-embedder veto on the units the gate keeps (embedModel in each profile)" : "and no embedding veto (model files not fetched; run evals/scripts/fetch-embedders.sh)"}. No model calls. "All evidence in packet" means every labeled evidence turn is in it. Every row scores what the packet arm sends (core's messagePrompt): in tools mode, the head plus the prefetched search_history call, and its tokens are that text's.`,
     "",
     `These are tuning numbers, not results: the segment cap and the cutoff were picked on this same slice, so they flatter the builder. With ${answerable.length} questions, one question moves "All evidence in packet" by ${pct(1 / answerable.length)}. Intervals are 95% bootstraps over questions. Two limits: an evidence chat with no labeled turn isn't counted, and recall leaves out what a reader would find by searching.`,
     "",
@@ -410,10 +413,10 @@ function recallReport(dev: Question[], profiles: Profile[]): { report: string; c
     "",
     "## What the reader takes in per question",
     "",
-    "System prompt, search tool definition, packet and question; then the same plus one search result. Room for the answer is kept out of the window.",
+    "System prompt, search tool definition, packet (in tools mode, the head plus the prefetched search_history call) and question; then the same plus one search of the reader's own for the question. Every search_history call is the builder's retrieval within the turn's packet budget, so one search costs about what the packet's retrieval does. Room for the answer is kept out of the window.",
     "",
-    "| Profile | Context window | First call, mean | First call, largest | With one search, mean | With one search, largest | Fits with room to answer |",
-    "| --- | --- | --- | --- | --- | --- | --- |",
+    "| Profile | Context window | First call, mean | First call, largest | One search, mean | One search, largest | With one search, mean | With one search, largest | Fits with room to answer |",
+    "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ...input,
     "",
     "## Recall against packet size",
