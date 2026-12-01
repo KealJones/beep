@@ -1,12 +1,13 @@
 // The arms. Each answers one question from the same past chats, seeing them a different way.
-// Every arm gets the same system prompt and question. Every arm but plain `compaction` gets the same search
-// tool, so `compaction` stays the classic approach and `compaction-search` is the fair comparison.
+// Every arm gets the web chat's system prompt and the question. Every arm but plain `compaction` gets the web chat's
+// tools, so `compaction` stays the classic approach and `compaction-search` is the fair comparison.
 
 import type Anthropic from "@anthropic-ai/sdk";
-import { LAST_ROUND_NOTE, messagePrompt, searchHistory, withNote, estimateTokens, HISTORY_NOTICE, SEARCH_TOOL as CORE_SEARCH_TOOL, type Profile, type Session } from "@beep/core";
+import { LAST_ROUND_NOTE, messagePrompt, searchHistory, systemPrompt, withNote, estimateTokens, HISTORY_NOTICE, type Profile, type Session } from "@beep/core";
 import { embedderFor } from "./embedder.ts";
 import type { Question } from "./longmemeval.ts";
 import { BilledError, costOf, type ModelClient, type ModelRequest } from "./model.ts";
+import { emptyDisk, READER_TOOLS, runReaderTool } from "./tools.ts";
 
 export type ArmName = "full" | "compaction" | "compaction-search" | "packet" | "packet-block" | "packet-notrust" | "packet-norules" | "bare";
 /** The five main arms, run when --arms isn't given. */
@@ -51,16 +52,14 @@ export interface ArmResult {
   toolCalls: number;
 }
 
-export const SYSTEM =
-  "You are a helpful assistant in a long-running chat with the user. Use what you know from your past chats with them to answer. If the past chats don't say, say so instead of guessing.";
-
-/** core's definition, the one the web chat offers. */
-export const SEARCH_TOOL: Anthropic.Tool = CORE_SEARCH_TOOL;
+/**
+ * The reader's system prompt: core's systemPrompt, as the web chat builds it, for the tools the request offers (none
+ * says nothing about tools) and the question's date where the web chat puts today's.
+ */
+export const readerSystem = (q: Question, tools: readonly { name: string }[]) => systemPrompt({ tools, today: q.date });
 
 export const SUMMARY_NOTE = (canSearch: boolean) =>
   `Earlier chat history was summarized to fit, and the summary may leave details out.${canSearch ? " The search_history tool can reach all of it." : ""}`;
-
-const ask = (q: Question) => `Current date: ${q.date}\n\n${q.question}`;
 
 /**
  * The reader's first message for an arm, exactly as sent. Compaction needs the model, so it isn't here. `search` is the
@@ -74,12 +73,13 @@ export function firstMessages(
   switch (arm) {
     case "full": {
       const context = renderChats(q.sessions);
-      return { messages: [{ role: "user", content: `Past chats:\n\n${context}\n\n${ask(q)}` }], contextTokens: estimateTokens(context) };
+      return { messages: [{ role: "user", content: `Past chats:\n\n${context}\n\n${q.question}` }], contextTokens: estimateTokens(context) };
     }
     case "packet": {
       // core's messagePrompt with the profile as is: exactly what the web chat sends, which builds a packet on every
       // message (no switchAt fallback to the whole chat) and makes its lookups real tool calls.
-      const { tokens, prompt, search } = messagePrompt({ system: SYSTEM, history: q.sessions, message: q.question, sendAs: ask(q), profile, embed: embedderFor(profile) });
+      // The system prompt is set per request in the reader loop, from the tools that request offers.
+      const { tokens, prompt, search } = messagePrompt({ system: "", history: q.sessions, message: q.question, profile, embed: embedderFor(profile) });
       return { messages: [...prompt.messages, ...prompt.prefetch] as Anthropic.MessageParam[], contextTokens: tokens, search };
     }
     // Ablations: the same packet with one part of its head left out. The builder drops it, so the freed tokens go back to the budget.
@@ -92,7 +92,7 @@ export function firstMessages(
       return firstMessages("packet", q, { ...profile, packetAs: "block" });
     case "bare": {
       const notice = HISTORY_NOTICE(q.sessions.map((s) => s.date ?? "").filter(Boolean).sort()[0] ?? "", profile.maxToolRounds > 0);
-      return { messages: [{ role: "user", content: `${notice}\n\n${ask(q)}` }], contextTokens: estimateTokens(notice) };
+      return { messages: [{ role: "user", content: `${notice}\n\n${q.question}` }], contextTokens: estimateTokens(notice) };
     }
   }
 }
@@ -109,7 +109,7 @@ export async function runArm(arm: ArmName, q: Question, cfg: ArmConfig): Promise
       const reader = arm === "compaction" ? { ...cfg, profile: { ...cfg.profile, maxToolRounds: 0 } } : cfg;
       // Told what the packet and bare arms are told: history was cut, and the tool (when there is one) reaches all of it.
       const note = SUMMARY_NOTE(reader.profile.maxToolRounds > 0);
-      return await readerLoop(reader, calls, [{ role: "user", content: `${note}\n\n${context}\n\n${ask(q)}` }], estimateTokens(`${note}\n\n${context}`), q);
+      return await readerLoop(reader, calls, [{ role: "user", content: `${note}\n\n${context}\n\n${q.question}` }], estimateTokens(`${note}\n\n${context}`), q);
     }
     const { messages, contextTokens, search } = firstMessages(arm, q, cfg.profile);
     return await readerLoop(cfg, calls, messages, contextTokens, q, search);
@@ -147,6 +147,9 @@ function summarize(q: Question, cfg: ArmConfig): Promise<{ context: string; call
 
 async function readerLoop(cfg: ArmConfig, calls: Call[], messages: Anthropic.MessageParam[], contextTokens: number, q: Question, search?: (query: string) => string): Promise<ArmResult> {
   const { maxToolRounds } = cfg.profile;
+  const find = search ?? ((query: string) => searchHistory(q.sessions, query, cfg.profile, embedderFor(cfg.profile)));
+  // The question's own shell disk, made on its first bash call.
+  let disk: ReturnType<typeof emptyDisk> | undefined;
   let toolCalls = 0;
   let retried = false;
   for (let round = 0; ; round++) {
@@ -155,27 +158,21 @@ async function readerLoop(cfg: ArmConfig, calls: Call[], messages: Anthropic.Mes
     // Once searches run out the tool stays defined, since earlier turns use it, but the model can only answer.
     // A tool_use already in the messages (a prefetched lookup) needs the tool defined even with no searches left.
     const defined = maxToolRounds > 0 || messages.some((m) => typeof m.content !== "string" && m.content.some((b) => b.type === "tool_use"));
-    const tools = defined ? { tools: [SEARCH_TOOL], toolChoice: canSearch ? ("auto" as const) : ("none" as const) } : {};
+    const tools = defined ? { tools: READER_TOOLS, toolChoice: canSearch ? ("auto" as const) : ("none" as const) } : {};
     const sent = defined && !canSearch ? withNote(messages, LAST_ROUND_NOTE) : messages;
-    const res = await call(cfg, calls, { model: cfg.reader, system: SYSTEM, messages: sent, maxTokens: MAX_OUTPUT, purpose: "reader", ...tools });
+    const res = await call(cfg, calls, { model: cfg.reader, system: readerSystem(q, defined ? READER_TOOLS : []), messages: sent, maxTokens: MAX_OUTPUT, purpose: "reader", ...tools });
     if (!res.text.trim() && !res.toolCalls.length && defined && !retried) {
       retried = true;
       continue;
     }
     if (!res.toolCalls.length || !canSearch) return { answer: res.text, calls, contextTokens, toolCalls };
     toolCalls += res.toolCalls.length;
-    messages = [
-      ...messages,
-      { role: "assistant", content: res.content },
-      {
-        role: "user",
-        content: res.toolCalls.map((tc) => ({
-          type: "tool_result" as const,
-          tool_use_id: tc.id,
-          content: (search ?? ((query: string) => searchHistory(q.sessions, query, cfg.profile, embedderFor(cfg.profile))))(String(tc.input.query ?? "")),
-        })),
-      },
-    ];
+    const results = [];
+    for (const tc of res.toolCalls) {
+      const run = await runReaderTool(tc.name, tc.input, { search: find, disk: () => (disk ??= emptyDisk()), profile: cfg.profile });
+      results.push({ type: "tool_result" as const, tool_use_id: tc.id, content: run.output, ...(run.isError ? { is_error: true } : {}) });
+    }
+    messages = [...messages, { role: "assistant", content: res.content }, { role: "user", content: results }];
   }
 }
 

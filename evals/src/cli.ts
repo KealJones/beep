@@ -4,7 +4,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { Bm25, buildPacket, contentWords, estimateTokens, PROFILES, profileByName, searchHistory, splitIntoSegments, type Profile, type Segment } from "@beep/core";
-import { ARMS, DEFAULT_ARMS, firstMessages, SEARCH_TOOL, SYSTEM, type ArmName } from "./arms.ts";
+import { ARMS, DEFAULT_ARMS, firstMessages, readerSystem, type ArmName } from "./arms.ts";
+import { READER_TOOLS } from "./tools.ts";
 import { recallChart, type Series } from "./chart.ts";
 import { EstimatingModel } from "./estimate.ts";
 import { heldOutSplit, loadLongMemEval, stratifiedSlice, type Question } from "./longmemeval.ts";
@@ -280,12 +281,12 @@ function bm25Runs(questions: Question[], profile: Profile): RecallRun[] {
   });
 }
 
-/** The reader's real input: system prompt, tool definition, packet and question, plus one search if it runs one. */
+/** The reader's real input: system prompt, tool definitions, packet and question, plus one search if it runs one. */
 function readerInput(q: Question, profile: Profile): { first: number; withSearch: number } {
   const { messages } = firstMessages("packet", q, profile);
   const text = messages.map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content))).join("\n");
-  const tool = profile.maxToolRounds > 0 ? JSON.stringify(SEARCH_TOOL) : "";
-  const first = estimateTokens(SYSTEM + tool + text);
+  const tools = profile.maxToolRounds > 0 ? READER_TOOLS : [];
+  const first = estimateTokens(readerSystem(q, tools) + (tools.length ? JSON.stringify(tools) : "") + text);
   const search = profile.maxToolRounds > 0 ? estimateTokens(searchHistory(q.sessions, q.question, profile, embedderFor(profile))) + 50 : 0;
   return { first, withSearch: first + search };
 }
@@ -410,7 +411,7 @@ function recallReport(dev: Question[], profiles: Profile[]): { report: string; c
     "",
     "## What the reader takes in per question",
     "",
-    "System prompt, search tool definition, packet and question; then the same plus one search result. Room for the answer is kept out of the window.",
+    "System prompt, tool definitions, packet and question; then the same plus one search result. Room for the answer is kept out of the window.",
     "",
     "| Profile | Context window | First call, mean | First call, largest | With one search, mean | With one search, largest | Fits with room to answer |",
     "| --- | --- | --- | --- | --- | --- | --- |",

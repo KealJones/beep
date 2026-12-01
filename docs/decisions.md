@@ -2,6 +2,10 @@
 
 Newest first. Each entry says what was decided and, where it matters, what it replaced.
 
+## 2026-12-01
+
+- **One system prompt and tool list for every entry point.** Core's `systemPrompt` builds the system prompt from the tools a request offers, and core's `toolDefs` defines them. The web chat, its side threads and every eval arm call both, so the eval reader gets the web chat's prompt, texting tone included, and its `bash`, `search_history` and `find_code` as they are. With no tools the prompt names none. The question's date moves from the message to the prompt's "Today is" line, where the web chat puts it. Web search and fetch run on Anthropic's side, so the evals offer same-named stand-ins that say they aren't available, and the shell runs the web chat's code on an empty disk with no network. Replaces the evals' shorter prompt and search-only tool list. Eval runs from before this aren't comparable with later ones.
+
 ## 2026-11-30
 
 - **The app and the evals never differ.** End-to-end evals and tests run exactly what the app runs, same code, defaults and settings; only unit tests of one piece, or evals labeled as testing something not in the app yet, may differ. The evals README lists the gaps still open.

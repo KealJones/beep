@@ -5,11 +5,12 @@ import assert from "node:assert/strict";
 import type Anthropic from "@anthropic-ai/sdk";
 import { buildPacket, PREFETCH_ID, PREFETCH_NOTE, PROFILES, searchHistory, TRUST_NOTE, type Session } from "@beep/core";
 import type { Question } from "../src/longmemeval.ts";
-import { firstMessages } from "../src/arms.ts";
+import { firstMessages, readerSystem } from "../src/arms.ts";
 import { embedderFor } from "../src/embedder.ts";
 import { EstimatingModel } from "../src/estimate.ts";
 import type { ModelRequest, ModelResponse } from "../src/model.ts";
 import { runEval } from "../src/run.ts";
+import { READER_TOOLS } from "../src/tools.ts";
 
 const filler = (i: number): Session => ({
   id: `f${i}`,
@@ -74,7 +75,8 @@ test("packet: the packet's search is a real search_history call after the questi
   assert.equal(head!.content, `<packet>\n${packet.head}\n\n${PREFETCH_NOTE}\n</packet>`);
   assert.match(text(head!), /Standing rules/);
   assert.doesNotMatch(text(head!), /Retrieved history|Denver/);
-  assert.equal(asked!.content, `Current date: ${question.date}\n\n${question.question}`);
+  // The date is in the system prompt, where the web chat puts today's; the message is the question alone.
+  assert.equal(asked!.content, question.question);
   assert.deepEqual(call!.content, [{ type: "tool_use", id: PREFETCH_ID, name: "search_history", input: { query: question.question } }]);
   const output = ((result!.content as Anthropic.ContentBlockParam[])[0] as Anthropic.ToolResultBlockParam).content;
   assert.match(String(output), /Denver/);
@@ -114,12 +116,15 @@ test("every packet reader request stays valid through search rounds; with no sea
       assertValidRequest(r.messages);
       // A tool_use in the history needs the tool defined, even when the reader may only answer. With no searches at
       // all the model has no tool, so the search stays in the block and there's no call to define it for.
-      if (maxToolRounds) assert.equal(r.tools?.[0]?.name, "search_history");
+      if (maxToolRounds) assert.deepEqual(r.tools, READER_TOOLS);
       else assert.ok(!r.tools && !JSON.stringify(r.messages).includes("tool_use"));
+      // The web chat's system prompt for what's offered: with no tools, it mentions none.
+      assert.equal(r.system, readerSystem(question, maxToolRounds ? READER_TOOLS : []));
+      assert.equal(/tools/.test(r.system), maxToolRounds > 0);
     }
     if (maxToolRounds) assert.equal(readers.at(-1)!.toolChoice, "none");
     // The estimate's searches use the question, not the packet head.
-    if (maxToolRounds) assert.match(JSON.stringify(readers[1]!.messages), /"query":"Current date: [^"]*Where is my sister moving\?"/);
+    if (maxToolRounds) assert.match(JSON.stringify(readers[1]!.messages), /"query":"Where is my sister moving\?"/);
   }
 });
 
