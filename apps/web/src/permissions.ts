@@ -78,6 +78,7 @@ export function decide(p: Permissions, tool: string, input: Record<string, unkno
   if (site === "deny" || p.tools[tool] === "deny") return "deny";
   // What lasts past the turn asks under every preset: a hook runs on its own in later chats.
   if (tool === "add_hook") return "ask";
+  if (tool === "job_status") return "allow"; // Only reports what the chat already shows.
   if (site) return site;
   if (p.tools[tool]) return p.tools[tool]!;
   // Like Squiggle's push policy: what lasts beyond the turn asks under every preset, until "Always allow"

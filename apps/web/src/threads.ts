@@ -90,12 +90,13 @@ export async function sendThreadTurn(thread: Thread, history: Session[], others:
   const searchable = [...history, ...threadSessions(others.filter((o) => o.id !== thread.id))];
   // No session is "current", so the whole main chat is searchable; the thread's own turns go word for word instead.
   const profile = turnProfile(opts, 0);
-  const { packet, sent, prompt, search, registers, resolve } = messagePrompt({ system: threadSystem(thread, opts.model, today, history), history: searchable, message, profile, embed: opts.embed, mutedRules: opts.mutedRules, notes: opts.notes, files: await fileIndex(opts.disk, opts.store) });
+  const desk = opts.jobs?.at(thread.id);
+  const { packet, sent, prompt, search, registers, resolve } = messagePrompt({ system: threadSystem(thread, opts.model, today, history), history: searchable, message, profile, embed: opts.embed, jobs: desk?.report().text, mutedRules: opts.mutedRules, notes: opts.notes, files: await fileIndex(opts.disk, opts.store) });
   // With no current session the packet sends no recent turns; the thread's own go in ahead of the message instead.
   const messages: unknown[] = [...prompt.messages.slice(0, -1), ...thread.turns, prompt.messages.at(-1)];
   withAttachments(messages, opts.attachments);
   messages.push(...prompt.prefetch);
-  const toolCtx: ToolContext = { history: searchable, profile, store: opts.store, disk: opts.disk, fetch: opts.fetch, embed: opts.embed, search, registers, resolve, said: ruleSources(thread.turns, message) };
+  const toolCtx: ToolContext = { history: searchable, profile, store: opts.store, disk: opts.disk, fetch: opts.fetch, embed: opts.embed, search, registers, resolve, said: ruleSources(thread.turns, message), jobs: desk };
   const first = [...messages];
   const { answer, steps } = await reviewTurn(await runModel(prompt.system, messages, opts, toolCtx), { rules: packet.rules, message, system: prompt.system, messages: first, opts, toolCtx });
   if (!thread.title) thread.title = clip(message.replace(/\s+/g, " "), 60);
@@ -103,6 +104,7 @@ export async function sendThreadTurn(thread: Thread, history: Session[], others:
   delete thread.wrap;
   delete thread.after;
   thread.turns.push({ role: "user", content: message + attachedNote(opts.attachments) }, { role: "assistant", content: answer });
+  desk?.done();
   // The thread keeps trimmed copies; the caller saves the whole records (Files.saveSteps) for GitHub.
   if (steps.length) (thread.steps ??= {})[thread.turns.length - 2] = trimSteps(steps);
   return { answer, packet: sent, steps };

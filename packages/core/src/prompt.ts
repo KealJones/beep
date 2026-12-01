@@ -10,6 +10,7 @@ import type { Profile } from "./profiles.ts";
 import { fileSearch, FILES_TOOL, searchFiles, type FileIndex, type FileSearchInput } from "./filesearch.ts";
 import type { SymbolItem } from "./symbols.ts";
 import { estimateTokens } from "./text.ts";
+import { JOBS_PREFETCH_ID, JOBS_TOOL } from "./jobs.ts";
 
 export interface PromptParts {
   system: string;
@@ -92,6 +93,11 @@ export interface MessagePromptInput extends Omit<BuildPacketInput, "code"> {
   sendAs?: string;
   /** A note added to the end of the packet, like the web chat's list of open side threads. */
   note?: string;
+  /**
+   * A background-jobs report (core's JobDesk.report), handed to the model as a job_status call after the message, the
+   * way the packet's lookups are, in either packet form. Never in the block: it's command output, not packet.
+   */
+  jobs?: string;
 }
 
 /**
@@ -119,7 +125,8 @@ export const PREFETCH_NOTE =
 export const BASH_DESCRIPTION =
   "Run bash: pipes, cat, ls, grep, sed, awk, find, jq, the usual tools. Files: /home (kept in this browser), /repos (git clones), /tmp. " +
   "Custom commands: git, gh, curl, wiki, node, bc (`man` lists them, `<command> --help` explains one). " +
-  "To find where something is in the files, search_files first; grep is for every match of exact text, or output to pipe.";
+  "To find where something is in the files, search_files first; grep is for every match of exact text, or output to pipe. " +
+  "For anything that may take more than a few seconds (a big clone, a long loop), set background: the call returns a job id at once, and the result comes with the user's next message.";
 
 /** The tools every entry point offers, in this order. Web search and fetch are Anthropic's server tools; Haiku takes the older versions. */
 export function toolDefs(model: string) {
@@ -130,7 +137,10 @@ export function toolDefs(model: string) {
       description: BASH_DESCRIPTION,
       input_schema: {
         type: "object" as const,
-        properties: { command: { type: "string", description: 'The command, e.g. ls /home or grep -rn "todo" /home | head' } },
+        properties: {
+          command: { type: "string", description: 'The command, e.g. ls /home or grep -rn "todo" /home | head' },
+          background: { type: "boolean", description: "Run it as a background job instead of waiting for it. The user can keep talking, and can stop it." },
+        },
         required: ["command"],
       },
     },
@@ -138,6 +148,7 @@ export function toolDefs(model: string) {
     FILES_TOOL,
     REMEMBER_TOOL,
     HOOK_TOOL,
+    JOBS_TOOL,
     { type: basic ? "web_search_20250305" : "web_search_20260209", name: "web_search", max_uses: 5 },
     { type: basic ? "web_fetch_20250910" : "web_fetch_20260209", name: "web_fetch", max_uses: 5 },
   ];
@@ -238,7 +249,7 @@ export interface MessagePromptResult extends TurnLookups {
   /** The <packet> block's text alone ("" when none was sent); `sent` also has the prefetched calls flattened in. */
   block: string;
   /** The tool calls made for the model before it saw the message (packetAs "tools"), exactly as sent: name, input, result. */
-  prefetched: { id: string; name: string; input: { query: string }; result: string }[];
+  prefetched: { id: string; name: string; input: Record<string, string>; result: string }[];
   prompt: AssembledPrompt;
   /** Definitions the model was handed, in the block or through search_files. */
   codeItems: SymbolItem[];
@@ -249,7 +260,7 @@ export interface MessagePromptResult extends TurnLookups {
  * older, then the recent turns and the message. With profile.packetAs "tools", the packet's lookups are real tool
  * calls in `prompt.prefetch` (search_history, and search_files when the message names code) instead of sections of the block.
  */
-export function messagePrompt({ system, sendAs, note, files: index, ...input }: MessagePromptInput): MessagePromptResult {
+export function messagePrompt({ system, sendAs, note, jobs, files: index, ...input }: MessagePromptInput): MessagePromptResult {
   const tools = input.profile.packetAs === "tools" && input.profile.maxToolRounds > 0;
   // In tools mode the code lookup is its own call, so the block gets no Code section.
   // One view for the packet and this turn's tools, so the registers are read once and both see the same turn.
@@ -259,34 +270,43 @@ export function messagePrompt({ system, sendAs, note, files: index, ...input }: 
   const lookups = turnLookups(input, view, index);
   const { search } = lookups;
   const message = sendAs ?? input.message;
+  const calls: { id: string; name: string; input: Record<string, string>; result: string }[] = [];
+  const jobsCall = jobs ? [{ id: JOBS_PREFETCH_ID, name: JOBS_TOOL.name, input: {}, result: jobs }] : [];
 
   if (!tools) {
-    const sent = [packetEmpty(packet.text) ? "" : packet.text, note ?? ""].filter(Boolean).join("\n\n");
-    const prompt = assemblePrompt({ system, packet: sent, recentTurns: packet.recentTurns, message });
-    if (!sent) prompt.messages.shift();
-    return { ...lookups, packet, sent, tokens: sent ? packet.tokens : 0, block: sent, prefetched: [], prompt, codeItems: packet.code };
+    const block = [packetEmpty(packet.text) ? "" : packet.text, note ?? ""].filter(Boolean).join("\n\n");
+    const prompt = assemblePrompt({ system, packet: block, recentTurns: packet.recentTurns, message });
+    if (!block) prompt.messages.shift();
+    return withCalls(packet, block, block ? packet.tokens : 0, jobsCall, prompt, lookups, packet.code);
   }
 
-  const calls: { id: string; name: string; query: string; result: string }[] = [];
   // Search runs whenever the packet would have searched and there's older history to search: an empty result is the
   // tool's own "No matches.", which tells the model as much as the block's not-found line did.
   const older = packet.recentTurns.length < (current?.turns.length ?? 0) || input.history.some((s) => s.id !== current?.id && s.turns.length);
-  if (packet.retrieved && older) calls.push({ id: PREFETCH_ID, name: SEARCH_TOOL.name, query: packet.resolution.query, result: search(packet.resolution.query) });
+  if (packet.retrieved && older) calls.push({ id: PREFETCH_ID, name: SEARCH_TOOL.name, input: { query: packet.resolution.query }, result: search(packet.resolution.query) });
   // Files, like the block's Code section, sit behind no history bar, and the search only comes along when the message
   // names something defined. It's the tool's own search on the message, so running it again gives the same text.
   const lookup = index ? fileSearch(index, { query: input.message }, input.profile) : undefined;
-  if (lookup?.items.length) calls.push({ id: FILES_PREFETCH_ID, name: FILES_TOOL.name, query: input.message, result: lookup.text });
+  if (lookup?.items.length) calls.push({ id: FILES_PREFETCH_ID, name: FILES_TOOL.name, input: { query: input.message }, result: lookup.text });
 
   const head = calls.length ? `${packet.head}\n\n${PREFETCH_NOTE}` : packetEmpty(packet.head) ? "" : packet.head;
   const block = [head, note ?? ""].filter(Boolean).join("\n\n");
   const prompt = assemblePrompt({ system, packet: block, recentTurns: packet.recentTurns, message });
   if (!block) prompt.messages.shift();
+  return withCalls(packet, block, estimateTokens(block), [...calls, ...jobsCall], prompt, lookups, lookup?.items ?? []);
+}
+
+/** The result with `calls` as one round of tool calls after the message, and in `sent` as text. */
+function withCalls(
+  packet: Packet, block: string, blockTokens: number, calls: MessagePromptResult["prefetched"], prompt: AssembledPrompt,
+  lookups: TurnLookups, codeItems: SymbolItem[],
+): MessagePromptResult {
   if (calls.length)
     prompt.prefetch = [
-      { role: "assistant", content: calls.map((c) => ({ type: "tool_use" as const, id: c.id, name: c.name, input: { query: c.query } })) },
+      { role: "assistant", content: calls.map((c) => ({ type: "tool_use" as const, id: c.id, name: c.name, input: c.input })) },
       { role: "user", content: calls.map((c) => ({ type: "tool_result" as const, tool_use_id: c.id, content: c.result })) },
     ];
-  const sent = [block, ...calls.map((c) => `${c.name} "${c.query}" returned:\n${c.result}`)].filter(Boolean).join("\n\n");
-  const prefetched = calls.map((c) => ({ id: c.id, name: c.name, input: { query: c.query }, result: c.result }));
-  return { ...lookups, packet, sent, tokens: estimateTokens(sent), block, prefetched, prompt, codeItems: lookup?.items ?? [] };
+  const flat = calls.map((c) => `${c.name}${c.input.query === undefined ? "" : ` "${c.input.query}"`} returned:\n${c.result}`);
+  const sent = [block, ...flat].filter(Boolean).join("\n\n");
+  return { ...lookups, packet, sent, tokens: blockTokens + (flat.length ? estimateTokens(flat.join("\n\n")) : 0), block, prefetched: calls, prompt, codeItems };
 }

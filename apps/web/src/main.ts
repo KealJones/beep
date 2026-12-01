@@ -5,7 +5,7 @@ import { ATTACHED, attachedNote, dayLabel, MODELS, PROFILE, replyText, rounds, s
 import * as Files from "./files.ts";
 import * as P from "./permissions.ts";
 import * as T from "./threads.ts";
-import { extractRules, importHooks, isHook, removeHook, saidIn, type Hook } from "@beep/core";
+import { extractRules, importHooks, isHook, jobHeadline, Jobs, removeHook, saidIn, type Hook, type Job } from "@beep/core";
 import * as Voice from "./voice.ts";
 import * as GH from "./github.ts";
 import * as R from "./remembered.ts";
@@ -96,6 +96,29 @@ const packetsLoaded = Files.loadPackets<Packets>()
     renderLog();
   });
 const threads: T.Thread[] = load("beep:threads", []);
+// Background jobs: core's Jobs registry, its records in IndexedDB. Sends wait for the load, so no job starts before the
+// saved ones are in. A failed load never saves over the stored records: this page's jobs still run, but aren't saved or
+// synced, and ids carry on from the last one this browser gave out.
+const jobs = new Jobs([], jobChanged);
+jobs.lastId = Number(localStorage.getItem("beep:job-id")) || 0;
+let jobsReady = false;
+const jobsLoaded = Files.loadJobs<Job[]>()
+  .then(
+    (saved) => {
+      jobs.adopt(saved ?? []);
+      jobsReady = true;
+    },
+    () => setStatus("Couldn't read background jobs from this browser's storage. New ones still run, but aren't saved until a reload can read the old ones."),
+  )
+  .finally(() => {
+    saveJobs();
+    placeJobs(); // Jobs a reload cut off get their record now.
+    renderJobs();
+    renderLog();
+  });
+function saveJobs() {
+  if (jobsReady) Files.saveJobs(jobs.list).catch(() => setStatus("Couldn't save background jobs to this browser's storage."));
+}
 const perms: P.Permissions = { ...P.DEFAULT_PERMISSIONS, ...load<Partial<P.Permissions>>("beep:permissions", {}) };
 // shortcut: undone rules live in this browser only; sync them with the chat if undo on one device should hold on all.
 const mutedRules: string[] = load("beep:muted-rules", []);
@@ -200,6 +223,19 @@ $("site-add").addEventListener("click", () => {
   renderRules();
 });
 
+/** "Always allow": saves the rule, so it's not asked again. A GitHub write remembers only its own grant (one repo + branch or action). */
+function remember(ask: Ask) {
+  P.remember(perms, ask);
+  savePerms();
+  renderRules();
+}
+/** An ask's Allow, Always allow (unless it asks every time) and Don't. */
+const askButtons = (ask: Ask, choose: (ok: boolean, always?: boolean) => void) => [
+  action("Allow", () => choose(true), true),
+  ...(ask.fresh ? [] : [action(ask.site ? `Always allow ${ask.site}` : "Always allow", () => choose(true, true))]),
+  action("Don't", () => choose(false)),
+];
+
 /** Shows an ask as a card in a chat log and waits for a tap. "Always" saves the rule, so it's not asked again. A cancelled turn counts as "Don't". */
 const approver = (where: HTMLElement, signal?: AbortSignal) => (ask: Ask) =>
   new Promise<boolean>((resolve) => {
@@ -209,18 +245,12 @@ const approver = (where: HTMLElement, signal?: AbortSignal) => (ask: Ask) =>
     if (ask.detail) card.append(el("pre", "", ask.detail));
     const acts = el("div", "acts");
     const choose = (ok: boolean, always = false) => {
-      if (always) {
-        P.remember(perms, ask);
-        savePerms();
-        renderRules();
-      }
+      if (always) remember(ask);
       acts.replaceWith(el("div", "done", ok ? (always ? `Allowed, and won't ask again for ${ask.grant ?? ask.site ?? P.TOOL_NAMES[ask.tool] ?? ask.tool}.` : "Allowed.") : "Not allowed."));
       resolve(ok);
     };
-    const yes = action("Allow", () => choose(true), true);
-    acts.append(yes);
-    if (!ask.fresh) acts.append(action(ask.site ? `Always allow ${ask.site}` : "Always allow", () => choose(true, true)));
-    acts.append(action("Don't", () => choose(false)));
+    const [yes, ...rest] = askButtons(ask, choose);
+    acts.append(yes!, ...rest);
     card.append(acts);
     row.append(card);
     where.append(row);
@@ -438,7 +468,7 @@ function signOut() {
 
 // One sync at a time; each one sends whatever is new by then.
 // Waits for the saved packets, so a startup pull or sync never works from a half-loaded set.
-let ghQueue: Promise<unknown> = packetsLoaded;
+let ghQueue: Promise<unknown> = Promise.all([packetsLoaded, jobsLoaded]);
 /** Threads with each turn's whole tool records in place of the trimmed copies they keep here. */
 async function withFullSteps(list: T.Thread[]): Promise<T.Thread[]> {
   return Promise.all(
@@ -463,6 +493,10 @@ function saveToGitHub(loud = false) {
       const hooksJson = JSON.stringify(hooks, null, 2);
       if (hooksJson !== (localStorage.getItem("beep:hooks-saved") ?? "[]")) sending["hooks.json"] = Files.toBase64(new TextEncoder().encode(hooksJson + "\n"));
       if (threads.length && threadsJson !== localStorage.getItem("beep:threads-saved")) sending["threads.json"] = Files.toBase64(new TextEncoder().encode(JSON.stringify(await withFullSteps(threads), null, 2) + "\n"));
+      // Background jobs' records go up the same way, whole, as one file.
+      const jobsJson = JSON.stringify(jobs.list, null, 2);
+      const jobsMark = hash(jobsJson); // A hash, not the list: localStorage has no room for a second copy.
+      if (jobsReady && jobs.list.length && jobsMark !== localStorage.getItem("beep:jobs-saved")) sending["jobs.json"] = Files.toBase64(new TextEncoder().encode(jobsJson + "\n"));
       // Turns saved from another browser come in first, so this save never writes over them. Note marks merge too.
       const marksBefore = JSON.stringify(noteMarks);
       const pulling = !replying();
@@ -490,6 +524,7 @@ function saveToGitHub(loud = false) {
       if (sending["threads.json"]) localStorage.setItem("beep:threads-saved", threadsJson);
       if (marksOut) localStorage.setItem("beep:note-marks-saved", marksOut);
       if (sending["hooks.json"]) localStorage.setItem("beep:hooks-saved", hooksJson);
+      if (sending["jobs.json"]) localStorage.setItem("beep:jobs-saved", jobsMark);
       ghSaved = new Date();
       renderGitHub();
     } catch (err) {
@@ -723,6 +758,9 @@ $("clear").addEventListener("click", async () => {
   if (!confirm("Delete the whole chat and its files (and the shell's git clones) from this browser? This can't be undone. Export first if you want a copy.")) return;
   GH.skipDays(ghEnv, history.map((s) => s.id));
   history.length = 0;
+  jobs.clear();
+  saveJobs();
+  renderJobs();
   localStorage.removeItem(FILES_KEY);
   await clearFiles().catch((e) => alert(`The shell's files couldn't be deleted: ${e?.message ?? e}`));
   for (const k of Object.keys(packets)) delete packets[k];
@@ -810,6 +848,10 @@ function addTurn(sessionId: string, turn: number, role: "user" | "assistant", co
   lastRow = row;
   for (const t of threads.filter((t) => t.wrap && t.after === row.dataset.key)) {
     log.append(recordCard(t));
+    lastRow = null;
+  }
+  for (const j of jobs.list.filter((j) => j.after === row.dataset.key)) {
+    log.append(jobCard(j));
     lastRow = null;
   }
 }
@@ -974,6 +1016,8 @@ function renderLog() {
     log.append(empty);
   }
   for (const s of history) s.turns.forEach((t, i) => addTurn(s.id, i, t.role, t.content, false));
+  // Jobs that ended during the reply still on its way: at the bottom until that reply is saved.
+  for (const j of jobs.list.filter((j) => j.status !== "running" && !j.after)) log.append(jobCard(j));
   log.scrollTop = log.scrollHeight;
 }
 
@@ -1007,6 +1051,107 @@ const sync = () => {
   input.style.height = "auto";
   input.style.height = `${input.scrollHeight}px`;
 };
+
+// ---------- Background jobs ----------
+
+/** A short fingerprint of a text (FNV-1a), to tell whether it changed since the last save. */
+const hash = (text: string) => {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
+  return (h >>> 0).toString(36) + text.length.toString(36);
+};
+const latestKey = () => {
+  const last = history.at(-1);
+  return last?.turns.length ? keyOf(last.id, last.turns.length - 1) : undefined;
+};
+/** Ended jobs with no place yet show after the latest message, and move there for good. */
+function placeJobs() {
+  const key = latestKey();
+  for (const j of jobs.list) {
+    if (j.status === "running" || j.after || !key) continue;
+    j.after = key;
+    log.querySelector(`[data-job="${j.id}"]`)?.remove();
+    log.append(jobCard(j));
+  }
+}
+
+/** A job started, ended or was stopped. Its record is posted where it came from; the model sees it with the next message. */
+function jobChanged(job: Job) {
+  if (job.status === "running") localStorage.setItem("beep:job-id", job.id);
+  else {
+    if (job.thread) job.threadAt = threads.find((t) => t.id === job.thread)?.turns.length ?? 0;
+    // During a reply the record waits at the bottom, and takes its place once that reply is saved.
+    if (replying()) log.append(jobCard(job));
+    else placeJobs();
+    if (job.thread && openThread?.id === job.thread) threadLog.append(jobCard(job)), (threadLog.scrollTop = threadLog.scrollHeight);
+    log.scrollTop = log.scrollHeight;
+    saveToGitHub();
+  }
+  saveJobs();
+  renderJobs();
+}
+
+/** A finished job's record: what ran, how it ended, and its output behind a tap. */
+function jobCard(job: Job) {
+  const card = el("details", "record job");
+  card.dataset.job = job.id;
+  const summary = el("summary");
+  const thread = job.thread && threads.find((t) => t.id === job.thread);
+  summary.append(el("b", "", jobHeadline(job) + (thread ? ` · side thread “${thread.title}”` : "")), el("code", "", `$ ${job.command}`));
+  card.classList.toggle("error", job.status !== "done");
+  card.append(summary, el("pre", "", job.output?.trim() || "(no output)"));
+  return card;
+}
+
+/**
+ * A job's ask (a GitHub write from its command) waits here, not in a chat log, since a redraw of the log or a switch of
+ * side thread would take a card there away. It shows on the job's row until answered, or until the job stops or times out.
+ */
+const jobAsks = new Map<string, { ask: Ask; answer: (ok: boolean, always?: boolean) => void }>();
+function approveJob(jobId: string, ask: Ask, signal: AbortSignal) {
+  return new Promise<boolean>((resolve) => {
+    if (signal.aborted) return resolve(false);
+    const answer = (ok: boolean, always = false) => {
+      if (!jobAsks.has(jobId)) return;
+      jobAsks.delete(jobId);
+      signal.removeEventListener("abort", no);
+      if (ok && always) remember(ask);
+      resolve(ok);
+      renderJobs();
+    };
+    const no = () => answer(false);
+    signal.addEventListener("abort", no, { once: true });
+    jobAsks.set(jobId, { ask, answer });
+    renderJobs();
+  });
+}
+
+/** The running jobs over each composer, each with a stop button and any ask it's waiting on. */
+function renderJobs() {
+  const running = jobs.running();
+  for (const box of [$("jobs"), $("thread-jobs")]) {
+    box.hidden = !running.length;
+    box.replaceChildren(
+      ...running.map((j) => {
+        const row = el("div", "job");
+        const stop = action("Stop", () => jobs.stop(j.id));
+        stop.setAttribute("aria-label", `Stop job ${j.id}`);
+        row.append(el("span", "spinner"), el("code", "", `Job ${j.id}: $ ${j.command}`), stop);
+        const pending = jobAsks.get(j.id);
+        if (!pending) return row;
+        const card = el("div", "approval");
+        card.append(el("b", "", `Job ${j.id}: ${pending.ask.label}`));
+        if (pending.ask.detail) card.append(el("pre", "", pending.ask.detail));
+        const acts = el("div", "acts");
+        acts.append(...askButtons(pending.ask, pending.answer));
+        card.append(acts);
+        const wrap = el("div", "job-ask");
+        wrap.append(row, card);
+        return wrap;
+      }),
+    );
+  }
+}
 
 /**
  * Sends run one after another, so the box never blocks: a message sent during a reply shows right away and goes out
@@ -1106,12 +1251,14 @@ async function reply(message: string, files: Attachment[], voice: boolean, apiKe
     };
     const model = modelSelect.value;
     const today = dayLabel(new Date());
+    await jobsLoaded;
     const result = await sendTurn(history, message, {
       apiKey, model, voice, rawTurns: Number(rawSelect.value), onStep, embed: await embedder(), review: reviewSelect.value === "on",
       permissions: perms, approve: approver(log, signal), spend,
       extraSessions: T.threadSessions(threads), note: T.threadsNote(threads, today),
-      attachments: files, mutedRules, notes: keptNotes(), signal, hooks, saveHooks,
+      attachments: files, mutedRules, notes: keptNotes(), signal, hooks, saveHooks, jobs, approveJob,
     });
+    saveJobs(); // The results it carried are marked seen now.
     if (files.length) await keepFiles(keyOf(result.sessionId, result.turn), files, result.sessionId, result.turn);
     // Whole tool records go to IndexedDB (and from there to GitHub); this browser's packets keep trimmed copies.
     if (result.steps.length) await Files.saveSteps(keyOf(result.sessionId, result.turn), result.steps).catch(() => {});
@@ -1124,6 +1271,8 @@ async function reply(message: string, files: Attachment[], voice: boolean, apiKe
     showTyping(false);
     addTurn(result.sessionId, result.turn, "user", message + attachedNote(files), false);
     addTurn(result.sessionId, result.turn + 1, "assistant", result.answer, true);
+    placeJobs();
+    saveJobs();
     log.scrollTop = log.scrollHeight;
     if (app.classList.contains("side-open")) renderSidebar();
     // A call reads the reply aloud, not what was said between tool calls.
@@ -1132,6 +1281,7 @@ async function reply(message: string, files: Attachment[], voice: boolean, apiKe
     pending.remove();
     live.remove();
     showTyping(false);
+    placeJobs();
     if (signal?.aborted) return null;
     // Put the message and its files back so nothing is lost.
     mainLane.state.failed = true;
@@ -1253,7 +1403,9 @@ function showThread(t: T.Thread) {
   quote.append(richText(t.parentText));
   parent.append(el("b", "", t.parentRole === "user" ? "You said" : "Beep said"), quote);
   threadLog.append(parent);
-  t.turns.forEach((turn, i) => addThreadTurn(t, i, false));
+  const records = (n: number) => jobs.list.filter((j) => j.thread === t.id && j.status !== "running" && j.threadAt === n).map(jobCard);
+  threadLog.append(...records(0));
+  t.turns.forEach((turn, i) => (addThreadTurn(t, i, false), threadLog.append(...records(i + 1))));
   if (t.wrap) threadLog.append(recordCard(t, false));
   threadLog.scrollTop = threadLog.scrollHeight;
   threadSync();
@@ -1317,10 +1469,15 @@ async function threadReply(t: T.Thread, message: string, files: Attachment[], ap
   if (shown()) threadLog.append(pending, liveRow), (threadPresence.textContent = "typing…");
   try {
     const wasWrapped = !!t.wrap;
+    await jobsLoaded;
+    const began = Date.now();
     const { steps } = await T.sendThreadTurn(t, history, threads, message, {
       apiKey, model: modelSelect.value, permissions: perms, approve: approver(threadLog), spend, attachments: files, mutedRules, notes: keptNotes(), embed: await embedder(), review: reviewSelect.value === "on", hooks, saveHooks,
-      onStep: (steps) => live.update(steps),
+      onStep: (steps) => live.update(steps), jobs, approveJob,
     });
+    // Jobs that ended while this reply was on its way show after it.
+    for (const j of jobs.list) if (j.thread === t.id && j.ended && j.ended >= began) j.threadAt = t.turns.length;
+    saveJobs();
     if (steps.length) await Files.saveSteps(`${t.id}#${t.turns.length - 2}`, steps).catch(() => {});
     if (!threads.includes(t)) threads.push(t);
     if (files.length) {
@@ -1336,6 +1493,7 @@ async function threadReply(t: T.Thread, message: string, files: Attachment[], ap
     else if (shown()) {
       addThreadTurn(t, t.turns.length - 2, false);
       addThreadTurn(t, t.turns.length - 1, true);
+      for (const j of jobs.list.filter((j) => j.thread === t.id && j.threadAt === t.turns.length)) threadLog.querySelector(`[data-job="${j.id}"]`)?.remove(), threadLog.append(jobCard(j));
     }
     if (shown()) (threadPresence.textContent = t.title), (threadLog.scrollTop = threadLog.scrollHeight);
     renderLog();

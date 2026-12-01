@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { PROFILES, type Hook, type Session } from "@beep/core";
+import { Jobs, PROFILES, type Hook, type Job, type Session } from "@beep/core";
 import { clearFiles, FILES_KEY, homeFiles, replaceHome, resetShell, runTool, type ToolContext } from "../src/tools.ts";
 import { tempDisk } from "./disk.ts";
 
@@ -235,4 +235,66 @@ test("add_hook adds a hook from the user's rule and saves; anything else is refu
   const old = await runTool("add_hook", { ...input, rule: "My dog Biscuit hates the vacuum." }, { ...c, said: undefined });
   assert.equal(old.isError, true);
   assert.equal(hooks.length, 1);
+});
+
+test("bash with background starts a job and returns at once; the job's record has the output and exit code", async () => {
+  resetShell();
+  const ended: Job[] = [];
+  const jobs = new Jobs([], (j) => j.status !== "running" && ended.push(j));
+  const { ctx: c } = ctx(undefined, { jobs: jobs.at() });
+  const r = await runTool("bash", { command: "sleep 0.2; echo built > /home/out.txt; cat /home/out.txt; ls /nope", background: true }, c);
+  assert.equal(r.isError, false);
+  assert.equal(r.label, "$ sleep 0.2; echo built > /home/out.txt; cat /home/out.txt; ls /nope (background job 1)");
+  assert.match(r.output, /^Started background job 1: sleep 0\.2;/);
+  assert.equal(jobs.running().length, 1);
+  assert.match((await runTool("job_status", {}, c)).output, /job 1 is running/);
+  while (!ended.length) await new Promise((done) => setTimeout(done, 20));
+  const job = ended[0]!;
+  assert.equal(job.status, "failed");
+  assert.equal(job.exitCode, 2);
+  assert.equal(job.output, "built\n\nstderr:\nls: /nope: No such file or directory\n");
+  assert.match((await runTool("job_status", { id: "1" }, c)).output, /^Background job 1 failed \(exit 2\)/);
+  // A command in the turn still sees what the job wrote.
+  assert.equal((await runTool("bash", { command: "cat /home/out.txt" }, c)).output, "built\n");
+});
+
+test("Stop halts the job's shell: what came after never runs", async () => {
+  resetShell();
+  const jobs = new Jobs([]);
+  const { ctx: c, disk } = ctx(undefined, { jobs: jobs.at() });
+  await runTool("bash", { command: "sleep 1; echo late > /home/after.txt", background: true }, c);
+  await new Promise((done) => setTimeout(done, 100));
+  assert.equal(jobs.stop("1"), true);
+  assert.equal(jobs.list[0]!.status, "stopped");
+  await new Promise((done) => setTimeout(done, 1500));
+  assert.equal(fs.existsSync(path.join(disk.root, "home/after.txt")), false);
+  const { ctx: bare } = ctx();
+  const r = await runTool("bash", { command: "sleep 1", background: true }, bare);
+  assert.equal(r.isError, true);
+  assert.match(r.output, /Background jobs aren't available here/);
+});
+
+test("a job's ask waits on approveJob, and Stop answers it no instead of leaving the job waiting", async () => {
+  resetShell();
+  const jobs = new Jobs([]);
+  let asked: { id: string; label: string; signal: AbortSignal } | undefined;
+  const turnAsks: string[] = [];
+  const { ctx: c, disk } = ctx(undefined, {
+    jobs: jobs.at(),
+    approve: async (a) => (turnAsks.push(a.label), true),
+    // Never answered by the user: only the job's signal can end it.
+    approveJob: (id, a, signal) => new Promise((resolve) => ((asked = { id, label: a.label, signal }), signal.addEventListener("abort", () => resolve(false)))),
+  });
+  await runTool("bash", { command: "git init /repos/demo && cd /repos/demo && echo a > a && git add a && git commit -m one" }, c);
+  await disk.git.addRemote({ fs: disk.fs, dir: "/repos/demo", remote: "origin", url: "https://github.com/k/demo.git" });
+  await runTool("bash", { command: "cd /repos/demo && git push; echo after > /home/pushed.txt", background: true }, c);
+  while (!asked) await new Promise((done) => setTimeout(done, 20));
+  assert.equal(asked.id, "1");
+  assert.match(asked.label, /Push 1 commit to main in k\/demo/);
+  assert.deepEqual(turnAsks, [], "never the turn's approve");
+  jobs.stop("1");
+  assert.equal(asked.signal.aborted, true);
+  await new Promise((done) => setTimeout(done, 300));
+  assert.equal(jobs.list[0]!.status, "stopped");
+  assert.equal(fs.existsSync(path.join(disk.root, "home/pushed.txt")), false);
 });

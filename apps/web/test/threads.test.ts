@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Session } from "@beep/core";
+import { Jobs, JOBS_PREFETCH_ID, type Session } from "@beep/core";
 import { sendTurn } from "../src/chat.ts";
 import { newThread, sendThreadTurn, threadSessions, threadsNote, turnText, wrapUp } from "../src/threads.ts";
 import { PINNED_SYSTEM } from "./pinned.ts";
@@ -109,4 +109,20 @@ test("attachments go to the model as image and document blocks, and the saved tu
     { type: "text", text: "what is this?" },
   ]);
   assert.equal(history[0]!.turns[0]!.content, "what is this?\n\n[Attached: cat.jpg, menu.pdf]");
+});
+
+test("a side thread's turn gets its own jobs' results as a job_status call, and marks them seen there only", async () => {
+  const t = newThread(`${day}#0`, "user", "Clone the big repo?", now);
+  const jobs = new Jobs([]);
+  jobs.at(t.id).start("git clone big/repo", async () => ({ output: "Cloned.", exitCode: 0 }));
+  jobs.at().start("echo main", async () => ({ output: "main", exitCode: 0 }));
+  await new Promise((r) => setTimeout(r, 5));
+  const api = fakeApi("It cloned fine.");
+  await sendThreadTurn(t, [], [t], "did it work?", { apiKey: "k", model: "m", now, fetch: api.fetch, jobs });
+  const result = api.bodies[0].messages.at(-1).content.at(-1);
+  assert.equal(result.tool_use_id, JOBS_PREFETCH_ID);
+  assert.match(result.content, /job 1 finished \(exit 0\)[^\n]*: git clone big\/repo\n {2}Output:\n {2}Cloned\.$/);
+  assert.doesNotMatch(result.content, /echo main/, "the main chat's own job isn't the thread's");
+  assert.deepEqual(jobs.at(t.id).report().ids, []);
+  assert.deepEqual(jobs.at().report().ids, ["1", "2"], "the main chat hasn't seen either");
 });

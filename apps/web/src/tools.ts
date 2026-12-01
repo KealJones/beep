@@ -7,7 +7,7 @@
 // Files (workspace.ts): /home and /repos (git clones) are kept in this browser (IndexedDB) between chats; /tmp and
 // the rest live for the page. git and gh are Squiggle's (gitcli.js, ghcli.js) on isomorphic-git and Beep's GitHub sign-in.
 
-import { addHook, canHook, commandDir, FileIndexCache, firingHooks, hookCommand, recall, REMEMBER_TOOL, rememberResult, runLookup, searchFiles, searchHistory, type FileIndex, type FileSearchInput, type Embed, type Hook, type Profile, type Session, type TurnLookups } from "@beep/core";
+import { addHook, canHook, commandDir, FileIndexCache, firingHooks, hookCommand, jobStarted, jobStatus, recall, REMEMBER_TOOL, rememberResult, runLookup, searchFiles, searchHistory, type FileIndex, type FileSearchInput, type Embed, type Hook, type JobDesk, type Profile, type Session, type TurnLookups } from "@beep/core";
 import { calculate } from "./calc.ts";
 import * as GH from "./github.ts";
 import { runGit } from "./gitcli.js";
@@ -20,6 +20,9 @@ export const FILES_KEY = "beep:files";
 
 // The tool definitions live in core, so the evals offer the same ones.
 export { BASH_DESCRIPTION, toolDefs } from "@beep/core";
+
+/** How long a background job may run; a command in the turn gets a minute. */
+export const JOB_LIMIT_MS = 30 * 60_000;
 
 export const HELP: Record<string, string> = {
   all: `Custom commands here (each has --help):
@@ -98,6 +101,13 @@ export interface ToolContext {
   firing?: Hook[];
   /** The user messages an add_hook rule may come from (core's ruleSources). None: add_hook refuses every rule. */
   said?: string[];
+  /** This turn's place in the job registry (core's Jobs.at); without it, a bash call asking for the background is refused. */
+  jobs?: JobDesk;
+  /**
+   * Asks the user about a background job's GitHub write, away from the turn (it may come long after the turn ended),
+   * until `signal` aborts. Absent: a job's GitHub writes are refused.
+   */
+  approveJob?: (jobId: string, ask: ops.Ask, signal: AbortSignal) => Promise<boolean>;
 }
 
 /** One index cache per disk, so a turn only rereads the files that changed since the last one. */
@@ -171,6 +181,11 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
     if (r.added) ctx.saveHooks?.();
     return { output: r.text, isError: false, label: `${r.added ? "added a hook" : "hook already there"}: ${r.hook.when} ${r.hook.match}, run ${r.hook.run}` };
   }
+  if (name === "job_status")
+    return ctx.jobs
+      ? { output: jobStatus(ctx.jobs, input), isError: false, label: input.id ? `checked background job ${input.id}` : "checked background jobs" }
+      : { output: "Background jobs aren't available here.", isError: true, label: "job_status" };
+  if (name === "bash" && input.background === true) return background(String(input.command ?? "").trim(), ctx);
   if (name === "bash") return bash(String(input.command ?? "").trim(), ctx);
   // The call is the note: once the turn is saved, remembered.ts reads it back from the turn's tool record.
   if (name === REMEMBER_TOOL.name) return { ...rememberResult(input), label: `remembered “${input.topic ?? ""}: ${input.value ?? ""}”` };
@@ -275,14 +290,47 @@ export async function clearFiles(disk?: Disk) {
   resetShell();
 }
 
+const EMPTY_COMMAND = "The command was empty. Put the whole shell line in command, e.g. ls /home or man.";
+const shellLabel = (command: string) => `$ ${command.replace(/\s+/g, " ").slice(0, 80)}`;
+
 async function bash(command: string, ctx: ToolContext): Promise<ToolRun> {
-  const label = `$ ${command.replace(/\s+/g, " ").slice(0, 80)}`;
-  if (!command) return { output: "The command was empty. Put the whole shell line in command, e.g. ls /home or man.", isError: true, label };
+  const label = shellLabel(command);
+  if (!command) return { output: EMPTY_COMMAND, isError: true, label };
+  const r = await shell(command, ctx, 60_000);
+  if ("error" in r) return { output: r.error, isError: true, label };
+  // The whole output, like Squiggle: keeping it short (head, grep, > /tmp/x) is the model's job.
+  const head = [r.output, r.exitCode ? `exit code ${r.exitCode}` : ""].filter(Boolean).join("\n") || "(no output)";
+  // What the hooks ran goes last, outside the command's own output, so a pipe or redirect can't swallow it.
+  const ran = r.fired.length ? ` · ${r.fired.length} ${r.fired.length === 1 ? "hook" : "hooks"}${r.fired.some((f) => f.stopped) ? ", stopped" : ""}` : "";
+  const output = withHooks(head, r.fired);
+  return { output, isError: false, label: `${r.exitCode ? `${label} (exit ${r.exitCode})` : label}${ran}` };
+}
+
+/** A command's output with what its hooks ran after it. */
+const withHooks = (output: string, fired: Fired[]) => (fired.length ? [output.trimEnd(), ...fired.map(hookReport)].join("\n\n") : output);
+
+/** Starts the command as a background job and returns at once; the job's record is posted when it ends. */
+function background(command: string, ctx: ToolContext): ToolRun {
+  const label = `${shellLabel(command)} (background)`;
+  if (!command) return { output: EMPTY_COMMAND, isError: true, label };
+  if (!ctx.jobs) return { output: "Background jobs aren't available here. Run it without background.", isError: true, label };
+  const job = ctx.jobs.start(command, async (stop, job) => {
+    // Stop or the time limit ends the shell, and any ask it's waiting on.
+    const signal = AbortSignal.any([stop, AbortSignal.timeout(JOB_LIMIT_MS)]);
+    const approve = ctx.approveJob && ((ask: ops.Ask) => ctx.approveJob!(job.id, ask, signal));
+    const r = await shell(command, { ...ctx, approve }, JOB_LIMIT_MS, signal);
+    return "error" in r ? { output: r.error, exitCode: 1 } : { output: withHooks(r.output, r.fired), exitCode: r.exitCode };
+  });
+  return { output: jobStarted(job), isError: false, label: `${shellLabel(command)} (background job ${job.id})` };
+}
+
+/** Runs one command line in a fresh shell on the shared files: stdout, then stderr marked as such, and the exit code. */
+async function shell(command: string, ctx: ToolContext, limitMs: number, signal?: AbortSignal): Promise<{ output: string; exitCode: number; fired: Fired[] } | { error: string }> {
   let L: JustBash;
   try {
     L = await loadShell();
   } catch (e) {
-    return { output: (e as Error).message, isError: true, label };
+    return { error: (e as Error).message };
   }
   let disk: Disk;
   try {
@@ -291,28 +339,22 @@ async function bash(command: string, ctx: ToolContext): Promise<ToolRun> {
     await ops.mkdirp(disk.fs, "/home");
     await ops.mkdirp(disk.fs, "/repos");
   } catch (e) {
-    return { output: `The shell's files couldn't open (this browser may block storage here): ${(e as Error)?.message ?? e}`, isError: true, label };
+    return { error: `The shell's files couldn't open (this browser may block storage here): ${(e as Error)?.message ?? e}` };
   }
   tmpFs ??= new L.InMemoryFs({ "/tmp/.keep": "" });
   const fs = new WorkspaceFs(disk, tmpFs, links);
   await fs.refreshIndex();
   const hooks = hookRunner(L.defineCommand, ctx.firing ?? []);
-  const shell = new L.Bash({ fs, cwd: "/home", env: { HOME: "/home" }, customCommands: [...commands(L.defineCommand, ctx, disk), hooks.command], executionLimits: { maxExecutionTimeMs: 60_000 } } as never);
+  const sh = new L.Bash({ fs, cwd: "/home", env: { HOME: "/home" }, customCommands: [...commands(L.defineCommand, ctx, disk), hooks.command], executionLimits: { maxExecutionTimeMs: limitMs } } as never);
   let r: { stdout: string; stderr: string; exitCode: number };
   try {
-    r = await shell.exec(hooks.wrappers + command);
+    r = await sh.exec(hooks.wrappers + command, signal ? { signal } : undefined);
   } catch (e) {
     r = { stdout: "", stderr: String((e as Error)?.message ?? e), exitCode: 1 };
   }
   // LightningFS saves to IndexedDB after 500 ms idle; a reload inside that would lose the writes.
   await disk.fs.promises.flush?.().catch(() => {});
-  // The whole output, like Squiggle: keeping it short (head, grep, > /tmp/x) is the model's job.
-  const parts = [r.stdout, r.stderr && `stderr:\n${r.stderr}`, r.exitCode ? `exit code ${r.exitCode}` : ""].filter(Boolean);
-  // What the hooks ran goes last, outside the command's own output, so a pipe or redirect can't swallow it.
-  const ran = hooks.fired.length ? ` · ${hooks.fired.length} ${hooks.fired.length === 1 ? "hook" : "hooks"}${hooks.fired.some((f) => f.stopped) ? ", stopped" : ""}` : "";
-  const head = parts.join("\n") || "(no output)";
-  const output = hooks.fired.length ? [head.trimEnd(), ...hooks.fired.map(hookReport)].join("\n\n") : head;
-  return { output, isError: false, label: `${r.exitCode ? `${label} (exit ${r.exitCode})` : label}${ran}` };
+  return { output: [r.stdout, r.stderr && `stderr:\n${r.stderr}`].filter(Boolean).join("\n"), exitCode: r.exitCode, fired: hooks.fired };
 }
 
 // ── Hooks ────────────────────────────────────────────────────────────────

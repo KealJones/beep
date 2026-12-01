@@ -1,7 +1,7 @@
 // One chat turn: build the packet from history, send it to Claude, and add both turns to history.
 // No DOM here, so the test can run it in Node with a fake fetch.
 
-import { estimateTokens, hooksIn, LAST_ROUND_NOTE, messagePrompt, parseHook, PROFILES, REMEMBER_TOOL, REVIEW_MODEL, reviewNote, reviewRequest, REVISE_NOTE, ruleSources, systemPrompt, withNote, type CostCall, type Embed, type Hook, type Note, type Profile, type Session } from "@beep/core";
+import { estimateTokens, hooksIn, LAST_ROUND_NOTE, messagePrompt, parseHook, PROFILES, REMEMBER_TOOL, REVIEW_MODEL, reviewNote, reviewRequest, REVISE_NOTE, ruleSources, systemPrompt, withNote, type CostCall, type Embed, type Hook, type Jobs, type Note, type Profile, type Session } from "@beep/core";
 import { bashRule, costOf, usageOf, decide, DEFAULT_PERMISSIONS, githubRule, offeredTools, siteOf, spentLastHour, type Permissions, type Spend, type Usage } from "./permissions.ts";
 import { fileIndex, filesLabel, gapList, runTool, toolDefs, type ToolContext } from "./tools.ts";
 
@@ -66,7 +66,7 @@ export interface TurnOptions {
   mutedRules?: string[];
   /** Notes the remember tool saved and the user kept (remembered.ts); the packet shows them like the rule noter's. */
   notes?: Note[];
-  /** Cancels the turn: the call throws and history is left as it was. */
+  /** Cancels the turn: the call throws and history is left as it was. Background jobs it started keep running. */
   signal?: AbortSignal;
   /** The reviewer gate (Settings, off by default): a cheaper model checks the reply before it's shown (reviewTurn). */
   review?: boolean;
@@ -74,6 +74,14 @@ export interface TurnOptions {
   hooks?: Hook[];
   /** Called when add_hook changes `hooks`, to save them. */
   saveHooks?: () => void;
+  /**
+   * The background-job registry. A turn hands the model its place's report (running jobs, unseen results) as a
+   * job_status call, starts jobs there, and marks what it carried as seen once the turn is saved. Without it, a bash
+   * call asking for the background is refused.
+   */
+  jobs?: Jobs;
+  /** Shows a background job's ask (a GitHub write) where it survives the chat being redrawn, until `signal` aborts. */
+  approveJob?: (jobId: string, ask: Ask, signal: AbortSignal) => Promise<boolean>;
 }
 
 /** A file sent with a message: base64 data, as the Messages API takes it. */
@@ -167,11 +175,12 @@ export async function sendTurn(history: Session[], message: string, opts: TurnOp
   // core's systemPrompt, the code the evals run, describing the tools the turn defines.
   const system = systemPrompt({ tools: toolDefs(opts.model), today, notes: opts.voice ? [VOICE_NOTE] : [] });
   // core's messagePrompt, the code the evals run: a packet that found nothing older isn't sent at all.
-  const { packet, block, prefetched, tokens, prompt, search, registers, resolve } = messagePrompt({ system, history: searchable, message, profile, currentSessionId: today, embed: opts.embed, note: opts.note, mutedRules: opts.mutedRules, notes: opts.notes, files: await fileIndex(opts.disk, opts.store) });
+  const desk = opts.jobs?.at("main");
+  const { packet, block, prefetched, tokens, prompt, search, registers, resolve } = messagePrompt({ system, history: searchable, message, profile, currentSessionId: today, embed: opts.embed, note: opts.note, jobs: desk?.report().text, mutedRules: opts.mutedRules, notes: opts.notes, files: await fileIndex(opts.disk, opts.store) });
   const messages: unknown[] = [...prompt.messages];
   withAttachments(messages, opts.attachments);
   messages.push(...prompt.prefetch);
-  const toolCtx: ToolContext = { history: searchable, profile, store: opts.store, disk: opts.disk, fetch: opts.fetch, embed: opts.embed, search, registers, resolve, said: ruleSources(history.flatMap((s) => s.turns), message) };
+  const toolCtx: ToolContext = { history: searchable, profile, store: opts.store, disk: opts.disk, fetch: opts.fetch, embed: opts.embed, search, registers, resolve, said: ruleSources(history.flatMap((s) => s.turns), message), jobs: desk };
   const first = [...messages];
   const { answer, steps, calls } = await reviewTurn(await runModel(prompt.system, messages, opts, toolCtx), { rules: packet.rules, message, system: prompt.system, messages: first, opts, toolCtx });
   // What stood in for the history: the packet and the turns sent raw (the cost meter takes these out for a classic chat).
@@ -180,16 +189,17 @@ export async function sendTurn(history: Session[], message: string, opts: TurnOp
   let session = history.find((s) => s.id === today);
   if (!session) history.push((session = { id: today, date: today, turns: [] }));
   session.turns.push({ role: "user", content: message + attachedNote(opts.attachments) }, { role: "assistant", content: answer });
+  desk?.done();
   return { answer, packet: block, prefetch: prefetchSteps(prefetched), packetTokens: tokens, rawTurns: packet.recentTurns.length, sessionId: today, turn: session.turns.length - 2, steps, calls, context };
 }
 
 /** The packet's prefetched calls as steps, labeled the way the same tools label the model's own calls. */
-export const prefetchSteps = (calls: { id: string; name: string; input: { query: string }; result: string }[]): Step[] =>
+export const prefetchSteps = (calls: { id: string; name: string; input: Record<string, string>; result: string }[]): Step[] =>
   calls.map((c) => ({
     tool: c.name,
     id: c.id,
     input: c.input,
-    label: c.name === "search_history" ? `searched past chats for “${c.input.query}”` : filesLabel(c.input),
+    label: c.name === "search_history" ? `searched past chats for “${c.input.query}”` : c.name === "job_status" ? "checked background jobs" : filesLabel(c.input as { query: string }),
     output: c.result,
   }));
 
@@ -433,25 +443,35 @@ async function gated(name: string, input: Record<string, unknown>, perms: Permis
   const command = String(input.command ?? "");
   const firing = name === "bash" ? hooksIn(opts.hooks ?? [], command) : [];
   const rule = name === "bash" ? bashRule(perms, command, firing) : decide(perms, name, input);
-  const label = name === "bash" ? `$ ${command.replace(/\s+/g, " ").slice(0, 80)}` : name;
+  const label = name === "bash" ? startLabel({ name, input }) : name;
   if (rule === "deny") return { output: "The user's settings block this tool.", isError: true, label };
   // recall asks as search_history, so "Always allow" remembers that rule.
   if (rule === "ask" && !(await opts.approve?.(askFor(name, input, firing, hook?.hook)))) return { output: "The user said no to this.", isError: true, label };
   // A push or GitHub write inside the command asks on its own; `fresh` (workflow changes) asks even after "Always allow".
   // "Always allow" there remembers that one grant (repo + branch, or repo + action), not every GitHub write.
-  const askGitHub = async (ask: { label: string; detail: string; grant?: string; fresh?: boolean; branch?: string }) => {
+  // A background job's asks come long after this turn, so they go to approveJob, never to this turn's approve.
+  type GitHubAsk = { label: string; detail: string; grant?: string; fresh?: boolean; branch?: string };
+  const askGitHub = (prompt: (ask: Ask) => Promise<boolean>) => async (ask: GitHubAsk) => {
     const r = githubRule(perms, ask);
     if (r !== "ask") return r === "allow";
-    return Boolean(await opts.approve?.({ tool: "github_write", ...ask }));
+    return Boolean(await prompt({ tool: "github_write", ...ask }));
   };
-  return runTool(name, input, { ...ctx, approve: opts.approve ? askGitHub : undefined, hooks: opts.hooks, saveHooks: opts.saveHooks, firing });
+  const job = opts.approveJob;
+  return runTool(name, input, {
+    ...ctx,
+    approve: opts.approve ? askGitHub(opts.approve) : undefined,
+    approveJob: job ? (id, ask, signal) => askGitHub((a) => job(id, a, signal))(ask) : undefined,
+    hooks: opts.hooks,
+    saveHooks: opts.saveHooks,
+    firing,
+  });
 }
 
 /** The ask for one tool call. A command shows the hooks that may run with it. */
 function askFor(name: string, input: Record<string, unknown>, firing: Hook[], hook?: Hook): Ask {
   if (name === "bash") {
     const hooks = firing.map((h) => `${h.when} \`${h.match}\`: ${h.run}`).join("\n");
-    return { tool: name, label: "Run this command?", detail: String(input.command ?? "") + (hooks ? `\n\nWith ${firing.length === 1 ? "this hook" : "these hooks"} from your rules:\n${hooks}` : "") };
+    return { tool: name, label: input.background === true ? "Run this command in the background?" : "Run this command?", detail: String(input.command ?? "") + (hooks ? `\n\nWith ${firing.length === 1 ? "this hook" : "these hooks"} from your rules:\n${hooks}` : "") };
   }
   // Every time, with no "Always allow": a hook keeps running in later chats.
   if (hook) return { tool: name, label: "Add this hook?", detail: `Rule: "${hook.rule}"\n${hook.when === "before" ? "Before" : "After"}: ${hook.match}${hook.scope === "everywhere" ? "" : ` (in ${hook.scope})`}\nRuns: ${hook.run}`, fresh: true };
@@ -493,9 +513,9 @@ export function serverResult(content: unknown): Pick<Step, "output" | "isError">
 }
 
 /** What a call shows while it runs, before its tool names it. */
-function startLabel(b: Block): string {
+function startLabel(b: Pick<Block, "name" | "input">): string {
   const input = b.input ?? {};
-  if (b.name === "bash") return `$ ${String(input.command ?? "").replace(/\s+/g, " ").slice(0, 80)}`;
+  if (b.name === "bash") return `$ ${String(input.command ?? "").replace(/\s+/g, " ").slice(0, 80)}${input.background === true ? " (background)" : ""}`;
   if (b.name === "search_history") return `searching past chats for “${input.query ?? ""}”`;
   if (b.name === REMEMBER_TOOL.name) return `saving a note: ${input.topic ?? ""}`;
   if (b.name === "recall") return `recalling ${gapList(input.gaps)}`;
