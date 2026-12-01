@@ -144,6 +144,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .packet-chip {
   margin: 3px 4px 0; border: 0; background: none; padding: 2px 4px; font-size: 0.72rem; color: var(--muted); display: inline-flex; align-items: center; gap: 4px;
 }
+.packet-chip[hidden] { display: none; }
 .packet-chip svg { width: 12px; height: 12px; }
 .packet-chip[aria-expanded="true"] { color: var(--accent); }
 .packet {
@@ -249,6 +250,7 @@ dialog a { color: var(--accent); }
 @media (hover: hover) { .bubble { -webkit-user-select: text; user-select: text; } }
 .menu { position: fixed; z-index: 30; min-width: 150px; padding: 4px; border-radius: 12px; background: var(--bg); border: 1px solid var(--line); box-shadow: 0 8px 30px rgb(0 0 0 / 0.2); }
 .menu button { display: block; width: 100%; text-align: left; padding: 9px 12px; border: 0; border-radius: 8px; background: none; color: inherit; font: inherit; }
+.menu button[hidden] { display: none; }
 .menu button:hover, .menu button:focus-visible { background: color-mix(in srgb, var(--accent) 15%, transparent); }
 .reader { display: flex; align-items: center; gap: 2px; width: fit-content; margin: 0 auto 8px; padding: 4px 4px 4px 14px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel); box-shadow: var(--shadow); font-size: 0.85rem; touch-action: manipulation; }
 .reader[hidden] { display: none; }

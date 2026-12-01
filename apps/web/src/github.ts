@@ -4,7 +4,7 @@
 // No DOM here, so the test can run it in Node with a fake fetch.
 
 import type { CostCall, Session } from "@beep/core";
-import { trimSteps, type Step } from "./chat.ts";
+import { replyText, rounds, trimSteps, type Step } from "./chat.ts";
 
 // shortcut: borrows Squiggle's relay and GitHub App (it already allows kealjones.com); give Beep its own
 // App and relay if it should show its own name on the GitHub sign-in page.
@@ -267,19 +267,26 @@ function dayMarkdown(s: Session, packets: Packets): string {
     const ticks = "`".repeat(Math.max(3, ...[...text.matchAll(/`+/g)].map((m) => m[0].length + 1)));
     return `${ticks}text\n${text}\n${ticks}`;
   };
+  const calls = (steps: Step[]) => {
+    const text = steps.map((x) => (x.output === undefined ? callLine(x) : `${callLine(x)}\n${x.output}`)).join("\n\n");
+    out.push(`<details><summary>${steps.length} tool ${steps.length === 1 ? "call" : "calls"}</summary>`, "", fence(text), "", "</details>", "");
+  };
   const out = [`# ${s.id}`, ""];
   s.turns.forEach((t, i) => {
-    out.push(`**${t.role === "user" ? "You" : "Beep"}**`, "", t.content, "");
     const p = packets[keyOf(s.id, t.role === "user" ? i : i - 1)];
+    // Like the chat: what Beep said between tool calls, each with the calls after it, then the reply.
+    const said = t.role === "assistant" && p?.steps?.some((x) => x.text) ? rounds(p.steps) : undefined;
+    for (const r of said ?? []) {
+      if (r.text) out.push("**Beep**", "", r.text, "");
+      calls(r.steps);
+    }
+    out.push(`**${t.role === "user" ? "You" : "Beep"}**`, "", said ? replyText(t.content, p!.steps!) : t.content, "");
     if (p && t.role === "user") {
       // The packet block, then each call made for the model before it saw the message, like the answer's tool calls.
       const calls = (p.prefetch ?? []).map((x) => `${x.tool} ${JSON.stringify(x.input ?? {})}\n${x.output ?? ""}`).join("\n\n");
       out.push(`<details><summary>${packetLabel(p)}${p.model ? ` · ${p.model}` : ""}</summary>`, "", fence(p.text), ...(calls ? ["", fence(calls)] : []), "", "</details>", "");
     }
-    if (p?.steps?.length && t.role === "assistant") {
-      const steps = p.steps.map((x) => (x.output === undefined ? callLine(x) : `${callLine(x)}\n${x.output}`)).join("\n\n");
-      out.push(`<details><summary>${p.steps.length} tool ${p.steps.length === 1 ? "call" : "calls"}</summary>`, "", fence(steps), "", "</details>", "");
-    }
+    if (p?.steps?.length && t.role === "assistant" && !said) calls(p.steps);
   });
   return out.join("\n");
 }

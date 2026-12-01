@@ -1,7 +1,7 @@
 // The page: a texting-style chat, a settings dialog, and a sidebar for topics and your data.
 
 import { compareCost, MINUTE, priceOf, type CostTurn, type Session } from "@beep/core";
-import { ATTACHED, attachedNote, dayLabel, MODELS, PROFILE, sendTurn, trimSteps, type Ask, type Attachment, type Step } from "./chat.ts";
+import { ATTACHED, attachedNote, dayLabel, MODELS, PROFILE, replyText, rounds, sendTurn, trimSteps, type Ask, type Attachment, type Step } from "./chat.ts";
 import * as Files from "./files.ts";
 import * as P from "./permissions.ts";
 import * as T from "./threads.ts";
@@ -705,13 +705,17 @@ function addTurn(sessionId: string, turn: number, role: "user" | "assistant", co
   }
   // Consecutive bubbles from one side group like a text thread: only the last keeps its tail.
   if (lastRow?.classList.contains(role)) lastRow.querySelector(".bubble")?.classList.remove("last");
+  const packet = packets[keyOf(sessionId, role === "user" ? turn : turn - 1)];
+  // What the model said between tool calls comes first, a bubble each with the calls after it, then the reply.
+  const steps = role === "assistant" ? packet?.steps : undefined;
+  const said = steps?.some((s) => s.text) ? rounds(steps) : undefined;
+  for (const r of said ?? []) log.append(roundRow(r).row);
   const row = el("div", `row ${role}`);
   row.dataset.key = keyOf(sessionId, turn);
   const bubble = el("div", `bubble last${animate ? "" : " still"}`);
-  bubble.append(richText(content.replace(ATTACHED, "")));
+  bubble.append(richText((said ? replyText(content, steps!) : content).replace(ATTACHED, "")));
   row.append(bubble);
   if (ATTACHED.test(content)) showSavedFiles(row, row.dataset.key);
-  const packet = packets[keyOf(sessionId, role === "user" ? turn : turn - 1)];
   if (packet && role === "user") {
     const empty = "Nothing older matched, so no packet went to the model, only today's latest turns and your message.";
     const parts = peek(`<path d="M21 16V8l-9-5-9 5v8l9 5 9-5zM3.3 7L12 12l8.7-5M12 22V12"/>`, GH.packetLabel(packet), packet.text || (packet.prefetch?.length ? "" : empty));
@@ -724,7 +728,7 @@ function addTurn(sessionId: string, turn: number, role: "user" | "assistant", co
       row.append(chip, ...(packet.text ? [box] : []), calls);
     } else row.append(...parts);
   }
-  if (packet?.steps?.length && role === "assistant") row.append(...toolCalls(packet.steps).parts);
+  if (steps?.length && !said) row.append(...toolCalls(steps).parts);
   // A rule the packet will pin from now on says so under the message, with undo, so a stray "always" can't stick unseen.
   if (role === "user") for (const rule of extractRules(content)) row.append(ruleChip(rule));
   const branches = threads.filter((t) => t.parent === row.dataset.key && t.turns.length);
@@ -802,6 +806,47 @@ function toolCalls(steps: readonly Step[]) {
   };
   update(steps);
   return { parts: [chip, list], update };
+}
+
+/** One thing the model said between tool calls, as its own bubble, with the chip for the calls after it. */
+function roundRow(r: { text?: string; steps: readonly Step[] }, animate = false) {
+  const row = el("div", "row assistant");
+  if (r.text) {
+    const bubble = el("div", `bubble${animate ? "" : " still"}`);
+    bubble.append(richText(r.text));
+    row.append(bubble);
+  }
+  const calls = toolCalls(r.steps);
+  row.append(...calls.parts);
+  return { row, update: calls.update };
+}
+
+/**
+ * A running turn's tool calls, under `anchor` (the typing bubble) like a finished reply's. Once the model says
+ * something between calls, each thing it says shows above as its own bubble with the calls after it, as the finished
+ * turn will show them.
+ */
+function liveTurn(anchor: HTMLElement) {
+  const lead = toolCalls([]);
+  anchor.append(...lead.parts);
+  const shown: { row: HTMLElement; update: (steps: readonly Step[]) => void }[] = [];
+  const update = (steps: readonly Step[]) => {
+    const groups = rounds(steps);
+    groups.forEach((g, i) => {
+      if (groups.length === 1 && !g.text) return lead.update(g.steps);
+      if (!shown[i]) {
+        // The calls made before it said anything move up into their own row, above its first bubble.
+        if (!g.text) {
+          const row = el("div", "row assistant");
+          row.append(...lead.parts);
+          shown[i] = { row, update: lead.update };
+        } else shown[i] = roundRow(g, true);
+        anchor.before(shown[i]!.row);
+      }
+      shown[i]!.update(g.steps);
+    });
+  };
+  return { update, remove: () => shown.forEach((s) => s.row.remove()) };
 }
 
 /** A small chip under a bubble that opens a monospace box. */
@@ -950,10 +995,10 @@ async function reply(message: string, files: Attachment[], voice: boolean, apiKe
   // A reply that just landed goes above this message, which waited below it.
   log.append(pending);
   showTyping(true);
+  // Tool calls show live under the typing bubble, counting up as each starts, and what it says between them shows
+  // above as bubbles; the header just says typing.
+  const live = liveTurn(log.querySelector<HTMLElement>(".typing-row")!);
   try {
-    // Tool calls show live under the typing bubble, counting up as each starts; the header just says typing.
-    const live = toolCalls([]);
-    log.querySelector(".typing-row")?.append(...live.parts);
     const onStep = (steps: readonly Step[]) => {
       const pinned = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
       live.update(steps);
@@ -975,14 +1020,17 @@ async function reply(message: string, files: Attachment[], voice: boolean, apiKe
     saveChat();
     if (!voice) saveToGitHub(); // A call saves once the reply has been spoken.
     pending.remove();
+    live.remove();
     showTyping(false);
     addTurn(result.sessionId, result.turn, "user", message + attachedNote(files), false);
     addTurn(result.sessionId, result.turn + 1, "assistant", result.answer, true);
     log.scrollTop = log.scrollHeight;
     if (app.classList.contains("side-open")) renderSidebar();
-    return result.answer;
+    // A call reads the reply aloud, not what was said between tool calls.
+    return replyText(result.answer, result.steps);
   } catch (err) {
     pending.remove();
+    live.remove();
     showTyping(false);
     if (signal?.aborted) return null;
     // Put the message and its files back so nothing is lost.
@@ -1114,13 +1162,15 @@ function showThread(t: T.Thread) {
 
 function addThreadTurn(t: T.Thread, i: number, animate: boolean) {
   const turn = t.turns[i]!;
+  const steps = turn.role === "assistant" ? t.steps?.[i - 1] : undefined;
+  const said = steps?.some((s) => s.text) ? rounds(steps) : undefined;
+  for (const r of said ?? []) threadLog.append(roundRow(r).row);
   const row = el("div", `row ${turn.role}`);
   const bubble = el("div", `bubble last${animate ? "" : " still"}`);
-  bubble.append(richText(turn.content.replace(ATTACHED, "")));
+  bubble.append(richText((said ? replyText(turn.content, steps!) : turn.content).replace(ATTACHED, "")));
   row.append(bubble);
   if (ATTACHED.test(turn.content)) showSavedFiles(row, `${t.id}#${i}`);
-  const steps = turn.role === "assistant" ? t.steps?.[i - 1] : undefined;
-  if (steps?.length) row.append(...toolCalls(steps).parts);
+  if (steps?.length && !said) row.append(...toolCalls(steps).parts);
   threadLog.append(row);
 }
 
@@ -1159,10 +1209,9 @@ async function threadReply(t: T.Thread, message: string, files: Attachment[], ap
     if (shown()) putBack(threadInput, message), threadFiles.restore([...threadFiles.files, ...files]);
     return;
   }
-  // Tool calls show live under the message while Beep works, the same list the finished reply keeps.
-  const live = toolCalls([]);
+  // Tool calls show live under the message while Beep works, the same list and bubbles the finished reply keeps.
   const liveRow = el("div", "row assistant");
-  liveRow.append(...live.parts);
+  const live = liveTurn(liveRow);
   if (shown()) threadLog.append(pending, liveRow), (threadPresence.textContent = "typing…");
   try {
     const wasWrapped = !!t.wrap;
@@ -1178,6 +1227,7 @@ async function threadReply(t: T.Thread, message: string, files: Attachment[], ap
     }
     saveThreads();
     pending.remove();
+    live.remove();
     liveRow.remove();
     // The person may have opened another thread while this one waited; its log isn't on screen then.
     if (shown() && wasWrapped) showThread(t);
@@ -1190,6 +1240,7 @@ async function threadReply(t: T.Thread, message: string, files: Attachment[], ap
   } catch (err) {
     threadLane.state.failed = true;
     pending.remove();
+    live.remove();
     liveRow.remove();
     if (shown()) {
       putBack(threadInput, message);
@@ -1315,6 +1366,8 @@ function openMenu(bubble: HTMLElement, x: number, y: number) {
   menuText = bubble.innerText;
   menuRow = bubble.closest<HTMLElement>(".row");
   menuSource = (menuRow?.dataset.key && T.turnText(history, menuRow.dataset.key)) ?? menuText;
+  // What was said between tool calls isn't a turn of its own, so there's nothing to branch from.
+  menu.querySelector<HTMLElement>('[data-act="branch"]')!.hidden = !menuRow?.dataset.key;
   menu.hidden = false;
   menu.style.left = `${Math.max(8, Math.min(x, innerWidth - menu.offsetWidth - 8))}px`;
   menu.style.top = `${Math.max(8, Math.min(y, innerHeight - menu.offsetHeight - 8))}px`;
