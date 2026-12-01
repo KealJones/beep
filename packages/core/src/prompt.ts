@@ -60,9 +60,13 @@ export interface MessagePromptInput extends BuildPacketInput {
   note?: string;
 }
 
-/** Said on a forced last round (tools off), so the model reports where it got to instead of returning nothing. */
+/**
+ * Said on a forced last round (tools off): the evals' round cap, or the retry after an empty reply in the web chat and
+ * the evals. It asks for the answer, not a status report: LFM3 1.7B read the old "what you did, where it stands, and
+ * what's left" literally and wrote reports that hedged instead of answering.
+ */
 export const LAST_ROUND_NOTE =
-  "No more tool calls this turn. Reply to the user now in plain text: what you did, where it stands, and what's left.";
+  "No more tool calls this turn. Answer the user's message now in plain text, from what you found: lead with the answer. If it isn't in what you found, say so plainly. Only if the work was cut off partway, add one short line at the end on what's left.";
 
 /** The messages with a note added to the end of the last user message (or as one), for that one request only. */
 export function withNote<T extends { role: string; content: unknown }>(messages: T[], note: string): T[] {

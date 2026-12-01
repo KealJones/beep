@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type Anthropic from "@anthropic-ai/sdk";
-import { buildPacket, PREFETCH_ID, PREFETCH_NOTE, PROFILES, searchHistory, TRUST_NOTE, type Session } from "@beep/core";
+import { buildPacket, LAST_ROUND_NOTE, PREFETCH_ID, PREFETCH_NOTE, PROFILES, searchHistory, TRUST_NOTE, type Session } from "@beep/core";
 import type { Question } from "../src/longmemeval.ts";
 import { firstMessages } from "../src/arms.ts";
 import { embedderFor } from "../src/embedder.ts";
@@ -118,6 +118,9 @@ test("every packet reader request stays valid through search rounds; with no sea
       else assert.ok(!r.tools && !JSON.stringify(r.messages).includes("tool_use"));
     }
     if (maxToolRounds) assert.equal(readers.at(-1)!.toolChoice, "none");
+    // The forced last round, and only it, ends with core's last-round note, which asks for the answer.
+    const ends = readers.map((r) => JSON.stringify(r.messages.at(-1)!.content).endsWith(JSON.stringify({ type: "text", text: LAST_ROUND_NOTE }) + "]"));
+    assert.deepEqual(ends, readers.map((_, i) => Boolean(maxToolRounds) && i === readers.length - 1));
     // The estimate's searches use the question, not the packet head.
     if (maxToolRounds) assert.match(JSON.stringify(readers[1]!.messages), /"query":"Current date: [^"]*Where is my sister moving\?"/);
   }

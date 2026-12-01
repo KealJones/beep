@@ -3,7 +3,7 @@ import { test } from "node:test";
 import fs from "node:fs";
 import path from "node:path";
 import type { Session } from "@beep/core";
-import { PREFETCH_ID } from "@beep/core";
+import { LAST_ROUND_NOTE, PREFETCH_ID } from "@beep/core";
 import { dayLabel, sendTurn, trimSteps } from "../src/chat.ts";
 import { DEFAULT_PERMISSIONS } from "../src/permissions.ts";
 import { tempDisk } from "./disk.ts";
@@ -242,8 +242,10 @@ test("a reply that ends with no text after tool calls is asked again with tools 
   const result = await sendTurn(history, "did I mention a vacuum?", { apiKey: "k", model: "m", now, fetch: api.fetch });
   assert.equal(api.sent.length, 3);
   assert.deepEqual(api.sent[2]!.tool_choice, { type: "none" });
-  // The empty reply isn't sent back; the retry ends on the tool result again.
+  // The empty reply isn't sent back; the retry ends on the tool result again, then the last-round note.
   assert.equal(api.sent[2]!.messages.at(-1)!.role, "user");
+  assert.deepEqual((api.sent[2]!.messages.at(-1)!.content as { text?: string }[]).at(-1), { type: "text", text: LAST_ROUND_NOTE });
+  assert.ok(!api.sent.slice(0, 2).some((r) => JSON.stringify(r.messages).includes(LAST_ROUND_NOTE)), "not while tools are on");
   assert.equal(result.answer, "Nothing about a vacuum yet.");
 });
 
@@ -276,7 +278,7 @@ test("an empty reply with no tool calls of its own gets one retry with tools off
   assert.equal(sent.length, 2);
   assert.equal(sent[0]!.tool_choice, undefined);
   assert.deepEqual(sent[1]!.tool_choice, { type: "none" });
-  assert.match(JSON.stringify(sent[1]!.messages.at(-1)), /No more tool calls this turn/);
+  assert.deepEqual((sent[1]!.messages.at(-1)!.content as { text?: string }[]).at(-1), { type: "text", text: LAST_ROUND_NOTE });
   // The empty reply isn't kept in the conversation sent back.
   assert.equal(sent[1]!.messages.length, sent[0]!.messages.length);
 });
