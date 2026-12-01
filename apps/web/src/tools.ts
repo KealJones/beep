@@ -102,6 +102,12 @@ For a web search use the web_search tool; for a page curl can't reach, the web_f
   files from cdn.jsdelivr.net. npm install <pkg> pins the exact version in package.json.
   Scripts run through this shell (pre/post scripts too), so they work when their commands do: node, node --test,
   npm, git, and the ordinary shell commands.`,
+  tsc: `tsc [args]: the real TypeScript compiler, at the version this project's package-lock.json (or package.json)
+  pins, loaded from esm.sh. Type definitions (lib.*.d.ts, packages' own .d.ts and @types/*) are read from the CDN
+  at the lockfile's versions as tsc asks for them: no node_modules. Every tsc flag works (-p, --noEmit, -b, …);
+  output and exit codes are tsc's. With no typescript in the project: npx -p typescript@5.9.3 tsc ….`,
+  npx: `npx [-p pkg@version] <command> [args]: tsc (and the other commands here) at the project's version; any other
+  package's bin runs in node from esm.sh at the lockfile's version (latest if it isn't there). Nothing installs.`,
   bc: `echo "EXPR" | bc -l   (or bc "EXPR"): maths with decimals; also 15% of 240, $1,200 * 3, sqrt(2).
   bash's own $((…)) is whole numbers only.`,
 };
@@ -475,6 +481,9 @@ function commands(defineCommand: JustBash["defineCommand"], ctx: ToolContext, di
   const tenv: T.CmdEnv = { fetch: doFetch, runJs, transform: ctx.transform };
   const node = cmd("node", (argv, c) => T.node(argv, c, tenv));
   const npm = cmd("npm", (argv, c) => T.npm(argv, c, tenv, HELP.npm!));
+  const toolCmds: T.Tools = { tsc: T.tsc };
+  const tsc = cmd("tsc", (argv, c) => T.tsc(argv, c, tenv));
+  const npx = cmd("npx", (argv, c) => T.npx(argv, c, tenv, toolCmds));
 
   // bc: decimals and percentages (bash's own $((…)) is integers only: 5*5/129 → 0).
   const bc = cmd("bc", async (argv, c) => {
@@ -495,7 +504,7 @@ function commands(defineCommand: JustBash["defineCommand"], ctx: ToolContext, di
     return say(HELP[page ?? "all"].trim());
   });
 
-  return [git, gh, curl, wiki, node, npm, bc, man];
+  return [git, gh, curl, wiki, node, npm, npx, tsc, bc, man];
 }
 
 /** A page's readable text: no scripts, styles or hidden parts. Browser only (DOMParser). */

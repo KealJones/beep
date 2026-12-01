@@ -10,7 +10,7 @@ const w = window as unknown as Record<string, unknown>;
 /** Runs a line in the shell: stdout, stderr and the exit code apart (stderr goes through a file to keep them apart). */
 w.sh = async (command: string, cwd = "/home") => {
   const t0 = performance.now();
-  const r = await runTool("bash", { command: `cd ${cwd} && { ${command}\n} 2>/tmp/.parity-err; echo "__exit $?"` }, ctx as never);
+  const r = await runTool("bash", { command: `cd ${cwd} && ( ${command}\n) 2>/tmp/.parity-err; echo "__exit $?"` }, ctx as never);
   const m = /__exit (\d+)\n?$/.exec(r.output);
   const stdout = m ? r.output.slice(0, m.index) : r.output;
   const err = await runTool("bash", { command: "cat /tmp/.parity-err; rm -f /tmp/.parity-err" }, ctx as never);

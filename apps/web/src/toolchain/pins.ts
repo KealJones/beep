@@ -149,7 +149,8 @@ export function ownerOf(layout: Layout, path: string): { dir: string; pkg: Pkg; 
     const dir = path.slice(0, i + 14) + after.slice(0, n).join("/");
     const pkg = layout.packages[dir];
     if (pkg) return { dir, pkg, rel: after.slice(n).join("/") };
-    i = path.lastIndexOf("/node_modules/", i - 1);
+    // lastIndexOf(…, -1) searches from 0 again: stop after the one at the start.
+    i = i > 0 ? path.lastIndexOf("/node_modules/", i - 1) : -1;
   }
   return null;
 }

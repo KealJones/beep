@@ -15,7 +15,8 @@ export interface Io {
   get?(url: string): Promise<Resp | null>;
 }
 export type CdnStat = { dir: boolean; size: number };
-type Listing = { files: Map<string, number>; dirs: Set<string> };
+/** A package's files (path → size), its folders, and each folder's names ("" is the package folder). */
+type Listing = { files: Map<string, number>; dirs: Set<string>; names: Map<string, Set<string>> };
 
 const text = (b: Uint8Array) => new TextDecoder().decode(b);
 const unreachable = (what: string) => Object.assign(new Error(`EIO: couldn't reach the CDN for ${what}`), { code: "EIO" });
@@ -32,8 +33,23 @@ export function parseListing(json: string): Listing {
   };
   walk(j.files ?? []);
   const dirs = new Set<string>();
-  for (const f of files.keys()) for (let d = f; d.includes("/"); ) dirs.add((d = d.slice(0, d.lastIndexOf("/"))));
-  return { files, dirs };
+  const names = new Map<string, Set<string>>([["", new Set()]]);
+  const add = (d: string, n: string) => {
+    let s = names.get(d);
+    if (!s) names.set(d, (s = new Set()));
+    s.add(n);
+  };
+  for (const f of files.keys()) {
+    for (let d = f; ; ) {
+      const i = d.lastIndexOf("/");
+      add(i < 0 ? "" : d.slice(0, i), d.slice(i + 1));
+      if (i < 0) break;
+      d = d.slice(0, i);
+      if (dirs.has(d)) break;
+      dirs.add(d);
+    }
+  }
+  return { files, dirs, names };
 }
 
 export class CdnFs {
@@ -152,10 +168,7 @@ export class CdnFs {
 
   private readdirWith(p: string, l: Listing | null, o: { rel: string } | null): string[] | null {
     const names = new Set(this.vdirs.get(p) ?? []);
-    if (l && o) {
-      const pre = o.rel ? o.rel + "/" : "";
-      for (const f of [...l.files.keys(), ...l.dirs]) if (f.startsWith(pre) && f.length > pre.length) names.add(f.slice(pre.length).split("/")[0]!);
-    }
+    if (l && o) for (const n of l.names.get(o.rel) ?? []) names.add(n);
     if (!names.size && !(o && l && (!o.rel || l.dirs.has(o.rel))) && !this.vdirs.has(p)) return null;
     return [...names].sort();
   }
@@ -218,6 +231,32 @@ export class CdnFs {
     return (await this.pending.get(key)) as Uint8Array | null;
   }
 
+  /** Paths read from the CDN so far (files), for a run to remember and fetch up front next time. */
+  fetched(): string[] {
+    return [...this.data.entries()].filter(([, v]) => v).map(([k]) => k);
+  }
+
+  /** Reads these paths side by side (async fetch, `n` at a time), so later sync reads hit the cache. */
+  async prefetch(paths: string[], n = 24): Promise<void> {
+    const todo = [...new Set(paths)].filter((p) => !this.data.has(p));
+    let i = 0;
+    const lane = async () => {
+      while (i < todo.length) {
+        const p = todo[i++]!;
+        await this.readFile(p).catch(() => null);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(n, todo.length) }, lane));
+  }
+
+  /** Files of the package at `dir` whose path inside it matches `re` (its list fetched first). */
+  async filesOf(dir: string, re: RegExp): Promise<string[]> {
+    const pkg = this.layout.packages[dir];
+    if (!pkg || pkg.link) return [];
+    const l = await this.listingAsync(dir, pkg).catch(() => null);
+    return l ? [...l.files.keys()].filter((f) => re.test(f)).map((f) => `${dir}/${f}`) : [];
+  }
+
   /** The package folder name for a node_modules path's package (for messages). */
   static nameOf(dir: string) {
     return nameAt(dir);
@@ -226,19 +265,25 @@ export class CdnFs {
 
 /** The Worker's fetchers: a sync XMLHttpRequest (allowed in Workers) and fetch. */
 export function browserIo(): Io {
+  const tracing = () => (globalThis as { __beep_trace?: boolean }).__beep_trace;
   return {
     getSync(url) {
+      const t0 = performance.now();
+      const trace = tracing();
+      if (trace) console.error("GET", url);
       try {
         const x = new XMLHttpRequest();
         x.open("GET", url, false);
         x.responseType = "arraybuffer";
         x.send();
+        if (trace) console.error(" ->", x.status, Math.round(performance.now() - t0), "ms");
         return { status: x.status, body: new Uint8Array(x.response as ArrayBuffer) };
       } catch {
         return null;
       }
     },
     async get(url) {
+      if (tracing()) console.error("GET (async)", url);
       try {
         const r = await fetch(url);
         return { status: r.status, body: new Uint8Array(await r.arrayBuffer()) };

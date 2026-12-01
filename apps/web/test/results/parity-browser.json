@@ -10,6 +10,13 @@
      "stderr": "",
      "exit": 0,
      "ms": 20419
+    },
+    "tsc --checkJs (typescript via npx -p)": {
+     "cmd": "npx -p typescript@5.9.3 tsc --noEmit --allowJs --checkJs --skipLibCheck --target es2022 --module esnext --moduleResolution bundler --lib es2023,dom src/cache.js src/quant.js src/tokenizer.js",
+     "stdout": "src/cache.js(10,41): error TS2741: Property 'key' is missing in type '{}' but required in type '{ key: string; cacheName?: string; size?: number; }'.\nsrc/cache.js(71,61): error TS2339: Property 'size' does not exist on type 'ByteSource | { name: string; size: number; rangeIgnored: boolean; read(offset: number, length: number, { onBytes, signal }?: { onBytes?: (got: number) => void; signal?: AbortSignal; }): Promise<...>; stream(offset: any, { signal }?: {}): Promise<...>; }'.\n  Property 'size' does not exist on type 'ByteSource'.\nsrc/cache.js(81,15): error TS2339: Property 'rangeIgnored' does not exist on type 'ByteSource | { name: string; size: number; rangeIgnored: boolean; read(offset: number, length: number, { onBytes, signal }?: { onBytes?: (got: number) => void; signal?: AbortSignal; }): Promise<...>; stream(offset: any, { signal }?: {}): Promise<...>; }'.\n  Property 'rangeIgnored' does not exist on type 'ByteSource'.\nsrc/cache.js(81,35): error TS2339: Property 'stream' does not exist on type 'ByteSource | { name: string; size: number; rangeIgnored: boolean; read(offset: number, length: number, { onBytes, signal }?: { onBytes?: (got: number) => void; signal?: AbortSignal; }): Promise<...>; stream(offset: any, { signal }?: {}): Promise<...>; }'.\n  Property 'stream' does not exist on type 'ByteSource'.\nsrc/gguf.js(65,28): error TS2339: Property 'signal' does not exist on type '{}'.\nsrc/gguf.js(67,89): error TS2339: Property 'abort' does not exist on type 'Response'.\nsrc/gguf.js(90,9): error TS2339: Property 'abort' does not exist on type 'Response'.\nsrc/gguf.js(98,11): error TS2339: Property 'abort' does not exist on type 'Response'.\nsrc/gguf.js(101,95): error TS2339: Property 'abort' does not exist on type 'Response'.\nsrc/gguf.js(168,56): error TS2339: Property 'skip' does not exist on type '{ chunk?: number; }'.\nsrc/tokenizer.js(36,97): error TS2339: Property 'length' does not exist on type 'string | number'.\n  Property 'length' does not exist on type 'number'.\nsrc/tokenizer.js(36,125): error TS2339: Property 'length' does not exist on type 'string | number'.\n  Property 'length' does not exist on type 'number'.\nsrc/tokenizer.js(36,139): error TS2339: Property 'length' does not exist on type 'string | number'.\n  Property 'length' does not exist on type 'number'.\nsrc/tokenizer.js(93,97): error TS2339: Property 'length' does not exist on type 'string | number'.\n  Property 'length' does not exist on type 'number'.\n",
+     "stderr": "",
+     "exit": 2,
+     "ms": 14779
     }
    }
   },
@@ -22,6 +29,27 @@
      "stderr": "No potion-base-8M under /repos/beep/evals/data/models; run evals/scripts/fetch-embedders.sh. Packets skip the embedding gate.\nNo potion-base-8M under /repos/beep/evals/data/models; run evals/scripts/fetch-embedders.sh. Packets skip the embedding gate.\nNo potion-base-8M under /repos/beep/evals/data/models; run evals/scripts/fetch-embedders.sh. Packets skip the embedding gate.\n",
      "exit": 0,
      "ms": 26396
+    },
+    "tsc -p .": {
+     "cmd": "npx tsc -p .",
+     "stdout": "",
+     "stderr": "",
+     "exit": 0,
+     "ms": 57204
+    },
+    "tsc --noEmit (broken file)": {
+     "cmd": "printf 'const n: number = \"x\";\\nexport {};\\n' > packages/core/src/zz-parity.ts && npx tsc --noEmit -p .; r=$?; rm packages/core/src/zz-parity.ts; exit $r",
+     "stdout": "packages/core/src/zz-parity.ts(1,7): error TS2322: Type 'string' is not assignable to type 'number'.\n",
+     "stderr": "",
+     "exit": 2,
+     "ms": 34616
+    },
+    "tsc -b": {
+     "cmd": "npx tsc -b",
+     "stdout": "",
+     "stderr": "",
+     "exit": 0,
+     "ms": 5320
     }
    }
   },
@@ -34,6 +62,25 @@
      "stderr": "Squiggle: no GPU yet, asking again Unable to find a compatible GPU.\nSquiggle: no GPU yet, asking again Unable to find a compatible GPU. This issue might be because your computer doesn't have a GPU\nSquiggle: no GPU yet, asking again Unable to find a compatible GPU. This issue might be because your computer doesn't have a GPU\nSquiggle: no GPU yet, asking again Unable to find a compatible GPU. This issue might be because your computer doesn't have a GPU\nSquiggle: no GPU yet, asking again Unable to find a compatible GPU. This issue might be because your computer doesn't have a GPU\nSquiggle: the GPU was lost with prompt reuse on; it stays off until the page is reloaded.\n",
      "exit": 0,
      "ms": 17338
+    },
+    "tsc --checkJs (typescript via npx -p)": {
+     "cmd": "npx -p typescript@5.9.3 tsc --noEmit --allowJs --checkJs --skipLibCheck --target es2022 --module nodenext --moduleResolution nodenext --lib es2023,dom app/src/find.js app/src/calc.js scripts/vendor.mjs",
+     "stdout": "app/src/find.js(99,13): error TS2339: Property 'test' does not exist on type 'RegExp | { web_search: number; } | { wiki_lookup: number; } | { fetch_url: number; } | { read_file: number; } | { list_files: number; } | { grep: number; } | { write_file: number; } | { edit_file: number; read_file: number; } | ... 18 more ... | { ...; }'.\n  Property 'test' does not exist on type '{ web_search: number; }'.\napp/src/find.js(117,66): error TS2339: Property 'test' does not exist on type 'RegExp | { web_search: number; } | { wiki_lookup: number; } | { fetch_url: number; } | { read_file: number; } | { list_files: number; } | { grep: number; } | { write_file: number; } | { edit_file: number; read_file: number; } | ... 18 more ... | { ...; }'.\n  Property 'test' does not exist on type '{ web_search: number; }'.\napp/src/prefetch.js(165,39): error TS2339: Property 'boost' does not exist on type '{ id: string; kind: string; ts: any; ref: any; question: string; answer: string; text: string; }'.\nscripts/vendor.mjs(11,42): error TS2307: Cannot find module 'node:fs' or its corresponding type declarations.\n",
+     "stderr": "",
+     "exit": 2,
+     "ms": 4463
+    }
+   }
+  },
+  "vite-app": {
+   "sha": "fixture",
+   "cases": {
+    "tsc --noEmit": {
+     "cmd": "npx tsc --noEmit",
+     "stdout": "",
+     "stderr": "",
+     "exit": 0,
+     "ms": 4955
     }
    }
   }

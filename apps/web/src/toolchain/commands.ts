@@ -7,7 +7,7 @@
 import { BUILTINS, ESM, findDeps, globalsFor, link, remoteUrl, scan, servedVersion, splitSpec, TS_FILE, usesModules, type Loader } from "../esm.ts";
 import { FS_SPECS, fsCall, fsPromisesShim, fsShim, snapshot, type FsLike } from "../nodefs.ts";
 import type { Job, OnFs } from "../runner.ts";
-import { dirOf, join, pinsFile, resolveUrl, summary, wanted } from "./pins.ts";
+import { dirOf, esmUrl, findPkg, join, pinsFile, resolveUrl, splitName, summary, wanted, withPins, type Layout } from "./pins.ts";
 import { bundleForRun, buildErrors, type EsbuildApi } from "./bundle.ts";
 import { bareImport, loadEsbuild, loadProject, stripTypes, type Project } from "./project.ts";
 import { addResult, emptyResult, footer, NODE_TEST_SRC, RESULT_MARK, takeResult, type FileResult } from "./testapi.ts";
@@ -26,7 +26,14 @@ export type CmdEnv = {
   transform?: (code: string, path: string) => Promise<string>;
   /** esbuild (esbuild-wasm from jsDelivr in the page when left out). */
   esbuild?: () => Promise<EsbuildApi>;
+  /** The URL of workerlib.ts for the Worker (liburl.ts, built by Vite, when left out). */
+  libUrl?: () => Promise<string>;
 };
+
+const libUrlOf = (env: CmdEnv) => (env.libUrl ? env.libUrl() : import("./liburl.ts").then((m) => m.default));
+
+/** A bigger copy for the toolchain than plain node gets: a project's sources (node_modules and .git aren't copied). */
+export const TOOL_SNAP = { entries: 20000, bytes: 96 << 20, file: 16 << 20 };
 
 /**
  * node:crypto: esm.sh's (unenv) for what it has (randomBytes, randomUUID, webcrypto), plus createHash, createHmac,
@@ -181,7 +188,6 @@ export function createRequire(from) {
   req.cache = {};
   return req;
 }
-globalThis.require ??= createRequire("/");
 export const builtinModules = ${JSON.stringify([...BUILTINS])};
 export const isBuiltin = (s) => builtinModules.includes(String(s).replace(/^node:/, ""));
 export default { ...(base.default ?? base), createRequire, builtinModules, isBuiltin };`;
@@ -216,7 +222,7 @@ export async function prepareModule(
   args: string[],
   c: ShellCtx,
   env: CmdEnv,
-  more: { builtins?: (url: (s: string) => string) => Record<string, string>; wrap?: (main: string) => string; project?: Project | null; bundle?: boolean } = {},
+  more: { builtins?: (url: (s: string) => string) => Record<string, string>; wrap?: (main: string) => string; project?: Project | null; bundle?: boolean; layout?: Layout } = {},
 ): Promise<Prepared> {
   const texts = [code];
   const imported: Record<string, string> = {};
@@ -273,8 +279,15 @@ export async function prepareModule(
     const notes = [...(loader.unpinned ?? [])].map(([name, v]) =>
       `node: ${name} isn't in package.json, so this loaded ${v ? `its latest version, ${name}@${v}` : "its latest version (esm.sh didn't say which)"}; npm install ${name} pins it`);
     const roots = [c.cwd, where, "/tmp", ...(project ? [project.root] : [])];
-    const snap = await snapshot(fs, c.cwd, roots, imported);
-    const pre = `${NODE_GLOBALS}\nawait import(${JSON.stringify(fsUrl)});\nawait import(${JSON.stringify(moduleUrl)});\n${globalsFor(texts.join("\n") + (more.wrap ? "\nprocess" : ""), file ? [file, ...args] : args, c.cwd)}`;
+    const snap = await snapshot(fs, c.cwd, roots, imported, project ? TOOL_SNAP : undefined);
+    // With a project, node_modules reads come from the CDN at the lockfile's versions (cdnfs.ts in workerlib).
+    const layout = more.layout ?? project?.layout;
+    const cdnSetup = layout
+      ? `await import(${JSON.stringify(await libUrlOf(env))});\nglobalThis.__beep_cdn = new globalThis.__beep_lib.CdnFs(${JSON.stringify(layout)}, globalThis.__beep_lib.browserIo(), { auto: ${layout.source !== "package-lock.json"} });`
+      : "";
+    // Debugging aid: with /tmp/beep-trace present, every CDN request is printed to stderr.
+    const trace = (await exists(c)("/tmp/beep-trace")) ? "globalThis.__beep_trace = true;\n" : "";
+    const pre = `${trace}${NODE_GLOBALS}\n${cdnSetup}\nawait import(${JSON.stringify(fsUrl)});\nawait import(${JSON.stringify(moduleUrl)});\n${globalsFor(texts.join("\n") + (more.wrap ? "\nprocess" : ""), file ? [file, ...args] : args, c.cwd)}`;
     return { job: { pre, main, snap }, onFs: (op, a) => fsCall(fs, c.cwd, op, a), notes, cleanup };
   } catch (e) {
     cleanup();
@@ -297,7 +310,9 @@ async function requireHead(code: string, from: string, loader: Loader): Promise<
     lines.push(`import * as __beep_req${i} from ${JSON.stringify(url)}; (globalThis.__beep_required ??= {})[${JSON.stringify(spec)}] = __beep_req${i};`);
     i++;
   }
-  return lines.length ? lines.join("\n") + "\n" : "";
+  // esbuild's __require and bare require() in bundled CommonJS look for a global require.
+  lines.push(`globalThis.require ??= (await import(${JSON.stringify(loader.builtins!.module)})).createRequire(${JSON.stringify(from)});`);
+  return lines.join("\n") + "\n";
 }
 
 const withNotes = (r: Result, notes: string[]) => (notes.length ? { ...r, stderr: notes.join("\n") + "\n" + r.stderr } : r);
@@ -454,6 +469,132 @@ export async function nodeTest(o: NodeOpts, c: ShellCtx, env: CmdEnv): Promise<R
   out.push(footer(total, performance.now() - t0));
   if (total.failures.length) out.push(`\n✖ failing tests:\n\n${total.failures.map((f) => `✖ ${f}`).join("\n")}`);
   return { stdout: out.join("\n") + "\n", stderr: err.length ? err.join("\n") + "\n" : "", exitCode: total.fail ? 1 : 0 };
+}
+
+// ── tsc and npx ──────────────────────────────────────────────────────────
+
+/** Runs generated tool code as a node program in the project (node_modules from the CDN). */
+async function runScript_(script: string, c: ShellCtx, env: CmdEnv, project: Project | null, layout: Layout | undefined, ms = 10 * 60_000): Promise<Result> {
+  let prep: Prepared;
+  try {
+    prep = await prepareModule(script, null, [], c, env, { project, layout });
+  } catch (e) {
+    return fail((e as Error).message);
+  }
+  // Debugging aid: /tmp/beep-trace holding a number of ms cuts the run short there (and turns on the trace).
+  const cut = Number((await c.fs.readFile("/tmp/beep-trace").catch(() => "")).trim());
+  try {
+    return withNotes(await env.runJs(prep.job, cut > 0 ? cut : ms, prep.onFs), prep.notes);
+  } finally {
+    prep.cleanup();
+  }
+}
+
+/** The project's copy of a package as Node would find it from cwd, or one pinned by npx -p name@version. */
+function toolPackage(project: Project | null, cwd: string, name: string, pinned?: string): { layout: Layout; dir: string; version: string } | null {
+  let layout = project?.layout;
+  if (pinned) {
+    const root = project?.root ?? cwd;
+    const base = layout ?? { root, source: "package.json" as const, packages: {}, skipped: [], workspaces: [] };
+    const dir = `${root === "/" ? "" : root}/node_modules/${name}`;
+    layout = { ...base, packages: { ...base.packages, [dir]: { name, version: pinned } } };
+    return { layout, dir, version: pinned };
+  }
+  const found = layout && findPkg(layout, cwd, name);
+  return found && !found.pkg.link ? { layout: layout!, dir: found.dir, version: found.pkg.version } : null;
+}
+
+const NOT_INSTALLED = (name: string, bin: string) =>
+  `${bin}: ${name} isn't in this project (package.json / package-lock.json). npm install -D ${name} pins it, or run npx -p ${name}@<version> ${bin} …`;
+
+/** tsc: the project's own TypeScript (tsc.ts), with node_modules and lib files from the CDN. */
+export async function tsc(args: string[], c: ShellCtx, env: CmdEnv, pinned?: string): Promise<Result> {
+  const project = await loadProject(readFs(c), c.cwd).catch(() => null);
+  const t = toolPackage(project, c.cwd, "typescript", pinned);
+  if (!t) return fail(NOT_INSTALLED("typescript", "tsc"));
+  const cache = tscCache(project?.root ?? c.cwd);
+  // TypeScript picks Node's own system when it sees Node at load time; process.browser keeps it on the browser path.
+  const script = `import fs from "node:fs";
+const wasBrowser = process.browser;
+process.browser = true;
+const ts = (await import(${JSON.stringify(esmUrl("typescript", t.version))})).default;
+process.browser = wasBrowser;
+const lib = globalThis.__beep_lib, cdn = globalThis.__beep_cdn;
+let last = [];
+try { last = JSON.parse(await fs.promises.readFile(${JSON.stringify(cache)}, "utf8")); } catch {}
+await lib.warm(cdn, last);
+let buf = "";
+const out = { write(s) { buf += s; const i = buf.lastIndexOf("\\n"); if (i >= 0) { process.stdout.write(buf.slice(0, i + 1)); buf = buf.slice(i + 1); } } };
+const code = lib.runTsc(ts, lib.toolFs(fs, cdn), { cwd: ${JSON.stringify(c.cwd)}, args: ${JSON.stringify(args)}, tsDir: ${JSON.stringify(t.dir)}, out });
+if (buf) process.stdout.write(buf);
+try { await fs.promises.mkdir(${JSON.stringify(dirOf(cache))}, { recursive: true }); await fs.promises.writeFile(${JSON.stringify(cache)}, JSON.stringify(cdn.fetched())); } catch {}
+process.exitCode = code;`;
+  return runScript_(script, c, env, project, t.layout);
+}
+
+/** Where tsc remembers which CDN files a project's last run read, to fetch them side by side next time. */
+export const tscCache = (root: string) => `/home/.cache/tsc-reads/${root.replace(/^\//, "").replace(/\//g, "__") || "root"}.json`;
+
+/** npx's own options, the command and its arguments. */
+export function npxArgs(argv: string[]) {
+  const packages: string[] = [];
+  let i = 0;
+  for (; i < argv.length; i++) {
+    const a = argv[i]!;
+    if (a === "-p" || a === "--package") packages.push(argv[++i] ?? "");
+    else if (a.startsWith("--package=")) packages.push(a.slice(10));
+    else if (a === "-y" || a === "--yes" || a === "--no" || a === "--no-install" || a === "-q" || a === "--quiet") continue;
+    else if (a === "-c" || a === "--call") return { packages, command: "", args: [], call: argv[i + 1] ?? "" };
+    else break;
+  }
+  return { packages, command: argv[i] ?? "", args: argv.slice(i + 1), call: "" };
+}
+
+export type Tools = Record<string, (args: string[], c: ShellCtx, env: CmdEnv, pinned?: string) => Promise<Result>>;
+
+/** npx <cmd>: the toolchain's own commands (tsc, …) at the project's version, else the package's bin. */
+export async function npx(argv: string[], c: ShellCtx, env: CmdEnv, tools: Tools): Promise<Result> {
+  const a = npxArgs(argv);
+  if (a.call) return c.exec ? c.exec(a.call, { cwd: c.cwd }) : fail("npx -c: this shell can't run lines here");
+  if (!a.command) return fail("usage: npx [-p pkg@version] <command> [args]");
+  const [cmdName, cmdVersion] = splitSpec(a.command);
+  const pins = new Map(a.packages.map((p) => splitSpec(p)));
+  const pkgName = TOOL_PACKAGES[cmdName] ?? cmdName;
+  const pinned = pins.get(pkgName) || (cmdVersion && pkgName === cmdName ? cmdVersion : undefined) || undefined;
+  if (tools[cmdName]) return tools[cmdName]!(a.args, c, env, pinned);
+  return binRun(cmdName, a.args, c, env, pins, cmdVersion);
+}
+
+/** The package each built-in tool command comes from. */
+export const TOOL_PACKAGES: Record<string, string> = { tsc: "typescript", tsserver: "typescript", vitest: "vitest", esbuild: "esbuild", vite: "vite" };
+
+/** Any other bin: the package's bin file, run by node from esm.sh at the pinned version. */
+async function binRun(cmd: string, args: string[], c: ShellCtx, env: CmdEnv, pins: Map<string, string>, version: string): Promise<Result> {
+  const project = await loadProject(readFs(c), c.cwd).catch(() => null);
+  // Which package has this bin: -p ones first, then the lockfile's bins, then a package named like the command.
+  let pkg: { name: string; version: string; bin?: Record<string, string> } | null = null;
+  for (const [n, v] of pins) pkg ??= { name: n, version: v };
+  if (!pkg && project) for (const p of Object.values(project.layout.packages)) if (p.bin?.[cmd] && !p.link) pkg ??= p;
+  if (!pkg && project) {
+    const f = findPkg(project.layout, c.cwd, cmd);
+    if (f && !f.pkg.link) pkg = f.pkg;
+  }
+  if (!pkg) {
+    const r = await env.fetch(resolveUrl(cmd, version || "latest")).then((x) => (x.ok ? x.json() : null), () => null);
+    if (!r?.version) return fail(`npx: ${cmd} isn't a package on npm`);
+    pkg = { name: cmd, version: r.version };
+  }
+  let bin = pkg.bin?.[cmd];
+  if (!bin) {
+    const j = await env.fetch(`https://cdn.jsdelivr.net/npm/${pkg.name}@${pkg.version}/package.json`).then((x) => (x.ok ? x.json() : null), () => null);
+    const b = j?.bin;
+    bin = typeof b === "string" ? b : b?.[cmd] ?? (b && Object.values(b)[0]);
+    if (!bin) return fail(`npx: ${pkg.name}@${pkg.version} has no bin named ${cmd}`);
+  }
+  const file = String(bin).replace(/^\.\//, "");
+  const script = `process.argv = ["node", ${JSON.stringify(`/node_modules/${pkg.name}/${file}`)}, ...${JSON.stringify(args)}];
+await import(${JSON.stringify(esmUrl(pkg.name, pkg.version, "/" + file))});`;
+  return runScript_(script, c, env, project, project?.layout);
 }
 
 // ── npm ──────────────────────────────────────────────────────────────────

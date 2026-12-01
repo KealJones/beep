@@ -9,7 +9,10 @@ import { FIXTURE, REPOS } from "./cases.mjs";
 const here = path.dirname(new URL(import.meta.url).pathname);
 const outFile = path.join(here, "../results/parity-real.json");
 const work = process.env.PARITY_DIR ?? "/tmp/beep-parity/real";
-const only = process.argv.slice(2);
+// --case "a,b": only those cases (npm ci still runs first, so the tools are there), merged into the results.
+const ci = process.argv.indexOf("--case");
+const onlyCases = ci > 0 ? process.argv[ci + 1].split(",") : null;
+const only = process.argv.slice(2).filter((a, i, all) => a !== "--case" && all[i - 1] !== "--case");
 const env = { ...process.env, CI: "true", NO_COLOR: "1", FORCE_COLOR: "0", npm_config_yes: "true", NODE_USE_ENV_PROXY: "1", GIT_LFS_SKIP_SMUDGE: "1" };
 
 export function listFiles(dir) {
@@ -39,8 +42,9 @@ for (const r of targets) {
   } else {
     execSync(`git init -q && git remote add origin https://github.com/${r.repo}.git && git fetch -q --depth 1 origin ${r.sha} && git checkout -q FETCH_HEAD`, { cwd: dir, env });
   }
-  const cases = {};
+  const cases = onlyCases && results.repos[r.name]?.sha === (r.sha ?? "fixture") ? results.repos[r.name].cases : {};
   for (const c of r.cases) {
+    if (onlyCases && !onlyCases.includes(c.id) && c.id !== "npm ci") continue;
     const t0 = Date.now();
     const p = spawnSync("bash", ["-c", c.cmd], { cwd: dir, env: { ...env, GIT_AUTHOR_NAME: "p", GIT_AUTHOR_EMAIL: "p@p", GIT_COMMITTER_NAME: "p", GIT_COMMITTER_EMAIL: "p@p" }, encoding: "utf8", maxBuffer: 64 << 20, timeout: 15 * 60_000 });
     cases[c.id] = { cmd: c.cmd, exit: p.status ?? 1, stdout: p.stdout.slice(-200_000), stderr: p.stderr.slice(-50_000), ms: Date.now() - t0, ...(c.out ? { files: listFiles(path.join(dir, c.out)) } : {}) };

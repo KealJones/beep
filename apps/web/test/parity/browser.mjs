@@ -1,7 +1,7 @@
 // The browser half of the parity check: headless Chrome opens test/parity/shell.html on Vite's dev server, each repo
 // (a clone at the pinned commit, .git included) is copied onto the page's disk under /repos/<name>, and each case in
 // cases.mjs runs through Beep's real bash tool. Writes apps/web/test/results/parity-browser.json.
-//   node apps/web/test/parity/browser.mjs [--only beep,tilde] [--case "npm test"] [chrome path]
+//   node apps/web/test/parity/browser.mjs [--only beep,tilde] [--case "npm test,tsc -b"] [--cmd "one line" [--ms N]]
 // Needs Chrome and network access to esm.sh, jsDelivr and unpkg (through HTTPS_PROXY when set).
 import { execSync, spawn } from "node:child_process";
 import fs from "node:fs";
@@ -18,7 +18,8 @@ const arg = (k) => {
   return i > 0 ? process.argv[i + 1] : undefined;
 };
 const only = arg("--only")?.split(",");
-const onlyCase = arg("--case");
+const onlyCase = arg("--case")?.split(",");
+const adhoc = arg("--cmd");
 const chrome = process.env.CHROME ?? "google-chrome";
 const logFile = path.join(os.tmpdir(), "beep-parity-console.log");
 fs.writeFileSync(logFile, "");
@@ -110,8 +111,13 @@ try {
     }
     console.log(`${r.name}: ${files.length} files on the page's disk`);
     const cases = results.repos[r.name]?.sha === (r.sha ?? "fixture") ? results.repos[r.name].cases : {};
+    if (adhoc) {
+      const res = await evaluate(`Promise.race([sh(${JSON.stringify(adhoc)}, ${JSON.stringify(dir)}), new Promise((r) => setTimeout(() => r("page gave up after ${Number(arg("--ms") ?? 120000)} ms"), ${Number(arg("--ms") ?? 120000)}))])`);
+      console.log(JSON.stringify(res, null, 1));
+      continue;
+    }
     for (const c of r.cases) {
-      if (onlyCase && c.id !== onlyCase) continue;
+      if (onlyCase && !onlyCase.includes(c.id)) continue;
       const t0 = Date.now();
       const res = await evaluate(`sh(${JSON.stringify(c.cmd)}, ${JSON.stringify(dir)})`);
       cases[c.id] = { cmd: c.cmd, ...res, ...(c.out ? { files: await evaluate(`listFiles(${JSON.stringify(`${dir}/${c.out}`)})`) } : {}) };
@@ -123,8 +129,10 @@ try {
   }
 } finally {
   ws.close();
+  const gone = new Promise((r) => proc.once("exit", r));
   proc.kill();
+  await Promise.race([gone, new Promise((r) => setTimeout(r, 5000))]);
   await server.close();
-  fs.rmSync(profile, { recursive: true, force: true });
+  fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }
 console.log(`wrote ${outFile} (page console: ${logFile})`);
