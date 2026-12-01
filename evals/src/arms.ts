@@ -64,7 +64,7 @@ export interface ArmResult {
  * says nothing about tools) and the question's date where the web chat puts today's, with the topics note when the
  * profile names topics (messagePrompt adds it the same way in the app).
  */
-export const readerSystem = (q: Question, tools: readonly { name: string }[], profile: { topics?: boolean; statuses?: boolean }, notes: string[] = []) =>
+export const readerSystem = (q: Question, tools: readonly { name: string }[], profile: Profile, notes: string[] = []) =>
   topicSystem(systemPrompt({ tools, today: q.date, notes }), profile);
 
 export const SUMMARY_NOTE = (canSearch: boolean, recallHint = false) =>

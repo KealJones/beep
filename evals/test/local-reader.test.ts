@@ -5,9 +5,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
 import { readFileSync } from "node:fs";
-import { budgetLine, CHECKPOINT_TOOL, ContextFullError, messagePrompt, PLAN_TOOL, PROFILES, replyTokens, SEARCH_TOOL, toLFM3, upfrontNote, type Session } from "@beep/core";
+import { budgetLine, CHECKPOINT_TOOL, ContextFullError, messagePrompt, NO_WEB_NOTE, PLAN_TOOL, PROFILES, replyTokens, sessionTime, toLFM3, upfrontNote, type Profile, type Session } from "@beep/core";
 import type { Question } from "../src/longmemeval.ts";
-import { runArm, SYSTEM } from "../src/arms.ts";
+import { readerSystem, runArm } from "../src/arms.ts";
+import { READER_TOOLS } from "../src/tools.ts";
 import { embedderFor } from "../src/embedder.ts";
 import { EstimatingModel } from "../src/estimate.ts";
 import { LFM3_GGUF, localReader, RETRY, SAMPLING, SERVER_CTX, serverModel, type Retry } from "../src/local.ts";
@@ -34,7 +35,8 @@ const question: Question = {
   ],
   evidence: { sessions: ["a"], turns: ["a#0"] },
 };
-const ask = `Current date: ${question.date}\n\n${question.question}`;
+// The reader's tools on a provider without server tools: the web chat's list (#47) less the web stand-ins (#27).
+const localTools = READER_TOOLS.filter((t) => t.name !== "web_search" && t.name !== "web_fetch");
 const CALL = "<tool_call>\n<function=search_history>\n<parameter=query>\nsister moving\n</parameter>\n</function>\n</tool_call>";
 
 /** A fake server. Its tokenizer is one token per 4 characters, so a count is the prompt's length / 4, rounded up. */
@@ -67,16 +69,19 @@ const cfg = (url: string, api: "llamacpp" | "ollama" | "lmstudio" = "llamacpp") 
 test("llama.cpp: the first prompt is core's toLFM3 text for the request the app's loop builds, sent as the server's own token ids with Tilde's sampling", async () => {
   const s = await fake((_, __, prompt) => llama(prompt.includes("<tool_response>\nsister") || /<function=search_history>[\s\S]*<function=search_history>/.test(prompt) ? "Your sister is moving to Denver." : CALL));
   try {
-    const result = await runArm("packet", question, cfg(s.url));
+    // packet-tools: the packet's lookups as a prefetched call (the block is the default since #49).
+    const result = await runArm("packet-tools", question, cfg(s.url));
     assert.equal(result.answer, "Your sister is moving to Denver.");
     assert.equal(result.toolCalls, 1);
     assert.ok(result.calls.every((c) => c.purpose === "reader" && c.cost === 0));
 
     // The request the app's runTurn sends on small-local: the packet and prefetched search, the search tool plus
     // checkpoint and plan, the up-front note (without the shell's file line: the reader has no shell) and the budget line.
-    const { prompt } = messagePrompt({ system: SYSTEM, history: question.sessions, message: question.question, sendAs: ask, profile, embed: embedderFor(profile) });
+    const tools: Profile = { ...profile, packetAs: "tools" };
+    const { prompt } = messagePrompt({ system: "", history: question.sessions, message: question.question, profile: tools, embed: embedderFor(tools), topics: { now: sessionTime({ id: question.date }), welcome: {} } });
     assert.ok(prompt.prefetch.length, "the packet made a prefetched search_history call");
-    const req = { model: "lfm3-1.7b", system: `${SYSTEM}\n\n${upfrontNote(profile, false)}`, messages: [...prompt.messages, ...prompt.prefetch], tools: [SEARCH_TOOL, CHECKPOINT_TOOL, PLAN_TOOL], maxTokens: replyTokens(profile) };
+    const system = readerSystem(question, localTools, tools, [NO_WEB_NOTE]);
+    const req = { model: "lfm3-1.7b", system: `${system}\n\n${upfrontNote(profile, false)}`, messages: [...prompt.messages, ...prompt.prefetch], tools: [...localTools, CHECKPOINT_TOOL, PLAN_TOOL] as { name: string; [k: string]: unknown }[], maxTokens: replyTokens(profile) };
     const used = tokens(toLFM3(req));
     const first = s.bodies[0]!;
     assert.equal(first.path, "/completion");
@@ -109,7 +114,7 @@ test("llama.cpp: a round the server says won't fit carries on in a fresh context
     return llama(CALL);
   });
   try {
-    const result = await runArm("packet", question, cfg(s.url));
+    const result = await runArm("packet-tools", question, cfg(s.url));
     assert.equal(result.answer, "Denver, from the fresh context.");
     assert.equal(result.chains, 1);
     const fresh = s.bodies.at(-1)!.prompt;
