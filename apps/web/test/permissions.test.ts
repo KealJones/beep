@@ -13,6 +13,15 @@ test("risky means deleting or overwriting files, not reading or appending", () =
   assert.ok(!risky("web_search", {}));
 });
 
+test("risky also means installing packages, which runs their scripts; running tests and local tools isn't", () => {
+  for (const c of ["npm install", "cd /repos/beep && npm i", "npm ci", "pnpm add zod", "yarn", "yarn add zod", "npx -y prettier .", "npx --yes cowsay", "npm exec --yes foo", "pnpm dlx foo", "npm --prefix x install"])
+    assert.ok(risky("bash", { command: c }), c);
+  for (const c of ["npm test", "npx tsc -p .", "npx vitest run", "npm run build", "node -v", "yarn test", "pnpm test"]) assert.ok(!risky("bash", { command: c }), c);
+  assert.equal(decide(perms({ preset: "risky" }), "bash", { command: "cd /repos/beep && npm install" }), "ask");
+  assert.equal(decide(perms({ preset: "risky" }), "bash", { command: "cd /repos/beep && npm test" }), "allow");
+  assert.equal(decide(perms({ preset: "auto" }), "bash", { command: "npm install" }), "allow");
+});
+
 test("presets, then tool overrides, then sites, with a block anywhere winning", () => {
   assert.equal(decide(perms({ preset: "auto" }), "bash", { command: "rm -r /home" }), "allow");
   assert.equal(decide(perms({ preset: "ask" }), "search_history", { query: "x" }), "ask");

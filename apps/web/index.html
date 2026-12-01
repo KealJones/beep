@@ -185,9 +185,14 @@
         <p class="hint">A chirp when a call is listening, a "doo doo" when it hangs up, and a beep on the first message after a quiet spell.</p>
         <label>Words it mishears <textarea id="vocab" rows="3" spellcheck="false" autocapitalize="off" placeholder="get hub → GitHub"></textarea></label>
         <p class="hint">One "heard → meant" per line, fixed in what a call sends. Adds to a built-in list (GitHub, Kokoro, Tilde, npm…).</p>
+        <h3>Real Node</h3>
+        <label class="check"><input id="real-node" type="checkbox" /> Real Node (WebContainer)</label>
+        <p class="hint">Lets the shell run real node, npm install, npm test and npx tsc in this tab, on StackBlitz's WebContainer. Takes a page reload. Installs download packages through StackBlitz's servers, and phones may run out of memory. While it's on, images and scripts from other sites load without cookies (on Safari, only from sites that allow it).</p>
+        <p class="hint" id="real-node-state" aria-live="polite"></p>
+        <button type="button" id="real-node-reload" hidden>Reload now</button>
         <h3>Permissions</h3>
         <label>What it does without asking <select id="preset"></select></label>
-        <p class="hint">Risky means deleting or overwriting files. Asks show up in the chat as a card to tap.</p>
+        <p class="hint">Risky means deleting or overwriting files, or installing packages. Asks show up in the chat as a card to tap.</p>
         <label>Spending cap, dollars an hour <input id="cap" type="number" min="0" step="0.5" inputmode="decimal" /></label>
         <p id="spent" class="hint"></p>
         <details class="rules">

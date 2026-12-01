@@ -514,6 +514,7 @@ async function gated(name: string, input: Record<string, unknown>, perms: Permis
   const job = opts.approveJob;
   return runTool(name, input, {
     ...ctx,
+    signal: opts.signal,
     approve: opts.approve ? askGitHub(opts.approve) : undefined,
     approveJob: job ? (id, ask, signal) => askGitHub((a) => job(id, a, signal))(ask) : undefined,
     hooks: opts.hooks,

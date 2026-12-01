@@ -17,6 +17,10 @@ import { loadEmbedder } from "./embedder.ts";
 import * as Sounds from "./sounds.ts";
 import { renderMarkdown } from "./markdown.ts";
 import { embedModelOf, profileFor, PROFILES, type Embed } from "@beep/core";
+import { REAL_NODE_KEY, realNodeState, setRealNode, startIsolation } from "./isolation.ts";
+
+// Settings → Real Node: isolates the page (or undoes it) first, since that may mean a reload.
+const isolating = startIsolation();
 
 // The evals' embedding veto runs here too. Loading starts now; a send waits for it, and a failed load is retried next send.
 const embedReady = new Map<string, Promise<Embed | undefined>>();
@@ -417,6 +421,22 @@ $("show-key").addEventListener("click", (e) => {
   (e.currentTarget as HTMLElement).textContent = show ? "Hide" : "Show";
   (e.currentTarget as HTMLElement).setAttribute("aria-pressed", String(show));
 });
+// Real Node: the checkbox saves at once; the page follows after a reload.
+const realNodeBox = $<HTMLInputElement>("real-node");
+const realNodeReload = $<HTMLButtonElement>("real-node-reload");
+const showRealNode = () => {
+  $("real-node-state").textContent = realNodeState();
+  // Shown when the page doesn't match the setting yet.
+  realNodeReload.hidden = realNodeBox.checked === Boolean(globalThis.crossOriginIsolated);
+};
+realNodeBox.checked = localStorage.getItem(REAL_NODE_KEY) === "on";
+realNodeBox.addEventListener("change", () => {
+  setRealNode(realNodeBox.checked);
+  showRealNode();
+});
+realNodeReload.addEventListener("click", () => location.reload());
+void isolating.then(showRealNode);
+
 $("open-settings").addEventListener("click", () => settings.showModal());
 settings.addEventListener("close", () => {
   keyInput.type = "password";

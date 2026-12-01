@@ -148,13 +148,17 @@ export const BASH_DESCRIPTION =
   "To find where something is in the files, search_files first; grep is for every match of exact text, or output to pipe. " +
   "For anything that may take more than a few seconds (a big clone, a long loop), set background: the call returns a job id at once, and the result comes with the user's next message.";
 
+/** Added to the bash tool's description (#38): what real Node is and that it's opt-in. The same text either way, so the prompt doesn't change with the setting. */
+export const REAL_NODE_NOTE =
+  " When the user has Real Node on in Settings, node, npm, npx, pnpm, yarn, tsc and vitest are real Node.js, so npm install, npm test and npx tsc -p . work on a clone (`man real-node`); when it's off, `man real-node` says what to do instead.";
+
 /** The tools every entry point offers, in this order. Web search and fetch are Anthropic's server tools; Haiku takes the older versions. */
 export function toolDefs(model: string) {
   const basic = model.includes("haiku");
   return [
     {
       name: "bash",
-      description: BASH_DESCRIPTION,
+      description: BASH_DESCRIPTION + REAL_NODE_NOTE,
       input_schema: {
         type: "object" as const,
         properties: {
