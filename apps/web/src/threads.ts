@@ -40,6 +40,7 @@ export function threadSessions(threads: Thread[]): Session[] {
     .map((t) => ({
       id: `${t.day} · side thread “${t.title}”`,
       date: t.day,
+      sideThread: true,
       turns: [...t.turns, ...(t.wrap ? [{ role: "assistant" as const, content: `Wrap-up: ${t.wrap}` }] : [])],
     }));
 }

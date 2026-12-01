@@ -97,11 +97,16 @@ const perms: P.Permissions = { ...P.DEFAULT_PERMISSIONS, ...load<Partial<P.Permi
 // shortcut: undone rules live in this browser only; sync them with the chat if undo on one device should hold on all.
 const mutedRules: string[] = load("beep:muted-rules", []);
 const saveMuted = () => localStorage.setItem("beep:muted-rules", JSON.stringify(mutedRules));
-// shortcut: like undone rules, "keep it" and "start fresh" taps live in this browser only.
-const loopMarks: Required<LoopMarks> = { kept: [], fresh: [], ...load<LoopMarks>("beep:loop-marks", {}) };
-/** Every offer's state, from core's trackLoops over what the packet searches, for the sidebar and the chips under replies. */
+// shortcut: like undone rules, "keep it", "start fresh" and "reopen" taps live in this browser only.
+const loopMarks: Required<LoopMarks> = { kept: [], fresh: [], reopened: [], ...load<LoopMarks>("beep:loop-marks", {}) };
+/** Every offer's state, from core's trackLoops (side threads aren't part of it), for the sidebar and the chips under replies. */
 let loopState: LoopState[] = [];
-const refreshLoops = () => (loopState = trackLoops([...history, ...T.threadSessions(threads)], undefined, undefined, loopMarks).loops);
+let loopsFor = "";
+/** Reruns the walk only when the chat or the taps changed since the last time. */
+const refreshLoops = () => {
+  const key = `${history.length}|${history.reduce((n, s) => n + s.turns.length, 0)}|${history.at(-1)?.id}|${JSON.stringify(loopMarks)}`;
+  if (key !== loopsFor) (loopState = trackLoops(history, undefined, undefined, loopMarks).loops), (loopsFor = key);
+};
 const savePerms = () => localStorage.setItem("beep:permissions", JSON.stringify(perms));
 const spendLog: P.Spend[] = load<P.Spend[]>("beep:spend", []).filter((s) => Date.now() - s.at < 3_600_000);
 const spend = { log: spendLog, record: (s: P.Spend) => (spendLog.push(s), localStorage.setItem("beep:spend", JSON.stringify(spendLog)), renderSpent()) };
@@ -551,25 +556,31 @@ function renderSidebar() {
   }));
 }
 
-/** Open loops, newest first; archived ones only behind the toggle, each with a way back. */
+/** Open loops, newest first; archived, taken-up and turned-down ones only behind the toggle, each with a way back. */
 function renderLoops() {
   refreshLoops();
   const row = (l: LoopState) => {
     const li = el("li");
     const go = btn("go", l.text);
     const said = l.mentions.length ? ` · brought up ${l.mentions.length === 1 ? "once" : "twice"}` : "";
-    go.append(el("small", "", ` · ${l.date ? dayName(l.date) : "earlier"}${said}${l.status === "archived" && l.fresh ? " · starting fresh" : ""}`));
+    const state = l.status === "taken" ? " · taken up" : l.status === "declined" ? " · turned down" : l.status === "archived" && l.fresh ? " · starting fresh" : "";
+    go.append(el("small", "", ` · ${l.date ? dayName(l.date) : "earlier"}${said}${state}`));
     go.addEventListener("click", () => jumpTo(keyOf(l.from.sessionId, l.from.turn)));
     li.append(go);
     if (l.status === "archived") {
-      const back = btn("replies", "Bring back");
+      // Bringing it back also ends "start fresh": only archived offers are kept out of the packet.
+      const back = btn("replies", l.fresh ? "Bring back, stop starting fresh" : "Bring back");
       back.addEventListener("click", () => toggleMark("kept", l.key));
       li.append(back);
+    } else if (l.closedAt && l.status !== "open") {
+      const reopen = btn("replies", "Reopen");
+      reopen.addEventListener("click", () => toggleMark("reopened", `${l.key}@${keyOf(l.closedAt!.sessionId, l.closedAt!.turn)}`));
+      li.append(reopen);
     }
     return li;
   };
   const open = loopState.filter((l) => l.status === "open").reverse();
-  const archived = loopState.filter((l) => l.status === "archived").reverse();
+  const archived = loopState.filter((l) => l.status !== "open").reverse();
   $("loops").replaceChildren(...open.map(row));
   if (!open.length) $("loops").append(el("p", "hint", "Offers you haven't answered yet show up here."));
   $("archived-count").textContent = String(archived.length);
@@ -578,8 +589,8 @@ function renderLoops() {
 }
 $("show-archived").addEventListener("change", renderLoops);
 
-/** Flips a "keep it" or "start fresh" tap, which the next packet and the sidebar go by. */
-function toggleMark(list: "kept" | "fresh", key: string) {
+/** Flips a "keep it", "start fresh" or "reopen" tap, which the next packet and the sidebar go by. */
+function toggleMark(list: "kept" | "fresh" | "reopened", key: string) {
   const i = loopMarks[list].indexOf(key);
   if (i >= 0) loopMarks[list].splice(i, 1);
   else loopMarks[list].push(key);

@@ -92,10 +92,30 @@ export const isAck = (message: string) => ACK.test(message);
 export const isBundle = (message: string) => BUNDLE.test(message);
 export const isSmallTalk = (message: string) => SMALL_TALK.test(message) && !BUNDLE.test(message);
 export const isNegative = (message: string) => NEGATIVE.test(message);
+export const isInterrupted = (message: string) => INTERRUPTED.test(message);
+/** The message without the web app's interruption note: only the words the user said. */
+export const spoken = (message: string) => message.replace(INTERRUPTED_NOTE, "").trim();
+
+// Words that make a sentence an offer, or Spanish function words the English stopword list misses; not what it's about.
+const OFFER_FILLER = new Set(["want", "wanna", "quiere", "quier", "say", "go", "word", "que", "el", "la", "los", "las", "de", "del", "en", "un", "una", "y", "o", "es", "por", "para", "con", "lo", "le", "te", "se", "mi", "tu", "su", "al"]);
+/** What an offer is about: its content words, without the words that make it an offer. */
+export const offerWords = (offer: string) => contentWords(offer).filter((w) => !OFFER_FILLER.has(w));
+/**
+ * Whether a "no" turns this offer down. A short "no" does; a longer one only when it names the offer, since "no, it's
+ * closer to 211" corrects the answer and says nothing about the offer that came with it.
+ */
+export function declines(message: string, offer: string): boolean {
+  const said = spoken(message);
+  if (!NEGATIVE.test(said)) return false;
+  const words = new Set(contentWords(said));
+  return words.size <= 1 || offerWords(offer).some((w) => words.has(w));
+}
 
 export function buildRegisters(history: Session[], recentAnswerCount: number): Registers {
   const regs: Registers = { rules: [], results: [], recentAnswers: [], rejected: new Set(), openLoops: [], allLoops: [], updates: new Map() };
   const userTurns: { text: string; from: TurnRef; slots: string[] }[] = [];
+  /** Offers by the turn that made them, so a reply's offers are found without scanning every open one. */
+  const byTurn = new Map<string, Loop[]>();
   for (const session of history) {
     session.turns.forEach((turn, i) => {
       const from = { sessionId: session.id, turn: i };
@@ -103,10 +123,10 @@ export function buildRegisters(history: Session[], recentAnswerCount: number): R
         for (const text of extractRules(turn.content)) regs.rules.push({ text, from });
         const prev = session.turns[i - 1];
         const prevFrom = { sessionId: session.id, turn: i - 1 };
-        const prevLoops = regs.openLoops.filter((l) => l.from.sessionId === session.id && l.from.turn === i - 1);
+        const prevLoops = (byTurn.get(refKey(prevFrom)) ?? []).filter((l) => !l.closed);
         if (prev?.role === "assistant" && NEGATIVE.test(turn.content)) {
           regs.rejected.add(refKey(prevFrom));
-          close(regs, prevLoops, "declined", from);
+          close(regs, prevLoops.filter((l) => declines(turn.content, l.text)), "declined", from);
         } else if (INTERRUPTED.test(turn.content)) {
           // A talked-over reply's offers stay open, marked unheard; the turn's own words may still accept or bundle.
           // shortcut: marks every offer in that reply, even one read aloud before the cut; match against the heard tail if it misleads.
@@ -123,6 +143,7 @@ export function buildRegisters(history: Session[], recentAnswerCount: number): R
       if (result) regs.results.push(result);
       for (const text of offersIn(turn.content)) {
         const loop = { text, from };
+        byTurn.set(refKey(from), [...(byTurn.get(refKey(from)) ?? []), loop]);
         regs.openLoops.push(loop);
         regs.allLoops.push(loop);
       }

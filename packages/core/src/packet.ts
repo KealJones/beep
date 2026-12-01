@@ -13,7 +13,7 @@ import { unitProbability } from "./gate.ts";
 import { contentWords, estimateTokens, type Stemmer } from "./text.ts";
 import { lookupSymbols, type SymbolIndex, type SymbolItem } from "./symbols.ts";
 import { cosine, type Embed } from "./embed.ts";
-import { holdsAny, loopLines, trackLoops, type LoopMarks, type LoopsDue } from "./loops.ts";
+import { loopLines, maskTurns, trackLoops, type LoopMarks, type LoopsDue } from "./loops.ts";
 
 export interface BuildPacketInput {
   history: Session[];
@@ -84,14 +84,15 @@ export const HISTORY_NOTICE = (since: string, canSearch = true) =>
 export const TRUST_NOTE = (canSearch = true) =>
   `This packet is a best guess at what's relevant. Don't rely on anything in it that looks wrong${canSearch ? "; use the tools instead" : ""}.`;
 
-export function buildPacket({ history, message, profile, currentSessionId, code, embed, mutedRules = [], loops: marks = {} }: BuildPacketInput): Packet {
-  const current = history.find((s) => s.id === currentSessionId);
+export function buildPacket({ history: full, message, profile, currentSessionId, code, embed, mutedRules = [], loops: marks = {} }: BuildPacketInput): Packet {
+  const current = full.find((s) => s.id === currentSessionId);
   const recentStart = current ? topicStart(current.turns, Math.max(0, current.turns.length - profile.rawTurns), profile.topicTokens ?? 0, profile.stemmer) : 0;
   const recentTurns = current ? current.turns.slice(recentStart) : [];
-  const registers = buildRegisters(history, profile.recentAnswers);
-  const tracked = trackLoops(history, message, currentSessionId, marks, registers).due;
+  const registers = buildRegisters(full, profile.recentAnswers);
+  const tracked = trackLoops(full, message, currentSessionId, marks, registers).due;
   const due: LoopsDue = marks.quiet ? { mention: [], lastCall: [], circled: [], hidden: tracked.hidden } : tracked;
-  const hidden = (seg: Segment) => holdsAny(due.hidden, seg.sessionId, seg.start, seg.end);
+  // Archived offers the user started fresh on: their two turns are masked from here on, the rest of their units kept.
+  const history = maskTurns(full, due.hidden);
   const isRecent = (ref: TurnRef) => ref.sessionId === current?.id && ref.turn >= recentStart;
   // "It" points at something just said, so only results from the recent turns count.
   registers.results = registers.results.filter((r) => isRecent(r.from));
@@ -182,7 +183,7 @@ export function buildPacket({ history, message, profile, currentSessionId, code,
       !tally ? unitProbability(f, profile.unitWeights) : profile.tallyWeights ? unitProbability(f, profile.tallyWeights) : f[SEG_GATE]!;
     for (const { hit, confidence, features } of ranked) {
       // The budget is a ceiling, not a target: weak matches stay out even when there's room.
-      if (confidence < profile.minConfidence || hidden(hit.item)) continue;
+      if (confidence < profile.minConfidence) continue;
       const p = features && gate > 0 ? probability(features) : 1;
       if (p < gate) continue;
       const s = sim?.(hit.item);
@@ -207,7 +208,7 @@ export function buildPacket({ history, message, profile, currentSessionId, code,
       const session = history.find((s) => s.id === c.segment.sessionId)!;
       const searchable = session.id === current?.id ? { ...session, turns: session.turns.slice(0, recentStart) } : session;
       const next = splitIntoSegments(searchable, profile.segmentTokens).find((s) => s.start === c.segment.end + 1 && s.turns[0]?.role === "assistant");
-      if (!next || hidden(next)) continue;
+      if (!next) continue;
       const text = next.turns.map((t) => t.content).join("\n");
       const cost = estimateTokens("\n" + renderSegment(next, registers, c.confidence, c.hit.matched, history));
       if (seen.has(text) || cost > budget) continue;
@@ -402,7 +403,7 @@ export function searchHistory(history: Session[], query: string, profile: Profil
 
 /**
  * Turns left out of search_history this turn: a session's turns from `from` on, which the model already has word for
- * word, and `hide`, archived material the user chose to start fresh on (loops.ts).
+ * word, and `hide`, archived offers the user chose to start fresh on (loops.ts), whose turns are masked, not their whole units.
  */
 export interface SearchSkip {
   sessionId?: string;
@@ -412,9 +413,7 @@ export interface SearchSkip {
 
 /** The units search_history returns, best first, with their marks. */
 export function searchResults(history: Session[], query: string, profile: Profile, embed?: Embed, skip?: SearchSkip): SearchResult[] {
-  const found = searchUnits(history, query, profile.segmentTokens, skip?.sessionId, skip?.from ?? 0, profile.stemmer, profile.gateKey).hits;
-  const hide = skip?.hide ?? [];
-  const hits = hide.length ? found.filter(({ hit }) => !holdsAny(hide, hit.item.sessionId, hit.item.start, hit.item.end)) : found;
+  const { hits } = searchUnits(maskTurns(history, skip?.hide ?? []), query, profile.segmentTokens, skip?.sessionId, skip?.from ?? 0, profile.stemmer, profile.gateKey);
   return markResults(hits, profile, embed && profile.embedSim ? unitSimilarity(embed, query, profile.embedSim) : undefined);
 }
 

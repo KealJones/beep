@@ -78,7 +78,7 @@ test("silence after the last call archives it; 'keep it' keeps it; the archive i
 });
 
 test("answering the last call in your own words takes it up instead", () => {
-  const { loops } = trackLoops([d1, d2, d3], "oh right, yes write the landlord email please", d3.id);
+  const { loops } = trackLoops([d1, d2, d3], "yes, draft the email please", d3.id);
   assert.equal(loops[0]!.status, "taken");
 });
 
@@ -96,13 +96,13 @@ test("'go', 'no' and answering in your own words close the loop, and closed loop
   }
 });
 
-test("a reply that skips the line doesn't count as a mention, and after two misses the offer just stays open", () => {
+test("a reply that skips the line doesn't count as a mention, and after two misses silence archives it", () => {
   const skipped = (id: string) => day(id, [u("what's a good stretch for my back"), a("Try a cat-cow stretch, ten slow reps.")]);
   const history = [d1, skipped("2026/11/21 (Sat)"), skipped("2026/11/22 (Sun)")];
   const { loops, due } = trackLoops(history, "any tips for sleeping better", "2026/11/23 (Mon)");
   assert.equal(loops[0]!.mentions.length, 0);
   assert.equal(loops[0]!.offered.length, 2);
-  assert.equal(loops[0]!.status, "open");
+  assert.equal(loops[0]!.status, "archived");
   assert.deepEqual(due.mention, []);
 });
 
@@ -154,4 +154,112 @@ test("a side thread stays quiet but still hides fresh-start material", () => {
   const p = buildPacket({ history: [...filler, d1], message: "what should i get my mom for her birthday", profile, loops: { quiet: true } });
   assert.deepEqual(p.loops.mention, []);
   assert.doesNotMatch(p.text, /never answered/);
+  const history = [...filler, d1, d2, { ...d3, turns: [...d3.turns, u("thanks, what color should i paint the door"), a("A satin finish in a warm gray.")] }];
+  const thread = messagePrompt({ system: "S", history, message: "my landlord still hasn't fixed the heater, starting over", profile, loops: { quiet: true, fresh: [key] } });
+  assert.equal(thread.packet.loops.hidden.length, 2);
+  assert.doesNotMatch(thread.sent + thread.search("landlord heater lease"), /past the 7 days/);
+});
+
+// ---- Silence is never a yes: regressions from the review.
+
+const split = (id: string, before: string, offer: string, next: string) =>
+  day(id, [u(before), a(offer), u(next), a("Okay.")]);
+
+test("an on-topic message that doesn't say yes doesn't take an offer up", () => {
+  const h = [split("2026/11/20 (Fri)", "the leak under the sink is getting worse and the landlord won't call back", "Want me to draft the email to the landlord about the leak?", "wait the landlord already fixed the leak yesterday lol")];
+  assert.equal(trackLoops(h).loops[0]!.status, "open");
+  // A yes that names the offer by its own words does.
+  const yes = [split("2026/11/20 (Fri)", "the leak under the sink is getting worse and the landlord won't call back", "Want me to draft the email to the landlord about the leak?", "yeah draft that email")];
+  assert.equal(trackLoops(yes).loops[0]!.status, "taken");
+});
+
+test("an offer with no words of its own closes only on a plain 'go' right after it", () => {
+  const vague = (next: string) => [split("2026/11/20 (Fri)", "can you fix the header too", "Done with the footer. Want me to do that too?", next)];
+  assert.equal(trackLoops(vague("ok so what about dinner tonight")).loops[0]!.status, "open");
+  assert.equal(trackLoops(vague("yes")).loops[0]!.status, "taken");
+  // And no reply counts as bringing it back, so it can't reach a last call on any reply at all.
+  const later = trackLoops([...vague("hmm"), day("2026/11/21 (Sat)", [u("what's for dinner"), a("Tacos. Want me to do that too?")])]).loops[0]!;
+  assert.equal(later.mentions.length, 0);
+});
+
+test("a Spanish offer isn't taken up by an unrelated Spanish message", () => {
+  const h = [split("2026/11/20 (Fri)", "el deploy falla otra vez", "¿Quieres que escriba el script para el deploy?", "oye que hora es en el centro")];
+  assert.equal(trackLoops(h).loops[0]!.status, "open");
+});
+
+test("'no, …' correcting the answer doesn't turn down the offer that came with it; a plain 'no' does", () => {
+  const reply = "About 200°F at your altitude. Should I write a script that splits the files?";
+  const corrected = [split("2026/11/20 (Fri)", "what temp does water boil at here", reply, "no, phoenix is only 1100 ft so it's closer to 211")];
+  assert.equal(trackLoops(corrected).loops[0]!.status, "open");
+  assert.equal(trackLoops([split("2026/11/20 (Fri)", "what temp does water boil at here", reply, "no thanks")]).loops[0]!.status, "declined");
+  assert.equal(trackLoops([split("2026/11/20 (Fri)", "what temp does water boil at here", reply, "no, don't write that script")]).loops[0]!.status, "declined");
+});
+
+test("every close can be undone: a reopened loop is open again", () => {
+  const h = [split("2026/11/20 (Fri)", "the shard upload keeps failing", "It's the 64 MB limit. Should I write a script that splits the files?", "no")];
+  const closed = trackLoops(h).loops[0]!;
+  assert.equal(closed.status, "declined");
+  const reopened = trackLoops(h, undefined, undefined, { reopened: [`${closed.key}@2026/11/20 (Fri)#2`] }).loops[0]!;
+  assert.equal(reopened.status, "open");
+});
+
+test("side-thread sessions aren't part of the walk: a thread message isn't silence after a last call", () => {
+  const offer = "It's the 64 MB limit. Should I write a script that splits the files?";
+  const s1 = day("2026/11/20 (Fri)", [u("the shard upload keeps failing"), a(offer), u("ugh, anyway what's a good soup"), a("Lentil.")]);
+  const s2 = day("2026/11/21 (Sat)", [u("what should i get my mom"), a("A scarf. Also, I can still write that script that splits the files.")]);
+  const s3 = day("2026/11/22 (Sun)", [u("how do i fix a squeaky hinge"), a("WD-40. Last time I'll bring up the script that splits the files; if you don't say anything I'll archive it.")]);
+  const thread: Session = { id: "2026/11/22 (Sun) · side thread “paint”", date: "2026/11/22 (Sun)", sideThread: true, turns: [u("which green paint holds up outdoors"), a("Exterior acrylic.")] };
+  const { loops } = trackLoops([s1, s2, s3, thread], "yeah write the split script", s3.id);
+  assert.equal(loops[0]!.status, "taken");
+  assert.equal(trackLoops([s1, s2, s3, thread]).loops[0]!.status, "open", "the thread's message didn't archive it");
+});
+
+test("talking over a last call isn't silence: it doesn't archive, and that mention doesn't count", () => {
+  const { loops } = trackLoops([d1, d2, d3], '[The user interrupted you; they heard up to "WD-40 on the pin."]\n\nwait what color should i paint it', d3.id);
+  assert.equal(loops[0]!.status, "open");
+  assert.equal(loops[0]!.mentions.length, 1);
+  assert.equal(loops[0]!.unheard, true);
+});
+
+test("'start fresh' masks only the offer's two turns; the rest of the unit stays, and 'what was…' unlocks it", () => {
+  const offer = "The bucket has a 64 MB per-file limit, so that's it. Should I write a script that splits the files?";
+  const s1 = day("2026/11/10 (Tue)", [u("why does the shard upload keep failing"), a(offer), u("also is a bucket hat dorky"), a("Not at all, bucket hats are back.")]);
+  const quiet = (id: string) => day(id, [u(`random thing ${id}`), a("Sure.")]);
+  const history = [s1, quiet("2026/11/11 (Wed)"), quiet("2026/11/12 (Thu)"), quiet("2026/11/13 (Fri)"), quiet("2026/11/14 (Sat)")];
+  const k = "2026/11/10 (Tue)#1/0";
+  assert.equal(trackLoops(history).loops[0]!.status, "archived");
+  const fresh = messagePrompt({ system: "S", history, message: "the shard upload is failing again, new plan", profile, currentSessionId: "2026/11/20 (Fri)", loops: { fresh: [k] } });
+  assert.doesNotMatch(fresh.search("per-file size limit bucket shard upload"), /64 MB/);
+  assert.match(fresh.search("is a bucket hat dorky"), /bucket hats are back/);
+  const asked = messagePrompt({ system: "S", history, message: "what was the per-file size limit on the bucket for the shard upload", profile, currentSessionId: "2026/11/20 (Fri)", loops: { fresh: [k] } });
+  assert.deepEqual(asked.packet.loops.hidden, []);
+  assert.match(asked.search("per-file size limit bucket shard upload"), /64 MB/);
+});
+
+test("on upgrade, old offers nobody brought back archive quietly instead of flooding the open list", () => {
+  const days = Array.from({ length: 10 }, (_, i) => {
+    const id = `2026/11/${String(i + 10).padStart(2, "0")}`;
+    return day(id, [u(`question ${i} about topic${i} things`), a(`Answer ${i}. Want me to make a checklist for topic${i} widget${i}?`), u(`ok thanks, unrelated note ${i}`), a("Sure.")]);
+  });
+  const { loops } = trackLoops(days, "what's new today", "2026/11/25");
+  assert.equal(loops.length, 10);
+  assert.ok(loops.filter((l) => l.status === "open").length <= 3);
+  assert.ok(loops.filter((l) => l.status === "archived").length >= 7);
+});
+
+test("thousands of turns, an offer in every reply and every message a topic change, stay fast", () => {
+  // 8,000 turns: the walk grows with the history, not its square (this took minutes before the fix).
+  const history: Session[] = Array.from({ length: 80 }, (_, d) => ({
+    id: `day${String(d).padStart(2, "0")}`,
+    date: `2026/10/${String(d % 28 + 1).padStart(2, "0")}`,
+    turns: Array.from({ length: 50 }, (_, j) => {
+      const i = d * 50 + j;
+      return [u(`alpha${i} bravo${i} charlie${i} delta${i}`), a(`Echo${i}. Want me to build foxtrot${i} golf${i} hotel${i}?`)];
+    }).flat(),
+  }));
+  const start = performance.now();
+  const { loops } = trackLoops(history, "india juliet kilo lima", "day79");
+  const ms = performance.now() - start;
+  assert.equal(loops.length, 4000);
+  assert.ok(ms < 4000, `took ${Math.round(ms)} ms`);
 });
