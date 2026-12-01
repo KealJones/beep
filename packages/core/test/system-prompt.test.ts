@@ -10,8 +10,8 @@ test("systemPrompt describes only the tools offered, and with none it names no t
 
   const none = systemPrompt({ tools: [], today: "x" });
   assert.doesNotMatch(none, /tools|bash|search|sandbox/);
-  assert.equal(none, all.replace(/ You also have tools:.*?\/tmp\./, "").replace("2026/12/01 (Tue)", "x"));
+  assert.equal(none, all.replace(/ You also have tools:.*?the page closes\./, "").replace("2026/12/01 (Tue)", "x"));
 
   assert.match(systemPrompt({ tools: [SEARCH_TOOL], today: "x" }), /You also have tools: a search of all your past chats\. Write like/);
-  assert.match(systemPrompt({ tools: [{ name: "bash" }, SEARCH_TOOL], today: "x", notes: ["A note."] }), /shell .* and a search of all your past chats\. Write like[^\n]*\n\nA note\.\n\nToday is x\.$/);
+  assert.match(systemPrompt({ tools: [{ name: "bash" }, SEARCH_TOOL], today: "x", notes: ["A note."] }), /shell .* and a search of all your past chats\. When you work in a repo under \/repos, [^\n]*\. Write like[^\n]*\n\nA note\.\n\nToday is x\.$/);
 });

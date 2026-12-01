@@ -74,7 +74,8 @@ test("packet: the packet's search sits in the <packet> block ahead of the questi
   assert.equal(head!.content, `<packet>\n${packet.text}\n</packet>`);
   assert.match(text(head!), /Standing rules[\s\S]*Retrieved history[\s\S]*Denver/);
   assert.doesNotMatch(text(head!), new RegExp(PREFETCH_NOTE.slice(0, 30)));
-  assert.equal(asked!.content, `Current date: ${question.date}\n\n${question.question}`);
+  // The date is in the system prompt's "Today is" line, as in the web chat.
+  assert.equal(asked!.content, question.question);
   assert.ok(!JSON.stringify(messages).includes("tool_use"));
   assert.ok(contextTokens > 0);
 });
