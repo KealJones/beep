@@ -3,7 +3,7 @@
 // tools (core's lookups among them), so `compaction` stays the classic approach and `compaction-search` is the fair comparison.
 
 import type Anthropic from "@anthropic-ai/sdk";
-import { LAST_ROUND_NOTE, messagePrompt, RECALL_HINT, replyTokens, sessionTime, splitTopics, systemPrompt, topicSystem, turnLookups, withNote, estimateTokens, HISTORY_NOTICE, type Profile, type Session, type TurnLookups } from "@beep/core";
+import { messagePrompt, RECALL_HINT, runTurn, sessionTime, splitTopics, systemPrompt, topicSystem, turnLookups, estimateTokens, HISTORY_NOTICE, type Msg, type Profile, type ReplyBlock, type Session, type ToolDef, type TurnLookups } from "@beep/core";
 import { embedderFor } from "./embedder.ts";
 import type { Question } from "./longmemeval.ts";
 import { BilledError, costOf, type ModelClient, type ModelRequest } from "./model.ts";
@@ -114,10 +114,11 @@ export async function runArm(arm: ArmName, q: Question, cfg: ArmConfig): Promise
       const reader = arm === "compaction" ? { ...cfg, profile: { ...cfg.profile, maxToolRounds: 0 } } : cfg;
       // Told what the packet and bare arms are told: history was cut, and the tool (when there is one) reaches all of it.
       const note = SUMMARY_NOTE(reader.profile.maxToolRounds > 0, reader.profile.recallHint);
-      return await readerLoop(reader, calls, [{ role: "user", content: `${note}\n\n${context}\n\n${q.question}` }], estimateTokens(`${note}\n\n${context}`), q);
+      return await readerLoop(reader, calls, [{ role: "user", content: `${note}\n\n${context}\n\n${q.question}` }], estimateTokens(`${note}\n\n${context}`), q, undefined, false);
     }
     const { messages, contextTokens, lookups } = firstMessages(arm, q, cfg.profile);
-    return await readerLoop(cfg, calls, messages, contextTokens, q, lookups);
+    // `full` is the goal post with the whole history, so it isn't held to the profile's window.
+    return await readerLoop(cfg, calls, messages, contextTokens, q, lookups, arm !== "full");
   } catch (err) {
     // Calls made before the failure were still paid for, so they go with the error. A new error each time,
     // since a shared summary's failure reaches two arms.
@@ -150,38 +151,43 @@ function summarize(q: Question, cfg: ArmConfig): Promise<{ context: string; call
   return made;
 }
 
-async function readerLoop(cfg: ArmConfig, calls: Call[], messages: Anthropic.MessageParam[], contextTokens: number, q: Question, lookups?: TurnLookups): Promise<ArmResult> {
+/**
+ * The reader: core's runTurn, the loop the web chat runs, with the web chat's tools (#47) and the profile's rounds.
+ * `windowed` holds it to the profile's window, so a round that won't fit carries on in a fresh context as in the app;
+ * the `full` and compaction arms aren't, since what they measure is a reader that has the whole history or the summary.
+ */
+async function readerLoop(cfg: ArmConfig, calls: Call[], messages: Anthropic.MessageParam[], contextTokens: number, q: Question, lookups?: TurnLookups, windowed = true): Promise<ArmResult> {
   const { maxToolRounds } = cfg.profile;
+  // Once searches run out the tools stay defined, since earlier turns use them, but the model can only answer.
+  // A tool_use already in the messages (a prefetched lookup) needs the tool defined even with no searches left.
+  const defined = maxToolRounds > 0 || messages.some((m) => typeof m.content !== "string" && m.content.some((b) => b.type === "tool_use"));
   // Arms without a packet get the same lookups for the question, with no current chat (core's turnLookups), made on first use.
   const found = () => (lookups ??= turnLookups({ history: q.sessions, message: q.question, profile: cfg.profile, embed: embedderFor(cfg.profile) }));
   // The question's own shell disk, made on its first bash call.
   let disk: ReturnType<typeof emptyDisk> | undefined;
-  let toolCalls = 0;
-  let retried = false;
-  for (let round = 0; ; round++) {
-    // As in the web chat's loop: an empty reply gets one more try with tools off, and a forced last round says so.
-    const canSearch = round < maxToolRounds && !retried;
-    // Once searches run out the tool stays defined, since earlier turns use it, but the model can only answer.
-    // A tool_use already in the messages (a prefetched lookup) needs the tool defined even with no searches left.
-    const defined = maxToolRounds > 0 || messages.some((m) => typeof m.content !== "string" && m.content.some((b) => b.type === "tool_use"));
-    const tools = defined ? { tools: READER_TOOLS, toolChoice: canSearch ? ("auto" as const) : ("none" as const) } : {};
-    const sent = defined && !canSearch ? withNote(messages, LAST_ROUND_NOTE) : messages;
-    // The hidden topics line (when the profile names topics) comes off the answer before it's judged, with the app's own splitTopics.
-    const res = await call(cfg, calls, { model: cfg.reader, system: readerSystem(q, defined ? READER_TOOLS : [], cfg.profile), messages: sent, maxTokens: replyTokens(cfg.profile), purpose: "reader", ...tools });
-    const answer = splitTopics(res.text).reply;
-    if (!answer.trim() && !res.toolCalls.length && defined && !retried) {
-      retried = true;
-      continue;
-    }
-    if (!res.toolCalls.length || !canSearch) return { answer, calls, contextTokens, toolCalls };
-    toolCalls += res.toolCalls.length;
-    const results = [];
-    for (const tc of res.toolCalls) {
-      const run = await runReaderTool(tc.name, tc.input, { lookups: found, disk: () => (disk ??= emptyDisk()), profile: cfg.profile });
-      results.push({ type: "tool_result" as const, tool_use_id: tc.id, content: run.output, ...(run.isError ? { is_error: true } : {}) });
-    }
-    messages = [...messages, { role: "assistant", content: res.content }, { role: "user", content: results }];
-  }
+  const out = await runTurn({
+    profile: windowed ? cfg.profile : { ...cfg.profile, contextWindow: Infinity },
+    system: readerSystem(q, defined ? READER_TOOLS : [], cfg.profile),
+    messages: messages as Msg[],
+    request: q.question,
+    tools: () => (defined ? (READER_TOOLS as unknown as ToolDef[]) : []),
+    maxRounds: maxToolRounds,
+    async call(req) {
+      const res = await call(cfg, calls, {
+        model: cfg.reader,
+        system: req.system,
+        messages: req.messages as Anthropic.MessageParam[],
+        // core's replyTokens, the app's answer cap.
+        maxTokens: req.maxTokens,
+        purpose: "reader",
+        ...(req.tools ? { tools: req.tools as unknown as Anthropic.Tool[], toolChoice: req.toolChoice ?? ("auto" as const) } : {}),
+      });
+      return { content: res.content as ReplyBlock[], stop_reason: res.toolCalls.length ? "tool_use" : "end_turn" };
+    },
+    runTool: (c) => runReaderTool(c.name, c.input, { lookups: found, disk: () => (disk ??= emptyDisk()), profile: cfg.profile }),
+  });
+  // The hidden topics line (when the profile names topics) comes off the answer before it's judged, with the app's own splitTopics.
+  return { answer: splitTopics(out.answer).reply.trim(), calls, contextTokens, toolCalls: out.toolCalls };
 }
 
 async function call(cfg: ArmConfig, calls: Call[], req: ModelRequest) {

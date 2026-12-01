@@ -45,6 +45,20 @@ export interface Provider {
   /** Bills at core's PRICES, so its calls count toward the spending cap and the cost meter. */
   metered: boolean;
   call(req: ModelCall, doFetch?: typeof fetch): Promise<ModelReply>;
+  /** The request's real size in tokens, when the provider can count it (the on-device model). */
+  count?(req: ModelCall): Promise<number>;
+}
+
+/** The request doesn't fit the model's window. Core's turn loop carries on in a fresh context when it sees one. */
+export class ContextFullError extends Error {
+  needed: number;
+  window: number;
+  constructor(message: string, needed: number, window: number) {
+    super(message);
+    this.name = "ContextFullError";
+    this.needed = needed;
+    this.window = window;
+  }
 }
 
 /** Claude through the Messages API, straight from the browser. */

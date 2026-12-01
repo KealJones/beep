@@ -12,6 +12,7 @@ import type { SymbolItem } from "./symbols.ts";
 import { estimateTokens } from "./text.ts";
 import { JOBS_PREFETCH_ID, JOBS_TOOL } from "./jobs.ts";
 import { sessionTime, topicList, topicSystem, topicTree, welcomeBack, type TopicOptions, type Welcome, type WelcomeOptions } from "./topics.ts";
+import { RECENT_CALLS_ID, RECENT_CALLS_TOOL, recentCallsText, type CallGist } from "./turn.ts";
 
 export interface PromptParts {
   system: string;
@@ -105,6 +106,11 @@ export interface MessagePromptInput extends Omit<BuildPacketInput, "code"> {
    * With `welcome` and `now`, on a profile with status lines, a long gap since the last message adds the welcome back.
    */
   topics?: Omit<TopicOptions, "embed"> & { welcome?: WelcomeOptions };
+  /**
+   * The previous reply's tool calls as gists (core's runTurn log). With packetAs "tools" they come in as a recent_calls
+   * call the model appears to have made, so "continue" picks up instead of running everything again.
+   */
+  lastCalls?: CallGist[];
 }
 
 /** The output cap on a reply to the user: the profile's answerTokens. The web chat and the eval reader both use it. */
@@ -274,7 +280,7 @@ export interface MessagePromptResult extends TurnLookups {
  * older, then the recent turns and the message. With profile.packetAs "tools", the packet's lookups are real tool
  * calls in `prompt.prefetch` (search_history, and search_files when the message names code) instead of sections of the block.
  */
-export function messagePrompt({ system: base, sendAs, note: extra, topics, jobs, files: index, ...input }: MessagePromptInput): MessagePromptResult {
+export function messagePrompt({ system: base, sendAs, note: extra, topics, jobs, lastCalls, files: index, ...input }: MessagePromptInput): MessagePromptResult {
   // With profile.topics the model names each message's topics on a hidden last line, reusing the packet's list.
   // With profile.statuses each name carries a status line, and a long gap since the last message adds a welcome back.
   const system = topicSystem(base, input.profile);
@@ -295,14 +301,18 @@ export function messagePrompt({ system: base, sendAs, note: extra, topics, jobs,
   const message = sendAs ?? input.message;
   const calls: { id: string; name: string; input: Record<string, string>; result: string }[] = [];
   const jobsCall = jobs ? [{ id: JOBS_PREFETCH_ID, name: JOBS_TOOL.name, input: {}, result: jobs }] : [];
+  const recentCall = lastCalls?.length ? [{ id: RECENT_CALLS_ID, name: RECENT_CALLS_TOOL.name, input: {}, result: recentCallsText(lastCalls, input.profile) }] : [];
 
   if (!tools) {
     const block = [packetEmpty(packet.text) ? "" : packet.text, note ?? ""].filter(Boolean).join("\n\n");
     const prompt = assemblePrompt({ system, packet: block, recentTurns: packet.recentTurns, message });
     if (!block) prompt.messages.shift();
-    return withCalls(packet, block, block ? packet.tokens : 0, jobsCall, prompt, lookups, packet.code, welcome);
+    // The last reply's calls (#37) are a call even here: blocking the lookup tools doesn't block them.
+    return withCalls(packet, block, block ? packet.tokens : 0, [...recentCall, ...jobsCall], prompt, lookups, packet.code, welcome);
   }
 
+  // The last reply's calls first: they're what this message most often follows on from.
+  calls.push(...recentCall);
   // Search runs whenever the packet would have searched and there's older history to search: an empty result is the
   // tool's own "No matches.", which tells the model as much as the block's not-found line did.
   const older = packet.recentTurns.length < (current?.turns.length ?? 0) || input.history.some((s) => s.id !== current?.id && s.turns.length);

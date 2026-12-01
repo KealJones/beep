@@ -1,9 +1,9 @@
 // One chat turn: build the packet from history, send it to the model, and add both turns to history.
 // No DOM here, so the test can run it in Node with a fake fetch.
 
-import { anthropicProvider, estimateTokens, hooksIn, LAST_ROUND_NOTE, messagePrompt, parseHook, PROFILES, REMEMBER_TOOL, replyTokens, REVIEW_MODEL, reviewNote, reviewRequest, REVISE_NOTE, ruleSources, splitTopics, systemPrompt, withNote, type CostCall, type Embed, type Hook, type Jobs, type LoopMarks, type ModelReply, type Note, type Profile, type Provider, type ReplyBlock, type Session, type TopicMark, type TopicSettings, type Welcome, type WelcomeOptions } from "@beep/core";
+import { anthropicProvider, estimateTokens, hooksIn, messagePrompt, parseHook, PROFILES, REMEMBER_TOOL, REVIEW_MODEL, reviewNote, reviewRequest, REVISE_NOTE, ruleSources, runTurn, splitTopics, systemPrompt, type CallGist, type CostCall, type Embed, type Hook, type Jobs, type LoopMarks, type Msg, type Note, type Profile, type Provider, type ReplyBlock, type Session, type Task, type TopicMark, type TopicSettings, type TurnError, type Welcome, type WelcomeOptions } from "@beep/core";
 import { bashRule, costOf, usageOf, decide, DEFAULT_PERMISSIONS, githubRule, offeredTools, siteOf, spentLastHour, type Permissions, type Spend, type Usage } from "./permissions.ts";
-import { fileIndex, filesLabel, gapList, runTool, toolDefs, type ToolContext } from "./tools.ts";
+import { fileIndex, filesLabel, gapList, runTool, saveOutput, toolDefs, type ToolContext } from "./tools.ts";
 
 // The "best guess" trust note is off here: the R&D loop's 50-question run found it about tripled searches and doubled tokens with no accuracy gain.
 // The same profile the evals use, so every entry point runs the same packet.
@@ -103,6 +103,10 @@ export interface TurnOptions {
   topicSettings?: Partial<TopicSettings>;
   /** Turns on the welcome back after a long gap: when the last message went out, the gap, and last time's wildcard. */
   welcome?: WelcomeOptions;
+  /** The previous reply's call log (TurnResult.log), so this turn sees what it already did. */
+  lastCalls?: CallGist[];
+  /** The previous reply's plan, when it waited on an answer or was paused (TurnResult.task). */
+  lastTask?: Task;
 }
 
 /** A file sent with a message: base64 data, as the Messages API takes it. */
@@ -187,6 +191,10 @@ export interface TurnResult {
   context: number;
   /** The welcome back the packet carried, when it carried one. */
   welcome?: Welcome;
+  /** Each call of the turn with a short gist of what it returned (core's runTurn); save it and pass it as the next turn's lastCalls. */
+  log: CallGist[];
+  /** A plan waiting on the user or paused; save it and pass it as the next turn's lastTask. */
+  task?: Task;
 }
 
 /** Sends one message. Only changes `history` once the answer is back, so a failed call loses nothing. */
@@ -200,14 +208,14 @@ export async function sendTurn(history: Session[], message: string, opts: TurnOp
   // core's messagePrompt, the code the evals run: a packet that found nothing older isn't sent at all.
   const desk = opts.jobs?.at("main");
   const topics = { marks: opts.topicMarks, settings: opts.topicSettings, now: (opts.now ?? new Date()).getTime(), welcome: opts.welcome };
-  const { packet, block, prefetched, tokens, prompt, search, registers, resolve, welcome } = messagePrompt({ system, history: searchable, message, profile, currentSessionId: today, embed: opts.embed, note: opts.note, jobs: desk?.report().text, mutedRules: opts.mutedRules, loops: opts.loops, notes: opts.notes, files: await fileIndex(opts.disk, opts.store), topics });
+  const { packet, block, prefetched, tokens, prompt, search, registers, resolve, welcome } = messagePrompt({ system, history: searchable, message, profile, currentSessionId: today, embed: opts.embed, note: opts.note, jobs: desk?.report().text, mutedRules: opts.mutedRules, loops: opts.loops, notes: opts.notes, files: await fileIndex(opts.disk, opts.store), topics, lastCalls: opts.lastCalls });
   const messages: unknown[] = [...prompt.messages];
   withAttachments(messages, opts.attachments);
-  messages.push(...prompt.prefetch);
   const toolCtx: ToolContext = { history: searchable, profile, store: opts.store, disk: opts.disk, fetch: opts.fetch, embed: opts.embed, search, registers, resolve, said: ruleSources(history.flatMap((s) => s.turns), message), jobs: desk };
-  const first = [...messages];
-  const run = await reviewTurn(await runModel(prompt.system, messages, opts, toolCtx), { rules: packet.rules, message, system: prompt.system, messages: first, opts, toolCtx });
-  const { steps, calls } = run;
+  // The reviewer's revision pass (#23) starts from the turn's first context, prefetched calls included.
+  const first = [...messages, ...prompt.prefetch];
+  const run = await reviewTurn(await runModel(prompt.system, messages, opts, toolCtx, true, { prefetch: prompt.prefetch, request: message }), { rules: packet.rules, message, system: prompt.system, messages: first, opts, toolCtx });
+  const { steps, calls, log, task } = run;
   // The hidden topics line comes off before the reply is shown, saved, synced or read aloud; its names go on the user turn.
   const { reply: answer, topics: named } = splitTopics(run.answer);
   // What stood in for the history: the packet and the turns sent raw (the cost meter takes these out for a classic chat).
@@ -217,7 +225,7 @@ export async function sendTurn(history: Session[], message: string, opts: TurnOp
   if (!session) history.push((session = { id: today, date: today, turns: [] }));
   session.turns.push({ role: "user", content: message + attachedNote(opts.attachments), ...(named && { topics: named }) }, { role: "assistant", content: answer });
   desk?.done();
-  return { answer, packet: block, prefetch: prefetchSteps(prefetched), packetTokens: tokens, rawTurns: packet.recentTurns.length, sessionId: today, turn: session.turns.length - 2, steps, calls, context, ...(welcome ? { welcome } : {}) };
+  return { answer, packet: block, prefetch: prefetchSteps(prefetched), packetTokens: tokens, rawTurns: packet.recentTurns.length, sessionId: today, turn: session.turns.length - 2, steps, calls, context, log, ...(task ? { task } : {}), ...(welcome ? { welcome } : {}) };
 }
 
 /** The packet's prefetched calls as steps, labeled the way the same tools label the model's own calls. */
@@ -226,7 +234,7 @@ export const prefetchSteps = (calls: { id: string; name: string; input: Record<s
     tool: c.name,
     id: c.id,
     input: c.input,
-    label: c.name === "search_history" ? `searched past chats for “${c.input.query}”` : c.name === "job_status" ? "checked background jobs" : filesLabel(c.input as { query: string }),
+    label: c.name === "search_history" ? `searched past chats for “${c.input.query}”` : c.name === "job_status" ? "checked background jobs" : c.name === "recent_calls" ? "looked at the last reply's tool calls" : filesLabel(c.input as { query: string }),
     output: c.result,
   }));
 
@@ -249,130 +257,132 @@ export function withAttachments(messages: unknown[], files?: Attachment[]) {
 }
 
 /**
- * The model loop: calls the API, runs tools (asking first where the settings say to), and goes back until it answers.
- * `messages` grows as it goes. With tools off, it's one plain call; a list of names offers only those tools.
- * `approved` holds what the user OK'd this turn (web_search and sites), so a later pass of the same turn keeps it.
+ * The model loop: core's runTurn, the same loop the evals run. It calls the API, runs tools (asking first where the
+ * settings say to), and goes back until it answers; when a round won't fit the profile's window it carries on in a
+ * fresh context. `messages` is the first context; `more.prefetch` the calls made for the model before it saw the
+ * message. With tools off, it's one plain call; a list of names offers only those tools (#23's revision pass), and
+ * `more.approved` carries what the user OK'd earlier in the turn (web_search and sites).
  */
-export async function runModel(system: string, messages: unknown[], opts: TurnOptions, toolCtx: ToolContext, tools: boolean | readonly string[] = true, approved = new Set<string>()): Promise<ModelRun> {
+export async function runModel(
+  system: string,
+  messages: unknown[],
+  opts: TurnOptions,
+  toolCtx: ToolContext,
+  tools: boolean | readonly string[] = true,
+  more: { prefetch?: unknown[]; request?: string; approved?: Set<string> } = {},
+): Promise<ModelRun> {
   const doFetch = opts.fetch ?? fetch;
   const provider = opts.provider ?? anthropicProvider(opts.apiKey);
   // Web search and fetch run on Anthropic's side, so other providers aren't offered them.
   const defs = toolDefs(opts.model).filter((d) => provider.serverTools || !("type" in d));
   const perms = opts.permissions ?? { ...DEFAULT_PERMISSIONS, preset: "auto" as const, capPerHour: Infinity };
   const only = Array.isArray(tools) ? tools : undefined;
+  const approved = more.approved ?? new Set<string>();
   const steps: Step[] = [];
   const billed: CostCall[] = [];
-  let body: ModelReply | null = null;
-  // Text not yet followed by a call. Each call keeps what was written right before it (Step.text), so the chat can
-  // show it between the calls; the last round's text is the answer.
-  let pending = "";
-  // A topics line (#28) only ends the final reply; any in text between calls comes off too.
-  const said = (): Pick<Step, "text"> => {
-    const text = splitTopics(pending).reply.trim();
-    pending = "";
-    return text ? { text } : {};
-  };
-  let retried = false;
-  let stopped = "";
-  let answer = "";
+  const profile = toolCtx.profile ?? opts.profile ?? PROFILE;
+  const last = messages.at(-1) as { content?: unknown } | undefined;
+  // What the model wrote right before each client call (#25), kept until that call's step starts, and the latest
+  // reply's text split at its calls, with where its steps begin.
+  const early = new Map<string, Pick<Step, "text">>();
+  let lastRuns: string[] = [];
+  let lastFrom = 0;
   try {
-    for (;;) {
-      // The cap is on what's metered, so a free provider still runs once Claude spending reaches it.
-      if (provider.metered && opts.spend && spentLastHour(opts.spend.log) >= perms.capPerHour)
-        throw new Error(`That hit your spending cap of $${perms.capPerHour} an hour. Raise it in Settings to keep going.`);
-      const at = Date.now();
-      const offered = tools ? offeredTools(defs.filter((d) => !only || only.includes(d.name)), perms, approved) : [];
-      body = await provider.call(
-        {
-          model: opts.model,
-          system,
-          maxTokens: replyTokens(opts.profile ?? PROFILE),
-          // The retry (tools off) says so too, or the model tends to return nothing again (core's LAST_ROUND_NOTE).
-          // No cap on rounds: a turn runs until the model answers, the hourly spending cap stops it, or you stop it.
-          messages: tools && retried ? withNote(messages as { role: string; content: unknown }[], LAST_ROUND_NOTE) : messages,
-          ...(tools ? { tools: offered } : {}),
-          ...(tools && retried ? { toolChoice: "none" as const } : {}),
-          signal: opts.signal,
-        },
-        doFetch,
-      );
-      // Only Anthropic's prices are known; other providers' calls aren't metered or counted toward the cap.
-      if (provider.metered) {
-        opts.spend?.record({ at: Date.now(), usd: costOf(opts.model, body?.usage as Usage) });
-        billed.push({ at, ...usageOf(body?.usage as Usage) });
-      }
-      const content = body?.content ?? [];
-      // The whole content goes back as it came (thinking, server tool results), so the next call can carry on.
-      messages.push({ role: "assistant", content });
-      const from = steps.length;
-      const early = new Map<string, Pick<Step, "text">>(); // A client call's text, until its step starts below.
-      const runs = [""]; // This round's text, split at its calls.
-      // Server tools (web search and fetch, and the code execution they run) ran on Anthropic's side: their calls and
-      // results both come back in this reply.
-      for (const b of content) {
-        if (b.type === "text") (pending += b.text ?? ""), (runs[runs.length - 1] += b.text ?? "");
-        if (b.type === "tool_use" || b.type === "server_tool_use") runs.push("");
-        if (b.type === "tool_use") early.set(b.id!, said());
-        if (b.type === "server_tool_use") report(steps, opts, { ...said(), tool: b.name, id: b.id, input: b.input ?? {}, label: serverLabel(b) });
-        const step = b.tool_use_id && b.type.endsWith("_tool_result") ? steps.find((s) => s.id === b.tool_use_id) : undefined;
-        if (step) Object.assign(step, serverResult(b.content)), opts.onStep?.(steps);
-      }
-      if (body?.stop_reason === "pause_turn") continue;
-      const calls = content.filter((b) => b.type === "tool_use");
-      if (body?.stop_reason !== "tool_use" || !calls.length) {
-        // A reply sometimes ends with no text, most often right after tool results (every turn ends with the packet's
-        // prefetched ones): ask once more with tools off and the last-round note, so it has to say something.
-        // A reply that's only the hidden topics line counts as empty too (the evals' reader loop does the same).
-        if (tools && !splitTopics(textOf(content)).reply.trim() && !retried) {
-          messages.pop();
-          retried = true;
-          continue;
+    // No cap on rounds: a turn runs until the model answers, the hourly spending cap stops it, or you stop it.
+    const out = await runTurn({
+      profile,
+      system,
+      messages: messages as Msg[],
+      prefetch: (more.prefetch ?? []) as Msg[],
+      request: more.request ?? (typeof last?.content === "string" ? last.content : ""),
+      tools: () => (tools ? offeredTools(defs.filter((d) => !only || only.includes(d.name)), perms, approved) : []),
+      lastCalls: opts.lastCalls,
+      lastTask: opts.lastTask,
+      signal: opts.signal,
+      save: saveOutput,
+      count: provider.count ? (req) => provider.count!({ model: opts.model, ...req }) : undefined,
+      async call(req) {
+        // The cap is on what's metered, so a free provider still runs once Claude spending reaches it.
+        if (provider.metered && opts.spend && spentLastHour(opts.spend.log) >= perms.capPerHour)
+          throw new Error(`That hit your spending cap of $${perms.capPerHour} an hour. Raise it in Settings to keep going.`);
+        const at = Date.now();
+        const body = await provider.call({ model: opts.model, system: req.system, maxTokens: req.maxTokens, messages: req.messages, ...(req.tools ? { tools: req.tools } : {}), ...(req.toolChoice ? { toolChoice: req.toolChoice } : {}), signal: opts.signal }, doFetch);
+        // Only Anthropic's prices are known; other providers' calls aren't metered or counted toward the cap.
+        if (provider.metered) {
+          opts.spend?.record({ at: Date.now(), usd: costOf(opts.model, body?.usage as Usage) });
+          billed.push({ at, ...usageOf(body?.usage as Usage) });
         }
-        // The last round's text is all the answer, even text before a web search in it, so later turns and voice
-        // get all of it; the runs between its calls are split by blank lines, and only earlier rounds get bubbles.
-        for (const s of steps.slice(from)) delete s.text;
-        answer = runs.map((r) => r.trim()).filter(Boolean).join("\n\n");
-        break;
-      }
-      const results = [];
-      // One at a time, so asks come up in order.
-      for (const b of calls) {
+        return body;
+      },
+      onReply(content) {
+        lastFrom = steps.length;
+        // Text not yet followed by a call. Each call keeps what was written right before it (Step.text, #25), so the
+        // chat can show it between the calls. A topics line (#28) only ends the final reply; any here comes off too.
+        let pending = "";
+        const said = (): Pick<Step, "text"> => {
+          const text = splitTopics(pending).reply.trim();
+          pending = "";
+          return text ? { text } : {};
+        };
+        const runs = [""]; // This reply's text, split at its calls.
+        // Server tools (web search and fetch, and the code execution they run) ran on Anthropic's side: their calls and
+        // results both come back in this reply.
+        for (const b of content as ReplyBlock[]) {
+          if (b.type === "text") (pending += b.text ?? ""), (runs[runs.length - 1] += b.text ?? "");
+          if (b.type === "tool_use" || b.type === "server_tool_use") runs.push("");
+          if (b.type === "tool_use") early.set(b.id!, said());
+          if (b.type === "server_tool_use") report(steps, opts, { ...said(), tool: b.name, id: b.id, input: b.input ?? {}, label: serverLabel(b) });
+          const step = b.tool_use_id && b.type.endsWith("_tool_result") ? steps.find((s) => s.id === b.tool_use_id) : undefined;
+          if (step) Object.assign(step, serverResult(b.content)), opts.onStep?.(steps);
+        }
+        lastRuns = runs;
+      },
+      // What the loop did itself (planned, finished a step, started fresh), and calls it refused without running them.
+      onEvent: (e) =>
+        report(steps, opts, { tool: e.tool, label: e.call ? startLabel({ type: "tool_use", ...e.call }) : e.label, ...(e.call ? { id: e.call.id, input: e.call.input } : {}), ...(e.output !== undefined ? { output: e.output } : {}), ...(e.isError ? { isError: true } : {}) }),
+      async runTool(b) {
         // Shown as soon as it starts, so the count goes up live; the label and output settle when it's done.
-        const step: Step = { ...early.get(b.id!), tool: b.name, id: b.id, input: b.input ?? {}, label: startLabel(b), running: true };
+        const step: Step = { ...early.get(b.id), tool: b.name, id: b.id, input: b.input, label: startLabel({ type: "tool_use", ...b }), running: true };
         steps.push(step);
         opts.onStep?.(steps);
-        // A call to a tool this round didn't offer (made up, or a web stand-in on a provider without web tools), or
-        // one whose arguments couldn't be read, comes back as an error and never runs.
-        const refused = !offered.some((t) => t.name === b.name) ? `There's no tool named ${b.name} here.` : b.error;
-        const run = refused
-          ? { output: refused, isError: true, label: startLabel(b) }
-          : await gated(b.name!, b.input ?? {}, perms, approved, opts, toolCtx).catch((e) => ({ output: String(e?.message ?? e), isError: true, label: startLabel(b) }));
+        const run = await gated(b.name, b.input, perms, approved, opts, toolCtx).catch((e) => ({ output: String(e?.message ?? e), isError: true, label: startLabel({ type: "tool_use", ...b }) }));
         delete step.running;
         Object.assign(step, { label: run.label, output: run.output }, run.isError ? { isError: true } : {});
         opts.onStep?.(steps);
-        results.push({ type: "tool_result", tool_use_id: b.id, content: run.output, ...(run.isError ? { is_error: true } : {}) });
-      }
-      messages.push({ role: "user", content: results });
+        return { output: run.output, isError: run.isError };
+      },
+    });
+    if (out.answer) {
+      // The last reply's text is all the answer, even text before a web search in it, so later turns and voice get all
+      // of it; its runs between calls are split by blank lines, and only earlier replies' text gets bubbles (#25).
+      const answer = lastRuns.join("") === out.answer ? lastRuns.map((r) => r.trim()).filter(Boolean).join("\n\n") : out.answer;
+      for (const s of steps.slice(lastFrom)) delete s.text;
+      return { answer, steps, calls: billed, log: out.log, ...(out.task ? { task: out.task } : {}), finished: true, approved };
     }
+    if (!steps.length) throw new Error("No text in the answer.");
+    const ran = steps.map((s) => s.label ?? s.tool).join("; ");
+    // What it said along the way stays in the saved answer, so the next message can pick it back up (replyText hides
+    // the repeat on screen).
+    return { answer: [...out.said, `(Stopped before finishing without a final reply. Tools it ran: ${ran}.)`].join("\n\n"), steps, calls: billed, log: out.log, finished: false, approved };
   } catch (err) {
     // Once tools have run, the turn is kept with a note of where it stopped, so the next message can pick it back up.
     if (opts.signal?.aborted || !steps.length) throw err;
-    stopped = err instanceof Error ? err.message : String(err);
+    const turn = (err as TurnError).turn;
+    const stopped = err instanceof Error ? err.message : String(err);
+    const ran = steps.map((s) => s.label ?? s.tool).join("; ");
+    const note = `(Stopped before finishing: ${stopped}. Tools it ran: ${ran}.)`;
+    return { answer: [...(turn?.said ?? []), note].join("\n\n"), steps, calls: billed, log: turn?.log ?? [], finished: false, approved };
   }
-  if (!stopped && splitTopics(answer).reply.trim()) return { answer, steps, calls: billed, finished: true, approved };
-  if (!steps.length) throw new Error(`No text in the answer (stop reason: ${body?.stop_reason ?? "unknown"})`);
-  const ran = steps.map((s) => s.label ?? s.tool).join("; ");
-  const note = `(Stopped before finishing${stopped ? `: ${stopped}` : " without a final reply"}. Tools it ran: ${ran}.)`;
-  // What it said between calls stays in the saved answer, so the next message can pick it back up (replyText hides
-  // the repeat on screen).
-  const between = [...steps.flatMap((s) => (s.text ? [s.text] : [])), splitTopics(pending).reply.trim()].filter(Boolean);
-  return { answer: [...between, note].join("\n\n"), steps, calls: billed, finished: false, approved };
 }
 
 export interface ModelRun {
   answer: string;
   steps: Step[];
   calls: CostCall[];
+  /** Each call of the turn with a short gist of what it returned (core's runTurn). */
+  log: CallGist[];
+  /** A plan waiting on the user or paused (core's runTurn). */
+  task?: Task;
   /** False when the turn stopped before a final reply and `answer` says where it got to. */
   finished: boolean;
   /** What the user OK'd during the run (web_search and sites). */
@@ -428,7 +438,7 @@ export async function reviewTurn(draft: ModelRun, ctx: ReviewContext): Promise<M
     delete step.running;
     Object.assign(step, { label, ...more });
     opts.onStep?.(steps);
-    return { answer, steps, calls, finished: true, approved: draft.approved };
+    return { ...draft, answer, steps, calls, finished: true };
   };
   if (overCap()) return done(draft.answer, "skipped the reply check: at the spending cap");
   opts.onStep?.(steps);
@@ -453,7 +463,7 @@ export async function reviewTurn(draft: ModelRun, ctx: ReviewContext): Promise<M
   // The draft's own tool rounds stay out, so no tool beyond the lookups needs defining; its reply carries what they found.
   const messages = [...ctx.messages, { role: "assistant", content: [{ type: "text", text: draft.answer }] }, { role: "user", content: REVISE_NOTE(note) }];
   try {
-    const revised = await runModel(ctx.system, messages, { ...opts, onStep: (s) => opts.onStep?.([...steps, ...s]) }, ctx.toolCtx, REVISION_TOOLS, draft.approved);
+    const revised = await runModel(ctx.system, messages, { ...opts, onStep: (s) => opts.onStep?.([...steps, ...s]) }, ctx.toolCtx, REVISION_TOOLS, { approved: draft.approved });
     steps.push(...revised.steps);
     calls.push(...revised.calls);
     if (!revised.finished) return done(draft.answer, "the reply check flagged something; the revision didn't finish, so this is the first reply", { output: verdict });
@@ -548,7 +558,7 @@ export function serverResult(content: unknown): Pick<Step, "output" | "isError">
 }
 
 /** What a call shows while it runs, before its tool names it. */
-function startLabel(b: Pick<ReplyBlock, "name" | "input">): string {
+function startLabel(b: Pick<ReplyBlock, "name" | "input"> & { type?: string }): string {
   const input = b.input ?? {};
   if (b.name === "bash") return `$ ${String(input.command ?? "").replace(/\s+/g, " ").slice(0, 80)}${input.background === true ? " (background)" : ""}`;
   if (b.name === "search_history") return `searching past chats for “${input.query ?? ""}”`;

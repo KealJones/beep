@@ -178,6 +178,14 @@ Anything the assistant offers or says it will do becomes an open loop. Loops nev
 - **The archive stays searchable.** A message that shares an archived offer's words gets "we dug into this on <date> and landed on <the first line of that reply>", and the model offers a quick recap or starting fresh. That reply gets a one-tap "start fresh", which masks the offer's two turns (the message and the reply that made it) in the packet and that turn's search, keeping the rest of their unit, until a message asks for it ("recap", "remind me", "what was…", "again"), so old conclusions don't leak back in. Bringing it back from the archive ends the masking.
 - **Doing nothing means archive.** Loops, threads and whole projects you don't engage with fade from view on their own. Nothing is ever deleted, and the model still searches the archive.
 
+## Turns that outgrow the window
+
+Every turn runs core's `runTurn`, in the web chat, the CLI and the eval reader alike. A turn never stops for room:
+
+- **Fresh contexts.** When the next round won't fit, the turn carries on in a fresh context with the packet, the message, a `checkpoint` call carrying each earlier call with a one-line gist of what it returned, and the round it was on. You see one reply. After 4 fresh contexts it stops and asks whether to go on.
+- **Small windows manage themselves** (small-local): the model is told its window is small, sees a budget line each round, can `checkpoint` itself, and can `plan` a bigger request so each step runs in its own fresh context and ends with a one-to-three-line `done`. A tool output too big for the window is saved to `/tmp/out` and the model gets its start and end.
+- **The next turn sees what this one did.** The call log is saved with the turn and arrives in the next one as a `recent_calls` call, so "continue" picks up instead of starting over.
+
 ## Never blocking
 
 - **Quick answers stay inline.** Anything that needs tools or more than a few seconds becomes a background job: the front model says "on it", keeps talking, and results post into the thread they came from. In the web chat today that's a long shell command: the model starts it with `background: true`, the result is posted when it ends, and the model sees it with the next message rather than being woken for it.

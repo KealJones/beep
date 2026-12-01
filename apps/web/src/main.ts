@@ -1600,8 +1600,12 @@ async function reply(message: string, files: Attachment[], voice: boolean, conn:
     const model = conn.model;
     const today = dayLabel(new Date());
     await jobsLoaded;
+    // The last reply's calls and any plan it left waiting, so "continue" picks up instead of starting over.
+    const lastDay = history.at(-1);
+    const before = lastDay && lastDay.turns.length >= 2 ? packets[keyOf(lastDay.id, lastDay.turns.length - 2)] : undefined;
     const result = await sendTurn(history, message, {
       ...conn, voice, rawTurns: Number(rawSelect.value), onStep, embed: await embedder(), review: reviewSelect.value === "on",
+      lastCalls: before?.log, lastTask: before?.task,
       permissions: perms, approve: approver(log, signal), spend,
       extraSessions: T.threadSessions(threads), note: T.threadsNote(threads, today),
       attachments: files, mutedRules, notes: keptNotes(), loops: loopMarks, signal, hooks, saveHooks, jobs, approveJob,
@@ -1615,7 +1619,7 @@ async function reply(message: string, files: Attachment[], voice: boolean, conn:
     // Whole tool records go to IndexedDB (and from there to GitHub); this browser's packets keep trimmed copies.
     if (result.steps.length) await Files.saveSteps(keyOf(result.sessionId, result.turn), result.steps).catch(() => {});
     if (result.prefetch.length) await Files.saveSteps(`${keyOf(result.sessionId, result.turn)}:prefetch`, result.prefetch).catch(() => {});
-    packets[keyOf(result.sessionId, result.turn)] = { text: result.packet, tokens: result.packetTokens, model, raw: result.rawTurns, ...(result.prefetch.length ? { prefetch: trimSteps(result.prefetch) } : {}), ...(result.steps.length ? { steps: trimSteps(result.steps) } : {}), calls: result.calls, context: result.context };
+    packets[keyOf(result.sessionId, result.turn)] = { text: result.packet, tokens: result.packetTokens, model, raw: result.rawTurns, ...(result.prefetch.length ? { prefetch: trimSteps(result.prefetch) } : {}), ...(result.steps.length ? { steps: trimSteps(result.steps) } : {}), calls: result.calls, context: result.context, ...(result.log.length ? { log: result.log } : {}), ...(result.task ? { task: result.task } : {}) };
     saveChat();
     if (!voice) saveToGitHub(); // A call saves once the reply has been spoken.
     pending.remove();

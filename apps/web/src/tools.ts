@@ -226,8 +226,25 @@ export async function loadShell(): Promise<JustBash> {
 /** Loads the shell's code in the background once the page is idle. */
 export const warmShell = () => void loadShell().catch(() => {});
 
+/** Outputs saved under /tmp/out this page. */
+let savedOutputs = 0;
+
+/**
+ * Keeps a tool output too big for a small window whole in /tmp/out/<n>.txt, where the shell can grep, sed and tail it
+ * (core's fitOutput gives the model its start and end and the path). Lives for the page, like the rest of /tmp.
+ */
+export async function saveOutput(text: string): Promise<string> {
+  const L = await loadShell();
+  tmpFs ??= new L.InMemoryFs({ "/tmp/.keep": "" });
+  await tmpFs.mkdir("/tmp/out", { recursive: true });
+  const path = `/tmp/out/${++savedOutputs}.txt`;
+  await tmpFs.writeFile(path, text);
+  return path;
+}
+
 /** Forget the page's /tmp and links (after Delete everything or an import). */
 export function resetShell() {
+  savedOutputs = 0;
   tmpFs = null;
   links.clear();
   written.clear();

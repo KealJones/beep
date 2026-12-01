@@ -1,7 +1,7 @@
 // The in-browser provider: LFM3's chat template, its tool calls both ways, and the errors. A fake Tilde, no GPU.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fromLFM3, localProvider, NO_ANSWER, PREFETCH_ID, PROFILES, SEARCH_TOOL, toLFM3, type LocalModel, type ModelCall } from "../src/index.ts";
+import { ContextFullError, fromLFM3, localProvider, NO_ANSWER, PREFETCH_ID, PROFILES, SEARCH_TOOL, toLFM3, type LocalModel, type ModelCall } from "../src/index.ts";
 
 /** A fake Tilde: one token per character, replies from a list, and every call it got. */
 function fakeTilde(replies: string[], ctx = 6000) {
@@ -237,13 +237,16 @@ test("the provider's errors: a prompt over the window, a load that fails, a mode
   assert.equal(small.calls[0]!.o.maxTokens, 400 - small.calls[0]!.prompt.length);
   const tiny = fakeTilde([], 100);
   // On small-local (or no profile given) the advice is about the message; another profile is suggested only off it.
-  await assert.rejects(localProvider("LFM3 1.7B", async () => tiny.llm, { profile: PROFILES.smallLocal.name }).call(req), /^Error: This message needs \d+ tokens, over LFM3 1\.7B's 100-token window\. Send a shorter message or fewer recent turns\.$/);
+  await assert.rejects(localProvider("LFM3 1.7B", async () => tiny.llm, { profile: PROFILES.smallLocal.name }).call(req), /^ContextFullError: This message needs \d+ tokens, over LFM3 1\.7B's 100-token window\. Send a shorter message or fewer recent turns\.$/);
   await assert.rejects(localProvider("LFM3 1.7B", async () => tiny.llm, { profile: PROFILES.claude.name }).call(req), /or pick the Small profile in Settings/);
   // A tool's output mid-turn is what's too big; the packet's own lookup isn't counted as one.
   const withOutput = (id: string): ModelCall => ({ ...req, messages: [...req.messages, { role: "assistant", content: [{ type: "tool_use", id, name: "bash", input: {} }] }, { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: "y".repeat(50) }] }] });
-  await assert.rejects(localProvider("LFM3 1.7B", async () => tiny.llm).call(withOutput("t9")), /^Error: A tool's output was too big for LFM3 1\.7B: the prompt came to \d+ tokens, over its 100-token window\. Ask for less at a time/);
-  await assert.rejects(localProvider("LFM3 1.7B", async () => tiny.llm).call(withOutput(PREFETCH_ID)), /^Error: This message needs/);
+  await assert.rejects(localProvider("LFM3 1.7B", async () => tiny.llm).call(withOutput("t9")), /^ContextFullError: A tool's output was too big for LFM3 1\.7B: the prompt came to \d+ tokens, over its 100-token window\. Ask for less at a time/);
+  await assert.rejects(localProvider("LFM3 1.7B", async () => tiny.llm).call(withOutput(PREFETCH_ID)), /^ContextFullError: This message needs/);
   assert.equal(tiny.calls.length, 0);
+  // A ContextFullError, so core's turn loop carries on in a fresh context; and the provider counts a request exactly.
+  await assert.rejects(localProvider("LFM3 1.7B", async () => tiny.llm).call(req), (e: unknown) => e instanceof ContextFullError && e.window === 100);
+  assert.equal(await localProvider("LFM3 1.7B", async () => tiny.llm).count!(req), toLFM3(req).length);
   await assert.rejects(localProvider("LFM3 1.7B", async () => { throw new Error("Download LFM3 1.7B in Settings first."); }).call(req), /Download LFM3 1\.7B in Settings first/);
   const lost: LocalModel = { model: { ctx: 6000 }, items: (p) => [...p], generate: async () => { throw new Error("GPU lost: device was lost"); } };
   await assert.rejects(localProvider("LFM3 1.7B", async () => lost).call(req), /^Error: LFM3 1\.7B stopped: GPU lost: device was lost$/);
