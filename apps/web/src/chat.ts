@@ -9,13 +9,13 @@ import { codeIndex, runTool, toolDefs, type ToolContext } from "./tools.ts";
 // The same profile the evals use, so every entry point runs the same packet.
 export const PROFILE = PROFILES.claude;
 /**
- * The profile a turn runs: the claude profile the evals run, whose packet lookups arrive as real tool calls the model
- * can judge and run again. When the user's settings block search_history or find_code, a call to it can't be sent, so
- * the lookups go back in the packet block.
+ * The profile a turn runs: the claude profile the evals run, with the packet's lookups inside the packet block.
+ * `opts.packetAs` "tools" sends them as real tool calls instead (the `packet-tools` ablation). When the user's settings
+ * block search_history or find_code, a call to it can't be sent, so the lookups stay in the block either way.
  */
-export function turnProfile(opts: Pick<TurnOptions, "permissions">, rawTurns = PROFILE.rawTurns): Profile {
+export function turnProfile(opts: Pick<TurnOptions, "permissions" | "packetAs">, rawTurns = PROFILE.rawTurns): Profile {
   const blocked = opts.permissions && ["search_history", "find_code"].some((t) => decide(opts.permissions!, t) === "deny");
-  return { ...PROFILE, rawTurns, ...(blocked ? { packetAs: "block" as const } : {}) };
+  return { ...PROFILE, rawTurns, packetAs: blocked ? "block" : (opts.packetAs ?? PROFILE.packetAs) };
 }
 
 
@@ -47,6 +47,8 @@ export interface TurnOptions {
   voice?: boolean;
   /** How many of today's latest turns go word for word; the packet searches everything else. */
   rawTurns?: number;
+  /** How the packet's lookups are sent; the profile's (the block) when left out. "tools" is the `packet-tools` ablation, not what the app runs. */
+  packetAs?: Profile["packetAs"];
   /** Called with the turn's steps whenever one starts or finishes, for the live tool-call list under the typing bubble. */
   onStep?: (steps: readonly Step[]) => void;
   /** What may run without asking; everything is allowed when left out. */

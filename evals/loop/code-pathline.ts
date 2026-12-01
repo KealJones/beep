@@ -176,11 +176,11 @@ interface PacketScore {
   nonEmpty: number;
 }
 
-/** Scores the code messagePrompt hands the model (a find_code call with the shipped profiles). With code=false the packet gets no code source: the before arm. */
+/** Scores the code messagePrompt hands the model (the packet's Code section with the shipped profiles). With code=false the packet gets no code source: the before arm. */
 function scorePacket(prompts: LabeledPrompt[], profile: Profile, code: boolean, verbose: boolean): PacketScore {
   const s: PacketScore = { prompts: 0, blockGold: 0, blockHits: 0, pointerOnly: 0, pointerPrompts: 0, pointerExact: 0, emptyPrompts: 0, emptyRight: 0, named: 0, wrongNamed: 0, tokens: 0, nonEmpty: 0 };
   for (const p of prompts) {
-    // core's messagePrompt, what the web chat runs: with the shipped profiles the lookup comes back as a find_code call.
+    // core's messagePrompt, what the web chat runs: with the shipped profiles the lookup lands in the block's Code section.
     const base = messagePrompt({ system: "", history: [], message: p.prompt, profile });
     const packet = code ? messagePrompt({ system: "", history: [], message: p.prompt, profile, code: indexFor(p.source!) }) : base;
     const gold = new Set(p.at.map(parseGold).map((g) => `${g.path}:${g.line}`));
