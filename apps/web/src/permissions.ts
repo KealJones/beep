@@ -32,6 +32,7 @@ export const TOOL_NAMES: Record<string, string> = {
   resolve_reference: "Check what a follow-up like \"go\" points at",
   search_files: "Search your files (/home and /repos)",
   remember: "Save notes about you",
+  add_hook: "Turn your rules into hooks (asks every time)",
   web_search: "Web search",
   web_fetch: "Read web pages",
   github_write: "Push to GitHub (not agent/ branches), merge PRs, GitHub API writes",
@@ -75,6 +76,8 @@ export function decide(p: Permissions, tool: string, input: Record<string, unkno
   if (READS_HISTORY.includes(tool) && !p.tools[tool]) return decide(p, "search_history");
   const site = tool === "web_fetch" ? siteRule(p, siteOf(String(input.url ?? ""))) : undefined;
   if (site === "deny" || p.tools[tool] === "deny") return "deny";
+  // What lasts past the turn asks under every preset: a hook runs on its own in later chats.
+  if (tool === "add_hook") return "ask";
   if (site) return site;
   if (p.tools[tool]) return p.tools[tool]!;
   // Like Squiggle's push policy: what lasts beyond the turn asks under every preset, until "Always allow"
@@ -93,6 +96,15 @@ export function remember(p: Permissions, ask: { tool: string; site?: string; gra
   if (ask.grant) p.grants = [...new Set([...(p.grants ?? []), ask.grant])];
   else if (ask.site) p.sites[ask.site] = "allow";
   else p.tools[ask.tool] = "allow";
+}
+
+/**
+ * A bash call together with the hooks it may fire: the strictest of the rule for the command and the rule for each
+ * hook's command as if it were typed on its own, so a hook never runs anything the user would have been asked about.
+ */
+export function bashRule(p: Permissions, command: string, hooks: readonly { run: string }[] = []): Rule {
+  const rules = [command, ...hooks.map((h) => h.run)].map((c) => decide(p, "bash", { command: c }));
+  return rules.includes("deny") ? "deny" : rules.includes("ask") ? "ask" : "allow";
 }
 
 /** Pushes to these always ask, even under "Do whatever": the default branches, and gh-pages, which deploys a live site. */

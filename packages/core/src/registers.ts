@@ -134,7 +134,7 @@ const close = (regs: Registers, loops: Loop[]) => {
   regs.openLoops = regs.openLoops.filter((l) => !loops.includes(l));
 };
 
-const sentencesOf = (text: string) =>
+export const sentencesOf = (text: string) =>
   text
     .split(/(?<=[.!?])\s+|\n+/)
     .map((s) => s.trim())

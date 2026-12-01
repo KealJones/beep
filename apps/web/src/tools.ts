@@ -7,7 +7,7 @@
 // Files (workspace.ts): /home and /repos (git clones) are kept in this browser (IndexedDB) between chats; /tmp and
 // the rest live for the page. git and gh are Squiggle's (gitcli.js, ghcli.js) on isomorphic-git and Beep's GitHub sign-in.
 
-import { FileIndexCache, recall, REMEMBER_TOOL, rememberResult, runLookup, searchFiles, searchHistory, type FileIndex, type FileSearchInput, type Embed, type Profile, type Session, type TurnLookups } from "@beep/core";
+import { addHook, canHook, commandDir, FileIndexCache, firingHooks, hookCommand, recall, REMEMBER_TOOL, rememberResult, runLookup, searchFiles, searchHistory, type FileIndex, type FileSearchInput, type Embed, type Hook, type Profile, type Session, type TurnLookups } from "@beep/core";
 import { calculate } from "./calc.ts";
 import * as GH from "./github.ts";
 import { runGit } from "./gitcli.js";
@@ -90,6 +90,14 @@ export interface ToolContext {
   /** This turn's read_registers and resolve_reference (core's messagePrompt), so they read what the packet read. */
   registers?: TurnLookups["registers"];
   resolve?: TurnLookups["resolve"];
+  /** The chat's hooks, which add_hook adds to. Absent: add_hook isn't available. */
+  hooks?: Hook[];
+  /** Keeps the hooks after add_hook changes them. */
+  saveHooks?: () => void;
+  /** The hooks this bash call may fire, already through the permission check (chat.ts). No others fire. */
+  firing?: Hook[];
+  /** The user messages an add_hook rule may come from (core's ruleSources). None: add_hook refuses every rule. */
+  said?: string[];
 }
 
 /** One index cache per disk, so a turn only rereads the files that changed since the last one. */
@@ -155,6 +163,13 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
   if (looked !== undefined) {
     const label = name === "read_registers" ? (input.kind ? `read the ${input.kind} register` : "read the registers") : `checked what ${input.message ? `“${input.message}”` : "the message"} points at`;
     return { output: looked, isError: false, label };
+  }
+  if (name === "add_hook") {
+    if (!ctx.hooks) return { output: "Hooks aren't available here.", isError: true, label: "add_hook" };
+    const r = addHook(ctx.hooks, input, ctx.said ?? []);
+    if ("error" in r) return { output: r.error, isError: true, label: "couldn't add a hook" };
+    if (r.added) ctx.saveHooks?.();
+    return { output: r.text, isError: false, label: `${r.added ? "added a hook" : "hook already there"}: ${r.hook.when} ${r.hook.match}, run ${r.hook.run}` };
   }
   if (name === "bash") return bash(String(input.command ?? "").trim(), ctx);
   // The call is the note: once the turn is saved, remembered.ts reads it back from the turn's tool record.
@@ -281,10 +296,11 @@ async function bash(command: string, ctx: ToolContext): Promise<ToolRun> {
   tmpFs ??= new L.InMemoryFs({ "/tmp/.keep": "" });
   const fs = new WorkspaceFs(disk, tmpFs, links);
   await fs.refreshIndex();
-  const shell = new L.Bash({ fs, cwd: "/home", env: { HOME: "/home" }, customCommands: commands(L.defineCommand, ctx, disk), executionLimits: { maxExecutionTimeMs: 60_000 } } as never);
+  const hooks = hookRunner(L.defineCommand, ctx.firing ?? []);
+  const shell = new L.Bash({ fs, cwd: "/home", env: { HOME: "/home" }, customCommands: [...commands(L.defineCommand, ctx, disk), hooks.command], executionLimits: { maxExecutionTimeMs: 60_000 } } as never);
   let r: { stdout: string; stderr: string; exitCode: number };
   try {
-    r = await shell.exec(command);
+    r = await shell.exec(hooks.wrappers + command);
   } catch (e) {
     r = { stdout: "", stderr: String((e as Error)?.message ?? e), exitCode: 1 };
   }
@@ -292,7 +308,67 @@ async function bash(command: string, ctx: ToolContext): Promise<ToolRun> {
   await disk.fs.promises.flush?.().catch(() => {});
   // The whole output, like Squiggle: keeping it short (head, grep, > /tmp/x) is the model's job.
   const parts = [r.stdout, r.stderr && `stderr:\n${r.stderr}`, r.exitCode ? `exit code ${r.exitCode}` : ""].filter(Boolean);
-  return { output: parts.join("\n") || "(no output)", isError: false, label: r.exitCode ? `${label} (exit ${r.exitCode})` : label };
+  // What the hooks ran goes last, outside the command's own output, so a pipe or redirect can't swallow it.
+  const ran = hooks.fired.length ? ` · ${hooks.fired.length} ${hooks.fired.length === 1 ? "hook" : "hooks"}${hooks.fired.some((f) => f.stopped) ? ", stopped" : ""}` : "";
+  const head = parts.join("\n") || "(no output)";
+  const output = hooks.fired.length ? [head.trimEnd(), ...hooks.fired.map(hookReport)].join("\n\n") : head;
+  return { output, isError: false, label: `${r.exitCode ? `${label} (exit ${r.exitCode})` : label}${ran}` };
+}
+
+// ── Hooks ────────────────────────────────────────────────────────────────
+
+interface Fired {
+  hook: Hook;
+  /** The command it fired for, as its words. */
+  argv: string[];
+  result: Result;
+  /** A before-hook that failed, so the command didn't run. */
+  stopped: boolean;
+}
+
+/**
+ * Runs hooks inside the shell, like git hooks. Each hooked command name gets a shell function that stands in for it:
+ * it calls __hook before (stopping on a failure), runs the real command, then calls __hook after when it succeeded.
+ * Being in the shell, it catches the command in a pipe, a loop or a subshell, in whatever folder it runs. __hook asks
+ * core's firingHooks which hooks fire, and runs them in that folder. Hooks don't fire inside hooks.
+ */
+function hookRunner(defineCommand: JustBash["defineCommand"], hooks: Hook[]) {
+  const fired: Fired[] = [];
+  let busy = false;
+  const names = [...new Set(hooks.map(hookCommand))].filter(canHook);
+  const wrappers = names.map((n) => `${n}() { __hook before ${n} "$@" || return; command ${n} "$@" || return; __hook after ${n} "$@"; return 0; }; `).join("") + (names.length ? "\n" : "");
+  const command = defineCommand("__hook", async (argv: string[], c: unknown) => {
+    const { cwd, exec } = c as Ctx;
+    const [when, ...cmd] = argv;
+    const done = { stdout: "", stderr: "", exitCode: 0 };
+    if (busy || (when !== "before" && when !== "after")) return done;
+    // The folder the command works in (`cd` earlier in the line is already in cwd; `git -C dir` is dir): the hook's
+    // scope is checked there, and it runs there.
+    const dir = followLinks(commandDir(cmd, cwd), links);
+    for (const hook of firingHooks(hooks, when, cmd, dir)) {
+      let result: Result;
+      busy = true;
+      try {
+        result = exec ? await exec(hook.run, { cwd: dir }) : fail("hooks can't run commands in this shell");
+      } catch (e) {
+        result = fail(String((e as Error)?.message ?? e));
+      } finally {
+        busy = false;
+      }
+      const stopped = when === "before" && result.exitCode !== 0;
+      fired.push({ hook, argv: cmd, result, stopped });
+      if (stopped) return { ...done, exitCode: result.exitCode };
+    }
+    return done;
+  });
+  return { wrappers, command, fired };
+}
+
+/** One hook's run, for the tool's output: which rule it came from, what it ran, what it said, and whether it stopped the command. */
+function hookReport({ hook, argv, result, stopped }: Fired): string {
+  const out = [result.stdout.trimEnd(), result.stderr.trim() && `stderr:\n${result.stderr.trimEnd()}`].filter(Boolean).join("\n");
+  const end = stopped ? `exit code ${result.exitCode}, so \`${argv.join(" ")}\` didn't run.` : result.exitCode ? `exit code ${result.exitCode}` : "";
+  return [`hook, ${hook.when} \`${hook.match}\` (from "${hook.rule}"):\n$ ${hook.run}`, out, end].filter(Boolean).join("\n");
 }
 
 // ── Custom commands ──────────────────────────────────────────────────────

@@ -47,7 +47,7 @@ The full log, with dates and what each decision replaced, is in [decisions.md](d
 5. **Small-model track.** About 3K-token packets, free model paths first.
 6. **Mac app.** Last, only if the web app hits a wall.
 
-After a week of real use: real-time sorting, the welcome-back message and sidebar, hooks, auto-captured rules, side threads, resurfacing, automatic merge and split, retroactive corrections.
+After a week of real use: real-time sorting, the welcome-back message and sidebar, auto-captured rules, side threads, resurfacing, automatic merge and split, retroactive corrections.
 
 ## Who builds what
 

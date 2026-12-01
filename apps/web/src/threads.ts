@@ -5,7 +5,7 @@
 // "Wrap up" writes a short record of what was decided and done, which shows in the main chat and joins its packets.
 // Threads never wrapped up are listed in every main-chat packet as loose ends.
 
-import { messagePrompt, systemPrompt, toolDefs, type Session, type Turn } from "@beep/core";
+import { messagePrompt, ruleSources, systemPrompt, toolDefs, type Session, type Turn } from "@beep/core";
 import { ATTACHED, attachedNote, dayLabel, PROFILE, reviewTurn, runModel, trimSteps, turnProfile, withAttachments, type TurnOptions, type Step } from "./chat.ts";
 import { fileIndex, type ToolContext } from "./tools.ts";
 
@@ -95,7 +95,7 @@ export async function sendThreadTurn(thread: Thread, history: Session[], others:
   const messages: unknown[] = [...prompt.messages.slice(0, -1), ...thread.turns, prompt.messages.at(-1)];
   withAttachments(messages, opts.attachments);
   messages.push(...prompt.prefetch);
-  const toolCtx: ToolContext = { history: searchable, profile, store: opts.store, disk: opts.disk, fetch: opts.fetch, embed: opts.embed, search, registers, resolve };
+  const toolCtx: ToolContext = { history: searchable, profile, store: opts.store, disk: opts.disk, fetch: opts.fetch, embed: opts.embed, search, registers, resolve, said: ruleSources(thread.turns, message) };
   const first = [...messages];
   const { answer, steps } = await reviewTurn(await runModel(prompt.system, messages, opts, toolCtx), { rules: packet.rules, message, system: prompt.system, messages: first, opts, toolCtx });
   if (!thread.title) thread.title = clip(message.replace(/\s+/g, " "), 60);

@@ -4,6 +4,7 @@
 import type { Turn } from "./chat.ts";
 import { readRegisters, REGISTERS_TOOL, RESOLVE_TOOL, resolveReference } from "./lookups.ts";
 import { REMEMBER_TOOL } from "./notes.ts";
+import { HOOK_NOTE, HOOK_TOOL } from "./hooks.ts";
 import { buildPacket, searchHistory, turnView, type BuildPacketInput, type Packet, type TurnView } from "./packet.ts";
 import type { Profile } from "./profiles.ts";
 import { fileSearch, FILES_TOOL, searchFiles, type FileIndex, type FileSearchInput } from "./filesearch.ts";
@@ -136,6 +137,7 @@ export function toolDefs(model: string) {
     ...LOOKUP_TOOLS,
     FILES_TOOL,
     REMEMBER_TOOL,
+    HOOK_TOOL,
     { type: basic ? "web_search_20250305" : "web_search_20260209", name: "web_search", max_uses: 5 },
     { type: basic ? "web_fetch_20250910" : "web_fetch_20260209", name: "web_fetch", max_uses: 5 },
   ];
@@ -172,6 +174,7 @@ export function systemPrompt({ tools, today, notes = [] }: SystemPromptInput): s
     has("bash") && web ? "Web search and fetch can run code in Anthropic's own sandbox: that's a different computer from your bash shell, so files made there aren't in your /home, /repos or /tmp." : "",
     has("bash") ? "When you work in a repo under /repos, check its git status before you start there, commit after each working step, and push to the agent/ branch you're working on: unpushed work is only in this browser, so another device won't have it, clearing site data deletes it, and /tmp is gone when the page closes." : "",
     "Write like you're texting a friend: plain and conversational, no headings or tables.",
+    has(HOOK_TOOL.name) ? HOOK_NOTE : "",
   ];
   return [sentences.filter(Boolean).join(" "), ...notes, `Today is ${today}.`].join("\n\n");
 }
