@@ -13,7 +13,7 @@ The first packet builder, for the evals. It works on plain sessions of turns, no
 | `registers.ts` | Rules the user gave, recent results, recent answers, and answers the user rejected. |
 | `segments.ts`, `bm25.ts`, `text.ts` | Segments capped per profile (a longer turn splits at paragraph breaks and is marked as part of one), BM25 search, word handling. |
 | `profiles.ts` | The Claude and small local profiles. |
-| `prompt.ts` | Fixed prompt order: system, packet, recent turns, message. |
+| `prompt.ts` | Fixed prompt order: system, packet, recent turns, message. `systemPrompt` and `toolDefs`: the system prompt and tools every entry point sends, the web chat and the evals alike. |
 
 Tests in `test/` check what lands in the packet by its words, not how it's laid out.
 

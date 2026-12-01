@@ -3,6 +3,7 @@ import { test } from "node:test";
 import type { Session } from "@beep/core";
 import { sendTurn } from "../src/chat.ts";
 import { newThread, sendThreadTurn, threadSessions, threadsNote, wrapUp } from "../src/threads.ts";
+import { PINNED_SYSTEM } from "./pinned.ts";
 
 function fakeApi(...answers: string[]) {
   const bodies: any[] = [];
@@ -25,8 +26,15 @@ test("a thread hangs off its message, keeps its own turns, and searches the main
   const api = fakeApi("Sage or olive.", "Olive it is.");
   await sendThreadTurn(t, history, [t], "What was the garage door code again?", { apiKey: "k", model: "m", now, fetch: api.fetch });
   const first = api.bodies[0];
-  assert.match(first.system[0].text, /side thread[\s\S]*sage green would suit it/);
-  assert.match(first.system[0].text, /Just before it in the main chat:\nuser: Should I repaint the garage\?\nThat message/, "the turn it answered comes along");
+  // Byte for byte what a thread sent before the system prompt moved to core, the turn it answered included.
+  assert.equal(
+    first.system[0].text,
+    `${PINNED_SYSTEM}\n\nThis is a side thread the user branched off one message in the main chat, to talk about it on its own. ` +
+      `Just before it in the main chat:\nuser: Should I repaint the garage?\n` +
+      `That message (yours):\n"""\nSure, sage green would suit it.\n"""\n` +
+      "Stay on it. Use your tools here to act on what you two decide. When the user wraps up, a short record of this thread goes back to the main chat." +
+      `\n\nToday is ${day}.`,
+  );
   // The packet's search comes back as a search_history call after the message.
   assert.match(first.messages.at(-1).content[0].content, /garage door code is 4417/);
   assert.equal(t.title, "What was the garage door code again?");
