@@ -67,7 +67,7 @@ test("a thread's reply loses its topics line, the names go on its user turn, and
   const api = fakeApi("Olive.\n<topics>home / garage paint</topics>", "Done.");
   const first = await sendThreadTurn(t, [], [t], "Which green?", { apiKey: "k", model: "m", now, fetch: api.fetch });
   assert.equal(first.answer, "Olive.");
-  assert.deepEqual(t.turns, [{ role: "user", content: "Which green?", topics: ["home / garage paint"] }, { role: "assistant", content: "Olive." }]);
+  assert.deepEqual(t.turns, [{ role: "user", content: "Which green?", date: day, topics: ["home / garage paint"] }, { role: "assistant", content: "Olive." }]);
   await sendThreadTurn(t, [], [t], "ok", { apiKey: "k", model: "m", now, fetch: api.fetch });
   assert.ok(api.bodies[1].messages.every((m: object) => !("topics" in m)));
 });

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { messagePrompt, PROFILES, splitTopics, topicList, topicTree, TOPICS_NOTE, type Session, type TopicTree } from "../src/index.ts";
+import { messagePrompt, parseTopic, PROFILES, splitTopics, topicList, topicTree, TOPICS_NOTE, type Session, type TopicTree } from "../src/index.ts";
 
 // A fake embedder with one axis per subject: a name points along each subject as often as it uses its words.
 const AXES = [/beep|packet|topic/g, /tilde|gpu|kernel/g, /garden|tomato|soil/g, /sidebar|ui/g, /crash|bug/g];
@@ -30,6 +30,43 @@ test("splitTopics takes the hidden line off the end and keeps up to three clean 
   assert.deepEqual(splitTopics("Empty.<topics> ; </topics>"), { reply: "Empty." });
   assert.deepEqual(splitTopics("Cut off mid-line\n<topics>beep / nes"), { reply: "Cut off mid-line" }, "an unclosed line still comes off");
   assert.deepEqual(splitTopics("x <topics>a / b / c</topics>"), { reply: "x", topics: ["a / b c"] });
+});
+
+test("splitTopics strips a line cut inside either tag, wrapped in backticks, or followed by punctuation", () => {
+  assert.deepEqual(splitTopics("Sure.\n<topics>beep / x</topi"), { reply: "Sure.", topics: ["beep / x"] }, "cut inside the closing tag");
+  assert.deepEqual(splitTopics("Sure.\n<topics>beep / x<"), { reply: "Sure.", topics: ["beep / x"] });
+  assert.deepEqual(splitTopics("Sure.\n<topi"), { reply: "Sure." }, "cut inside the opening tag");
+  assert.deepEqual(splitTopics("Sure.\n<t"), { reply: "Sure." });
+  assert.deepEqual(splitTopics("Sure.\n`<topics>beep / x</topics>`"), { reply: "Sure.", topics: ["beep / x"] }, "backticks");
+  assert.deepEqual(splitTopics("Sure.\n<topics>beep / x</topics>."), { reply: "Sure.", topics: ["beep / x"] }, "trailing period");
+  // A code block just before the line keeps its fence.
+  assert.deepEqual(splitTopics("```\ncode\n```\n<topics>beep / x</topics>"), { reply: "```\ncode\n```", topics: ["beep / x"] });
+  assert.deepEqual(splitTopics("Use a <table> here"), { reply: "Use a <table> here" });
+});
+
+test("parseTopic and topicTree shrug off non-strings and bad topic lists instead of throwing", () => {
+  for (const bad of [7, null, undefined, { a: 1 }, ["x"]]) assert.equal(parseTopic(bad), undefined);
+  const history = [{ id: "2026/11/01 (x)", turns: [{ role: "user" as const, content: "m", topics: [7, "beep / docs", null] as unknown as string[] }, { role: "user" as const, content: "n", topics: "beep / docs" as unknown as string[] }] }];
+  const tree = topicTree(history);
+  assert.equal(tree.areas.length, 1);
+  assert.equal(tree.areas[0]!.threads[0]!.turns.length, 1);
+  assert.doesNotThrow(() => messagePrompt({ system: "S", history, message: "hi", profile: PROFILES.claude }));
+});
+
+test("the last mention is the newest by time, wherever its session sits; a side-thread turn counts from its own day", () => {
+  // Callers put side-thread sessions after the whole main chat.
+  const main = day(30, ["beep / nested topics"]);
+  const side: Session = { id: "2026/11/10 (x) · side thread", date: "2026/11/10 (x)", turns: [{ role: "user", content: "old", topics: ["beep / nested topics"] }] };
+  let t = find(topicTree([main, side], { now: at(30) }), "beep", "nested topics")!;
+  assert.deepEqual([t.state, t.lastAt], ["active", at(30)]);
+  assert.deepEqual(t.turns, [{ sessionId: side.id, turn: 0 }, { sessionId: main.id, turn: 0 }], "oldest first by time");
+  // [done] today in the main chat wins over the older side-thread mention.
+  t = find(topicTree([day(30, ["beep / nested topics [done]"]), side], { now: at(30) }), "beep", "nested topics")!;
+  assert.deepEqual([t.state, t.done], ["archived", true]);
+  // A side thread started on the 1st and talked in today counts as today.
+  const started: Session = { id: "2026/11/01 (x) · side thread", date: "2026/11/01 (x)", turns: [{ role: "user", content: "now", topics: ["garden / soil"], date: "2026/11/30 (x)" }] };
+  t = find(topicTree([main, started], { now: at(30) }), "garden", "soil")!;
+  assert.deepEqual([t.state, t.lastAt], ["active", at(30)]);
 });
 
 test("look-alike names merge within an area, and areas merge the same way; a thread shows the name used most", () => {

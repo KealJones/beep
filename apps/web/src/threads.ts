@@ -91,7 +91,8 @@ export async function sendThreadTurn(thread: Thread, history: Session[], others:
   // Talking again in a wrapped thread reopens it; the next wrap-up writes a new record.
   delete thread.wrap;
   delete thread.after;
-  thread.turns.push({ role: "user", content: message + attachedNote(opts.attachments), ...(named && { topics: named }) }, { role: "assistant", content: answer });
+  // The turn keeps its own day, so its topics count from when it was said, not from when the thread started.
+  thread.turns.push({ role: "user", content: message + attachedNote(opts.attachments), date: today, ...(named && { topics: named }) }, { role: "assistant", content: answer });
   // The thread keeps trimmed copies; the caller saves the whole records (Files.saveSteps) for GitHub.
   if (steps.length) (thread.steps ??= {})[thread.turns.length - 2] = trimSteps(steps);
   return { answer, packet: sent, steps };

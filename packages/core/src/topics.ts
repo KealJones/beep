@@ -30,7 +30,9 @@ export interface TopicName {
 }
 
 /** Reads one name as written, like "beep / nested topics [done]". A name with no slash is an area's "general" thread. */
-export function parseTopic(text: string): TopicName | undefined {
+export function parseTopic(text: unknown): TopicName | undefined {
+  // Saved or imported data can hold anything; one bad entry mustn't throw inside every send.
+  if (typeof text !== "string") return undefined;
   let t = text.toLowerCase().replace(/[`*"“”]/g, "").replace(/\s+/g, " ").trim();
   const done = /\[done\]/.test(t);
   t = t.replace(/\[done\]/g, "").trim();
@@ -42,15 +44,27 @@ export function parseTopic(text: string): TopicName | undefined {
 
 export const formatTopic = (t: TopicName) => `${t.area} / ${t.thread}${t.done ? " [done]" : ""}`;
 
-/** Takes the <topics> line off the end of a reply: the reply to show and save, plus up to three names as stored. */
+// The line's tail: names (no "<"), then a closing tag that may be cut off anywhere, then stray backticks
+// or punctuation. A cut opening tag ("<topi" at max_tokens) is a reply that ends in a prefix of "<topics".
+const TAIL = /^<topics>?([^<]*)(<(?:\/(?:t(?:o(?:p(?:i(?:c(?:s>?)?)?)?)?)?)?)?)?[\s`.,;:!?]*$/;
+const CUT_OPENING = /<t(?:o(?:p(?:i(?:cs?)?)?)?)?$/;
+
+/**
+ * Takes the <topics> line off the end of a reply: the reply to show and save, plus up to three names as stored. It goes
+ * from the last "<topics" on, when all that follows is names and a closing tag, even cut off, wrapped in backticks or
+ * followed by punctuation. Names count only once the closing tag has started; a line cut before that goes with none.
+ */
 export function splitTopics(reply: string): { reply: string; topics?: string[] } {
-  // [^<]* so a <topics> mentioned earlier in the reply isn't swallowed; an unclosed line (cut off) goes too, with no names.
-  const m = reply.match(/\s*<topics>([^<]*)<\/topics>\s*$/) ?? reply.match(/\s*<topics>[^<]*$/);
-  if (!m) return { reply };
-  const rest = reply.slice(0, m.index).trimEnd();
+  const at = reply.lastIndexOf("<topics");
+  const m = at >= 0 ? reply.slice(at).match(TAIL) : null;
+  if (!m) {
+    const cut = reply.trimEnd().match(CUT_OPENING);
+    return cut ? { reply: unwrap(reply.trimEnd().slice(0, cut.index)) } : { reply };
+  }
+  const rest = unwrap(reply.slice(0, at));
   const seen = new Set<string>();
   const topics: string[] = [];
-  for (const part of (m[1] ?? "").split(/[;\n]/)) {
+  for (const part of m[2] ? m[1]!.split(/[;\n]/) : []) {
     const t = parseTopic(part);
     const key = t && `${t.area} / ${t.thread}`;
     if (!t || seen.has(key!) || topics.length >= 3) continue;
@@ -59,6 +73,9 @@ export function splitTopics(reply: string): { reply: string; topics?: string[] }
   }
   return topics.length ? { reply: rest, topics } : { reply: rest };
 }
+
+/** What's left before the line, without the one backtick that opened a wrapped line. */
+const unwrap = (before: string) => before.replace(/`$/, "").trimEnd();
 
 export type TopicState = "active" | "quiet" | "archived";
 
@@ -93,7 +110,7 @@ export interface TopicThread {
   state: TopicState;
   /** Marked done by the model or the user, and not mentioned since. Always archived. */
   done: boolean;
-  /** User turns that named it, oldest first. */
+  /** User turns that named it, oldest first by time (list order breaks ties). */
   turns: TurnRef[];
   /** When it was last mentioned or reopened, in ms. */
   lastAt: number;
@@ -182,7 +199,7 @@ export function topicTree(history: Session[], options: TopicOptions = {}): Topic
   let seq = 0;
   history.forEach((s, si) =>
     s.turns.forEach((turn, i) => {
-      if (turn.role !== "user" || !turn.topics?.length) return;
+      if (turn.role !== "user" || !Array.isArray(turn.topics) || !turn.topics.length) return;
       seq++;
       const named: Group<Mention[]>[] = [];
       for (const raw of turn.topics) {
@@ -192,7 +209,9 @@ export function topicTree(history: Session[], options: TopicOptions = {}): Topic
         const thread = groupOf(area.items, t.thread, embed, same, () => [])!;
         for (const [g, name] of [[area, t.area], [thread, t.thread]] as const) g.counts.set(name, [g.counts.get(name)![0] + 1, seq]);
         if (named.includes(thread)) continue;
-        thread.items.push({ ref: { sessionId: s.id, turn: i }, seq, at: times[si] ?? now, done: t.done });
+        // A side-thread turn carries its own day; a main-chat turn's is its session's.
+        const at = (typeof turn.date === "string" ? sessionTime({ id: turn.date }) : undefined) ?? times[si] ?? now;
+        thread.items.push({ ref: { sessionId: s.id, turn: i }, seq, at, done: t.done });
         named.push(thread);
       }
       if (named.length) byKey.set(`${s.id}#${i}`, named);
@@ -213,6 +232,8 @@ export function topicTree(history: Session[], options: TopicOptions = {}): Topic
   const built = new Map<Group<Mention[]>, TopicThread>();
   const out: (TopicArea & { seq: number })[] = areas.map((a) => {
     const threads = a.items.map((g) => {
+      // Oldest first by time, not by where a session sits in the list: callers put side threads after the main chat.
+      g.items.sort((x, y) => x.at - y.at || x.seq - y.seq);
       const last = g.items.at(-1)!;
       let { at: lastAt, done } = last;
       const mark = marked.get(g);

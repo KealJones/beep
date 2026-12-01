@@ -1,7 +1,8 @@
 // The sidebar's topics: core's topicTree (areas with their threads, each active, quiet or archived), plus the user's
 // done and reopen marks, which live in this browser. No DOM here, so it tests in Node.
 
-import { TOPIC_SETTINGS, type TopicArea, type TopicMark, type TopicSettings, type TopicThread, type TopicTree } from "@beep/core";
+import { TOPIC_SETTINGS, type Session, type TopicArea, type TopicMark, type TopicSettings, type TopicThread, type TopicTree } from "@beep/core";
+import { dayLabel } from "./chat.ts";
 
 /** What the sidebar shows: archived areas and threads only with the toggle on. */
 export function visibleTopics(tree: TopicTree, showArchived: boolean): { area: TopicArea; threads: TopicThread[] }[] {
@@ -20,6 +21,28 @@ export const badge = (t: Pick<TopicThread, "state" | "done">) => (t.done ? "done
 export function markThread(marks: TopicMark[], area: TopicArea, thread: TopicThread, done: boolean, at: number, session?: { id: string; turns: number }): TopicMark[] {
   const names = new Set(area.names.flatMap((a) => thread.names.map((t) => `${a} / ${t}`)));
   return [...marks.filter((m) => !names.has(m.topic)), { topic: `${area.name} / ${thread.name}`, done, at, ...(session && { sessionId: session.id, turns: session.turns }) }];
+}
+
+/**
+ * Today's session as a mark records it: its id and length now. Before today's first message there's no session yet,
+ * so it's today's id with 0 turns, and every mention later today counts as after the mark.
+ */
+export function markSession(history: Session[], now: Date): { id: string; turns: number } {
+  const id = dayLabel(now);
+  return { id, turns: history.find((s) => s.id === id)?.turns.length ?? 0 };
+}
+
+/** Imported turns keep only topics that are strings and a date that's a string, so bad data can't reach topicTree. */
+export function cleanTopics(history: Session[]): void {
+  for (const s of history)
+    for (const t of s.turns as (Session["turns"][number] & Record<string, unknown>)[]) {
+      if ("topics" in t) {
+        const ok = Array.isArray(t.topics) ? t.topics.filter((x): x is string => typeof x === "string") : [];
+        if (ok.length) t.topics = ok;
+        else delete t.topics;
+      }
+      if ("date" in t && typeof t.date !== "string") delete t.date;
+    }
 }
 
 /** The time settings as saved in this browser, core's defaults where unset or unreadable. */

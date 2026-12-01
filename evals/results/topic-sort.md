@@ -7,7 +7,8 @@ names stay untagged. This file is the evidence for that, newest first.
 ## Nested names, not flat ones
 
 A Haiku run on 160 real user turns from 8 chats, interleaved into one stream, naming each turn's topics with the list
-of names so far. Numbers only; the chats are private, and the script and its outputs aren't in this repo.
+of names so far, with `evals/loop/topic-naming.py` (chunks, prompts and scorer; the stream and labels are private and
+stay out of git). Numbers only.
 
 | names | what came out |
 |---|---|
@@ -74,8 +75,8 @@ that come from one chat (higher is cleaner; exact names start at 85.6%, since a 
 - The run already showed the model the list of names so far, so offering names alone didn't stop the splitting.
 
 Next step: coarser threads at the source. `TOPICS_NOTE` now says a thread is work that lasts days, like a PR or a
-feature, not one question. That wording is unmeasured: re-run the same Haiku test with it on a Claude plan and run this
-script on the new labels.
+feature, not one question. That wording is unmeasured: re-run the naming test with it (`evals/loop/topic-naming.py`, whose
+instruction a test keeps equal to `TOPICS_NOTE`) on a Claude plan, then `topic-merge.ts` on the new labels.
 
 ## Filing unnamed turns: research, not shipped
 

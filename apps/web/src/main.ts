@@ -9,7 +9,7 @@ import { extractRules } from "@beep/core";
 import * as Voice from "./voice.ts";
 import * as GH from "./github.ts";
 import { clearFiles, FILES_KEY, homeFiles, replaceHome, warmShell } from "./tools.ts";
-import { badge, dayName, markThread, topicSettings, visibleTopics } from "./topics.ts";
+import { badge, cleanTopics, dayName, markSession, markThread, topicSettings, visibleTopics } from "./topics.ts";
 import { loadEmbedder } from "./embedder.ts";
 import type { Embed } from "@beep/core";
 
@@ -574,8 +574,8 @@ function renderTopics() {
       const mark = btn("mark", t.done ? "Reopen" : "Done");
       mark.setAttribute("aria-label", `${t.done ? "Reopen" : "Mark done"}: ${area.name} / ${t.name}`);
       mark.addEventListener("click", () => {
-        const today = history.find((s) => s.id === dayLabel(new Date()));
-        topicMarks = markThread(topicMarks, area, t, !t.done, Date.now(), today && { id: today.id, turns: today.turns.length });
+        const now = new Date();
+        topicMarks = markThread(topicMarks, area, t, !t.done, now.getTime(), markSession(history, now));
         localStorage.setItem("beep:topic-marks", JSON.stringify(topicMarks));
         renderTopics();
       });
@@ -686,6 +686,7 @@ $<HTMLInputElement>("import").addEventListener("change", async (e) => {
       data.history.every((s: Session) => typeof s?.id === "string" && Array.isArray(s.turns) && s.turns.every((t) => (t?.role === "user" || t?.role === "assistant") && typeof t.content === "string"));
     if (!ok) throw new Error("That file isn't a Beep export.");
     if (history.length && !confirm("Replace the chat in this browser with the imported one?")) return;
+    cleanTopics(data.history);
     history.splice(0, history.length, ...data.history);
     for (const k of Object.keys(packets)) delete packets[k];
     Object.assign(packets, typeof data.packets === "object" && data.packets ? data.packets : {});
