@@ -119,6 +119,16 @@ test("LFM3's XML tool calls come back as tool_use blocks, typed by the tool's sc
   assert.deepEqual(fromLFM3("hmm, they said hi</think>\n\nHey!").content, [{ type: "text", text: "Hey!" }]);
 });
 
+test("a call right after the text on the same line counts, as the template writes it", () => {
+  // The shape toLFM3 renders for a reply with text and a call: "Sure. <tool_call>…", no newline between.
+  const reply = fromLFM3("Sure. <tool_call>\n<function=bash>\n<parameter=command>\nls -la\n</parameter>\n</function>\n</tool_call>\n\n<tool_call>\n<function=search_history>\n<parameter=query>\nfiles\n</parameter>\n</function>\n</tool_call>", [BASH, SEARCH_TOOL]);
+  assert.equal(reply.stop_reason, "tool_use");
+  assert.deepEqual(reply.content.map((b) => b.input ?? b.text), ["Sure.", { command: "ls -la" }, { query: "files" }]);
+  // A mention of the tag earlier in the text doesn't stop the real call at the end from counting.
+  const both = fromLFM3("I'll use a <tool_call> now: <tool_call>\n<function=bash>\n<parameter=command>\nls\n</parameter>\n</function>\n</tool_call>", [BASH]);
+  assert.deepEqual(both.content.map((b) => b.input ?? b.text), ["I'll use a <tool_call> now:", { command: "ls" }]);
+});
+
 test("a <tool_call> mid-sentence, in a code fence, or with text after it is text, not a call", () => {
   const prose = "LFM3 wraps calls in <tool_call> tags. Then the harness runs them.";
   assert.deepEqual(fromLFM3(prose, [BASH]), { content: [{ type: "text", text: prose }], stop_reason: "end_turn" });

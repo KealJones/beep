@@ -80,38 +80,41 @@ export function toLFM3(req: ModelCall, { tools: withTools = true } = {}): string
 const CALL = /\s*<tool_call>\s*<function=([^\n>]+)>\s*((?:<parameter=[^>\n]+>[\s\S]*?<\/parameter>\s*(?=<parameter=|<\/function>))*)<\/function>\s*<\/tool_call>/y;
 const PARAM = /<parameter=([^>\n]+)>\n?([\s\S]*?)\n?<\/parameter>(?=\s*(?:<parameter=|$))/g;
 
-/**
- * Where the tool calls start: the first line outside a ``` fence that starts with <tool_call>, or -1. A <tool_call> in
- * the middle of a sentence or inside a code example is text.
- */
-function callsStart(reply: string): number {
+/** Where each <tool_call> outside a ``` fence starts. One inside a code example is text. */
+function callStarts(reply: string): number[] {
+  const starts: number[] = [];
   let fenced = false;
   let at = 0;
   for (const line of reply.split("\n")) {
     if (/^\s*```/.test(line)) fenced = !fenced;
-    else if (!fenced && /^\s*<tool_call>/.test(line)) return at;
+    else if (!fenced) for (const m of line.matchAll(/<tool_call>/g)) starts.push(at + m.index);
     at += line.length + 1;
   }
-  return -1;
+  return starts;
+}
+
+/** The calls from `start` to the end of the reply, or null when anything but calls and whitespace follows. */
+function callsFrom(reply: string, start: number, cut: boolean): RegExpExecArray[] | null {
+  const found: RegExpExecArray[] = [];
+  let end = start;
+  for (let m; (CALL.lastIndex = end), (m = CALL.exec(reply)); end = CALL.lastIndex) found.push(m);
+  const rest = reply.slice(end);
+  return !rest.trim() || (cut && /^\s*<tool_call>/.test(rest)) ? found : null;
 }
 
 /**
- * LFM3's reply in the Messages API's shape: the calls at its end become tool_use blocks, the rest is the text. Calls
- * count only after the text, from the start of a line outside a code fence, with nothing but whitespace between and
- * after them; anything else stays text. A parameter the tool's schema doesn't type as a string is read as JSON when it
- * parses. `cut`: the reply ran out of tokens, so an unclosed call at the end is dropped.
+ * LFM3's reply in the Messages API's shape: the calls at its end become tool_use blocks, the rest is the text. A
+ * <tool_call> outside a code fence starts the calls when everything after it is well-formed calls and whitespace, on a
+ * line of its own or right after the text ("Sure. <tool_call>…", as the template writes it). Anything else stays text,
+ * like a mention of the tag in a sentence. A parameter the tool's schema doesn't type as a string is read as JSON when
+ * it parses. `cut`: the reply ran out of tokens, so an unclosed call at the end is dropped.
  */
 export function fromLFM3(text: string, tools: ModelCall["tools"] = [], cut = false): ModelReply {
   const reply = text.includes("</think>") ? text.split("</think>").pop()! : text;
-  const start = callsStart(reply);
-  const found: RegExpExecArray[] = [];
-  let end = start;
-  if (start >= 0) {
-    for (let m; (CALL.lastIndex = end), (m = CALL.exec(reply)); end = CALL.lastIndex) found.push(m);
-  }
-  const rest = start >= 0 ? reply.slice(end) : "";
-  const calls = !rest.trim() || (cut && /^\s*<tool_call>/.test(rest)) ? found : null;
-  if (start < 0 || !calls) return { content: reply.trim() ? [{ type: "text", text: reply.trim() }] : [], stop_reason: cut ? "max_tokens" : "end_turn" };
+  let start = -1;
+  let calls: RegExpExecArray[] | null = null;
+  for (const at of callStarts(reply)) if ((calls = callsFrom(reply, at, cut))) { start = at; break; }
+  if (!calls) return { content: reply.trim() ? [{ type: "text", text: reply.trim() }] : [], stop_reason: cut ? "max_tokens" : "end_turn" };
   const blocks: ReplyBlock[] = calls.map((c) => {
     const name = c[1]!.trim();
     const props = ((tools.find((t) => t.name === name)?.input_schema as { properties?: Record<string, { type?: string }> })?.properties) ?? {};
