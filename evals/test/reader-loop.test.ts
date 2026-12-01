@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { PROFILES, type Session } from "@beep/core";
 import type { Question } from "../src/longmemeval.ts";
 import { runArm } from "../src/arms.ts";
+import { READER_TOOLS } from "../src/tools.ts";
 import type { ModelClient, ModelRequest, ModelResponse } from "../src/model.ts";
 
 const question: Question = {
@@ -38,7 +39,8 @@ test("the eval reader runs the app's loop: a checkpoint starts a fresh context, 
   assert.equal(result.answer, "Your sister is moving to Denver.");
   assert.equal(result.toolCalls, 1);
   // The same tools, note and budget line the web chat's small profile gets.
-  assert.deepEqual(sent[0]!.tools!.map((t) => t.name), ["search_history", "checkpoint", "plan"]);
+  // The web chat's tools (#47's shared list), then #37's own.
+  assert.deepEqual(sent[0]!.tools!.map((t) => t.name), [...READER_TOOLS.map((t) => t.name), "checkpoint", "plan"]);
   assert.match(sent[0]!.system, /Your context window is small: 6,000 tokens[\s\S]*Context: [\d,]+ of 6,000 tokens used/);
   assert.match(all(sent[1]!), /"name":"checkpoint","input":\{"summary":"Nothing found yet\.","next":"Plan it"\}/);
   const step = sent.find((r) => /Work on it now/.test(all(r)))!;

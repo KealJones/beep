@@ -132,7 +132,8 @@ test("every arm but classic compaction gets the web chat's tools, and once searc
     model.calls = [];
     await runEval([question], { ...opts(model), arms: [arm] });
     const readers = model.calls.filter((c) => c.purpose === "reader");
-    assert.ok(readers.every((c) => c.tools === READER_TOOLS && c.system === readerSystem(question, READER_TOOLS, PROFILES.claude)), `${arm} reads with the web chat's tools and prompt`);
+    // runTurn (#37) hands over its own copy of the list, so the tools are compared by value.
+    assert.ok(readers.every((c) => JSON.stringify(c.tools) === JSON.stringify(READER_TOOLS) && c.system === readerSystem(question, READER_TOOLS, PROFILES.claude)), `${arm} reads with the web chat's tools and prompt`);
     // core's lookup tools are in it (search_files too, though LongMemEval has no files).
     assert.ok(readers.every((c) => LOOKUP_TOOLS.every((t) => c.tools!.some((r) => r.name === t.name))), `${arm} gets core's lookup tools`);
   }
@@ -155,7 +156,7 @@ test("every arm but classic compaction gets the web chat's tools, and once searc
   const last = greedy.calls.filter((c) => c.purpose === "reader").at(-1)!;
   assert.equal(answer!.toolCalls, 2, "it searched as many times as the profile allows");
   assert.equal(last.toolChoice, "none");
-  assert.equal(last.tools, READER_TOOLS);
+  assert.deepEqual(last.tools, READER_TOOLS);
   assert.equal(answer!.error, undefined);
 });
 

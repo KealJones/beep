@@ -176,7 +176,8 @@ async function readerLoop(cfg: ArmConfig, calls: Call[], messages: Anthropic.Mes
       const res = await call(cfg, calls, {
         model: cfg.reader,
         system: req.system,
-        messages: req.messages as Anthropic.MessageParam[],
+        // A copy: the loop keeps adding to its own list, and the client (or a test's stand-in) may hold on to this one.
+        messages: [...req.messages] as Anthropic.MessageParam[],
         // core's replyTokens, the app's answer cap.
         maxTokens: req.maxTokens,
         purpose: "reader",
