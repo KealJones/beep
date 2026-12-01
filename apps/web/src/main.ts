@@ -1234,6 +1234,7 @@ function choice(id: string, options: Record<string, string>, fallback: string) {
 const voiceSelect = choice("voice", Voice.VOICES, "af_heart");
 const speedSelect = choice("speed", { "0.85": "Slower", "1": "Normal", "1.2": "Faster", "1.4": "Fastest" }, "1");
 const pauseSelect = choice("pause", { "0.6": "Shorter", "1": "Normal", "1.6": "Longer" }, "1");
+choice("sounds", { "1": "Soft", "2.5": "Louder", "0": "Off" }, "1"); // sounds.ts reads it from localStorage
 const vocabInput = $<HTMLTextAreaElement>("vocab");
 vocabInput.value = localStorage.getItem("beep:vocab") ?? "";
 vocabInput.addEventListener("input", () => localStorage.setItem("beep:vocab", vocabInput.value));

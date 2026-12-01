@@ -10,14 +10,20 @@ export function unlock() {
   void ctx.resume();
 }
 
-/** Plays sine notes: [frequency in Hz, start in seconds, length in seconds]. */
-function notes(list: [number, number, number][], volume = 0.12) {
+/** The Sounds setting: 0 is off, 1 is the soft default. */
+const level = () => Number(localStorage.getItem("beep:sounds") ?? "1");
+
+/** Plays soft notes: [frequency in Hz, start in seconds, length in seconds]. */
+function notes(list: [number, number, number][], volume = 0.05) {
+  volume *= level();
+  if (!volume) return;
   unlock();
   const c = ctx!;
   const t0 = c.currentTime + 0.02;
   for (const [hz, at, len] of list) {
     const osc = c.createOscillator();
     const gain = c.createGain();
+    osc.type = "triangle"; // a few soft overtones, so low notes still come through a phone's small speaker
     osc.frequency.value = hz;
     gain.gain.setValueAtTime(0, t0 + at);
     gain.gain.linearRampToValueAtTime(volume, t0 + at + 0.01);
@@ -28,19 +34,19 @@ function notes(list: [number, number, number][], volume = 0.12) {
   }
 }
 
-export const ready = () => notes([[523, 0, 0.1], [659, 0.11, 0.1], [784, 0.22, 0.18]]);
-export const hungUp = () => notes([[659, 0, 0.12], [440, 0.15, 0.25]]);
-// Pentatonic over two octaves, so any hash comes out as a tune and never a clash.
-const SCALE = [523, 587, 659, 784, 880, 1047, 1175, 1319];
+export const ready = () => notes([[262, 0, 0.1], [330, 0.11, 0.1], [392, 0.22, 0.18]]);
+export const hungUp = () => notes([[330, 0, 0.12], [220, 0.15, 0.25]]);
+// Low pentatonic over two octaves, so any hash comes out as a tune and never a clash.
+const SCALE = [262, 294, 330, 392, 440, 523, 587, 659];
 
 /** The beep's four quick notes, picked by the first four bytes of the conversation's SHA-256. */
 export const tune = (hash: Uint8Array): [number, number, number][] => [0, 1, 2, 3].map((i) => [SCALE[hash[i]! % SCALE.length]!, i * 0.07, 0.08]);
 
 /** The beep for this exact conversation: every message so far, hashed, like Blish's beep carrying them all. */
 async function beep(convo: string) {
-  if (!crypto.subtle) return notes([[1320, 0, 0.09]], 0.08); // no SHA outside https: a plain beep
+  if (!crypto.subtle) return notes([[523, 0, 0.09]]); // no SHA outside https: a plain beep
   const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(convo)));
-  notes(tune(hash), 0.08);
+  notes(tune(hash));
 }
 
 /** A message this long after the last one starts a new transmission and beeps. */
@@ -48,7 +54,7 @@ const QUIET_MS = 30 * 60_000;
 
 /** Beeps if this is the first message in a while (or ever), and notes the time. Call it inside the tap. */
 export function beepIfNew(convo: () => string, now = Date.now()) {
-  unlock(); // the hash is async, so the audio has to be let in while still inside the tap
+  if (level()) unlock(); // the hash is async, so the audio has to be let in while still inside the tap
   // shortcut: remembers the last send per browser, so a phone after a computer can beep again; use synced turn times once turns carry them.
   const last = Number(localStorage.getItem("beep:lastSent") ?? 0);
   localStorage.setItem("beep:lastSent", String(now));

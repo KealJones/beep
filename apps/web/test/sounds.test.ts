@@ -10,5 +10,5 @@ test("the beep's tune is the same for the same conversation and changes with it"
   assert.deepEqual(a, tune(sha('[[],"hi"]')));
   assert.notDeepEqual(a, tune(sha('[[],"hi!"]')));
   assert.equal(a.length, 4);
-  assert.ok(a.every(([hz]) => hz >= 523 && hz <= 1319));
+  assert.ok(a.every(([hz]) => hz >= 262 && hz <= 659));
 });
