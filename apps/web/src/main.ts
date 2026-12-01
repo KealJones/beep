@@ -921,7 +921,18 @@ async function ask(message: string, voice = false, signal?: AbortSignal): Promis
   log.scrollTop = log.scrollHeight;
   // A cancelled turn (a call heard more words before the reply came) leaves no bubble; the call sends it again whole.
   signal?.addEventListener("abort", () => pending.remove(), { once: true });
-  return mainLane.run(() => reply(message, files, voice, apiKey, pending, signal));
+  return awakeWhile(() => mainLane.run(() => reply(message, files, voice, apiKey, pending, signal)));
+}
+
+/** Keeps the screen on from send until the reply is back (or fails), so the phone doesn't sleep while waiting. */
+async function awakeWhile<R>(work: () => Promise<R>): Promise<R> {
+  const done = new AbortController();
+  Voice.keepAwake(done.signal);
+  try {
+    return await work();
+  } finally {
+    done.abort();
+  }
 }
 
 async function reply(message: string, files: Attachment[], voice: boolean, apiKey: string, pending: HTMLElement, signal?: AbortSignal): Promise<string | null> {
@@ -1132,7 +1143,7 @@ threadForm.addEventListener("submit", async (event) => {
   if (files.length) pending.append(fileStrip(files));
   threadLog.append(pending);
   threadLog.scrollTop = threadLog.scrollHeight;
-  await threadLane.run(() => threadReply(t, message, files, apiKey, pending));
+  await awakeWhile(() => threadLane.run(() => threadReply(t, message, files, apiKey, pending)));
 });
 
 const threadLane = lane();

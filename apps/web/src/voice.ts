@@ -273,6 +273,7 @@ export function startCall(opts: CallOptions): () => void {
   void audio.resume();
   Sounds.unlock();
   speechSynthesis.speak(new SpeechSynthesisUtterance("")); // unlocks the built-in voice on iPhone
+  keepAwake(signal);
   let tooSlow = false;
   /** Said once, the next time the call is listening. */
   let notice = "";
@@ -428,6 +429,29 @@ export function startCall(opts: CallOptions): () => void {
   };
 }
 
+/**
+ * Keeps the screen on until the signal aborts, so the phone doesn't lock mid-call, mid-reply or mid-read. The browser
+ * drops the lock whenever the page is hidden, so it's asked for again each time the page comes back. Browsers without
+ * it just lock as usual.
+ */
+export function keepAwake(signal: AbortSignal) {
+  if (!("wakeLock" in navigator)) return;
+  let lock: WakeLockSentinel | null = null;
+  const take = async () => {
+    if (signal.aborted || document.visibilityState !== "visible" || (lock && !lock.released)) return;
+    try {
+      const got = await navigator.wakeLock.request("screen");
+      if (signal.aborted) void got.release();
+      else lock = got;
+    } catch (err) {
+      console.warn("wake lock", err);
+    }
+  };
+  void take();
+  document.addEventListener("visibilitychange", take, { signal });
+  signal.addEventListener("abort", () => void lock?.release(), { once: true });
+}
+
 async function timed<T>(p: Promise<T>) {
   const t = performance.now();
   const value = await p;
@@ -523,8 +547,14 @@ export function readAloud(text: string, voice: string, speed: number, state: (s:
     }));
   let run = 0;
   let src: AudioBufferSourceNode | null = null;
+  // The screen stays on from the tap until it's done or stopped. Each start or restart takes a fresh lock.
+  let awake = new AbortController();
+  const sleep = () => awake.abort();
 
   async function go(me: number) {
+    sleep();
+    awake = new AbortController();
+    keepAwake(awake.signal);
     state(builtin ? "playing" : "loading");
     // Queue every sentence now, so the voice never sits idle while one plays (that idling was the gap between sentences).
     if (!builtin) parts.forEach((_, i) => void make(i).catch(() => {}));
@@ -560,6 +590,7 @@ export function readAloud(text: string, voice: string, speed: number, state: (s:
       });
     }
     if (me === run) {
+      sleep();
       state("done");
       if (reading === reader) reading = null;
     }
@@ -576,6 +607,7 @@ export function readAloud(text: string, voice: string, speed: number, state: (s:
     restart: () => (halt(), void ctx.resume(), void go(run)),
     stop: () => {
       halt();
+      sleep();
       if (!builtin) void loadKokoro(() => {}).then((tts) => tts?.cancel());
       void ctx.close();
       if (reading === reader) reading = null;
