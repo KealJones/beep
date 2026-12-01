@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type Anthropic from "@anthropic-ai/sdk";
-import { buildPacket, PREFETCH_ID, PREFETCH_NOTE, PROFILES, searchHistory, TRUST_NOTE, type Session } from "@beep/core";
+import { buildPacket, FILES_TOOL, NO_FILES, PREFETCH_ID, PREFETCH_NOTE, PROFILES, SEARCH_TOOL, searchHistory, TRUST_NOTE, type Session } from "@beep/core";
 import type { Question } from "../src/longmemeval.ts";
 import { firstMessages } from "../src/arms.ts";
 import { embedderFor } from "../src/embedder.ts";
@@ -154,4 +154,26 @@ test("the eval reader retries an empty answer once with tools off and the last-r
   assert.equal(readers.length, 2);
   assert.equal(readers[1]!.toolChoice, "none");
   assert.match(JSON.stringify(readers[1]!.messages.at(-1)), /No more tool calls this turn/);
+});
+
+/** Calls search_files once, then answers. */
+class FileSearcher extends EstimatingModel {
+  reqs: ModelRequest[] = [];
+  override async complete(req: ModelRequest): Promise<ModelResponse> {
+    this.reqs.push(req);
+    const res = await super.complete(req);
+    if (req.purpose !== "reader" || this.reqs.filter((r) => r.purpose === "reader").length > 1) return res;
+    const tool = { id: "toolu_files", name: "search_files", input: { query: "where do we handle retries" } };
+    return { ...res, text: "", toolCalls: [tool], content: [{ type: "tool_use", ...tool }] };
+  }
+}
+
+test("the eval reader gets the web chat's search_files from core, and with no files it says so", async () => {
+  const model = new FileSearcher(false);
+  const [answer] = await runEval([question], { model, arms: ["bare"], reader: "claude-haiku-5-5", judgeModel: "claude-opus-5-5", profile, concurrency: 1 });
+  assert.ok(!answer!.error, answer!.error);
+  const readers = model.reqs.filter((r) => r.purpose === "reader");
+  assert.deepEqual(readers[0]!.tools, [SEARCH_TOOL, FILES_TOOL]);
+  const result = readers[1]!.messages.at(-1)!.content as { type: string; tool_use_id: string; content: string }[];
+  assert.deepEqual(result, [{ type: "tool_result", tool_use_id: "toolu_files", content: NO_FILES }]);
 });

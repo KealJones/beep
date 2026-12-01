@@ -94,6 +94,10 @@ export interface Profile {
   packetAs?: "block" | "tools";
   /** Units one search returns. */
   searchResults: number;
+  /** Ceiling on one search_files result, definitions and matches together. */
+  fileSearchTokens: number;
+  /** Most ranked places one search_files call returns, past its exact definitions. */
+  fileResults: number;
   /** Room kept for the model's answer, thinking included. */
   answerTokens: number;
   /** The compaction baseline folds history into a summary once the transcript passes this. */
@@ -154,6 +158,9 @@ export const PROFILES = {
     maxToolRounds: 3,
     packetAs: "tools",
     searchResults: 3,
+    // search_files: a handful of places with three snippet lines each, about what three history units cost. Not tuned.
+    fileSearchTokens: 1500,
+    fileResults: 6,
     answerTokens: 4000,
     compactAt: 30_000,
   },
@@ -201,6 +208,9 @@ export const PROFILES = {
     maxToolRounds: 1,
     packetAs: "tools",
     searchResults: 1,
+    // One good search beats several greps in a 6K window: a few places, kept short. Not tuned.
+    fileSearchTokens: 500,
+    fileResults: 3,
     answerTokens: 600,
     compactAt: 2500,
   },

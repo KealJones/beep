@@ -12,7 +12,7 @@ The benchmark is **Beep versus compaction**, not versus a huge context window. A
 
 | Arm | What the model sees each turn |
 | --- | --- |
-| `packet` | Exactly what the web chat sends (core's `messagePrompt` with the shipped profile): a `<packet>` block with the notice, rules and registers, the question, then the packet's lookups as real tool calls the model appears to have made: `search_history` with the resolved query, and `find_code` when the message names code. Each result is exactly what that tool returns for that query (the reader running it again gets the same text). Built on every question, like the app; there's no `switchAt` fallback to the whole chat |
+| `packet` | Exactly what the web chat sends (core's `messagePrompt` with the shipped profile): a `<packet>` block with the notice, rules and registers, the question, then the packet's lookups as real tool calls the model appears to have made: `search_history` with the resolved query, and `search_files` when the message names code. Each result is exactly what that tool returns for that query (the reader running it again gets the same text). Built on every question, like the app; there's no `switchAt` fallback to the whole chat |
 | `compaction` | The running transcript, summarized whenever it passes a budget (the classic approach), with no tools |
 | `compaction-search` | The same summary plus the search tool |
 | `full` | The plain full long conversation, as long as it fits |
@@ -31,7 +31,7 @@ Three packet variants run only when `--arms` names them. Each changes one thing,
 End-to-end evals have to match the app, or they measure something nobody runs. These are the known gaps, each one explicit until it's closed:
 
 - **System prompt:** the reader gets `arms.ts`' `SYSTEM`, not the web chat's, which also describes its bash shell and web tools and asks for a texting tone.
-- **Tools:** the reader is offered `search_history` only. The web chat also offers `bash`, `find_code`, `web_search` and `web_fetch`. LongMemEval has no files, so the app wouldn't prefetch `find_code` here either.
+- **Tools:** the reader is offered `search_history` and `search_files`, core's definitions, as the web chat is. LongMemEval has no files, so `search_files` answers "No files in /home or /repos.", as the web chat's would with nothing saved, and nothing prefetches it. The web chat also offers `bash`, `web_search` and `web_fetch`.
 - **Model:** the reader defaults to Claude Haiku 5.5; the web chat lets you pick, Sonnet first.
 - **Rounds:** the reader gets the profile's `maxToolRounds` searches (3 on claude); the web chat has no round cap (only its hourly spending cap and the stop button). Both retry an empty answer once with tools off and end a forced last round with core's `LAST_ROUND_NOTE`.
 - **Code lookup:** `loop/code-pathline.ts --packet` runs `messagePrompt` like the app. Its default mode scores `lookupSymbols` alone at the block shape: a unit test of that piece, not what the app sends.

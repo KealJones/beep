@@ -35,6 +35,8 @@ export interface SymbolBudget {
   packetTokens: number;
   /** What one definition brings: its whole block (default), or its signature alone, for the packet's short Code section. */
   shape?: "block" | "signature";
+  /** Only definitions this keeps count (search_files' path and glob), before the too-many-definitions rule applies. */
+  only?: (def: SymbolDef) => boolean;
 }
 
 export interface SymbolItem {
@@ -63,6 +65,7 @@ const MAX_BLOCK_LINES = 600;
 
 export class SymbolIndex {
   private byName = new Map<string, SymbolDef[]>();
+  private byPath = new Map<string, SymbolDef[]>();
   private lines = new Map<string, string[]>();
 
   constructor(files: SourceFile[]) {
@@ -72,7 +75,9 @@ export class SymbolIndex {
   add(file: SourceFile): void {
     const lines = file.text.split("\n");
     this.lines.set(file.path, lines);
-    for (const def of indexSource(file.path, file.text)) {
+    const defs = indexSource(file.path, file.text);
+    this.byPath.set(file.path, defs);
+    for (const def of defs) {
       const list = this.byName.get(def.name) ?? [];
       list.push(def);
       this.byName.set(def.name, list);
@@ -82,6 +87,11 @@ export class SymbolIndex {
   /** Exact, case-sensitive. */
   lookup(name: string): SymbolDef[] {
     return this.byName.get(name) ?? [];
+  }
+
+  /** Every definition in one file, in line order. */
+  defsIn(path: string): SymbolDef[] {
+    return this.byPath.get(path) ?? [];
   }
 
   /** The definition's lines, comments above it included. */
@@ -483,7 +493,7 @@ export function lookupSymbols(message: string, index: SymbolIndex, budget: Symbo
   const taken = new Set<string>();
   for (const id of identifiersIn(message)) {
     if (names >= MAX_NAMES) break;
-    const defs = definitionsFor(id, index, message).filter((d) => !taken.has(where(d)));
+    const defs = definitionsFor(id, index, message).filter((d) => !taken.has(where(d)) && (budget.only?.(d) ?? true));
     if (defs.length === 0 || defs.length > MAX_POINTERS) continue;
     names++;
     if (defs.length === 1 && budget.shape === "signature") {

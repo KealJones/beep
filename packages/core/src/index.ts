@@ -1,7 +1,8 @@
 // @beep/core: the engine every front end shares.
 export type { Session, Turn, TurnRef } from "./chat.ts";
 export { buildPacket, pickPointers, searchHistory, searchResults, markResults, searchUnits, unitSimilarity, HISTORY_NOTICE, TRUST_NOTE, type SearchSkip, type Packet, type PacketSegment, type PacketPointer, type BuildPacketInput, type SearchResult } from "./packet.ts";
-export { assemblePrompt, messagePrompt, packetEmpty, SEARCH_TOOL, PREFETCH_ID, CODE_PREFETCH_ID, LAST_ROUND_NOTE, withNote, PREFETCH_NOTE, CODE_TOOL, NO_CODE, findCode, type AssembledPrompt, type PromptParts, type MessagePromptInput, type MessagePromptResult, type PromptBlock, type PromptMessage } from "./prompt.ts";
+export { assemblePrompt, messagePrompt, packetEmpty, SEARCH_TOOL, PREFETCH_ID, FILES_PREFETCH_ID, LAST_ROUND_NOTE, withNote, PREFETCH_NOTE, type AssembledPrompt, type PromptParts, type MessagePromptInput, type MessagePromptResult, type PromptBlock, type PromptMessage } from "./prompt.ts";
+export { FILES_TOOL, NO_FILES, NO_FILE_MATCHES, FileIndex, FileIndexCache, GitIgnore, codeWords, fileSearch, inScope, listFiles, queryMode, searchFiles, SEARCH_ROOTS, SKIP_DIRS, type FileSearch, type FileSearchInput, type FilesFs, type ListedFile } from "./filesearch.ts";
 export { PROFILES, profileByName, type PointerPick, type Profile } from "./profiles.ts";
 export { Bm25, type Hit } from "./bm25.ts";
 export { splitIntoSegments, splitTurn, type Segment } from "./segments.ts";

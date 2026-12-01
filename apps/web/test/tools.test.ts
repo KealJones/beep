@@ -118,3 +118,27 @@ test("search_history uses core's search", async () => {
   assert.match(r.output, /Biscuit hates the vacuum/);
   assert.equal(r.label, "searched past chats for “Biscuit vacuum”");
 });
+
+test("search_files reads /home and /repos as they are now, skipping node_modules and .gitignored files", async () => {
+  resetShell();
+  const { disk, ctx: c, run } = ctx();
+  const put = (p: string, text: string) => {
+    fs.mkdirSync(path.dirname(path.join(disk.root, p)), { recursive: true });
+    fs.writeFileSync(path.join(disk.root, p), text);
+  };
+  put("/home/notes.md", "Remember: the boiler needs a yearly check.\n");
+  put("/repos/app/src/retry.ts", "// Sends the request again after a failure.\nexport function sendAgain() {}\n");
+  put("/repos/app/node_modules/x/index.js", "// sends the request again after a failure\n");
+  put("/repos/app/.gitignore", "secret.ts\n");
+  put("/repos/app/secret.ts", "// sends the request again after a failure\n");
+  const search = (input: Record<string, unknown>) => runTool("search_files", input, c);
+  const r = await search({ query: "where do we resend a failed request" });
+  assert.match(r.output, /^Best matches:\n\/repos\/app\/src\/retry\.ts:1-2 \(function sendAgain\)/);
+  assert.doesNotMatch(r.output, /node_modules|secret/);
+  assert.equal(r.label, "searched files for “where do we resend a failed request”");
+  assert.equal((await search({ query: "where do we resend a failed request" })).output, r.output, "same files, same query: same text");
+  // A file written earlier in the turn is searchable right away.
+  await run("echo 'the furnace filter is in the garage' > /home/furnace.txt");
+  assert.match((await search({ query: "furnace filter", path: "/home" })).output, /\/home\/furnace\.txt:1-1/);
+  assert.equal((await search({ query: "boiler", glob: "*.py" })).output, "No files matching *.py.");
+});

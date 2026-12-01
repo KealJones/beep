@@ -3,7 +3,7 @@
 // tool, so `compaction` stays the classic approach and `compaction-search` is the fair comparison.
 
 import type Anthropic from "@anthropic-ai/sdk";
-import { LAST_ROUND_NOTE, messagePrompt, searchHistory, withNote, estimateTokens, HISTORY_NOTICE, SEARCH_TOOL as CORE_SEARCH_TOOL, type Profile, type Session } from "@beep/core";
+import { LAST_ROUND_NOTE, messagePrompt, searchFiles, searchHistory, withNote, estimateTokens, HISTORY_NOTICE, FILES_TOOL as CORE_FILES_TOOL, SEARCH_TOOL as CORE_SEARCH_TOOL, type Profile, type Session } from "@beep/core";
 import { embedderFor } from "./embedder.ts";
 import type { Question } from "./longmemeval.ts";
 import { BilledError, costOf, type ModelClient, type ModelRequest } from "./model.ts";
@@ -54,8 +54,11 @@ export interface ArmResult {
 export const SYSTEM =
   "You are a helpful assistant in a long-running chat with the user. Use what you know from your past chats with them to answer. If the past chats don't say, say so instead of guessing.";
 
-/** core's definition, the one the web chat offers. */
+/** core's definitions, the ones the web chat offers. */
 export const SEARCH_TOOL: Anthropic.Tool = CORE_SEARCH_TOOL;
+export const FILES_TOOL: Anthropic.Tool = CORE_FILES_TOOL;
+/** The reader's tools, in the web chat's order. */
+export const READER_TOOLS = [SEARCH_TOOL, FILES_TOOL];
 
 export const SUMMARY_NOTE = (canSearch: boolean) =>
   `Earlier chat history was summarized to fit, and the summary may leave details out.${canSearch ? " The search_history tool can reach all of it." : ""}`;
@@ -155,7 +158,7 @@ async function readerLoop(cfg: ArmConfig, calls: Call[], messages: Anthropic.Mes
     // Once searches run out the tool stays defined, since earlier turns use it, but the model can only answer.
     // A tool_use already in the messages (a prefetched lookup) needs the tool defined even with no searches left.
     const defined = maxToolRounds > 0 || messages.some((m) => typeof m.content !== "string" && m.content.some((b) => b.type === "tool_use"));
-    const tools = defined ? { tools: [SEARCH_TOOL], toolChoice: canSearch ? ("auto" as const) : ("none" as const) } : {};
+    const tools = defined ? { tools: READER_TOOLS, toolChoice: canSearch ? ("auto" as const) : ("none" as const) } : {};
     const sent = defined && !canSearch ? withNote(messages, LAST_ROUND_NOTE) : messages;
     const res = await call(cfg, calls, { model: cfg.reader, system: SYSTEM, messages: sent, maxTokens: MAX_OUTPUT, purpose: "reader", ...tools });
     if (!res.text.trim() && !res.toolCalls.length && defined && !retried) {
@@ -172,7 +175,11 @@ async function readerLoop(cfg: ArmConfig, calls: Call[], messages: Anthropic.Mes
         content: res.toolCalls.map((tc) => ({
           type: "tool_result" as const,
           tool_use_id: tc.id,
-          content: (search ?? ((query: string) => searchHistory(q.sessions, query, cfg.profile, embedderFor(cfg.profile))))(String(tc.input.query ?? "")),
+          // The benchmark has no files, so search_files says so, as the web chat's would with an empty /home and /repos.
+          content:
+            tc.name === FILES_TOOL.name
+              ? searchFiles(undefined, { query: String(tc.input.query ?? "") }, cfg.profile)
+              : (search ?? ((query: string) => searchHistory(q.sessions, query, cfg.profile, embedderFor(cfg.profile))))(String(tc.input.query ?? "")),
         })),
       },
     ];
