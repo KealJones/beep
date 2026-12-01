@@ -1,7 +1,7 @@
 // The page: a texting-style chat, a settings dialog, and a sidebar for topics and your data.
 
 import { compareCost, MINUTE, priceOf, type CostTurn, type Session } from "@beep/core";
-import { attachedNote, dayLabel, MODELS, PROFILE, sendTurn, trimSteps, type Ask, type Attachment, type Step } from "./chat.ts";
+import { ATTACHED, attachedNote, dayLabel, MODELS, PROFILE, sendTurn, trimSteps, type Ask, type Attachment, type Step } from "./chat.ts";
 import * as Files from "./files.ts";
 import * as P from "./permissions.ts";
 import * as T from "./threads.ts";
@@ -12,6 +12,7 @@ import { clearFiles, FILES_KEY, homeFiles, replaceHome, warmShell } from "./tool
 import { dayName, topics } from "./topics.ts";
 import { loadEmbedder } from "./embedder.ts";
 import * as Sounds from "./sounds.ts";
+import { renderMarkdown } from "./markdown.ts";
 import type { Embed } from "@beep/core";
 
 // The evals' embedding veto runs here too. Loading starts now; a send waits for it, and a failed load is retried next send.
@@ -103,8 +104,6 @@ const spendLog: P.Spend[] = load<P.Spend[]>("beep:spend", []).filter((s) => Date
 const spend = { log: spendLog, record: (s: P.Spend) => (spendLog.push(s), localStorage.setItem("beep:spend", JSON.stringify(spendLog)), renderSpent()) };
 /** Attached files not in the GitHub repo yet, path → base64. shortcut: kept for this page only; a reload before a save leaves them out of the repo (they stay in this browser). */
 const unsavedFiles: Record<string, string> = {};
-/** The marker a saved turn carries for its files (see attachedNote). */
-const ATTACHED = /\n\n\[Attached: [^\]]*\]$/;
 const keyOf = (sessionId: string, turn: number) => `${sessionId}#${turn}`;
 
 // ---------- Settings ----------
@@ -679,15 +678,19 @@ function el(tag: string, className = "", text = "") {
 
 const btn = (className = "", text = "") => Object.assign(el("button", className, text), { type: "button" }) as HTMLButtonElement;
 
-/** Plain text with **bold** and `code`, built as DOM so nothing in a message can inject markup. */
+/** Message markdown as DOM. markdown.ts keeps raw HTML off, so nothing in a message can inject markup. */
 function richText(text: string) {
-  const frag = document.createDocumentFragment();
-  for (const part of text.split(/(\*\*[^*\n]+\*\*|`[^`\n]+`)/)) {
-    if (part.startsWith("**") && part.endsWith("**") && part.length > 4) frag.append(el("strong", "", part.slice(2, -2)));
-    else if (part.startsWith("`") && part.endsWith("`") && part.length > 2) frag.append(el("code", "", part.slice(1, -1)));
-    else if (part) frag.append(part);
-  }
-  return frag;
+  const template = document.createElement("template");
+  template.innerHTML = renderMarkdown(text);
+  return template.content;
+}
+
+/** A sent message waiting on its reply, rendered like the saved bubble it turns into. */
+function pendingBubble(message: string) {
+  const bubble = el("div", "bubble last");
+  if (message) bubble.append(richText(message));
+  else bubble.textContent = "(attached)";
+  return bubble;
 }
 
 let lastDay = "";
@@ -914,7 +917,7 @@ async function ask(message: string, voice = false, signal?: AbortSignal): Promis
   // The message shows right away like a sent text; it's only saved once the reply is back.
   if (!voice) mainFiles.clear();
   const pending = el("div", "row user pending");
-  pending.append(el("div", "bubble last", message || "(attached)"));
+  pending.append(pendingBubble(message));
   if (files.length) pending.append(fileStrip(files));
   log.querySelector(".empty")?.remove();
   log.append(pending);
@@ -1098,7 +1101,9 @@ function showThread(t: T.Thread) {
   threadPresence.textContent = t.wrap ? "wrapped up" : t.title || "off one message";
   threadLog.replaceChildren();
   const parent = el("div", "parent");
-  parent.append(el("b", "", t.parentRole === "user" ? "You said" : "Beep said"), t.parentText);
+  const quote = el("div", "quote");
+  quote.append(richText(t.parentText));
+  parent.append(el("b", "", t.parentRole === "user" ? "You said" : "Beep said"), quote);
   threadLog.append(parent);
   t.turns.forEach((turn, i) => addThreadTurn(t, i, false));
   if (t.wrap) threadLog.append(recordCard(t, false));
@@ -1139,7 +1144,7 @@ threadForm.addEventListener("submit", async (event) => {
   threadFiles.clear();
   threadSync();
   const pending = el("div", "row user pending");
-  pending.append(el("div", "bubble last", message || "(attached)"));
+  pending.append(pendingBubble(message));
   if (files.length) pending.append(fileStrip(files));
   threadLog.append(pending);
   threadLog.scrollTop = threadLog.scrollHeight;
@@ -1302,11 +1307,14 @@ const reader = $("reader");
 const readerState = $("reader-state");
 const readerPause = $<HTMLButtonElement>("reader-pause");
 let menuText = "";
+let menuSource = "";
 let menuRow: HTMLElement | null = null;
 let reading: Voice.Reader | null = null;
 function openMenu(bubble: HTMLElement, x: number, y: number) {
+  // Read-aloud takes the rendered text; Copy and "Branch from here" take the markdown source, so links and code survive.
   menuText = bubble.innerText;
   menuRow = bubble.closest<HTMLElement>(".row");
+  menuSource = (menuRow?.dataset.key && T.turnText(history, menuRow.dataset.key)) ?? menuText;
   menu.hidden = false;
   menu.style.left = `${Math.max(8, Math.min(x, innerWidth - menu.offsetWidth - 8))}px`;
   menu.style.top = `${Math.max(8, Math.min(y, innerHeight - menu.offsetHeight - 8))}px`;
@@ -1338,9 +1346,9 @@ menu.addEventListener("click", (e) => {
   if (act === "branch" && menuRow?.dataset.key) {
     const key = menuRow.dataset.key;
     // Opens an existing open branch off this message, or starts a new one (kept once its first reply is back).
-    showThread(threads.find((t) => t.parent === key && !t.wrap) ?? T.newThread(key, menuRow.classList.contains("user") ? "user" : "assistant", menuText));
+    showThread(threads.find((t) => t.parent === key && !t.wrap) ?? T.newThread(key, menuRow.classList.contains("user") ? "user" : "assistant", menuSource));
   }
-  if (act === "copy") void navigator.clipboard.writeText(menuText);
+  if (act === "copy") void navigator.clipboard.writeText(menuSource);
   if (act === "read") {
     if (hangUp) endCall();
     reading = Voice.readAloud(menuText, voiceSelect.value, Number(speedSelect.value), (s) => {
