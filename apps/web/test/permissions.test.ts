@@ -138,3 +138,8 @@ test("the spending cap stops a turn before the next call, under every preset", a
   assert.match(r.answer, /Stopped before finishing: .*spending cap of \$1 an hour/);
   assert.equal(a.bodies.length, 1, "the first call went, the second was stopped");
 });
+
+// Combined test build: every tool the app offers has a row in Settings → Permissions.
+test("every tool in the app's list has a Settings row", () => {
+  for (const d of toolDefs("claude-sonnet-5-5")) assert.ok(TOOL_NAMES[d.name], `${d.name} shows in Settings`);
+});

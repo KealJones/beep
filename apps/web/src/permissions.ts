@@ -30,6 +30,7 @@ export const TOOL_NAMES: Record<string, string> = {
   search_history: "Search past chats",
   read_registers: "Read rules, open offers and corrections from past chats",
   resolve_reference: "Check what a follow-up like \"go\" points at",
+  search_files: "Search your files (/home and /repos)",
   web_search: "Web search",
   web_fetch: "Read web pages",
   github_write: "Push to GitHub (not agent/ branches), merge PRs, GitHub API writes",
