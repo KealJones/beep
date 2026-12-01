@@ -67,7 +67,8 @@ export async function fsCall(fs: FsLike, cwd: string, op: string, args: unknown[
       case "realpath": return await fs.realpath(path(0));
     }
   } catch (e) {
-    const code = (e as { code?: string }).code;
+    // Some file systems only say the code in the message ("ENOENT: no such file…"); Node code checks e.code.
+    const code = (e as { code?: string }).code ?? /^(E[A-Z]+)\b/.exec(String((e as Error)?.message ?? ""))?.[1];
     throw code ? fsError(code, op, path(0)) : e;
   }
   throw fsError("ENOSYS", op, path(0), "not supported here");
@@ -83,6 +84,9 @@ export type Snapshot = { cwd: string; roots: string[]; entries: Record<string, S
 
 /** How much a snapshot takes: entries (files and folders), bytes in all, and the biggest file read. */
 export const SNAP_LIMITS = { entries: 2000, bytes: 16 << 20, file: 4 << 20 };
+
+/** Folders a snapshot keeps without copying what's in them. */
+export const SKIP_DIRS = new Set([".git", "node_modules"]);
 
 const inside = (p: string, dir: string) => dir === "/" || p === dir || p.startsWith(dir + "/");
 
@@ -126,7 +130,8 @@ export async function snapshot(fs: FsLike, cwd: string, roots: string[], extra: 
       count++;
       if (s.isDirectory) {
         entries[p] = { dir: true, mode: s.mode, mtimeMs: +s.mtime };
-        queue.push(p);
+        // .git and node_modules stay unlisted: big, and node_modules comes from the CDN (toolchain/cdnfs.ts).
+        if (!SKIP_DIRS.has(p.slice(p.lastIndexOf("/") + 1))) queue.push(p);
         continue;
       }
       const room = count <= limits.entries && s.size <= limits.file && bytes + s.size <= limits.bytes;
@@ -166,8 +171,8 @@ ${esm ? `export * from ${JSON.stringify(esm)};\n` : ""}export const { ${ASYNC.jo
 export default fs.promises;`;
 }
 
-const ASYNC = ["readFile", "writeFile", "appendFile", "readdir", "stat", "lstat", "access", "mkdir", "mkdtemp", "rm", "rmdir", "unlink", "rename", "copyFile", "cp", "realpath", "utimes", "chmod"];
-const SYNC = ["readFileSync", "writeFileSync", "appendFileSync", "existsSync", "readdirSync", "statSync", "lstatSync", "accessSync", "mkdirSync", "mkdtempSync", "rmSync", "rmdirSync", "unlinkSync", "renameSync", "copyFileSync", "cpSync", "realpathSync", "utimesSync", "chmodSync", "openSync", "readSync", "writeSync", "closeSync", "fstatSync"];
+const ASYNC = ["readFile", "writeFile", "appendFile", "readdir", "stat", "lstat", "access", "mkdir", "mkdtemp", "rm", "rmdir", "unlink", "rename", "copyFile", "cp", "realpath", "utimes", "chmod", "readlink", "symlink"];
+const SYNC = ["readlinkSync", "symlinkSync", "readFileSync", "writeFileSync", "appendFileSync", "existsSync", "readdirSync", "statSync", "lstatSync", "accessSync", "mkdirSync", "mkdtempSync", "rmSync", "rmdirSync", "unlinkSync", "renameSync", "copyFileSync", "cpSync", "realpathSync", "utimesSync", "chmodSync", "openSync", "readSync", "writeSync", "closeSync", "fstatSync"];
 
 // The shim's own code. The snapshot (mem) is shared by every copy of the shim in the Worker.
 const CORE = `
@@ -184,10 +189,29 @@ const enc = (o) => (typeof o === "string" ? o : o && o.encoding) || null;
 const bytesOf = (d, o) => { const e = enc(o); if (typeof d === "string") return new Uint8Array(B.from(d, e && e !== "buffer" ? e : "utf8")); if (d instanceof Uint8Array) return new Uint8Array(d); if (ArrayBuffer.isView(d)) return new Uint8Array(d.buffer.slice(d.byteOffset, d.byteOffset + d.byteLength)); return new Uint8Array(B.from(String(d))); };
 const out = (data, o) => { const e = enc(o); return e && e !== "buffer" ? B.from(data).toString(e) : B.from(data); };
 const fail = (code, syscall, path, why) => Object.assign(new Error(code + ": " + why + ", " + syscall + " '" + path + "'"), { code, errno: -2, syscall, path });
+// node_modules comes from the CDN (toolchain/cdnfs.ts) when the run has a project: entries made on first use.
+const cdn = globalThis.__beep_cdn ?? null;
+const fromCdn = (p) => {
+  const to = cdn.redirect(p);
+  if (to) return mem.get(to) ?? null;
+  const s = cdn.statSync(p);
+  if (!s) return null;
+  const e = s.dir
+    ? { dir: true, mode: 0o755, mtimeMs: 0, get names() { return cdn.readdirSync(p) ?? []; }, set names(v) {} }
+    : { size: s.size, mode: 0o644, mtimeMs: 0, get data() { return cdn.readFileSync(p) ?? undefined; }, set data(v) { Object.defineProperty(this, "data", { value: v, writable: true }); } };
+  mem.set(p, e);
+  return e;
+};
+const look = (p) => {
+  const e = mem.get(p);
+  if (cdn && (!e || (e.dir ? !e.names : !("data" in e))) && cdn.covers(p)) return fromCdn(p) ?? e;
+  return e;
+};
+const viaCdn = (p) => Boolean(cdn && cdn.covers(p) && look(p));
 const where = "sync fs sees a copy of " + (snap.roots.join(", ") || "nothing") + " taken when node started" + (snap.cut ? " (cut short: too many files)" : "") + "; fs.promises reaches every file";
 // The entry at p, or an ENOENT. A path the snapshot can't vouch for gets the same ENOENT, saying why.
 const get = (p, syscall) => {
-  const e = mem.get(p);
+  const e = look(p);
   if (e) return e;
   const parent = mem.get(dirOf(p));
   throw fail("ENOENT", syscall, p, parent && parent.names ? "no such file or directory" : "no such file or directory (" + where + ")");
@@ -259,7 +283,7 @@ const nameOf = (prefix) => prefix + Math.random().toString(36).slice(2, 8);
 const nope = (k) => () => { throw Object.assign(new Error("fs." + k + " isn't available here (no file descriptors); use readFileSync/writeFileSync or fs.promises"), { code: "ENOSYS" }); };
 
 const fsp = {
-  async readFile(p, o) { return out(await call("readFileBuffer", P(p)), o); },
+  async readFile(p, o) { if (viaCdn(P(p))) return out(fileData(P(p), "open"), o); return out(await call("readFileBuffer", P(p)), o); },
   async writeFile(p, d, o) { const data = bytesOf(d, o); await call("writeFile", P(p), data); try { m.write(P(p), data); } catch {} },
   async appendFile(p, d, o) {
     const data = bytesOf(d, o); await call("appendFile", P(p), data);
@@ -268,13 +292,14 @@ const fsp = {
     else if (!e) { try { m.write(P(p), data); } catch {} }
   },
   async readdir(p, o) {
+    if (viaCdn(P(p))) return sync.readdirSync(p, o);
     const withTypes = Boolean(o && o.withFileTypes);
     const r = await call("readdir", P(p), { withFileTypes: withTypes });
     return withTypes ? r.map((d) => dirent(d.name, d.isDirectory, P(p))) : r;
   },
-  stat: async (p) => stats(await call("stat", P(p))),
-  lstat: async (p) => stats(await call("stat", P(p))),
-  async access(p) { await call("stat", P(p)); },
+  stat: async (p) => (viaCdn(P(p)) ? sync.statSync(p) : stats(await call("stat", P(p)))),
+  lstat: async (p) => (viaCdn(P(p)) ? sync.statSync(p) : stats(await call("stat", P(p)))),
+  async access(p) { if (viaCdn(P(p))) return; await call("stat", P(p)); },
   async mkdir(p, o) { const r = Boolean(o && (o === true || o.recursive)); await call("mkdir", P(p), { recursive: r }); try { return m.mkdir(P(p), true); } catch {} },
   async mkdtemp(prefix) { const p = P(nameOf(prefix)); await call("mkdir", p, {}); try { m.mkdir(p, true); } catch {} return p; },
   async rm(p, o) { const r = { recursive: Boolean(o && o.recursive), force: Boolean(o && o.force) }; await call("rm", P(p), r); try { m.rm(P(p), { ...r, force: true }, "rm"); } catch {} },
@@ -286,6 +311,9 @@ const fsp = {
   realpath: (p) => call("realpath", P(p)),
   async utimes() {},
   async chmod() {},
+  // No symlinks on the shell's disk: readlink says a path isn't one, like Node does for a regular file.
+  async readlink(p) { await call("stat", P(p)); throw fail("EINVAL", "readlink", P(p), "invalid argument"); },
+  async symlink(t, p) { throw fail("ENOSYS", "symlink", P(p), "symlinks aren't supported on the shell's disk"); },
 };
 fsp.constants = { F_OK: 0, R_OK: 4, W_OK: 2, X_OK: 1, O_RDONLY: 0, O_WRONLY: 1, O_RDWR: 2, O_CREAT: 64, O_EXCL: 128, O_TRUNC: 512, O_APPEND: 1024 };
 
@@ -307,7 +335,7 @@ const sync = {
     const dir = P(p);
     const names = [...listed(dir, "scandir")].sort();
     if (!(o && o.withFileTypes)) return o && enc(o) === "buffer" ? names.map((n) => B.from(n)) : names;
-    return names.map((n) => dirent(n, Boolean(mem.get(dir === "/" ? "/" + n : dir + "/" + n)?.dir), dir));
+    return names.map((n) => dirent(n, Boolean(look(dir === "/" ? "/" + n : dir + "/" + n)?.dir), dir));
   },
   mkdirSync(p, o) { const r = Boolean(o && (o === true || o.recursive)); const first = m.mkdir(P(p), r); tell("mkdir", P(p), { recursive: true }); return first; },
   mkdtempSync(prefix) { const p = P(nameOf(prefix)); m.mkdir(p, false); tell("mkdir", p, { recursive: true }); return p; },
@@ -317,9 +345,11 @@ const sync = {
   renameSync(a, b) { get(P(a), "rename"); m.rm(P(b), { recursive: true, force: true }, "rename"); m.copy(P(a), P(b)); m.rm(P(a), { recursive: true, force: true }, "rename"); tell("mv", P(a), P(b)); },
   copyFileSync(a, b) { fileData(P(a), "copyfile"); m.copy(P(a), P(b)); tell("cp", P(a), P(b), {}); },
   cpSync(a, b, o) { const e = get(P(a), "cp"); if (e.dir && !(o && o.recursive)) throw fail("ERR_FS_EISDIR", "cp", P(a), "is a directory (use recursive)"); m.copy(P(a), P(b)); tell("cp", P(a), P(b), { recursive: true }); },
-  realpathSync: (p) => (get(P(p), "realpath"), P(p)),
+  realpathSync: (p) => (get(P(p), "realpath"), (cdn && cdn.redirect(P(p))) || P(p)),
   utimesSync: (p) => void get(P(p), "utime"),
   chmodSync: (p) => void get(P(p), "chmod"),
+  readlinkSync(p) { get(P(p), "readlink"); throw fail("EINVAL", "readlink", P(p), "invalid argument"); },
+  symlinkSync(t, p) { throw fail("ENOSYS", "symlink", P(p), "symlinks aren't supported on the shell's disk"); },
 };
 sync.realpathSync.native = sync.realpathSync;
 for (const k of ["openSync", "readSync", "writeSync", "closeSync", "fstatSync"]) sync[k] = nope(k);

@@ -31,10 +31,21 @@ console.warn = console.error = console.trace = write("err");
 // What's still going: timers, fs calls waiting on the page, and fetches (with their bodies).
 const timers = new Set();
 let requests = 0;
-self.setTimeout = (f, ms, ...a) => { const id = _setTimeout(() => { timers.delete(id); typeof f === "function" ? f(...a) : (0, eval)(String(f)); }, ms); timers.add(id); return id; };
-self.clearTimeout = (id) => { timers.delete(id); _clearTimeout(id); };
-self.setInterval = (f, ms, ...a) => { const id = _setInterval(() => (typeof f === "function" ? f(...a) : (0, eval)(String(f))), ms); timers.add(id); return id; };
-self.clearInterval = (id) => { timers.delete(id); _clearInterval(id); };
+// Timers are Node-like Timeout objects: unref() stops one from keeping the run alive; Number(t) is the browser's id.
+class Timeout {
+  constructor(id, again) { this.id = id; this.again = again; this.live = true; timers.add(id); }
+  unref() { timers.delete(this.id); this.live = false; return this; }
+  ref() { if (!this.live) { this.live = true; timers.add(this.id); } return this; }
+  hasRef() { return this.live; }
+  refresh() { return this; }
+  [Symbol.toPrimitive]() { return typeof this.id === "number" ? this.id : 0; }
+  toJSON() { return "Timeout"; }
+}
+const idOf = (t) => (t && typeof t === "object" ? t.id : t);
+self.setTimeout = (f, ms, ...a) => { let t; const id = _setTimeout(() => { timers.delete(id); typeof f === "function" ? f(...a) : (0, eval)(String(f)); }, ms); t = new Timeout(id); return t; };
+self.clearTimeout = (t) => { timers.delete(idOf(t)); _clearTimeout(idOf(t)); };
+self.setInterval = (f, ms, ...a) => new Timeout(_setInterval(() => (typeof f === "function" ? f(...a) : (0, eval)(String(f))), ms));
+self.clearInterval = (t) => { timers.delete(idOf(t)); _clearInterval(idOf(t)); };
 const counted = (f) => function (...a) { requests++; let p; try { p = f.apply(this, a); } catch (e) { requests--; throw e; } return Promise.resolve(p).finally(() => { requests--; }); };
 if (typeof self.fetch === "function") self.fetch = counted(self.fetch.bind(self));
 if (typeof Response === "function") for (const k of ["text", "json", "arrayBuffer", "blob", "formData", "bytes"]) if (Response.prototype[k]) Response.prototype[k] = counted(Response.prototype[k]);
@@ -47,10 +58,11 @@ self.__beep_fsSync = (op, args) => post({ fsSync: op, args });
 
 // Like Node: an uncaught error or rejection ends the run; process.exit() ends it with its code.
 let failed = null, exitCode = null;
-const crash = (err) => { if (err && err.isExit) exitCode ??= err.exitCode; else failed ??= err ?? new Error("unknown error"); };
+// node --test (toolchain/testapi.ts) takes errors thrown while a test runs: they fail that test, not the run.
+const crash = (err) => { if (err && err.isExit) exitCode ??= err.exitCode; else if (!(self.__beep_onCrash && self.__beep_onCrash(err))) failed ??= err ?? new Error("unknown error"); };
 self.addEventListener("error", (e) => { e.preventDefault(); crash(e.error ?? e.message); });
 self.addEventListener("unhandledrejection", (e) => { e.preventDefault(); crash(e.reason); });
-const busy = () => timers.size + pending.size + requests > 0;
+const busy = () => timers.size + pending.size + requests + (self.__beep_holds ? self.__beep_holds.size : 0) > 0;
 const tick = (ms) => new Promise((r) => _setTimeout(r, ms));
 
 self.onmessage = async (e) => {

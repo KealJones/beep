@@ -167,7 +167,17 @@ export type Loader = {
    */
   latest?: (name: string) => Promise<string | null>;
   unpinned?: Map<string, string>;
+  /**
+   * Where a bare import from the file at `from` goes, the lockfile's way (toolchain/pins.ts): an esm.sh URL at the
+   * exact version Node would find there, or a file on disk for a workspace package. null: the package.json/latest way.
+   */
+  bare?: (spec: string, from: string) => Promise<string | { local: string } | null>;
+  /** Turns TypeScript into JavaScript (types stripped), for .ts/.mts/.cts/.tsx files. */
+  transform?: (code: string, path: string) => Promise<string>;
 };
+
+/** Files whose types are stripped before they run, like Node 22.18+ does. */
+export const TS_FILE = /\.(m|c)?tsx?$/;
 
 const dirOf = (p: string) => p.slice(0, p.lastIndexOf("/")) || "/";
 function join(dir: string, rel: string) {
@@ -185,6 +195,8 @@ function join(dir: string, rel: string) {
  */
 export async function link(code: string, path: string, loader: Loader, seen = new Map<string, string | null>()): Promise<string> {
   const dir = dirOf(path);
+  if (loader.transform && TS_FILE.test(path)) code = await loader.transform(code, path);
+  code = withMeta(code, path);
   const local = new Map<string, string>();
   const required = new Map<string, string>();
   const found = async (spec: string) => {
@@ -219,6 +231,11 @@ export async function link(code: string, path: string, loader: Loader, seen = ne
   };
   const remote = (spec: string) => loader.builtins?.[spec] ?? remoteUrl(spec, loader.deps);
   const where = async (spec: string) => {
+    if (loader.bare && !loader.builtins?.[spec] && !/^(https?:|data:|blob:|node:|\.{0,2}\/)/.test(spec) && spec !== "." && spec !== ".." && !BUILTINS.has(spec)) {
+      const r = await loader.bare(spec, path);
+      if (typeof r === "string") return r;
+      if (r) return resolveLocal(r.local);
+    }
     await pin(spec);
     return remote(spec) ?? (await resolveLocal(spec));
   };
@@ -257,13 +274,27 @@ export async function link(code: string, path: string, loader: Loader, seen = ne
   return loader.url(head.join("\n") + (head.length ? "\n" : "") + body);
 }
 
+/** import.meta.url, .filename and .dirname as the file's real path (the module itself runs from a blob: URL). */
+export function withMeta(code: string, path: string): string {
+  if (!code.includes("import.meta")) return code;
+  const { masked } = scan(code);
+  const values: Record<string, string> = { url: "file://" + encodeURI(path), filename: path, dirname: dirOf(path) };
+  let out = "";
+  let last = 0;
+  for (const m of masked.matchAll(/(?<![.\w$])import\s*\.\s*meta\s*\.\s*(url|filename|dirname)\b/g)) {
+    out += code.slice(last, m.index) + JSON.stringify(values[m[1]!]);
+    last = m.index + m[0].length;
+  }
+  return out + code.slice(last);
+}
+
 /** The code that sets up Node's globals (process, Buffer) before the program runs, for code that uses them. */
 export function globalsFor(code: string, argv: string[], cwd = "/"): string {
   const out: string[] = [];
   if (/\bprocess\b/.test(code))
     out.push(
       `const { default: p } = await import("${ESM}/node/process.mjs");`,
-      `self.process = p; p.argv = ${JSON.stringify(["node", ...argv])}; p.env = {}; p.cwd = () => ${JSON.stringify(cwd)}; p.exit = (c = 0) => { throw Object.assign(new Error("process.exit(" + c + ")"), { exitCode: c, isExit: true }); };`,
+      `self.process = p; p.argv = ${JSON.stringify(["node", ...argv])}; p.env = {}; p.cwd = () => ${JSON.stringify(cwd)}; for (const [k, v] of [["version", "v22.18.0"], ["versions", { ...p.versions, node: "22.18.0" }]]) Object.defineProperty(p, k, { value: v, writable: true, configurable: true }); p.exit = (c = 0) => { throw Object.assign(new Error("process.exit(" + c + ")"), { exitCode: c, isExit: true }); };`,
       `p.stdout.write = (s) => (console.log(String(s).replace(/\\n$/, "")), true); p.stderr.write = (s) => (console.error(String(s).replace(/\\n$/, "")), true);`,
     );
   if (/\bBuffer\b/.test(code)) out.push(`self.Buffer ??= (await import("${ESM}/node/buffer.mjs")).Buffer;`);
