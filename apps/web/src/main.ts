@@ -1393,7 +1393,23 @@ for (const f of document.querySelectorAll<HTMLElement>(".composer")) {
   down.innerHTML = '<svg viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6" /></svg>';
   down.addEventListener("click", () => box.scrollTo({ top: box.scrollHeight, behavior: "smooth" }));
   const check = () => (down.hidden = box.scrollHeight - box.scrollTop - box.clientHeight < 80);
-  box.addEventListener("scroll", check, { passive: true });
+  // Rotating the phone (or the toolbar or keyboard changing the height) reflows the log, and the browser keeps the old
+  // scrollTop, which lands far above the newest message. Remember whether the log was at the bottom before the size
+  // changed, and put it back there after. Scroll events fired by the resize itself don't count as the person scrolling.
+  let atEnd = true;
+  let size = `${box.clientWidth}x${box.clientHeight}`;
+  box.addEventListener("scroll", () => {
+    if (`${box.clientWidth}x${box.clientHeight}` === size) atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+    check();
+  }, { passive: true });
+  const pin = () => {
+    size = `${box.clientWidth}x${box.clientHeight}`;
+    if (!atEnd) return;
+    box.scrollTop = box.scrollHeight;
+    requestAnimationFrame(() => (box.scrollTop = box.scrollHeight)); // Safari settles the layout a frame later
+  };
+  new ResizeObserver(pin).observe(box);
+  visualViewport?.addEventListener("resize", pin);
   new MutationObserver(check).observe(box, { childList: true, subtree: true, characterData: true });
   f.prepend(down);
 }
