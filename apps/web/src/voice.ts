@@ -270,6 +270,7 @@ export function startCall(opts: CallOptions): () => void {
   const audio = new AudioContext();
   void audio.resume();
   speechSynthesis.speak(new SpeechSynthesisUtterance("")); // unlocks the built-in voice on iPhone
+  keepAwake(signal);
   let tooSlow = false;
   /** Said once, the next time the call is listening. */
   let notice = "";
@@ -421,6 +422,28 @@ export function startCall(opts: CallOptions): () => void {
     speechSynthesis.cancel();
     void audio.close();
   };
+}
+
+/**
+ * Keeps the screen on until the signal aborts, so the phone doesn't lock mid-call. The browser drops the lock whenever
+ * the page is hidden, so it's asked for again each time the page comes back. Browsers without it just lock as usual.
+ */
+function keepAwake(signal: AbortSignal) {
+  if (!("wakeLock" in navigator)) return;
+  let lock: WakeLockSentinel | null = null;
+  const take = async () => {
+    if (signal.aborted || document.visibilityState !== "visible" || (lock && !lock.released)) return;
+    try {
+      const got = await navigator.wakeLock.request("screen");
+      if (signal.aborted) void got.release();
+      else lock = got;
+    } catch (err) {
+      console.warn("wake lock", err);
+    }
+  };
+  void take();
+  document.addEventListener("visibilitychange", take, { signal });
+  signal.addEventListener("abort", () => void lock?.release(), { once: true });
 }
 
 async function timed<T>(p: Promise<T>) {
