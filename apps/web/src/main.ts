@@ -1,7 +1,7 @@
 // The page: a texting-style chat, a settings dialog, and a sidebar for topics and your data.
 
 import { compareCost, MINUTE, priceOf, searchResults, topicTree, trackLoops, WELCOME, type CostTurn, type LoopMarks, type LoopState, type Session, type TopicArea, type TopicMark, type TopicThread } from "@beep/core";
-import { ATTACHED, attachedNote, dayLabel, MODELS, PROFILE, replyText, rounds, sendTurn, trimSteps, type Ask, type Attachment, type Step } from "./chat.ts";
+import { ATTACHED, attachedNote, dayLabel, MODELS, packetRecord, PROFILE, replyText, rounds, sendTurn, trimSteps, type Ask, type Attachment, type Step } from "./chat.ts";
 import { hostOf, presetById, PRESETS, profileOf, providerOf } from "./presets.ts";
 import { downloadLocal, hasWebGPU, localFile, localStatus, NO_WEBGPU, sizeOf } from "./local.ts";
 import * as Files from "./files.ts";
@@ -381,10 +381,12 @@ $("site-add").addEventListener("click", () => {
 });
 
 /** "Always allow": saves the rule, so it's not asked again. A GitHub write remembers only its own grant (one repo + branch or action). */
-function remember(ask: Ask) {
-  P.remember(perms, ask);
+/** "Always allow": saves the rule (core's shared remember, #19) and says what it now allows. */
+function remember(ask: Ask): string {
+  const what = P.remember(perms, ask);
   savePerms();
   renderRules();
+  return what;
 }
 /** An ask's Allow, Always allow (unless it asks every time) and Don't. */
 const askButtons = (ask: Ask, choose: (ok: boolean, always?: boolean) => void) => [
@@ -402,8 +404,8 @@ const approver = (where: HTMLElement, signal?: AbortSignal) => (ask: Ask) =>
     if (ask.detail) card.append(el("pre", "", ask.detail));
     const acts = el("div", "acts");
     const choose = (ok: boolean, always = false) => {
-      if (always) remember(ask);
-      acts.replaceWith(el("div", "done", ok ? (always ? `Allowed, and won't ask again for ${ask.grant ?? ask.site ?? P.TOOL_NAMES[ask.tool] ?? ask.tool}.` : "Allowed.") : "Not allowed."));
+      const what = always ? remember(ask) : "";
+      acts.replaceWith(el("div", "done", ok ? (always ? `Allowed, and won't ask again for ${what}.` : "Allowed.") : "Not allowed."));
       resolve(ok);
     };
     const [yes, ...rest] = askButtons(ask, choose);
@@ -1639,7 +1641,7 @@ async function reply(message: string, files: Attachment[], voice: boolean, conn:
     // Whole tool records go to IndexedDB (and from there to GitHub); this browser's packets keep trimmed copies.
     if (result.steps.length) await Files.saveSteps(keyOf(result.sessionId, result.turn), result.steps).catch(() => {});
     if (result.prefetch.length) await Files.saveSteps(`${keyOf(result.sessionId, result.turn)}:prefetch`, result.prefetch).catch(() => {});
-    packets[keyOf(result.sessionId, result.turn)] = { text: result.packet, tokens: result.packetTokens, model, raw: result.rawTurns, ...(result.prefetch.length ? { prefetch: trimSteps(result.prefetch) } : {}), ...(result.steps.length ? { steps: trimSteps(result.steps) } : {}), calls: result.calls, context: result.context, ...(result.log.length ? { log: result.log } : {}), ...(result.task ? { task: result.task } : {}) };
+    packets[keyOf(result.sessionId, result.turn)] = packetRecord(result, model);
     saveChat();
     if (!voice) saveToGitHub(); // A call saves once the reply has been spoken.
     pending.remove();

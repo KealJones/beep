@@ -49,6 +49,8 @@ export interface TurnOptions {
   profile?: Profile;
   now?: Date;
   fetch?: typeof fetch;
+  /** What the tools (curl, wiki, git, gh) fetch with, when it isn't `fetch`: the terminal chat's refuses local addresses. */
+  toolFetch?: typeof fetch;
   /** localStorage when left out: the GitHub sign-in, and where /home used to be kept. */
   store?: ToolContext["store"];
   /** Where the shell keeps /home and /repos (the browser's LightningFS when left out). */
@@ -211,7 +213,7 @@ export async function sendTurn(history: Session[], message: string, opts: TurnOp
   const { packet, block, prefetched, tokens, prompt, search, registers, resolve, welcome } = messagePrompt({ system, history: searchable, message, profile, currentSessionId: today, embed: opts.embed, note: opts.note, jobs: desk?.report().text, mutedRules: opts.mutedRules, loops: opts.loops, notes: opts.notes, files: await fileIndex(opts.disk, opts.store), topics, lastCalls: opts.lastCalls });
   const messages: unknown[] = [...prompt.messages];
   withAttachments(messages, opts.attachments);
-  const toolCtx: ToolContext = { history: searchable, profile, store: opts.store, disk: opts.disk, fetch: opts.fetch, embed: opts.embed, search, registers, resolve, said: ruleSources(history.flatMap((s) => s.turns), message), jobs: desk };
+  const toolCtx: ToolContext = { history: searchable, profile, store: opts.store, disk: opts.disk, fetch: opts.toolFetch ?? opts.fetch, embed: opts.embed, search, registers, resolve, said: ruleSources(history.flatMap((s) => s.turns), message), jobs: desk };
   // The reviewer's revision pass (#23) starts from the turn's first context, prefetched calls included.
   const first = [...messages, ...prompt.prefetch];
   const run = await reviewTurn(await runModel(prompt.system, messages, opts, toolCtx, true, { prefetch: prompt.prefetch, request: message }), { rules: packet.rules, message, system: prompt.system, messages: first, opts, toolCtx });
@@ -227,6 +229,16 @@ export async function sendTurn(history: Session[], message: string, opts: TurnOp
   desk?.done();
   return { answer, packet: block, prefetch: prefetchSteps(prefetched), packetTokens: tokens, rawTurns: packet.recentTurns.length, sessionId: today, turn: session.turns.length - 2, steps, calls, context, log, ...(task ? { task } : {}), ...(welcome ? { welcome } : {}) };
 }
+
+/** What a turn saves beside its two history turns (one entry of github.ts' Packets): its packet, model and tool calls, outputs trimmed. */
+export const packetRecord = (r: TurnResult, model: string) => ({
+  text: r.packet, tokens: r.packetTokens, model, raw: r.rawTurns,
+  ...(r.prefetch.length ? { prefetch: trimSteps(r.prefetch) } : {}),
+  ...(r.steps.length ? { steps: trimSteps(r.steps) } : {}),
+  calls: r.calls, context: r.context,
+  ...(r.log.length ? { log: r.log } : {}),
+  ...(r.task ? { task: r.task } : {}),
+});
 
 /** The packet's prefetched calls as steps, labeled the way the same tools label the model's own calls. */
 export const prefetchSteps = (calls: { id: string; name: string; input: Record<string, string>; result: string }[]): Step[] =>

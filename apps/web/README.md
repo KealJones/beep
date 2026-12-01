@@ -1,6 +1,6 @@
 # Web chat
 
-A bare-bones chat page on top of [`@beep/core`](../../packages/core): one input box plus history. Every message gets a fresh packet built from the whole chat, and each turn's packet sits behind a toggle so you can see what the model was given.
+A bare-bones chat page on top of [`@beep/core`](../../packages/core): one input box plus history. Every message gets a fresh packet built from the whole chat, and each turn's packet sits behind a toggle so you can see what the model was given. The terminal chat (`beep chat` in [apps/cli](../cli)) runs this same turn code.
 
 - **Your key, your browser.** Paste an Anthropic API key in Settings. It's kept in this browser's localStorage and sent only to `api.anthropic.com`.
 - **Or no key at all:** "On this device (LFM3)" runs LFM3 1.7B on the browser's GPU through [Tilde](https://github.com/KealJones/tilde) (WebGPU). Nothing downloads until you tap Download in Settings (1.05 GB, kept in the browser's Cache Storage). It runs the small-local profile, with the same tools and the same packet, rendered in LFM3's own chat format by core's `local.ts`.

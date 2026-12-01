@@ -99,13 +99,14 @@ export function decide(p: Permissions, tool: string, input: Record<string, unkno
 }
 
 /**
- * What "Always allow" on an ask saves: a GitHub write only its own grant (one repo + branch or action), a site its site,
- * anything else its tool's rule (recall asks as search_history, so it saves that).
+ * "Always allow" on an ask: a GitHub write remembers only its own grant (one repo + branch or action), a web page its
+ * site, anything else its tool. Returns what it now allows, for the confirmation.
  */
-export function remember(p: Permissions, ask: { tool: string; site?: string; grant?: string }) {
+export function remember(p: Permissions, ask: { tool: string; site?: string; grant?: string }): string {
   if (ask.grant) p.grants = [...new Set([...(p.grants ?? []), ask.grant])];
   else if (ask.site) p.sites[ask.site] = "allow";
   else p.tools[ask.tool] = "allow";
+  return ask.grant ?? ask.site ?? TOOL_NAMES[ask.tool] ?? ask.tool;
 }
 
 /**

@@ -3,6 +3,13 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
+  "exports": {
+    "./chat": "./src/chat.ts",
+    "./permissions": "./src/permissions.ts",
+    "./github": "./src/github.ts",
+    "./embedder": "./src/embedder.ts",
+    "./workspace": "./src/workspace.ts"
+  },
   "scripts": {
     "dev": "vite",
     "build": "vite build",

@@ -27,7 +27,7 @@ Evidence so far: hand-built packets let a frontier model pass 12/12 recall tests
 packages/
   core/        the engine: log, splitter, sorter, registers, packet builder
 apps/
-  cli/         command-line front end (runs the evals first)
+  cli/         command-line front end: the evals, and a terminal chat
   web/         bare-bones chat page, deployed to GitHub Pages
 evals/         replay harness, canaries, scorer; real chat data stays out of git
 docs/
@@ -42,11 +42,16 @@ One shared core with thin front ends. The CLI comes first because phase 1 is eva
 
 ## Running
 
-Requires Node 22.6 or newer. No dependencies to install yet.
+Requires Node 22.6 or newer.
 
 ```sh
+npm install
 npm run cli -- help
+ANTHROPIC_API_KEY=… npm run cli -- chat                 # chat in the terminal
+ANTHROPIC_API_KEY=… npm run cli -- chat --once "hi"     # one turn, then exit
 ```
+
+`beep chat` runs the web chat's own turn code (same profile, packet, prompt and tools) and keeps everything in `~/.beep` (or `--dir`): history and packets as the browser keeps them, each turn's whole record as the GitHub sync writes it, and the shell's `/home` and `/repos`. `--packet` shows each turn's whole packet; `--ask ask|risky|auto` sets when it asks before a tool call (risky by default, as in the web app). Its tools ask before reaching a local or private network address under every preset. One chat per folder at a time.
 
 ## License
 

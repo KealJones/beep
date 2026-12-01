@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Session } from "@beep/core";
 import { sendTurn, type Ask } from "../src/chat.ts";
-import { bashRule, costOf, decide, DEFAULT_PERMISSIONS, githubRule, offeredTools, risky, siteOf, spentLastHour, TOOL_NAMES, type Permissions } from "../src/permissions.ts";
+import { bashRule, costOf, decide, DEFAULT_PERMISSIONS, githubRule, offeredTools, remember, risky, siteOf, spentLastHour, TOOL_NAMES, type Permissions } from "../src/permissions.ts";
 import { toolDefs } from "../src/tools.ts";
 
 const perms = (over: Partial<Permissions> = {}): Permissions => ({ ...DEFAULT_PERMISSIONS, ...over });
@@ -172,4 +172,12 @@ test("add_hook asks under every preset, even set to Allow; only a block stops it
   for (const preset of ["ask", "risky", "auto"] as const) assert.equal(decide(perms({ preset }), "add_hook"), "ask", preset);
   assert.equal(decide(perms({ preset: "auto", tools: { add_hook: "allow" } }), "add_hook"), "ask");
   assert.equal(decide(perms({ tools: { add_hook: "deny" } }), "add_hook"), "deny");
+});
+
+test("remember keeps an 'Always allow' as narrow as the ask: the grant, else the site, else the tool", () => {
+  const p: Permissions = { ...DEFAULT_PERMISSIONS, tools: {}, sites: {}, grants: [] };
+  assert.equal(remember(p, { tool: "github_write", grant: "push o/r main", site: "x.com" }), "push o/r main");
+  assert.equal(remember(p, { tool: "web_fetch", site: "example.com" }), "example.com");
+  assert.equal(remember(p, { tool: "bash" }), TOOL_NAMES.bash);
+  assert.deepEqual([p.grants, p.sites, p.tools], [["push o/r main"], { "example.com": "allow" }, { bash: "allow" }]);
 });
