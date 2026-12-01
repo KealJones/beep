@@ -26,7 +26,7 @@ Plain BM25 top-k is the baseline: the same units ranked by BM25 over all words a
 
 ## What the reader takes in per question
 
-System prompt, search tool definition, packet and question; then the same plus one search result. Room for the answer is kept out of the window.
+System prompt, tool definitions, packet and question; then the same plus one search result. Room for the answer is kept out of the window.
 
 | Profile | Context window | First call, mean | First call, largest | With one search, mean | With one search, largest | Fits with room to answer |
 | --- | --- | --- | --- | --- | --- | --- |

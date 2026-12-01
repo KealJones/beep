@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import { estimateTokens, PROFILES, type Session } from "@beep/core";
 import type { Question } from "../src/longmemeval.ts";
 import { AnthropicModel, BilledError, type ModelClient, type ModelRequest, type ModelResponse } from "../src/model.ts";
-import { MAX_OUTPUT } from "../src/arms.ts";
+import { MAX_OUTPUT, readerSystem } from "../src/arms.ts";
+import { READER_TOOLS } from "../src/tools.ts";
 import { bootstrap, pairedTable, runEval, summarize, writeSummary, type Answer } from "../src/run.ts";
 import { EstimatingModel } from "../src/estimate.ts";
 import { mkdtempSync, readFileSync } from "node:fs";
@@ -125,17 +126,17 @@ test("a failed call counts as a wrong answer and is kept, never dropped, with wh
   assert.ok(rows[1]!.totalCost > 0);
 });
 
-test("every arm but classic compaction gets the same tools, and once searches run out it can only answer", async () => {
+test("every arm but classic compaction gets the web chat's tools, and once searches run out it can only answer", async () => {
   const model = new StandIn();
   for (const arm of ["full", "compaction-search", "packet", "bare"] as const) {
     model.calls = [];
     await runEval([question], { ...opts(model), arms: [arm] });
     const readers = model.calls.filter((c) => c.purpose === "reader");
-    assert.ok(readers.every((c) => c.tools?.[0]?.name === "search_history"), `${arm} reads with the search tool`);
+    assert.ok(readers.every((c) => c.tools === READER_TOOLS && c.system === readerSystem(question, READER_TOOLS)), `${arm} reads with the web chat's tools and prompt`);
   }
   model.calls = [];
   await runEval([question], { ...opts(model), arms: ["compaction"] });
-  assert.ok(model.calls.filter((c) => c.purpose === "reader").every((c) => !c.tools), "classic compaction has only its summary");
+  assert.ok(model.calls.filter((c) => c.purpose === "reader").every((c) => !c.tools && c.system === readerSystem(question, [])), "classic compaction has only its summary, and a prompt that names no tools");
 
   // A reader that never stops searching: the last round keeps the tool defined but allows no more calls.
   const greedy = new (class extends StandIn {
@@ -152,7 +153,7 @@ test("every arm but classic compaction gets the same tools, and once searches ru
   const last = greedy.calls.filter((c) => c.purpose === "reader").at(-1)!;
   assert.equal(answer!.toolCalls, 2, "it searched as many times as the profile allows");
   assert.equal(last.toolChoice, "none");
-  assert.equal(last.tools?.[0]?.name, "search_history");
+  assert.equal(last.tools, READER_TOOLS);
   assert.equal(answer!.error, undefined);
 });
 
@@ -249,7 +250,7 @@ test("with no tools, no arm is told about a search tool it doesn't have", async 
   await runEval([question], { ...noTools, arms: [...opts(model).arms] });
   const readers = model.calls.filter((c) => c.purpose === "reader");
   assert.ok(readers.length >= 5);
-  for (const c of readers) assert.doesNotMatch(allText(c), /search_history|use the tools/);
+  for (const c of readers) assert.doesNotMatch(allText(c) + c.system, /search_history|use the tools|tools:|bash|web search/);
 });
 
 test("the API client turns a cut-off or refused answer into an error that carries the billed usage", async () => {

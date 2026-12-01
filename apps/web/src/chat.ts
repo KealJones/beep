@@ -1,7 +1,7 @@
 // One chat turn: build the packet from history, send it to Claude, and add both turns to history.
 // No DOM here, so the test can run it in Node with a fake fetch.
 
-import { estimateTokens, LAST_ROUND_NOTE, messagePrompt, PROFILES, withNote, type CostCall, type Embed, type Profile, type Session } from "@beep/core";
+import { estimateTokens, LAST_ROUND_NOTE, messagePrompt, PROFILES, systemPrompt, withNote, type CostCall, type Embed, type Profile, type Session } from "@beep/core";
 import { costOf, usageOf, decide, DEFAULT_PERMISSIONS, githubRule, offeredTools, siteOf, spentLastHour, type Permissions, type Spend, type Usage } from "./permissions.ts";
 import { codeIndex, runTool, toolDefs, type ToolContext } from "./tools.ts";
 
@@ -18,9 +18,6 @@ export function turnProfile(opts: Pick<TurnOptions, "permissions" | "packetAs">,
   return { ...PROFILE, rawTurns, packetAs: blocked ? "block" : (opts.packetAs ?? PROFILE.packetAs) };
 }
 
-
-export const SYSTEM =
-  "You are a helpful assistant in a long-running chat with the user. Each message comes with a packet of what seemed relevant from your past chats with them. Use it when it helps. If it doesn't say and you don't know, say so instead of guessing. You also have tools: a bash shell (with git and gh) whose /home and /repos files stay in this browser, a search of all your past chats, and web search and fetch. Web search and fetch can run code in Anthropic's own sandbox: that's a different computer from your bash shell, so files made there aren't in your /home, /repos or /tmp. When you work in a repo under /repos, check its git status before you start there, commit after each working step, and push to the agent/ branch you're working on: unpushed work is only in this browser, so another device won't have it, clearing site data deletes it, and /tmp is gone when the page closes. Write like you're texting a friend: plain and conversational, no headings or tables.";
 
 export const VOICE_NOTE =
   "You're on a voice call: your reply is read aloud. Keep it short and spoken, with no lists, links, code or markdown. Their message was dictated by speech recognition, so words may be misheard (\"get\" for \"git\"): read it charitably and only ask if it's truly unclear.";
@@ -139,8 +136,9 @@ export async function sendTurn(history: Session[], message: string, opts: TurnOp
   // Always a packet, even on a short chat (the profile's switchAt would send it whole), since seeing it is the point.
   const profile = turnProfile(opts, opts.rawTurns);
   const searchable = opts.extraSessions?.length ? [...history, ...opts.extraSessions] : history;
+  // core's systemPrompt, the code the evals run, describing the tools the turn defines.
+  const system = systemPrompt({ tools: toolDefs(opts.model), today, notes: opts.voice ? [VOICE_NOTE] : [] });
   // core's messagePrompt, the code the evals run: a packet that found nothing older isn't sent at all.
-  const system = `${SYSTEM}${opts.voice ? `\n\n${VOICE_NOTE}` : ""}\n\nToday is ${today}.`;
   const { packet, block, prefetched, tokens, prompt, search, code } = messagePrompt({ system, history: searchable, message, profile, currentSessionId: today, embed: opts.embed, note: opts.note, mutedRules: opts.mutedRules, code: await codeIndex(opts.disk, opts.store) });
   const messages: unknown[] = [...prompt.messages];
   withAttachments(messages, opts.attachments);

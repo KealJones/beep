@@ -5,7 +5,7 @@
 // Files (workspace.ts): /home and /repos (git clones) are kept in this browser (IndexedDB) between chats; /tmp and
 // the rest live for the page. git and gh are Squiggle's (gitcli.js, ghcli.js) on isomorphic-git and Beep's GitHub sign-in.
 
-import { CODE_TOOL, findCode, languageOf, NO_CODE, SEARCH_TOOL, searchHistory, SymbolIndex, type Embed, type Profile, type Session } from "@beep/core";
+import { findCode, languageOf, NO_CODE, searchHistory, SymbolIndex, type Embed, type Profile, type Session } from "@beep/core";
 import { calculate } from "./calc.ts";
 import * as GH from "./github.ts";
 import { runGit } from "./gitcli.js";
@@ -16,9 +16,8 @@ import { followLinks, normalize, openDisk, resolve, WorkspaceFs, written, type D
 /** Where /home used to be kept (a path → text map in localStorage). Read once to move the files to the disk, then removed. */
 export const FILES_KEY = "beep:files";
 
-export const BASH_DESCRIPTION =
-  "Run bash: pipes, cat, ls, grep, sed, awk, find, jq, the usual tools. Files: /home (kept in this browser), /repos (git clones), /tmp. " +
-  "Custom commands: git, gh, curl, wiki, node, bc (`man` lists them, `<command> --help` explains one).";
+// The tool definitions live in core, so the evals offer the same ones.
+export { BASH_DESCRIPTION, toolDefs } from "@beep/core";
 
 export const HELP: Record<string, string> = {
   all: `Custom commands here (each has --help):
@@ -70,26 +69,6 @@ For a web search use the web_search tool; for a page curl can't reach, the web_f
   bc: `echo "EXPR" | bc -l   (or bc "EXPR"): maths with decimals; also 15% of 240, $1,200 * 3, sqrt(2).
   bash's own $((…)) is whole numbers only.`,
 };
-
-/** Tool definitions for the Messages API. Haiku takes the older server-tool versions. */
-export function toolDefs(model: string) {
-  const basic = model.includes("haiku");
-  return [
-    {
-      name: "bash",
-      description: BASH_DESCRIPTION,
-      input_schema: {
-        type: "object",
-        properties: { command: { type: "string", description: 'The command, e.g. ls /home or grep -rn "todo" /home | head' } },
-        required: ["command"],
-      },
-    },
-    SEARCH_TOOL,
-    CODE_TOOL,
-    { type: basic ? "web_search_20250305" : "web_search_20260209", name: "web_search", max_uses: 5 },
-    { type: basic ? "web_fetch_20250910" : "web_fetch_20260209", name: "web_fetch", max_uses: 5 },
-  ];
-}
 
 export interface ToolContext {
   history: Session[];

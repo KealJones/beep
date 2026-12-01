@@ -54,7 +54,7 @@ export const SEARCH_TOOL = {
 
 export interface MessagePromptInput extends BuildPacketInput {
   system: string;
-  /** The text the model gets for the message, when it isn't the message itself (the evals add the question's date). */
+  /** The text the model gets for the message, when it isn't the message itself. */
   sendAs?: string;
   /** A note added to the end of the packet, like the web chat's list of open side threads. */
   note?: string;
@@ -89,6 +89,66 @@ export const CODE_TOOL = {
   input_schema: { type: "object" as const, properties: { query: { type: "string", description: "Text naming the identifiers, like `buildPacket` or the user's message" } }, required: ["query"] },
 };
 export const NO_CODE = "No definitions found.";
+
+/** The shell tool's description. The web chat runs the shell (apps/web tools.ts); the evals run the same code on an empty disk. */
+export const BASH_DESCRIPTION =
+  "Run bash: pipes, cat, ls, grep, sed, awk, find, jq, the usual tools. Files: /home (kept in this browser), /repos (git clones), /tmp. " +
+  "Custom commands: git, gh, curl, wiki, node, bc (`man` lists them, `<command> --help` explains one).";
+
+/** The tools every entry point offers, in this order. Web search and fetch are Anthropic's server tools; Haiku takes the older versions. */
+export function toolDefs(model: string) {
+  const basic = model.includes("haiku");
+  return [
+    {
+      name: "bash",
+      description: BASH_DESCRIPTION,
+      input_schema: {
+        type: "object" as const,
+        properties: { command: { type: "string", description: 'The command, e.g. ls /home or grep -rn "todo" /home | head' } },
+        required: ["command"],
+      },
+    },
+    SEARCH_TOOL,
+    CODE_TOOL,
+    { type: basic ? "web_search_20250305" : "web_search_20260209", name: "web_search", max_uses: 5 },
+    { type: basic ? "web_fetch_20250910" : "web_fetch_20260209", name: "web_fetch", max_uses: 5 },
+  ];
+}
+
+export interface SystemPromptInput {
+  /** The tools the request offers. The prompt describes only these, so with none it mentions no tool. */
+  tools: readonly { name: string }[];
+  /** Today's date as the chat labels it, like "2026/11/26 (Thu)". */
+  today: string;
+  /** Notes that go between the prompt and the date, like the voice-call note or a side thread's. */
+  notes?: string[];
+}
+
+/**
+ * The system prompt, the same code for every entry point: the web chat, its side threads and every eval arm. Each
+ * sentence is kept whole, so an edit to one is an edit here.
+ */
+export function systemPrompt({ tools, today, notes = [] }: SystemPromptInput): string {
+  const has = (name: string) => tools.some((t) => t.name === name);
+  const web = has("web_search") && has("web_fetch") ? "web search and fetch" : has("web_search") ? "web search" : has("web_fetch") ? "web fetch" : "";
+  const kinds = [
+    has("bash") ? "a bash shell (with git and gh) whose /home and /repos files stay in this browser" : "",
+    has("search_history") ? "a search of all your past chats" : "",
+    web,
+  ].filter(Boolean);
+  const list = kinds.length > 2 ? `${kinds.slice(0, -1).join(", ")}, and ${kinds.at(-1)}` : kinds.join(" and ");
+  const sentences = [
+    "You are a helpful assistant in a long-running chat with the user.",
+    "Each message comes with a packet of what seemed relevant from your past chats with them.",
+    "Use it when it helps.",
+    "If it doesn't say and you don't know, say so instead of guessing.",
+    list ? `You also have tools: ${list}.` : "",
+    has("bash") && web ? "Web search and fetch can run code in Anthropic's own sandbox: that's a different computer from your bash shell, so files made there aren't in your /home, /repos or /tmp." : "",
+    has("bash") ? "When you work in a repo under /repos, check its git status before you start there, commit after each working step, and push to the agent/ branch you're working on: unpushed work is only in this browser, so another device won't have it, clearing site data deletes it, and /tmp is gone when the page closes." : "",
+    "Write like you're texting a friend: plain and conversational, no headings or tables.",
+  ];
+  return [sentences.filter(Boolean).join(" "), ...notes, `Today is ${today}.`].join("\n\n");
+}
 
 /** The find_code tool: core's symbol lookup at the shape and budget the packet's Code section used. */
 export function findCode(index: SymbolIndex, query: string, profile: Profile): SymbolLookup {

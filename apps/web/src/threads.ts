@@ -5,8 +5,8 @@
 // "Wrap up" writes a short record of what was decided and done, which shows in the main chat and joins its packets.
 // Threads never wrapped up are listed in every main-chat packet as loose ends.
 
-import { messagePrompt, type Session, type Turn } from "@beep/core";
-import { ATTACHED, attachedNote, dayLabel, PROFILE, runModel, SYSTEM, trimSteps, turnProfile, withAttachments, type TurnOptions, type Step } from "./chat.ts";
+import { messagePrompt, systemPrompt, toolDefs, type Session, type Turn } from "@beep/core";
+import { ATTACHED, attachedNote, dayLabel, PROFILE, runModel, trimSteps, turnProfile, withAttachments, type TurnOptions, type Step } from "./chat.ts";
 import { codeIndex } from "./tools.ts";
 
 export interface Thread {
@@ -69,12 +69,17 @@ function forkContext(t: Thread, history: Session[]): string {
   return before.length ? `Just before it in the main chat:\n${before.map((x) => `${x.role}: ${clip(x.content.replace(/\s+/g, " "), 300)}`).join("\n")}\n` : "";
 }
 
-const threadSystem = (t: Thread, today: string, history: Session[] = []) =>
-  `${SYSTEM}\n\nThis is a side thread the user branched off one message in the main chat, to talk about it on its own. ` +
-  forkContext(t, history) +
-  `That message (${t.parentRole === "user" ? "theirs" : "yours"}):\n"""\n${t.parentText}\n"""\n` +
-  "Stay on it. Use your tools here to act on what you two decide. When the user wraps up, a short record of this thread goes back to the main chat." +
-  `\n\nToday is ${today}.`;
+const threadSystem = (t: Thread, model: string, today: string, history: Session[] = []) =>
+  systemPrompt({
+    tools: toolDefs(model),
+    today,
+    notes: [
+      "This is a side thread the user branched off one message in the main chat, to talk about it on its own. " +
+        forkContext(t, history) +
+        `That message (${t.parentRole === "user" ? "theirs" : "yours"}):\n"""\n${t.parentText}\n"""\n` +
+        "Stay on it. Use your tools here to act on what you two decide. When the user wraps up, a short record of this thread goes back to the main chat.",
+    ],
+  });
 
 /** One turn in a thread. Like sendTurn, it only changes the thread once the answer is back. */
 export async function sendThreadTurn(thread: Thread, history: Session[], others: Thread[], message: string, opts: TurnOptions) {
@@ -82,7 +87,7 @@ export async function sendThreadTurn(thread: Thread, history: Session[], others:
   const searchable = [...history, ...threadSessions(others.filter((o) => o.id !== thread.id))];
   // No session is "current", so the whole main chat is searchable; the thread's own turns go word for word instead.
   const profile = turnProfile(opts, 0);
-  const { sent, prompt, search, code } = messagePrompt({ system: threadSystem(thread, today, history), history: searchable, message, profile, embed: opts.embed, mutedRules: opts.mutedRules, code: await codeIndex(opts.disk, opts.store) });
+  const { sent, prompt, search, code } = messagePrompt({ system: threadSystem(thread, opts.model, today, history), history: searchable, message, profile, embed: opts.embed, mutedRules: opts.mutedRules, code: await codeIndex(opts.disk, opts.store) });
   // With no current session the packet sends no recent turns; the thread's own go in ahead of the message instead.
   const messages: unknown[] = [...prompt.messages.slice(0, -1), ...thread.turns, prompt.messages.at(-1)];
   withAttachments(messages, opts.attachments);
@@ -106,7 +111,7 @@ export const WRAP_PROMPT =
 export async function wrapUp(thread: Thread, after: string, opts: TurnOptions): Promise<string> {
   const transcript = thread.turns.map((t) => `${t.role === "user" ? "User" : "You"}: ${t.content}`).join("\n\n");
   const messages: unknown[] = [{ role: "user", content: `${transcript}\n\n${WRAP_PROMPT}` }];
-  const { answer } = await runModel(threadSystem(thread, dayLabel(opts.now ?? new Date())), messages, opts, { history: [], profile: PROFILE }, false);
+  const { answer } = await runModel(threadSystem(thread, opts.model, dayLabel(opts.now ?? new Date())), messages, opts, { history: [], profile: PROFILE }, false);
   thread.wrap = answer.trim();
   thread.after = after;
   return thread.wrap;

@@ -4,9 +4,10 @@ import fs from "node:fs";
 import path from "node:path";
 import type { Session } from "@beep/core";
 import { LAST_ROUND_NOTE, PREFETCH_ID } from "@beep/core";
-import { dayLabel, sendTurn, trimSteps } from "../src/chat.ts";
+import { dayLabel, MODELS, sendTurn, trimSteps, VOICE_NOTE } from "../src/chat.ts";
 import { DEFAULT_PERMISSIONS } from "../src/permissions.ts";
 import { tempDisk } from "./disk.ts";
+import { PINNED_SYSTEM } from "./pinned.ts";
 
 function fakeApi(answer: string, status = 200) {
   const calls: { url: string; init: RequestInit }[] = [];
@@ -309,4 +310,15 @@ test("an empty reply with no tool calls of its own gets one retry with tools off
   assert.deepEqual((sent[1]!.messages.at(-1)!.content as { text?: string }[]).at(-1), { type: "text", text: LAST_ROUND_NOTE });
   // The empty reply isn't kept in the conversation sent back.
   assert.equal(sent[1]!.messages.length, sent[0]!.messages.length);
+});
+
+test("the system prompt is byte for byte what the web chat sent before it moved to core, on every model and on a call", async () => {
+  for (const model of MODELS) {
+    for (const voice of [false, true]) {
+      const api = fakeApi("ok");
+      await sendTurn([], "hi", { apiKey: "k", model, now, fetch: api.fetch, voice });
+      const sent = JSON.parse(String(api.calls[0]!.init.body)).system[0].text;
+      assert.equal(sent, `${PINNED_SYSTEM}${voice ? `\n\n${VOICE_NOTE}` : ""}\n\nToday is 2026/11/26 (Thu).`);
+    }
+  }
 });

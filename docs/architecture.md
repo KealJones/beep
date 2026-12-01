@@ -68,7 +68,7 @@ Where the log lives and syncs is still open: see [research/history-storage.md](r
 
 Built fresh every turn. The prompt order is fixed so the cached prefix never breaks:
 
-1. **System prompt and tools.** Stable.
+1. **System prompt and tools.** Stable. Both come from core (`systemPrompt`, `toolDefs`), so the web chat and the evals send the same ones.
 2. **Pinned rules,** word for word, the history notice and the trust note. Stable, cached across turns.
 3. **The packet:** thread state for the threads this message touches (every claim cites a pointer to raw spans), registers including the model's own recent answers, and raw spans pulled in by retrieval and by pointers.
 4. **Recent turns,** raw, as many as the profile's window says, so follow-ups never depend on retrieval.
