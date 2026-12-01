@@ -105,7 +105,7 @@ export function callText(name: string, input: Record<string, unknown> = {}): str
 
 /** What a call returned, in a line, with no model call: its first meaningful lines, the exit code, the size, where it was saved. */
 export function gistOf(output: string, o: { isError?: boolean; saved?: string } = {}): string {
-  const lines = output.split("\n");
+  const lines = output.replace(/\n$/, "").split("\n"); // a trailing newline isn't a line: "ls" output read as one line too many
   const exit = /(?:^|\n)exit code (\d+)\s*$/.exec(output)?.[1];
   const meaningful = lines.map((l) => l.replace(/\s+/g, " ").trim()).filter((l) => /[\p{L}\p{N}]/u.test(l) && !/^(?:exit code \d+|stderr:)$/.test(l));
   const head = oneLine(meaningful.slice(0, 2).join(" | "), GIST_CHARS);
@@ -169,7 +169,7 @@ export async function fitOutput(output: string, p: Profile, save?: (text: string
   const tokens = estimateTokens(output);
   if (tokens <= limit) return { text: output };
   const saved = save ? await save(output).catch(() => undefined) : undefined;
-  const lines = output.split("\n").length.toLocaleString("en-US");
+  const lines = output.replace(/\n$/, "").split("\n").length.toLocaleString("en-US");
   const keep = Math.floor(limit * 3.5 * 0.8);
   const head = output.slice(0, Math.floor(keep * 0.65)).replace(/\n[^\n]*$/, "");
   const tail = output.slice(output.length - Math.floor(keep * 0.35)).replace(/^[^\n]*\n/, "");

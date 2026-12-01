@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { messagePrompt, PROFILES, RECENT_CALLS_ID, requestTokens, runTurn, MAX_CHAINS, ContextFullError, type LoopRequest, type ModelReply, type Msg, type TurnInput } from "../src/index.ts";
+import { gistOf, messagePrompt, PROFILES, RECENT_CALLS_ID, requestTokens, runTurn, MAX_CHAINS, ContextFullError, type LoopRequest, type ModelReply, type Msg, type TurnInput } from "../src/index.ts";
 
 const profile = PROFILES.smallLocal;
 const BASH = { name: "bash", description: "Run bash", input_schema: { type: "object" as const, properties: { command: { type: "string" } }, required: ["command"] } };
@@ -271,4 +271,8 @@ test("the claude profile gets none of the small-window extras, and still never s
   assert.equal(sent[0]!.system, "You are Beep.");
   assert.deepEqual(sent[0]!.tools!.map((t) => t.name), ["bash"]);
   assert.equal(lastResult(sent[1]!), "ok", "no budget line");
+});
+
+test("a gist counts lines without the trailing newline", () => {
+  assert.match(gistOf("hello\nhome\nrepos\ntmp\n"), / · 4 lines, /);
 });
