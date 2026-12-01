@@ -11,6 +11,7 @@ import * as GH from "./github.ts";
 import { clearFiles, FILES_KEY, homeFiles, replaceHome, warmShell } from "./tools.ts";
 import { dayName, topics } from "./topics.ts";
 import { loadEmbedder } from "./embedder.ts";
+import * as Sounds from "./sounds.ts";
 import type { Embed } from "@beep/core";
 
 // The evals' embedding veto runs here too. Loading starts now; a send waits for it, and a failed load is retried next send.
@@ -906,6 +907,7 @@ async function ask(message: string, voice = false, signal?: AbortSignal): Promis
     settings.showModal();
     return null;
   }
+  Sounds.beepIfNew(() => JSON.stringify([history, message]));
   setStatus("");
   if (!voice) input.value = "";
   sync();
@@ -1232,6 +1234,7 @@ function choice(id: string, options: Record<string, string>, fallback: string) {
 const voiceSelect = choice("voice", Voice.VOICES, "af_heart");
 const speedSelect = choice("speed", { "0.85": "Slower", "1": "Normal", "1.2": "Faster", "1.4": "Fastest" }, "1");
 const pauseSelect = choice("pause", { "0.6": "Shorter", "1": "Normal", "1.6": "Longer" }, "1");
+choice("sounds", { "1": "Soft", "2.5": "Louder", "0": "Off" }, "1"); // sounds.ts reads it from localStorage
 const vocabInput = $<HTMLTextAreaElement>("vocab");
 vocabInput.value = localStorage.getItem("beep:vocab") ?? "";
 vocabInput.addEventListener("input", () => localStorage.setItem("beep:vocab", vocabInput.value));
