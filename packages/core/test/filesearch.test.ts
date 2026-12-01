@@ -221,3 +221,21 @@ test("the cache keeps the index until a file changes, and rereads only that file
   assert.deepEqual(fs.reads, ["/repos/shop/.gitignore", "/repos/shop/src/net/retry.ts"]);
   assert.match(searchFiles(second, query, claude), /retry\.ts/);
 });
+
+test("a slow regex can't hold the page: nested quantifiers are refused, and a regex search stops at its time limit", async () => {
+  const index = await load();
+  // The classic catastrophic pattern, on a line it would backtrack on for minutes.
+  const evil = new FileIndex([{ path: "/home/a.txt", text: `${"a".repeat(40)}!\n` }]);
+  for (const query of ["/(a+)+$/", "/(\\w*)*x/", "/(a|aa+){2,}$/"]) assert.match(searchFiles(evil, { query }, claude), /^That regex has a quantified group inside another quantifier/, query);
+  // A pattern that's merely slow: a clock that jumps 200 ms per read stops it after the first file and says so.
+  let t = 0;
+  const now = () => (t += 200);
+  assert.match(searchFiles(index, { query: "/cart/" }, claude, { now }), /^1 matching line for \/cart\/ in 1 file \(regex too slow: stopped after 1 of 8 files\):/);
+  t = 0;
+  assert.match(searchFiles(index, { query: "/zebra/" }, claude, { now }), /^No line matches \/zebra\/ so far \(regex too slow: stopped after 1 of 8 files\)/);
+  // Exact text has no time limit, and very long lines aren't tested at all.
+  t = 0;
+  assert.match(searchFiles(index, { query: '"request"' }, claude, { now }), /^\d+ matching lines for "request" in [2-9] files:/);
+  const long = new FileIndex([{ path: "/home/min.js", text: `var x="${"needle".repeat(1000)}";\nneedle here\n` }]);
+  assert.equal(searchFiles(long, { query: "/needle/" }, claude), "1 matching line for /needle/ in 1 file:\n/home/min.js:2: needle here");
+});

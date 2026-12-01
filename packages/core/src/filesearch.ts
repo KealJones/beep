@@ -48,6 +48,14 @@ const SNIPPET_LINES = 3;
 const LINE_CHARS = 160;
 /** Lines longer than this aren't tested in exact and regex mode (minified code, data). */
 const MATCH_LINE_CHARS = 2000;
+/**
+ * A regex search stops after this long and says how far it got, so a slow pattern can't hold the page. The clock is
+ * read between lines, so one line can still run long: that's why nested quantifiers, the usual way a pattern backtracks
+ * forever, are refused up front, and lines are capped at MATCH_LINE_CHARS.
+ */
+const REGEX_MS = 300;
+/** A group with a quantifier inside, quantified again: (a+)+, (\w*)*, (x+){2,}. */
+const NESTED_QUANTIFIER = /\((?:[^()\\]|\\.)*[+*}](?:[^()\\]|\\.)*\)[+*{]/;
 
 // ---------- words ----------
 
@@ -203,7 +211,7 @@ export interface FileSearch {
   items: SymbolItem[];
 }
 
-type Mode = { kind: "ranked" } | { kind: "lines"; test: (line: string) => boolean; what: string } | { kind: "error"; text: string };
+type Mode = { kind: "ranked" } | { kind: "lines"; test: (line: string) => boolean; what: string; regex?: boolean } | { kind: "error"; text: string };
 
 /** Three or more plain words in a row read as a sentence, not code or a pattern. */
 const PROSE = /\b[A-Za-z]{2,}\s+[A-Za-z]{2,}\s+[A-Za-z]{2,}\b/;
@@ -231,9 +239,11 @@ export function queryMode(query: string): Mode {
 const caseless = (s: string) => !/[A-Z]/.test(s.replace(/\\./g, ""));
 
 function regexMode(source: string, flags: string, what: string): Mode {
+  if (NESTED_QUANTIFIER.test(source))
+    return { kind: "error", text: "That regex has a quantified group inside another quantifier, like (a+)+, which can take forever. Rewrite it without the nesting." };
   try {
     const re = new RegExp(source, flags.includes("i") || caseless(source) ? flags.replace("i", "") + "i" : flags);
-    return { kind: "lines", test: (line) => line.length <= MATCH_LINE_CHARS && re.test(line), what };
+    return { kind: "lines", test: (line) => line.length <= MATCH_LINE_CHARS && re.test(line), what, regex: true };
   } catch (e) {
     return { kind: "error", text: `That regex doesn't parse: ${(e as Error).message}` };
   }
@@ -251,12 +261,17 @@ const cut = (line: string) => {
 };
 const label = (d: SymbolDef) => `${d.kind} ${d.container ? `${d.container}.` : ""}${d.name}`;
 
-/** The search_files tool: the text the model gets for one call. */
-export function searchFiles(index: FileIndex | undefined, input: FileSearchInput, profile: Profile): string {
-  return fileSearch(index, input, profile).text;
+/** Tests pass a clock to check the regex time limit. */
+export interface FileSearchOptions {
+  now?: () => number;
 }
 
-export function fileSearch(index: FileIndex | undefined, input: FileSearchInput, profile: Profile): FileSearch {
+/** The search_files tool: the text the model gets for one call. */
+export function searchFiles(index: FileIndex | undefined, input: FileSearchInput, profile: Profile, opts: FileSearchOptions = {}): string {
+  return fileSearch(index, input, profile, opts).text;
+}
+
+export function fileSearch(index: FileIndex | undefined, input: FileSearchInput, profile: Profile, opts: FileSearchOptions = {}): FileSearch {
   const none = (text: string): FileSearch => ({ text, items: [] });
   if (!index?.size) return none(NO_FILES);
   const query = input.query.trim();
@@ -266,7 +281,7 @@ export function fileSearch(index: FileIndex | undefined, input: FileSearchInput,
   const mode = queryMode(query);
   if (mode.kind === "error") return none(mode.text);
   if (mode.kind === "lines") {
-    const lines = matchLines(index, scope, mode, profile.fileSearchTokens);
+    const lines = matchLines(index, scope, mode, profile.fileSearchTokens, opts.now ?? (() => performance.now()));
     if (lines) return none(lines);
   }
   const ranked = rankedSearch(index, new Set(scope), query, profile);
@@ -275,18 +290,34 @@ export function fileSearch(index: FileIndex | undefined, input: FileSearchInput,
 }
 
 /** Every matching line as path:line: text, grep -n style, up to the budget; "" when none match. */
-function matchLines(index: FileIndex, scope: string[], mode: Extract<Mode, { kind: "lines" }>, budget: number): string {
+function matchLines(index: FileIndex, scope: string[], mode: Extract<Mode, { kind: "lines" }>, budget: number, now: () => number): string {
   const hits: string[] = [];
   const files = new Set<string>();
-  for (const path of scope) {
-    index.fileLines(path).forEach((line, i) => {
-      if (!mode.test(line)) return;
-      hits.push(`${path}:${i + 1}: ${cut(line)}`);
+  const start = now();
+  let searched = 0;
+  let slow = false;
+  // A regex checks the clock before each file and every 256 lines.
+  const late = () => mode.regex && now() - start > REGEX_MS;
+  files: for (const path of scope) {
+    if (late()) {
+      slow = true;
+      break;
+    }
+    const lines = index.fileLines(path);
+    for (let i = 0; i < lines.length; i++) {
+      if (i && i % 256 === 0 && late()) {
+        slow = true;
+        break files;
+      }
+      if (!mode.test(lines[i]!)) continue;
+      hits.push(`${path}:${i + 1}: ${cut(lines[i]!)}`);
       files.add(path);
-    });
+    }
+    searched++;
   }
-  if (!hits.length) return "";
-  const head = `${hits.length} matching line${hits.length === 1 ? "" : "s"} for ${mode.what} in ${files.size} file${files.size === 1 ? "" : "s"}:`;
+  const stopped = slow ? `regex too slow: stopped after ${searched} of ${scope.length} files` : "";
+  if (!hits.length) return stopped ? `No line matches ${mode.what} so far (${stopped}). Narrow it with path or glob, or simplify it.` : "";
+  const head = `${hits.length} matching line${hits.length === 1 ? "" : "s"} for ${mode.what} in ${files.size} file${files.size === 1 ? "" : "s"}${stopped ? ` (${stopped})` : ""}:`;
   const shown: string[] = [];
   let tokens = estimateTokens(head) + 20;
   for (const h of hits) {
