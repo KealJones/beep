@@ -2,6 +2,11 @@
 
 Newest first. Each entry says what was decided and, where it matters, what it replaced.
 
+## 2026-12-01
+
+- **One settings registry, synced through the chats repo.** Every setting has a name, type, default, description and a sync default in `apps/web/src/settings.ts`. Synced settings go to the chats repo as `settings.json` and are pulled on other devices, merged per setting by last change; a tie keeps each device's own, so the first sync after the move changes nothing anywhere. Device-ish settings (voice, speed, pause, sounds, sidebar) stay on the device by default, and any setting can be kept to one device. Keys and tokens never sync and are never printed. Replaces one localStorage key per setting; old values move in on first load, and a value that no longer fits its type stays under its old key. Undone standing rules sync now too.
+- **`beep config` lets the model change settings** when you ask. Only a change that loosens permissions or raises the spending cap asks first, every time and under every preset, since a web page could tell the model to make it. A key can't be set from the shell, since the command would be saved in the chat.
+
 ## 2026-11-30
 
 - **The app and the evals never differ.** End-to-end evals and tests run exactly what the app runs, same code, defaults and settings; only unit tests of one piece, or evals labeled as testing something not in the app yet, may differ. The evals README lists the gaps still open.

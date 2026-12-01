@@ -292,6 +292,8 @@ dialog a { color: var(--accent); }
 .rule-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
 .rule-row span { flex: 1; }
 .rule-row select { width: auto; margin: 0; }
+.rule-row input[type="checkbox"] { display: inline; width: auto; margin: 0; }
+label.rule-row { font-weight: 400; margin-top: 8px; }
 .rule-row button { border: 0; background: none; color: var(--danger); padding: 4px; }
 .site-add { display: flex; gap: 6px; margin-top: 8px; }
 .site-add input { flex: 1; margin: 0; }

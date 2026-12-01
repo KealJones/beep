@@ -12,6 +12,7 @@ import { clearFiles, FILES_KEY, homeFiles, replaceHome, warmShell } from "./tool
 import { dayName, topics } from "./topics.ts";
 import { loadEmbedder } from "./embedder.ts";
 import * as Sounds from "./sounds.ts";
+import { FILE as SETTINGS_FILE, PERMISSION_SETTINGS, permissionsOf, Settings, SETTINGS } from "./settings.ts";
 import type { Embed } from "@beep/core";
 
 // The evals' embedding veto runs here too. Loading starts now; a send waits for it, and a failed load is retried next send.
@@ -39,6 +40,10 @@ for (const old of Object.keys(localStorage).filter((k) => k.startsWith("long-con
     localStorage.setItem(old, value);
   }
 }
+
+// Every setting, synced or this device only (settings.ts). Values older versions kept under their own keys move in once.
+const config = new Settings(localStorage);
+Sounds.setLevel(() => Number(config.get("sounds")));
 
 // History and threads stay in localStorage (it caps out around 5 MB); packets live in IndexedDB (see loadPackets).
 const load = <T>(key: string, fallback: T): T => {
@@ -94,11 +99,16 @@ const packetsLoaded = Files.loadPackets<Packets>()
     renderLog();
   });
 const threads: T.Thread[] = load("beep:threads", []);
-const perms: P.Permissions = { ...P.DEFAULT_PERMISSIONS, ...load<Partial<P.Permissions>>("beep:permissions", {}) };
-// shortcut: undone rules live in this browser only; sync them with the chat if undo on one device should hold on all.
-const mutedRules: string[] = load("beep:muted-rules", []);
-const saveMuted = () => localStorage.setItem("beep:muted-rules", JSON.stringify(mutedRules));
-const savePerms = () => localStorage.setItem("beep:permissions", JSON.stringify(perms));
+/** The permissions the settings add up to; kept in step with them, in place, so a turn already running sees a change. */
+const perms: P.Permissions = permissionsOf(config);
+/** Undone standing rules, kept in step with the muted-rules setting in place. */
+const mutedRules: string[] = [...config.get<string[]>("muted-rules")];
+const saveMuted = () => config.set("muted-rules", [...mutedRules]);
+/** Saves `perms` after code here changed it: each field to its setting. */
+const savePerms = () => {
+  const now = structuredClone(perms);
+  for (const [name, field] of Object.entries(PERMISSION_SETTINGS)) config.set(name, now[field] ?? config.def(name).default);
+};
 const spendLog: P.Spend[] = load<P.Spend[]>("beep:spend", []).filter((s) => Date.now() - s.at < 3_600_000);
 const spend = { log: spendLog, record: (s: P.Spend) => (spendLog.push(s), localStorage.setItem("beep:spend", JSON.stringify(spendLog)), renderSpent()) };
 /** Attached files not in the GitHub repo yet, path → base64. shortcut: kept for this page only; a reload before a save leaves them out of the repo (they stay in this browser). */
@@ -109,15 +119,15 @@ const keyOf = (sessionId: string, turn: number) => `${sessionId}#${turn}`;
 
 // ---------- Settings ----------
 
-keyInput.value = localStorage.getItem("beep:key") ?? "";
-keyInput.addEventListener("input", () => localStorage.setItem("beep:key", keyInput.value.trim()));
+keyInput.value = config.get<string>("anthropic-key");
+keyInput.addEventListener("input", () => config.set("anthropic-key", keyInput.value.trim()));
 for (const m of MODELS) modelSelect.add(new Option(m, m));
-modelSelect.value = localStorage.getItem("beep:model") ?? MODELS[0]!;
-modelSelect.addEventListener("change", () => localStorage.setItem("beep:model", modelSelect.value));
+modelSelect.value = config.get<string>("model");
+modelSelect.addEventListener("change", () => config.set("model", modelSelect.value));
 const rawSelect = $<HTMLSelectElement>("raw-turns");
 for (let n = 0; n <= PROFILE.rawTurns; n++) rawSelect.append(new Option(n === PROFILE.rawTurns ? `${n} (default)` : String(n), String(n)));
-rawSelect.value = localStorage.getItem("beep:raw-turns") ?? String(PROFILE.rawTurns);
-rawSelect.addEventListener("change", () => localStorage.setItem("beep:raw-turns", rawSelect.value));
+rawSelect.value = String(config.get("raw-turns"));
+rawSelect.addEventListener("change", () => config.set("raw-turns", Number(rawSelect.value)));
 
 // Permissions: a preset, per-tool and per-site overrides, and the hourly spending cap.
 const RULES: Record<P.Rule, string> = { allow: "Allow", ask: "Ask", deny: "Block" };
@@ -131,12 +141,12 @@ const ruleSelect = (value: string, withDefault: boolean) => {
 const presetSelect = $<HTMLSelectElement>("preset");
 for (const [v, label] of Object.entries(P.PRESETS)) presetSelect.add(new Option(label, v));
 presetSelect.value = perms.preset;
-presetSelect.addEventListener("change", () => ((perms.preset = presetSelect.value as P.Preset), savePerms()));
+presetSelect.addEventListener("change", () => config.set("preset", presetSelect.value));
 const capInput = $<HTMLInputElement>("cap");
 capInput.value = String(perms.capPerHour);
 capInput.addEventListener("change", () => {
   const v = Number(capInput.value);
-  if (Number.isFinite(v) && v >= 0) (perms.capPerHour = v), savePerms();
+  if (capInput.value.trim() && Number.isFinite(v) && v >= 0) config.set("spend-cap", v);
   capInput.value = String(perms.capPerHour);
   renderSpent();
 });
@@ -411,6 +421,7 @@ async function connect(fullName: string) {
   show(hint(`Connecting to ${fullName}…`));
   try {
     await GH.useRepo(ghEnv, fullName);
+    config.newRepo();
     ghStep = false;
     renderGitHub();
     saveToGitHub();
@@ -451,12 +462,15 @@ function saveToGitHub(loud = false) {
       // Changes are spotted on the trimmed copy kept here; what goes up carries the whole tool records.
       const threadsJson = JSON.stringify(threads, null, 2);
       if (threads.length && threadsJson !== localStorage.getItem("beep:threads-saved")) sending["threads.json"] = Files.toBase64(new TextEncoder().encode(JSON.stringify(await withFullSteps(threads), null, 2) + "\n"));
-      // Turns saved from another browser come in first, so this save never writes over them.
-      if (!replying() && (await GH.pull(ghEnv, history, packets, () => !replying(), (k, s) => void Files.saveSteps(k, s).catch(() => {})))) {
+      // Turns and settings saved from another browser come in first, so this save never writes over them.
+      const takeSettings = { [SETTINGS_FILE]: (text: string) => void config.merge(text) };
+      if (!replying() && (await GH.pull(ghEnv, history, packets, () => !replying(), (k, s) => void Files.saveSteps(k, s).catch(() => {}), takeSettings))) {
         saveChat();
         renderLog();
         renderSidebar();
       }
+      const settingsJson = config.outgoing();
+      if (settingsJson) sending[SETTINGS_FILE] = Files.toBase64(new TextEncoder().encode(settingsJson));
       const full: Record<string, Step[]> = {};
       for (const k of GH.unsyncedKeys(ghEnv, history)) {
         for (const key of [k, `${k}:prefetch`]) {
@@ -467,6 +481,7 @@ function saveToGitHub(loud = false) {
       await GH.sync(ghEnv, history, packets, new Date(), sending, full);
       for (const k of Object.keys(sending)) delete unsavedFiles[k];
       if (sending["threads.json"]) localStorage.setItem("beep:threads-saved", threadsJson);
+      if (settingsJson) config.sent(settingsJson);
       ghSaved = new Date();
       renderGitHub();
     } catch (err) {
@@ -485,7 +500,7 @@ function setSidebar(open: boolean) {
   sidebar.classList.toggle("open", open);
   scrim.hidden = !(open && narrow.matches);
   $("open-side").setAttribute("aria-expanded", String(open));
-  if (!narrow.matches) localStorage.setItem("beep:sidebar", open ? "1" : "");
+  if (!narrow.matches) config.set("sidebar", open);
   if (open) renderSidebar();
 }
 $("open-side").addEventListener("click", () => setSidebar(!app.classList.contains("side-open")));
@@ -738,17 +753,17 @@ function addTurn(sessionId: string, turn: number, role: "user" | "assistant", co
   }
 }
 
+const ruleChipText = (rule: string) => (mutedRules.includes(rule) ? "Not a standing rule · Pin it" : "Pinned as a standing rule · Undo");
 function ruleChip(rule: string) {
-  const chip = btn("replies");
-  const show = () => (chip.textContent = mutedRules.includes(rule) ? "Not a standing rule · Pin it" : "Pinned as a standing rule · Undo");
+  const chip = btn("replies rule-chip");
+  chip.dataset.rule = rule;
   chip.addEventListener("click", () => {
     const i = mutedRules.indexOf(rule);
     if (i >= 0) mutedRules.splice(i, 1);
     else mutedRules.push(rule);
     saveMuted();
-    show();
   });
-  show();
+  chip.textContent = ruleChipText(rule);
   return chip;
 }
 
@@ -951,7 +966,7 @@ async function reply(message: string, files: Attachment[], voice: boolean, apiKe
       apiKey, model, voice, rawTurns: Number(rawSelect.value), onStep, embed: await embedder(),
       permissions: perms, approve: approver(log, signal), spend,
       extraSessions: T.threadSessions(threads), note: T.threadsNote(threads, today),
-      attachments: files, mutedRules, signal,
+      attachments: files, mutedRules, signal, settings: config,
     });
     if (files.length) await keepFiles(keyOf(result.sessionId, result.turn), files, result.sessionId, result.turn);
     // Whole tool records go to IndexedDB (and from there to GitHub); this browser's packets keep trimmed copies.
@@ -1151,7 +1166,7 @@ async function threadReply(t: T.Thread, message: string, files: Attachment[], ap
   try {
     const wasWrapped = !!t.wrap;
     const { steps } = await T.sendThreadTurn(t, history, threads, message, {
-      apiKey, model: modelSelect.value, permissions: perms, approve: approver(threadLog), spend, attachments: files, mutedRules, embed: await embedder(),
+      apiKey, model: modelSelect.value, permissions: perms, approve: approver(threadLog), spend, attachments: files, mutedRules, embed: await embedder(), settings: config,
       onStep: (steps) => live.update(steps),
     });
     if (steps.length) await Files.saveSteps(`${t.id}#${t.turns.length - 2}`, steps).catch(() => {});
@@ -1223,21 +1238,21 @@ function recordCard(t: T.Thread, opens = true) {
 
 // Voice calls: tap the mic to start, tap again to hang up. Talking over a reply stops it.
 const callButton = $<HTMLButtonElement>("call");
-/** A settings select, saved in this browser as beep:<id>. */
-function choice(id: string, options: Record<string, string>, fallback: string) {
-  const sel = $<HTMLSelectElement>(id);
-  for (const [value, name] of Object.entries(options)) sel.append(new Option(name, value));
-  sel.value = localStorage.getItem(`beep:${id}`) ?? fallback;
-  sel.addEventListener("change", () => localStorage.setItem(`beep:${id}`, sel.value));
+/** A settings select for a choice setting; the element's id is the setting's name. */
+function choice(name: string) {
+  const sel = $<HTMLSelectElement>(name);
+  for (const [value, label] of Object.entries(config.def(name).choices!)) sel.append(new Option(label, value));
+  sel.value = config.get<string>(name);
+  sel.addEventListener("change", () => config.set(name, sel.value));
   return sel;
 }
-const voiceSelect = choice("voice", Voice.VOICES, "af_heart");
-const speedSelect = choice("speed", { "0.85": "Slower", "1": "Normal", "1.2": "Faster", "1.4": "Fastest" }, "1");
-const pauseSelect = choice("pause", { "0.6": "Shorter", "1": "Normal", "1.6": "Longer" }, "1");
-choice("sounds", { "1": "Soft", "2.5": "Louder", "0": "Off" }, "1"); // sounds.ts reads it from localStorage
+const voiceSelect = choice("voice");
+const speedSelect = choice("speed");
+const pauseSelect = choice("pause");
+const soundsSelect = choice("sounds");
 const vocabInput = $<HTMLTextAreaElement>("vocab");
-vocabInput.value = localStorage.getItem("beep:vocab") ?? "";
-vocabInput.addEventListener("input", () => localStorage.setItem("beep:vocab", vocabInput.value));
+vocabInput.value = config.get<string>("vocab");
+vocabInput.addEventListener("input", () => config.set("vocab", vocabInput.value));
 /** A call's words with known mishearings fixed, the user's own list over the built-in one. */
 const fixHeard = (text: string) => Voice.fixWords(text, { ...Voice.VOCAB, ...Voice.parseVocab(vocabInput.value) });
 let hangUp: (() => void) | null = null;
@@ -1397,6 +1412,55 @@ for (const f of document.querySelectorAll<HTMLElement>(".composer")) {
   new MutationObserver(check).observe(box, { childList: true, subtree: true, characterData: true });
   f.prepend(down);
 }
+// ---------- Settings, live ----------
+
+/** Which settings sync: one "this device only" box each. Keys aren't listed; they never leave this browser. */
+const deviceBoxes = new Map<string, HTMLInputElement>();
+$("sync-rules").replaceChildren(...SETTINGS.filter((d) => d.kind !== "secret").map((d) => {
+  const row = el("label", "rule-row");
+  const box = Object.assign(el("input") as HTMLInputElement, { type: "checkbox" });
+  box.addEventListener("change", () => config.setDevice(d.name, box.checked));
+  deviceBoxes.set(d.name, box);
+  row.append(el("span", "", d.label), box, "This device only");
+  return row;
+}));
+const renderSyncRules = () => deviceBoxes.forEach((box, name) => (box.checked = !config.syncs(name)));
+
+// Settings changed from the shell's beep config or pulled from another device show here at once, and a change made
+// here goes to the chats repo a moment later (typing in a box saves once, after the last key).
+let settingsSave: ReturnType<typeof setTimeout> | undefined;
+config.onChange((name, origin) => {
+  const v = config.get(name);
+  if (name === "anthropic-key" && keyInput.value.trim() !== v) keyInput.value = String(v);
+  if (name === "model") modelSelect.value = String(v);
+  if (name === "raw-turns") rawSelect.value = String(v);
+  if (name === "voice") voiceSelect.value = String(v);
+  if (name === "speed") speedSelect.value = String(v);
+  if (name === "pause") pauseSelect.value = String(v);
+  if (name === "sounds") soundsSelect.value = String(v);
+  if (name === "vocab" && vocabInput.value !== v) vocabInput.value = String(v);
+  if (name === "sidebar" && !narrow.matches && app.classList.contains("side-open") !== v) setSidebar(Boolean(v));
+  if (name === "muted-rules") {
+    mutedRules.splice(0, mutedRules.length, ...(v as string[]));
+    for (const chip of log.querySelectorAll<HTMLElement>(".rule-chip")) chip.textContent = ruleChipText(chip.dataset.rule!);
+  }
+  if (PERMISSION_SETTINGS[name]) {
+    Object.assign(perms, permissionsOf(config));
+    presetSelect.value = perms.preset;
+    capInput.value = String(perms.capPerHour);
+    // A rule picked in the list is already showing; redrawing would take the focus off it.
+    const active = document.activeElement;
+    if (!$("tool-rules").contains(active) && !$("site-rules").contains(active)) renderRules();
+    renderSpent();
+  }
+  deviceBoxes.get(name)?.checked !== undefined && (deviceBoxes.get(name)!.checked = !config.syncs(name));
+  if (origin === "here" && config.syncs(name)) {
+    clearTimeout(settingsSave);
+    settingsSave = setTimeout(() => saveToGitHub(), 1500);
+  }
+});
+
+renderSyncRules();
 renderRules();
 renderSpent();
 sync();
@@ -1405,6 +1469,6 @@ renderGitHub();
 if (GH.signedIn(ghEnv) && !GH.savedRepo(ghEnv)) setUpRepo();
 saveToGitHub(); // Anything a failed save left behind, after pulling what other browsers saved.
 document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && saveToGitHub());
-setSidebar(!narrow.matches && !!localStorage.getItem("beep:sidebar"));
+setSidebar(!narrow.matches && config.get<boolean>("sidebar"));
 if (!keyInput.value) settings.showModal();
 else input.focus();

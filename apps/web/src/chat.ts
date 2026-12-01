@@ -25,7 +25,7 @@ export const SYSTEM =
 export const VOICE_NOTE =
   "You're on a voice call: your reply is read aloud. Keep it short and spoken, with no lists, links, code or markdown. Their message was dictated by speech recognition, so words may be misheard (\"get\" for \"git\"): read it charitably and only ask if it's truly unclear.";
 
-export const MODELS = ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"];
+export { MODELS } from "./settings.ts";
 
 /** One session per local day, so retrieved history carries a date. The format sorts as text, like core expects. */
 export function dayLabel(now: Date): string {
@@ -67,6 +67,8 @@ export interface TurnOptions {
   mutedRules?: string[];
   /** Cancels the turn: the call throws and history is left as it was. */
   signal?: AbortSignal;
+  /** The app's settings, for the shell's `beep config`. Left out, the command says there are none here. */
+  settings?: ToolContext["settings"];
 }
 
 /** A file sent with a message: base64 data, as the Messages API takes it. */
@@ -303,7 +305,9 @@ async function gated(name: string, input: Record<string, unknown>, perms: Permis
     if (r !== "ask") return r === "allow";
     return Boolean(await opts.approve?.({ tool: "github_write", ...ask }));
   };
-  return runTool(name, input, { ...ctx, approve: opts.approve ? askGitHub : undefined });
+  // A settings change that loosens permissions or raises the cap asks every time, under every preset.
+  const approveSetting = opts.approve ? (ask: { label: string; detail: string }) => opts.approve!({ tool: "settings", ...ask, fresh: true }) : undefined;
+  return runTool(name, input, { ...ctx, approve: opts.approve ? askGitHub : undefined, settings: opts.settings, approveSetting });
 }
 
 interface Block {

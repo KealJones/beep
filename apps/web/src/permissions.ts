@@ -88,6 +88,30 @@ export function githubRule(p: Permissions, ask: { grant?: string; fresh?: boolea
   return r === "allow" || (ask.grant && p.grants?.includes(ask.grant)) ? "allow" : "ask";
 }
 
+const RANK: Record<Rule, number> = { deny: 0, ask: 1, allow: 2 };
+const PRESET_RANK: Record<Preset, number> = { ask: 0, risky: 1, auto: 2 };
+
+/**
+ * How `after` lets more through than `before`, in a few words, or null when it doesn't. Checks the spending cap, the
+ * preset, every tool (with a plain and a risky input), every site with a rule, and GitHub writes. A settings change
+ * that loosens asks first, since text from a web page could tell the model to make it.
+ */
+export function loosens(before: Permissions, after: Permissions): string | null {
+  if (after.capPerHour > before.capPerHour) return `raises the spending cap from $${before.capPerHour} to $${after.capPerHour} an hour`;
+  if (PRESET_RANK[after.preset] > PRESET_RANK[before.preset]) return `switches to "${PRESETS[after.preset]}"`;
+  const more = (a: Rule, b: Rule) => RANK[b] > RANK[a];
+  for (const tool of new Set([...Object.keys(TOOL_NAMES), ...Object.keys(before.tools), ...Object.keys(after.tools)]))
+    for (const input of [{}, { command: "rm -rf /home/x" }])
+      if (more(decide(before, tool, input), decide(after, tool, input))) return `asks less before ${TOOL_NAMES[tool] ?? tool}`;
+  for (const host of new Set([...Object.keys(before.sites), ...Object.keys(after.sites)])) {
+    const input = { url: `https://${host}/` };
+    if (more(decide(before, "web_fetch", input), decide(after, "web_fetch", input))) return `asks less before reading ${host}`;
+  }
+  for (const grant of new Set([...(before.grants ?? []), ...(after.grants ?? [])]))
+    if (more(githubRule(before, { grant }), githubRule(after, { grant }))) return `always allows ${grant}`;
+  return null;
+}
+
 type Def = { name: string; [k: string]: unknown };
 
 /**

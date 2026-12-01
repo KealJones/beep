@@ -11,6 +11,7 @@ import * as GH from "./github.ts";
 import { runGit } from "./gitcli.js";
 import { runGh } from "./ghcli.js";
 import * as ops from "./gitops.ts";
+import { CONFIG_HELP, runConfig, type ApproveSetting, type Settings } from "./settings.ts";
 import { followLinks, normalize, openDisk, resolve, WorkspaceFs, written, type Disk } from "./workspace.ts";
 
 /** Where /home used to be kept (a path → text map in localStorage). Read once to move the files to the disk, then removed. */
@@ -18,7 +19,7 @@ export const FILES_KEY = "beep:files";
 
 export const BASH_DESCRIPTION =
   "Run bash: pipes, cat, ls, grep, sed, awk, find, jq, the usual tools. Files: /home (kept in this browser), /repos (git clones), /tmp. " +
-  "Custom commands: git, gh, curl, wiki, node, bc (`man` lists them, `<command> --help` explains one).";
+  "Custom commands: git, gh, curl, wiki, node, bc, and beep config for this app's settings (`man` lists them, `<command> --help` explains one).";
 
 export const HELP: Record<string, string> = {
   all: `Custom commands here (each has --help):
@@ -28,6 +29,7 @@ export const HELP: Record<string, string> = {
   wiki     wiki NAME: what Wikipedia says about something
   node     node -e CODE: run JavaScript
   bc       echo "5*5/129" | bc -l: maths with decimals and %
+  beep     beep config ls|get|set|reset|device: this app's settings, when the user asks to change one (man beep-config)
 Everything else is ordinary bash: cat, ls, grep, sed, awk, find, head, tail, wc, sort, jq, pipes, loops.
 Files: /home (kept in this browser between chats), /repos/<name> (git clones, kept too), /tmp (this page only).
 For a web search use the web_search tool; for a page curl can't reach, the web_fetch tool.`,
@@ -69,6 +71,8 @@ For a web search use the web_search tool; for a page curl can't reach, the web_f
   and the value of the last expression. No network, no files.`,
   bc: `echo "EXPR" | bc -l   (or bc "EXPR"): maths with decimals; also 15% of 240, $1,200 * 3, sqrt(2).
   bash's own $((…)) is whole numbers only.`,
+  beep: CONFIG_HELP,
+  "beep-config": CONFIG_HELP,
 };
 
 /** Tool definitions for the Messages API. Haiku takes the older server-tool versions. */
@@ -106,6 +110,10 @@ export interface ToolContext {
   search?: (query: string) => string;
   /** This turn's find_code, the same way. */
   code?: (query: string) => string;
+  /** The app's settings, for `beep config`. */
+  settings?: Settings;
+  /** Asks the user before a settings change that loosens permissions or raises the spending cap. Absent: those are refused. */
+  approveSetting?: ApproveSetting;
 }
 
 /**
@@ -307,7 +315,8 @@ function commands(defineCommand: JustBash["defineCommand"], ctx: ToolContext, di
   const cmd = (name: string, run: (argv: string[], c: Ctx) => Promise<Result>) =>
     defineCommand(name, async (argv: string[], c: unknown) =>
       // git commit -h and git log -h aren't asking for help.
-      (argv.includes("--help") || argv.includes("-h")) && !(name === "git" && ["commit", "log"].includes(argv[0]!)) ? say(HELP[name]!.trim()) : run(argv, c as Ctx),
+      // beep reads its own (a value may well contain "-h").
+      (argv.includes("--help") || argv.includes("-h")) && name !== "beep" && !(name === "git" && ["commit", "log"].includes(argv[0]!)) ? say(HELP[name]!.trim()) : run(argv, c as Ctx),
     );
 
   // ── git and gh ──
@@ -461,7 +470,13 @@ function commands(defineCommand: JustBash["defineCommand"], ctx: ToolContext, di
     return say(HELP[page ?? "all"].trim());
   });
 
-  return [git, gh, curl, wiki, node, bc, man];
+  const beep = cmd("beep", async (argv) => {
+    if (argv[0] !== "config") return argv[0] && !["help", "--help", "-h"].includes(argv[0]) ? fail("usage: beep config ls|get|set|reset|device (man beep-config)") : say(CONFIG_HELP);
+    if (!ctx.settings) return fail("beep config: no settings here.");
+    return runConfig(argv.slice(1), ctx.settings, ctx.approveSetting);
+  });
+
+  return [git, gh, curl, wiki, node, bc, man, beep];
 }
 
 /** A page's readable text: no scripts, styles or hidden parts. Browser only (DOMParser). */

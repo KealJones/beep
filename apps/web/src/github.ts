@@ -212,6 +212,7 @@ export async function useRepo(env: Env, spec: string): Promise<Repo> {
   write(env, REPO_KEY, repo);
   env.store.removeItem(SYNCED_KEY); // A new repo gets everything.
   env.store.removeItem(PULLED_KEY);
+  env.store.removeItem(WHOLE_FILES_KEY);
   return repo;
 }
 
@@ -219,6 +220,7 @@ export function forgetRepo(env: Env) {
   env.store.removeItem(REPO_KEY);
   env.store.removeItem(SYNCED_KEY);
   env.store.removeItem(PULLED_KEY);
+  env.store.removeItem(WHOLE_FILES_KEY);
 }
 
 /** Next sync sends every day again (after an import or a delete changes what's here). */
@@ -317,7 +319,8 @@ export async function sync(env: Env, history: Session[], packets: Packets, now =
     const blobs = await Promise.all(Object.entries(binaries).map(async ([path, content]) => ({ path, mode: "100644", type: "blob", sha: (await gh(env, `${base}/git/blobs`, "POST", { content, encoding: "base64" })).sha })));
     const tree = await gh(env, `${base}/git/trees`, "POST", { base_tree: baseTree.sha, tree: [...Object.entries(files).map(([path, content]) => ({ path, mode: "100644", type: "blob", content })), ...blobs] });
     const days = history.filter((s) => (synced[s.id] ?? 0) !== s.turns.length).length;
-    const commit = await gh(env, `${base}/git/commits`, "POST", { message: `Chat: ${days} ${days === 1 ? "day" : "days"} updated`, tree: tree.sha, parents: [parent] });
+    const message = days ? `Chat: ${days} ${days === 1 ? "day" : "days"} updated` : `Update ${Object.keys(binaries).sort().join(", ")}`;
+    const commit = await gh(env, `${base}/git/commits`, "POST", { message, tree: tree.sha, parents: [parent] });
     try {
       await gh(env, `${base}/git/refs/heads/${repo.branch}`, "PATCH", { sha: commit.sha });
     } catch (e) {
@@ -336,6 +339,8 @@ export async function sync(env: Env, history: Session[], packets: Packets, now =
 export const SKIP_KEY = "beep:github-skip";
 /** The repo commit this browser last pulled, so an unchanged repo costs one request. */
 const PULLED_KEY = "beep:github-pulled";
+/** Path → blob sha of each whole file (like settings.json) last read, so an unchanged one isn't fetched again. */
+const WHOLE_FILES_KEY = "beep:github-files";
 export const skipDays = (env: Env, ids: string[]) => write(env, SKIP_KEY, [...new Set([...(read<string[]>(env, SKIP_KEY) ?? []), ...ids])]);
 
 interface SavedTurn { day: string; message: string; answer?: string; model?: string; packet?: string; packetTokens?: number; rawTurns?: number; prefetch?: Step[]; steps?: Step[]; calls?: CostCall[]; context?: number }
@@ -343,8 +348,9 @@ interface SavedTurn { day: string; message: string; answer?: string; model?: str
 /** Brings in turns saved from another browser (the phone, say), merging them into `history` and `packets` in place.
  * A day the repo has more of, or different turns of, becomes the repo's turns followed by any turns only this browser has.
  * Returns how many turns came in. Call it before `sync`, so a sync never writes over another browser's turns. */
-/** `keepFull` gets each pulled turn's whole tool record; the packets keep trimmed copies. */
-export async function pull(env: Env, history: Session[], packets: Packets, canMerge = () => true, keepFull?: (key: string, steps: Step[]) => void): Promise<number> {
+/** `keepFull` gets each pulled turn's whole tool record; the packets keep trimmed copies. `files` are whole files
+ * (path → what takes them in, like settings.json), each read when it changed since this browser last read it. */
+export async function pull(env: Env, history: Session[], packets: Packets, canMerge = () => true, keepFull?: (key: string, steps: Step[]) => void, files: Record<string, (text: string) => void> = {}): Promise<number> {
   const repo = savedRepo(env);
   if (!repo) return 0;
   const base = `/repos/${repo.owner}/${repo.name}`;
@@ -357,22 +363,31 @@ export async function pull(env: Env, history: Session[], packets: Packets, canMe
   }
   if (read<string>(env, PULLED_KEY) === head) return 0;
   const { tree } = await gh(env, `${base}/git/trees/${head}?recursive=1`);
-  const files = new Map<string, { path: string; sha: string }[]>();
+  const blobText = async (sha: string) => new TextDecoder().decode(Uint8Array.from(atob((await gh(env, `${base}/git/blobs/${sha}`)).content.replace(/\s/g, "")), (c) => c.charCodeAt(0)));
+  const seen = read<Record<string, string>>(env, WHOLE_FILES_KEY) ?? {};
+  for (const f of tree as { path: string; sha: string; type: string }[]) {
+    const take = files[f.path];
+    if (!take || f.type !== "blob" || seen[f.path] === f.sha) continue;
+    take(await blobText(f.sha));
+    seen[f.path] = f.sha;
+    write(env, WHOLE_FILES_KEY, seen);
+  }
+  const days = new Map<string, { path: string; sha: string }[]>();
   for (const f of tree as { path: string; sha: string; type: string }[]) {
     const m = f.type === "blob" && f.path.match(/^turns\/([^/]+)\/\d+\.json$/);
-    if (m) files.set(m[1]!, [...(files.get(m[1]!) ?? []), f]);
+    if (m) days.set(m[1]!, [...(days.get(m[1]!) ?? []), f]);
   }
   const skip = new Set(read<string[]>(env, SKIP_KEY) ?? []);
   const synced = read<Record<string, number>>(env, SYNCED_KEY) ?? {};
   const fetched: SavedTurn[][] = [];
-  for (const [daySlug, list] of files) {
+  for (const [daySlug, list] of days) {
     const local = history.find((s) => slug(s.id) === daySlug);
     // Fetch only days with turn files beyond what this browser last saw there. shortcut: misses another browser
     // rewriting a turn file this one already saw, which only happens when both saved while offline from each other.
     if (local && (skip.has(local.id) || Math.ceil((synced[local.id] ?? 0) / 2) >= list.length)) continue;
     list.sort((a, b) => a.path.localeCompare(b.path));
     // shortcut: one request per turn file; a first pull of a long chat is hundreds of requests (GitHub allows 5,000 an hour).
-    fetched.push(await Promise.all(list.map(async (f) => JSON.parse(new TextDecoder().decode(Uint8Array.from(atob((await gh(env, `${base}/git/blobs/${f.sha}`)).content.replace(/\s/g, "")), (c) => c.charCodeAt(0)))))));
+    fetched.push(await Promise.all(list.map(async (f) => JSON.parse(await blobText(f.sha)))));
   }
   // A turn started while this was fetching: merge next time, so its turn numbers don't move under it.
   if (!canMerge()) return 0;
