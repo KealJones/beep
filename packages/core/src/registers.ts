@@ -49,6 +49,7 @@ export interface Registers {
 }
 
 export const refKey = (r: TurnRef) => `${r.sessionId}#${r.turn}`;
+export const parseRef = (key: string): TurnRef => ({ sessionId: key.slice(0, key.lastIndexOf("#")), turn: Number(key.slice(key.lastIndexOf("#") + 1)) });
 
 // ---- Cues, English and Spanish. Whole-message cues are anchored so a long message that merely starts with "ok" isn't one.
 

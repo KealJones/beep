@@ -87,12 +87,12 @@ export async function sendThreadTurn(thread: Thread, history: Session[], others:
   const searchable = [...history, ...threadSessions(others.filter((o) => o.id !== thread.id))];
   // No session is "current", so the whole main chat is searchable; the thread's own turns go word for word instead.
   const profile = turnProfile(opts, 0);
-  const { sent, prompt, search } = messagePrompt({ system: threadSystem(thread, opts.model, today, history), history: searchable, message, profile, embed: opts.embed, mutedRules: opts.mutedRules, files: await fileIndex(opts.disk, opts.store) });
+  const { sent, prompt, search, registers, resolve } = messagePrompt({ system: threadSystem(thread, opts.model, today, history), history: searchable, message, profile, embed: opts.embed, mutedRules: opts.mutedRules, files: await fileIndex(opts.disk, opts.store) });
   // With no current session the packet sends no recent turns; the thread's own go in ahead of the message instead.
   const messages: unknown[] = [...prompt.messages.slice(0, -1), ...thread.turns, prompt.messages.at(-1)];
   withAttachments(messages, opts.attachments);
   messages.push(...prompt.prefetch);
-  const { answer, steps } = await runModel(prompt.system, messages, opts, { history: searchable, profile, store: opts.store, disk: opts.disk, fetch: opts.fetch, embed: opts.embed, search });
+  const { answer, steps } = await runModel(prompt.system, messages, opts, { history: searchable, profile, store: opts.store, disk: opts.disk, fetch: opts.fetch, embed: opts.embed, search, registers, resolve });
   if (!thread.title) thread.title = clip(message.replace(/\s+/g, " "), 60);
   // Talking again in a wrapped thread reopens it; the next wrap-up writes a new record.
   delete thread.wrap;

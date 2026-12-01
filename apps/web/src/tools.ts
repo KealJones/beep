@@ -1,12 +1,12 @@
 // The model's tools, after Squiggle's (github.com/KealJones/squiggle, app/src/tools/bash.js): one `bash` tool on
 // just-bash (a bash interpreter in TypeScript), with custom commands for what a shell in a browser can't do on its
-// own. Plus search_history (core's search, the one the packet uses), search_files (core's file search over /home and
-// /repos) and Anthropic's own web search and fetch.
+// own. Plus core's lookups (search_history, read_registers, resolve_reference: the ones the packet uses), search_files
+// (core's file search over /home and /repos) and Anthropic's own web search and fetch.
 //
 // Files (workspace.ts): /home and /repos (git clones) are kept in this browser (IndexedDB) between chats; /tmp and
 // the rest live for the page. git and gh are Squiggle's (gitcli.js, ghcli.js) on isomorphic-git and Beep's GitHub sign-in.
 
-import { FileIndexCache, searchFiles, searchHistory, type FileIndex, type FileSearchInput, type Embed, type Profile, type Session } from "@beep/core";
+import { FileIndexCache, runLookup, searchFiles, searchHistory, type FileIndex, type FileSearchInput, type Embed, type Profile, type Session, type TurnLookups } from "@beep/core";
 import { calculate } from "./calc.ts";
 import * as GH from "./github.ts";
 import { runGit } from "./gitcli.js";
@@ -86,6 +86,9 @@ export interface ToolContext {
   approve?: (ask: ops.Ask) => Promise<boolean>;
   /** This turn's search_history (core's messagePrompt), so a prefetched call and the model's own agree word for word. */
   search?: (query: string) => string;
+  /** This turn's read_registers and resolve_reference (core's messagePrompt), so they read what the packet read. */
+  registers?: TurnLookups["registers"];
+  resolve?: TurnLookups["resolve"];
 }
 
 /** One index cache per disk, so a turn only rereads the files that changed since the last one. */
@@ -141,6 +144,12 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
     // nothing changed it's the same index the prefetched call used, so the same query gets the same text.
     const output = searchFiles(await fileIndex(ctx.disk, ctx.store), args, ctx.profile);
     return { output, isError: false, label: filesLabel(args) };
+  }
+  // read_registers and resolve_reference, through core's dispatch, the way the evals run them.
+  const looked = runLookup(name, input, { registers: ctx.registers, resolve: ctx.resolve });
+  if (looked !== undefined) {
+    const label = name === "read_registers" ? (input.kind ? `read the ${input.kind} register` : "read the registers") : `checked what ${input.message ? `“${input.message}”` : "the message"} points at`;
+    return { output: looked, isError: false, label };
   }
   if (name === "bash") return bash(String(input.command ?? "").trim(), ctx);
   return { output: `No tool named ${name}.`, isError: true, label: name };

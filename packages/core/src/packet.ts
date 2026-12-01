@@ -4,7 +4,7 @@
 import type { Session, Turn, TurnRef } from "./chat.ts";
 import { Bm25, type Hit } from "./bm25.ts";
 import { buildRegisters, isAck, isSmallTalk, refKey, type Registers } from "./registers.ts";
-import { resolve, type Resolution } from "./resolver.ts";
+import { resolve, type LoopsInView, type Resolution } from "./resolver.ts";
 import { segmentKey, splitIntoSegments, type KeyDenoise, type Segment } from "./segments.ts";
 import { extractNotes, groupNotes, groupWords, renderGroup, type Note } from "./notes.ts";
 import type { PointerPick, Profile } from "./profiles.ts";
@@ -76,7 +76,21 @@ export const HISTORY_NOTICE = (since: string, canSearch = true) =>
 export const TRUST_NOTE = (canSearch = true) =>
   `This packet is a best guess at what's relevant. Don't rely on anything in it that looks wrong${canSearch ? "; use the tools instead" : ""}.`;
 
-export function buildPacket({ history, message, profile, currentSessionId, code, embed, mutedRules = [] }: BuildPacketInput): Packet {
+/**
+ * What the packet builder reads for one message before it searches: the turns riding along raw, the registers as this
+ * turn sees them, and the open offers "go" and "do all that" can take up. The packet and the lookup tools (lookups.ts)
+ * both start from this, so a tool's answer matches what the packet shows.
+ */
+export interface TurnView {
+  current?: Session;
+  /** Where the raw turns start in the current session. */
+  recentStart: number;
+  recentTurns: Turn[];
+  registers: Registers;
+  loops: LoopsInView;
+}
+
+export function turnView({ history, profile, currentSessionId, mutedRules = [] }: Omit<BuildPacketInput, "message">): TurnView {
   const current = history.find((s) => s.id === currentSessionId);
   const recentStart = current ? topicStart(current.turns, Math.max(0, current.turns.length - profile.rawTurns), profile.topicTokens ?? 0, profile.stemmer) : 0;
   const recentTurns = current ? current.turns.slice(recentStart) : [];
@@ -91,7 +105,28 @@ export function buildPacket({ history, message, profile, currentSessionId, code,
   const sessionLoops = registers.openLoops.filter((l) => l.from.sessionId === current?.id);
   const newest = sessionLoops.at(-1);
   const loops = { all: sessionLoops, latest: newest && isRecent(newest.from) ? sessionLoops.filter((l) => l.from.turn === newest.from.turn) : [] };
-  const resolution = resolve(message, recentTurns, registers, loops, current?.turns ?? []);
+  return { current, recentStart, recentTurns, registers, loops };
+}
+
+/** What the resolver makes of a message in this turn's view. */
+export const resolveIn = (view: TurnView, message: string): Resolution => resolve(message, view.recentTurns, view.registers, view.loops, view.current?.turns ?? []);
+
+/** The packet's line for a resolution, the same one the resolve_reference tool gives. None when there was nothing to resolve. */
+export function resolutionLine(resolution: Resolution): string | undefined {
+  if (resolution.status === "resolved") return `Reference resolved: ${resolution.reason}.`;
+  if (resolution.status === "unsure") return `Reference unclear: ${resolution.reason}. Check before assuming.`;
+  return undefined;
+}
+
+/** A standing rule as the packet lists it. */
+export const ruleLine = (history: Session[], r: { text: string; from: TurnRef }) => `- "${r.text}" (${label(history, r.from)})`;
+
+/** @param view this turn's view, when the caller already built it (messagePrompt does, to share it with the tools). */
+export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(input)): Packet {
+  const { history, message, profile, code, embed } = input;
+  const { current, recentStart, recentTurns, registers } = view;
+  const isRecent = (ref: TurnRef) => ref.sessionId === current?.id && ref.turn >= recentStart;
+  const resolution = resolveIn(view, message);
 
   const canSearch = profile.maxToolRounds > 0;
   const hasOlder = recentStart > 0 || history.some((s) => s.id !== current?.id && s.turns.length);
@@ -99,12 +134,12 @@ export function buildPacket({ history, message, profile, currentSessionId, code,
   if (profile.trustNote) head.push(TRUST_NOTE(canSearch));
   if (profile.standingRules !== false && registers.rules.length) {
     head.push("", "Standing rules from the user, word for word:");
-    for (const r of registers.rules) head.push(`- "${r.text}" (${label(history, r.from)})`);
+    for (const r of registers.rules) head.push(ruleLine(history, r));
   }
-  if (resolution.status === "resolved") head.push("", `Reference resolved: ${resolution.reason}.`);
-  if (resolution.status === "unsure") head.push("", `Reference unclear: ${resolution.reason}. Check before assuming.`);
+  const resolved = resolutionLine(resolution);
+  if (resolved) head.push("", resolved);
   if (registers.recentAnswers.length) {
-    head.push("", "Your latest answers, so you stay consistent:");
+    head.push("", RECENT_ANSWERS);
     for (const a of registers.recentAnswers) head.push(`- ${a.text}`);
   }
 
@@ -430,6 +465,7 @@ function fuse<T>(...lists: Hit<T>[][]): Hit<T>[] {
 }
 
 const RETRIEVED = "Retrieved history, oldest first:";
+export const RECENT_ANSWERS = "Your latest answers, so you stay consistent:";
 const CODE = "Code the message names, from the workspace's symbol index (read the file before editing):";
 export const NOTES = "Notes on what the user said they like, newest value first:";
 // shortcut: a fixed cap; make it per profile once a reader run shows how many notes help.
@@ -512,7 +548,7 @@ function topicStart(turns: Turn[], start: number, maxTokens: number, stemmer: St
   return start;
 }
 
-function label(history: Session[], ref: TurnRef): string {
+export function label(history: Session[], ref: TurnRef): string {
   const date = history.find((s) => s.id === ref.sessionId)?.date;
   return date ? `said ${date}` : `chat ${ref.sessionId}`;
 }

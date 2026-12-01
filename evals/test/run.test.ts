@@ -1,7 +1,7 @@
 // The whole harness with a stand-in model: what each arm's reader actually gets to see decides its score.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { estimateTokens, PROFILES, type Session } from "@beep/core";
+import { estimateTokens, LOOKUP_TOOLS, PROFILES, turnLookups, type Session } from "@beep/core";
 import type { Question } from "../src/longmemeval.ts";
 import { AnthropicModel, BilledError, type ModelClient, type ModelRequest, type ModelResponse } from "../src/model.ts";
 import { MAX_OUTPUT, readerSystem } from "../src/arms.ts";
@@ -133,6 +133,8 @@ test("every arm but classic compaction gets the web chat's tools, and once searc
     await runEval([question], { ...opts(model), arms: [arm] });
     const readers = model.calls.filter((c) => c.purpose === "reader");
     assert.ok(readers.every((c) => c.tools === READER_TOOLS && c.system === readerSystem(question, READER_TOOLS)), `${arm} reads with the web chat's tools and prompt`);
+    // core's lookup tools are in it (search_files too, though LongMemEval has no files).
+    assert.ok(readers.every((c) => LOOKUP_TOOLS.every((t) => c.tools!.some((r) => r.name === t.name))), `${arm} gets core's lookup tools`);
   }
   model.calls = [];
   await runEval([question], { ...opts(model), arms: ["compaction"] });
@@ -155,6 +157,32 @@ test("every arm but classic compaction gets the web chat's tools, and once searc
   assert.equal(last.toolChoice, "none");
   assert.equal(last.tools, READER_TOOLS);
   assert.equal(answer!.error, undefined);
+});
+
+test("a reader's read_registers and resolve_reference calls get core's text for the question", async () => {
+  for (const arm of ["packet", "bare"] as const) {
+    const results: unknown[] = [];
+    const reader = new (class extends StandIn {
+      async complete(req: ModelRequest): Promise<ModelResponse> {
+        if (req.purpose === "reader" && !req.messages.some((m) => JSON.stringify(m.content).includes('"r1"'))) {
+          this.calls.push(req);
+          const calls = [
+            { id: "r1", name: "read_registers", input: { kind: "rules" } },
+            { id: "r2", name: "resolve_reference", input: { message: "go" } },
+          ];
+          return { text: "", toolCalls: calls, content: calls.map((c) => ({ type: "tool_use" as const, ...c })), usage: { input: 100, output: 10 }, latencyMs: 1 };
+        }
+        if (req.purpose === "reader") results.push(req.messages.at(-1)!.content);
+        return super.complete(req);
+      }
+    })();
+    await runEval([question], { ...opts(reader), arms: [arm] });
+    const core = turnLookups({ history: question.sessions, message: question.question, profile: opts(reader).profile });
+    assert.deepEqual(results[0], [
+      { type: "tool_result", tool_use_id: "r1", content: core.registers("rules") },
+      { type: "tool_result", tool_use_id: "r2", content: core.resolve("go") },
+    ], arm);
+  }
 });
 
 test("without tools, an arm only knows what its context holds: bare can't answer, the packet can", async () => {

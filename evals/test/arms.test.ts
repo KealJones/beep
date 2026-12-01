@@ -83,7 +83,7 @@ test("packet: the packet's search sits in the <packet> block ahead of the questi
 test("packet-tools: the packet's search is a real search_history call after the question, and running it again gives the same text", () => {
   const tools = { ...profile, packetAs: "tools" as const };
   const packet = buildPacket({ history: question.sessions, message: question.question, profile: tools });
-  const { messages, contextTokens, search } = firstMessages("packet-tools", question, profile);
+  const { messages, contextTokens, lookups } = firstMessages("packet-tools", question, profile);
   assertValidRequest(messages);
   assert.deepEqual(messages.map((m) => m.role), ["user", "user", "assistant", "user"]);
   const [head, asked, call, result] = messages;
@@ -97,7 +97,7 @@ test("packet-tools: the packet's search is a real search_history call after the 
   const output = ((result!.content as Anthropic.ContentBlockParam[])[0] as Anthropic.ToolResultBlockParam).content;
   assert.match(String(output), /Denver/);
   // The reader's own call with the same query gets the same text, from the same search the plain tool runs.
-  assert.equal(search!(question.question), output);
+  assert.equal(lookups!.search(question.question), output);
   assert.equal(searchHistory(question.sessions, question.question, tools, embedderFor(tools)), output);
   assert.ok(contextTokens > 0);
 });
