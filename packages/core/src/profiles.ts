@@ -94,6 +94,14 @@ export interface Profile {
   packetAs?: "block" | "tools";
   /** Units one search returns. */
   searchResults: number;
+  /**
+   * The model manages its own small window (Squiggle's AI-managed mode, core's turn.ts): told up front that its window
+   * is small, a budget line each round and a low-room note in tool results, the checkpoint tool, plan and done, and big
+   * tool outputs saved to a file. Every profile chains to a fresh context when a round won't fit; this adds the rest.
+   */
+  managed?: boolean;
+  /** With `managed`: one tool output bigger than this share of the window is saved whole and the model gets its start and end. */
+  outputShare?: number;
   /** Room kept for the model's answer, thinking included. */
   answerTokens: number;
   /** The compaction baseline folds history into a summary once the transcript passes this. */
@@ -154,6 +162,9 @@ export const PROFILES = {
     maxToolRounds: 3,
     packetAs: "tools",
     searchResults: 3,
+    // Off: a 200K window rarely fills in one turn, and Claude works through several steps in one context fine. Plan
+    // steps would cost a round trip each and drop the working context. Chaining still catches a turn that fills it.
+    managed: false,
     answerTokens: 4000,
     compactAt: 30_000,
   },
@@ -201,6 +212,9 @@ export const PROFILES = {
     maxToolRounds: 1,
     packetAs: "tools",
     searchResults: 1,
+    managed: true,
+    // A quarter of 6K: one `git show` of a big file can't take the window, and four results still fit beside the packet.
+    outputShare: 0.25,
     answerTokens: 600,
     compactAt: 2500,
   },

@@ -5,7 +5,7 @@
 
 import { PROFILES } from "./profiles.ts";
 import { CODE_PREFETCH_ID, PREFETCH_ID } from "./prompt.ts";
-import { toOpenAI, type ModelCall, type ModelReply, type Provider, type ReplyBlock } from "./providers.ts";
+import { ContextFullError, toOpenAI, type ModelCall, type ModelReply, type Provider, type ReplyBlock } from "./providers.ts";
 
 /** The part of a loaded Tilde model this uses. Core never imports Tilde: the web app loads it and passes it in. */
 export interface LocalModel {
@@ -154,6 +154,9 @@ export function localProvider(name: string, load: () => Promise<LocalModel>, { p
       queues.set(llm, run);
       return run;
     },
+    async count(req) {
+      return (await load()).items(toLFM3(req)).length;
+    },
   };
 }
 
@@ -175,7 +178,8 @@ async function answer(name: string, llm: LocalModel, req: ModelCall, profile?: s
 async function generate(name: string, llm: LocalModel, req: ModelCall, prompt: string, profile?: string): Promise<ModelReply> {
   const n = llm.items(prompt).length;
   const room = llm.model.ctx - n;
-  if (room < 16) throw new Error(tooBig(name, n, llm.model.ctx, req, profile));
+  // A ContextFullError, so core's turn loop carries on in a fresh context when its own count fell short.
+  if (room < 16) throw new ContextFullError(tooBig(name, n, llm.model.ctx, req, profile), n, llm.model.ctx);
   const maxTokens = Math.min(req.maxTokens, room);
   let out = 0;
   let text: string;

@@ -3,7 +3,7 @@
 // tool, so `compaction` stays the classic approach and `compaction-search` is the fair comparison.
 
 import type Anthropic from "@anthropic-ai/sdk";
-import { LAST_ROUND_NOTE, messagePrompt, replyTokens, searchHistory, withNote, estimateTokens, HISTORY_NOTICE, SEARCH_TOOL as CORE_SEARCH_TOOL, type Profile, type Session } from "@beep/core";
+import { messagePrompt, runTurn, searchHistory, estimateTokens, HISTORY_NOTICE, SEARCH_TOOL as CORE_SEARCH_TOOL, type Msg, type Profile, type ReplyBlock, type Session, type ToolDef } from "@beep/core";
 import { embedderFor } from "./embedder.ts";
 import type { Question } from "./longmemeval.ts";
 import { BilledError, costOf, type ModelClient, type ModelRequest } from "./model.ts";
@@ -109,10 +109,11 @@ export async function runArm(arm: ArmName, q: Question, cfg: ArmConfig): Promise
       const reader = arm === "compaction" ? { ...cfg, profile: { ...cfg.profile, maxToolRounds: 0 } } : cfg;
       // Told what the packet and bare arms are told: history was cut, and the tool (when there is one) reaches all of it.
       const note = SUMMARY_NOTE(reader.profile.maxToolRounds > 0);
-      return await readerLoop(reader, calls, [{ role: "user", content: `${note}\n\n${context}\n\n${ask(q)}` }], estimateTokens(`${note}\n\n${context}`), q);
+      return await readerLoop(reader, calls, [{ role: "user", content: `${note}\n\n${context}\n\n${ask(q)}` }], estimateTokens(`${note}\n\n${context}`), q, undefined, false);
     }
     const { messages, contextTokens, search } = firstMessages(arm, q, cfg.profile);
-    return await readerLoop(cfg, calls, messages, contextTokens, q, search);
+    // `full` is the goal post with the whole history, so it isn't held to the profile's window.
+    return await readerLoop(cfg, calls, messages, contextTokens, q, search, arm !== "full");
   } catch (err) {
     // Calls made before the failure were still paid for, so they go with the error. A new error each time,
     // since a shared summary's failure reaches two arms.
@@ -145,38 +146,39 @@ function summarize(q: Question, cfg: ArmConfig): Promise<{ context: string; call
   return made;
 }
 
-async function readerLoop(cfg: ArmConfig, calls: Call[], messages: Anthropic.MessageParam[], contextTokens: number, q: Question, search?: (query: string) => string): Promise<ArmResult> {
+/**
+ * The reader: core's runTurn, the loop the web chat runs, with the search tool and the profile's rounds. `windowed`
+ * holds it to the profile's window, so a round that won't fit carries on in a fresh context as in the app; the
+ * `full` and compaction arms aren't, since what they measure is a reader that has the whole history or the summary.
+ */
+async function readerLoop(cfg: ArmConfig, calls: Call[], messages: Anthropic.MessageParam[], contextTokens: number, q: Question, search?: (query: string) => string, windowed = true): Promise<ArmResult> {
   const { maxToolRounds } = cfg.profile;
-  let toolCalls = 0;
-  let retried = false;
-  for (let round = 0; ; round++) {
-    // As in the web chat's loop: an empty reply gets one more try with tools off, and a forced last round says so.
-    const canSearch = round < maxToolRounds && !retried;
-    // Once searches run out the tool stays defined, since earlier turns use it, but the model can only answer.
-    // A tool_use already in the messages (a prefetched lookup) needs the tool defined even with no searches left.
-    const defined = maxToolRounds > 0 || messages.some((m) => typeof m.content !== "string" && m.content.some((b) => b.type === "tool_use"));
-    const tools = defined ? { tools: [SEARCH_TOOL], toolChoice: canSearch ? ("auto" as const) : ("none" as const) } : {};
-    const sent = defined && !canSearch ? withNote(messages, LAST_ROUND_NOTE) : messages;
-    const res = await call(cfg, calls, { model: cfg.reader, system: SYSTEM, messages: sent, maxTokens: replyTokens(cfg.profile), purpose: "reader", ...tools });
-    if (!res.text.trim() && !res.toolCalls.length && defined && !retried) {
-      retried = true;
-      continue;
-    }
-    if (!res.toolCalls.length || !canSearch) return { answer: res.text, calls, contextTokens, toolCalls };
-    toolCalls += res.toolCalls.length;
-    messages = [
-      ...messages,
-      { role: "assistant", content: res.content },
-      {
-        role: "user",
-        content: res.toolCalls.map((tc) => ({
-          type: "tool_result" as const,
-          tool_use_id: tc.id,
-          content: (search ?? ((query: string) => searchHistory(q.sessions, query, cfg.profile, embedderFor(cfg.profile))))(String(tc.input.query ?? "")),
-        })),
-      },
-    ];
-  }
+  // Once searches run out the tool stays defined, since earlier turns use it, but the model can only answer.
+  // A tool_use already in the messages (a prefetched lookup) needs the tool defined even with no searches left.
+  const defined = maxToolRounds > 0 || messages.some((m) => typeof m.content !== "string" && m.content.some((b) => b.type === "tool_use"));
+  const run = search ?? ((query: string) => searchHistory(q.sessions, query, cfg.profile, embedderFor(cfg.profile)));
+  const out = await runTurn({
+    profile: windowed ? cfg.profile : { ...cfg.profile, contextWindow: Infinity },
+    system: SYSTEM,
+    messages: messages as Msg[],
+    request: ask(q),
+    tools: () => (defined ? [CORE_SEARCH_TOOL as ToolDef] : []),
+    maxRounds: maxToolRounds,
+    async call(req) {
+      const res = await call(cfg, calls, {
+        model: cfg.reader,
+        system: req.system,
+        messages: req.messages as Anthropic.MessageParam[],
+        // core's replyTokens, the app's answer cap.
+        maxTokens: req.maxTokens,
+        purpose: "reader",
+        ...(req.tools ? { tools: req.tools as unknown as Anthropic.Tool[], toolChoice: req.toolChoice ?? ("auto" as const) } : {}),
+      });
+      return { content: res.content as ReplyBlock[], stop_reason: res.toolCalls.length ? "tool_use" : "end_turn" };
+    },
+    runTool: async (c) => (c.name === SEARCH_TOOL.name ? { output: run(String(c.input.query ?? "")) } : { output: `No tool named ${c.name}.`, isError: true }),
+  });
+  return { answer: out.answer.trim(), calls, contextTokens, toolCalls: out.toolCalls };
 }
 
 async function call(cfg: ArmConfig, calls: Call[], req: ModelRequest) {
