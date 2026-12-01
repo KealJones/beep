@@ -48,11 +48,19 @@ export function siteRule(p: Permissions, host: string | null): Rule | undefined 
   return undefined;
 }
 
-/** Shell commands that delete or overwrite files. Appending (>>) and writing to /tmp or /dev/null don't count. */
+/**
+ * Package installs, which download code and run its install scripts (in real Node's container): npm/pnpm/yarn install,
+ * ci, add, update, dlx, a bare `yarn`, and npx or npm exec told to fetch a package (-y, --yes, -p, --package before
+ * the package's name). Erring toward asking: `npm test -- --grep install` asks too.
+ */
+export const INSTALLS =
+  /\b(npm|pnpm|yarn)\b[^;&|\n]*?\s(install|i|ci|add|update|upgrade|up|rebuild|dlx)(?=\s|$|[;&|)])|\byarn\s*($|[;&|)])|\b(npx|pnpx|npm\s+(exec|x))(\s+-\S+)*?\s+(-y|--yes|-p|--package)(?=[\s=]|$)/;
+
+/** Shell commands that delete or overwrite files, or install packages. Appending (>>) and writing to /tmp or /dev/null don't count. */
 export function risky(tool: string, input: Record<string, unknown>): boolean {
   if (tool !== "bash") return false;
   const cmd = String(input.command ?? "");
-  return /\b(rm|rmdir|mv|truncate|shred)\b|\bsed\s+(-\w*\s+)*-i|(^|[^>&\d])>(?![>&])\s*(?!\/tmp\/|\/dev\/null)\S/.test(cmd);
+  return /\b(rm|rmdir|mv|truncate|shred)\b|\bsed\s+(-\w*\s+)*-i|(^|[^>&\d])>(?![>&])\s*(?!\/tmp\/|\/dev\/null)\S/.test(cmd) || INSTALLS.test(cmd);
 }
 
 /** Whether one tool call may run, must be asked about, or is refused. */

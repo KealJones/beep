@@ -193,6 +193,9 @@ dialog::backdrop { background: rgb(0 0 0 / 0.35); backdrop-filter: blur(2px); }
 dialog h2 { margin: 0 0 14px; font-size: 1.1rem; }
 dialog label { display: block; font-size: 0.85rem; font-weight: 600; margin-top: 12px; }
 dialog input, dialog select, dialog textarea { display: block; width: 100%; margin-top: 5px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--bg); font-weight: 400; }
+dialog label.check { display: flex; align-items: center; gap: 8px; }
+dialog label.check input { display: inline-block; width: auto; margin: 0; }
+#real-node-reload { margin-top: 8px; }
 dialog h3 { margin: 20px 0 0; padding-top: 14px; border-top: 1px solid var(--line); font-size: 0.95rem; }
 dialog a { color: var(--accent); }
 .gh-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }

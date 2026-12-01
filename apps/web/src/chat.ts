@@ -303,7 +303,7 @@ async function gated(name: string, input: Record<string, unknown>, perms: Permis
     if (r !== "ask") return r === "allow";
     return Boolean(await opts.approve?.({ tool: "github_write", ...ask }));
   };
-  return runTool(name, input, { ...ctx, approve: opts.approve ? askGitHub : undefined });
+  return runTool(name, input, { ...ctx, signal: opts.signal, approve: opts.approve ? askGitHub : undefined });
 }
 
 interface Block {
