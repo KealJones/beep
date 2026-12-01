@@ -1,6 +1,8 @@
 // Voice calls: the browser's speech recognition listens, Kokoro (a small voice model, run in the browser) speaks,
 // and talking over a reply stops it. The pure helpers at the top are what the tests check.
 
+import * as Sounds from "./sounds.ts";
+
 /** Kokoro voices worth offering, best first; "builtin" is the browser's own voice. */
 export const VOICES: Record<string, string> = {
   af_heart: "Heart (US)",
@@ -269,6 +271,7 @@ export function startCall(opts: CallOptions): () => void {
   const signal = stop.signal;
   const audio = new AudioContext();
   void audio.resume();
+  Sounds.unlock();
   speechSynthesis.speak(new SpeechSynthesisUtterance("")); // unlocks the built-in voice on iPhone
   let tooSlow = false;
   /** Said once, the next time the call is listening. */
@@ -286,6 +289,7 @@ export function startCall(opts: CallOptions): () => void {
       opts.state("loading", "loading the voice, about 90 MB the first time");
       await loadKokoro((pct) => opts.state("loading", `loading the voice, ${pct}%`));
     }
+    if (!signal.aborted) Sounds.ready();
     while (!signal.aborted) {
       opts.state("listening", notice || (voiceError && opts.voice() !== "builtin" ? "(Kokoro didn't load, using this device's voice)" : undefined));
       notice = "";
@@ -420,6 +424,7 @@ export function startCall(opts: CallOptions): () => void {
     stop.abort();
     speechSynthesis.cancel();
     void audio.close();
+    Sounds.hungUp();
   };
 }
 

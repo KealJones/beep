@@ -11,6 +11,7 @@ import * as GH from "./github.ts";
 import { clearFiles, FILES_KEY, homeFiles, replaceHome, warmShell } from "./tools.ts";
 import { dayName, topics } from "./topics.ts";
 import { loadEmbedder } from "./embedder.ts";
+import * as Sounds from "./sounds.ts";
 import type { Embed } from "@beep/core";
 
 // The evals' embedding veto runs here too. Loading starts now; a send waits for it, and a failed load is retried next send.
@@ -906,6 +907,7 @@ async function ask(message: string, voice = false, signal?: AbortSignal): Promis
     settings.showModal();
     return null;
   }
+  Sounds.beepIfNew(() => JSON.stringify([history, message]));
   setStatus("");
   if (!voice) input.value = "";
   sync();
