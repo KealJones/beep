@@ -30,7 +30,7 @@ Three packet variants run only when `--arms` names them. Each changes one thing,
 
 End-to-end evals have to match the app, or they measure something nobody runs. These are the known gaps, each one explicit until it's closed:
 
-- **System prompt:** the reader gets `arms.ts`' `SYSTEM`, not the web chat's, which also describes its bash shell and web tools and asks for a texting tone.
+- **System prompt:** the reader gets `arms.ts`' `SYSTEM`, not the web chat's, which also describes its bash shell and web tools, has the git rule for repos under /repos (check `git status` before starting, commit after each working step, push to the agent/ branch), and asks for a texting tone.
 - **Tools:** the reader is offered `search_history` only. The web chat also offers `bash`, `find_code`, `web_search` and `web_fetch`. LongMemEval has no files, so the app wouldn't prefetch `find_code` here either.
 - **Model:** the reader defaults to Claude Haiku 5.5; the web chat lets you pick, Sonnet first.
 - **Rounds:** the reader gets the profile's `maxToolRounds` searches (3 on claude); the web chat has no round cap (only its hourly spending cap and the stop button). Both retry an empty answer once with tools off and end a forced last round with core's `LAST_ROUND_NOTE`.
