@@ -47,7 +47,7 @@ The full log, with dates and what each decision replaced, is in [decisions.md](d
 5. **Small-model track.** About 3K-token packets, free model paths first.
 6. **Mac app.** Last, only if the web app hits a wall.
 
-After a week of real use: real-time sorting, the welcome-back message and sidebar, auto-captured rules, side threads, resurfacing, automatic merge and split, retroactive corrections.
+After a week of real use: real-time sorting, auto-captured rules, resurfacing, automatic merge and split, retroactive corrections. Side threads, hooks, the sidebar with status pages, and the welcome-back note are built.
 
 ## Who builds what
 
@@ -63,4 +63,4 @@ After a week of real use: real-time sorting, the welcome-back message and sideba
 
 ## Biggest risk
 
-Sorter accuracy, and "where we left off" labels drifting. Prove the sorter on real transcripts before building the welcome-back message and sidebar.
+Sorter accuracy, and "where we left off" labels drifting. The welcome-back note and the sidebar's status pages were built before the sorter was proven on real transcripts, on the reply model's own names and status lines; how often those drift or fragment isn't measured yet.

@@ -132,13 +132,13 @@ test("every arm but classic compaction gets the web chat's tools, and once searc
     model.calls = [];
     await runEval([question], { ...opts(model), arms: [arm] });
     const readers = model.calls.filter((c) => c.purpose === "reader");
-    assert.ok(readers.every((c) => c.tools === READER_TOOLS && c.system === readerSystem(question, READER_TOOLS)), `${arm} reads with the web chat's tools and prompt`);
+    assert.ok(readers.every((c) => c.tools === READER_TOOLS && c.system === readerSystem(question, READER_TOOLS, PROFILES.claude)), `${arm} reads with the web chat's tools and prompt`);
     // core's lookup tools are in it (search_files too, though LongMemEval has no files).
     assert.ok(readers.every((c) => LOOKUP_TOOLS.every((t) => c.tools!.some((r) => r.name === t.name))), `${arm} gets core's lookup tools`);
   }
   model.calls = [];
   await runEval([question], { ...opts(model), arms: ["compaction"] });
-  assert.ok(model.calls.filter((c) => c.purpose === "reader").every((c) => !c.tools && c.system === readerSystem(question, [])), "classic compaction has only its summary, and a prompt that names no tools");
+  assert.ok(model.calls.filter((c) => c.purpose === "reader").every((c) => !c.tools && c.system === readerSystem(question, [], PROFILES.claude)), "classic compaction has only its summary, and a prompt that names no tools");
 
   // A reader that never stops searching: the last round keeps the tool defined but allows no more calls.
   const greedy = new (class extends StandIn {

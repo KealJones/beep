@@ -289,7 +289,7 @@ function readerInput(q: Question, profile: Profile): { first: number; withSearch
   const { messages, lookups } = firstMessages("packet", q, profile);
   const text = messages.map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content))).join("\n");
   const tools = profile.maxToolRounds > 0 ? READER_TOOLS : [];
-  const first = estimateTokens(readerSystem(q, tools) + (tools.length ? JSON.stringify(tools) : "") + text);
+  const first = estimateTokens(readerSystem(q, tools, profile) + (tools.length ? JSON.stringify(tools) : "") + text);
   if (profile.maxToolRounds <= 0) return { first, withSearch: first };
   const find = lookups?.search ?? ((query: string, limit = profile.searchResults) => searchHistory(q.sessions, query, { ...profile, searchResults: limit }, embedderFor(profile)));
   const gaps = Array.from({ length: Math.max(1, profile.searchResults) }, () => q.question);

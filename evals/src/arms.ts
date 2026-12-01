@@ -3,7 +3,7 @@
 // tools (core's lookups among them), so `compaction` stays the classic approach and `compaction-search` is the fair comparison.
 
 import type Anthropic from "@anthropic-ai/sdk";
-import { LAST_ROUND_NOTE, messagePrompt, RECALL_HINT, systemPrompt, turnLookups, withNote, estimateTokens, HISTORY_NOTICE, type Profile, type Session, type TurnLookups } from "@beep/core";
+import { LAST_ROUND_NOTE, messagePrompt, RECALL_HINT, sessionTime, splitTopics, systemPrompt, topicSystem, turnLookups, withNote, estimateTokens, HISTORY_NOTICE, type Profile, type Session, type TurnLookups } from "@beep/core";
 import { embedderFor } from "./embedder.ts";
 import type { Question } from "./longmemeval.ts";
 import { BilledError, costOf, type ModelClient, type ModelRequest } from "./model.ts";
@@ -54,9 +54,11 @@ export interface ArmResult {
 
 /**
  * The reader's system prompt: core's systemPrompt, as the web chat builds it, for the tools the request offers (none
- * says nothing about tools) and the question's date where the web chat puts today's.
+ * says nothing about tools) and the question's date where the web chat puts today's, with the topics note when the
+ * profile names topics (messagePrompt adds it the same way in the app).
  */
-export const readerSystem = (q: Question, tools: readonly { name: string }[]) => systemPrompt({ tools, today: q.date });
+export const readerSystem = (q: Question, tools: readonly { name: string }[], profile: { topics?: boolean; statuses?: boolean }) =>
+  topicSystem(systemPrompt({ tools, today: q.date }), profile);
 
 export const SUMMARY_NOTE = (canSearch: boolean, recallHint = false) =>
   `Earlier chat history was summarized to fit, and the summary may leave details out.${canSearch ? ` The search_history tool can reach all of it.${recallHint ? ` ${RECALL_HINT}` : ""}` : ""}`;
@@ -79,7 +81,9 @@ export function firstMessages(
       // core's messagePrompt with the profile as is: exactly what the web chat sends, which builds a packet on every
       // message (no switchAt fallback to the whole chat) with its lookups inside the <packet> block.
       // The system prompt is set per request in the reader loop, from the tools that request offers.
-      const lookups = messagePrompt({ system: "", history: q.sessions, message: q.question, profile, embed: embedderFor(profile) });
+      // The topic list is judged at the question's date, as the app judges it at the time of the message. The welcome
+      // back runs as in the app, timing the gap from the newest session's date (the app passes its last message's time).
+      const lookups = messagePrompt({ system: "", history: q.sessions, message: q.question, profile, embed: embedderFor(profile), topics: { now: sessionTime({ id: q.date }), welcome: {} } });
       const { tokens, prompt } = lookups;
       return { messages: [...prompt.messages, ...prompt.prefetch] as Anthropic.MessageParam[], contextTokens: tokens, lookups };
     }
@@ -162,12 +166,14 @@ async function readerLoop(cfg: ArmConfig, calls: Call[], messages: Anthropic.Mes
     const defined = maxToolRounds > 0 || messages.some((m) => typeof m.content !== "string" && m.content.some((b) => b.type === "tool_use"));
     const tools = defined ? { tools: READER_TOOLS, toolChoice: canSearch ? ("auto" as const) : ("none" as const) } : {};
     const sent = defined && !canSearch ? withNote(messages, LAST_ROUND_NOTE) : messages;
-    const res = await call(cfg, calls, { model: cfg.reader, system: readerSystem(q, defined ? READER_TOOLS : []), messages: sent, maxTokens: MAX_OUTPUT, purpose: "reader", ...tools });
-    if (!res.text.trim() && !res.toolCalls.length && defined && !retried) {
+    // The hidden topics line (when the profile names topics) comes off the answer before it's judged, with the app's own splitTopics.
+    const res = await call(cfg, calls, { model: cfg.reader, system: readerSystem(q, defined ? READER_TOOLS : [], cfg.profile), messages: sent, maxTokens: MAX_OUTPUT, purpose: "reader", ...tools });
+    const answer = splitTopics(res.text).reply;
+    if (!answer.trim() && !res.toolCalls.length && defined && !retried) {
       retried = true;
       continue;
     }
-    if (!res.toolCalls.length || !canSearch) return { answer: res.text, calls, contextTokens, toolCalls };
+    if (!res.toolCalls.length || !canSearch) return { answer, calls, contextTokens, toolCalls };
     toolCalls += res.toolCalls.length;
     const results = [];
     for (const tc of res.toolCalls) {

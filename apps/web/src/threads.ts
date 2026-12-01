@@ -5,7 +5,7 @@
 // "Wrap up" writes a short record of what was decided and done, which shows in the main chat and joins its packets.
 // Threads never wrapped up are listed in every main-chat packet as loose ends.
 
-import { messagePrompt, ruleSources, systemPrompt, toolDefs, type Session, type Turn } from "@beep/core";
+import { messagePrompt, ruleSources, splitTopics, systemPrompt, toolDefs, type Session, type Turn } from "@beep/core";
 import { ATTACHED, attachedNote, dayLabel, PROFILE, reviewTurn, runModel, trimSteps, turnProfile, withAttachments, type TurnOptions, type Step } from "./chat.ts";
 import { fileIndex, type ToolContext } from "./tools.ts";
 
@@ -93,19 +93,25 @@ export async function sendThreadTurn(thread: Thread, history: Session[], others:
   // Open loops stay quiet here, since a thread stays on its one topic.
   const profile = turnProfile(opts, 0);
   const desk = opts.jobs?.at(thread.id);
-  const { packet, sent, prompt, search, registers, resolve } = messagePrompt({ system: threadSystem(thread, opts.model, today, history), history: searchable, message, profile, embed: opts.embed, jobs: desk?.report().text, mutedRules: opts.mutedRules, loops: { ...opts.loops, quiet: true }, notes: opts.notes, files: await fileIndex(opts.disk, opts.store) });
-  // With no current session the packet sends no recent turns; the thread's own go in ahead of the message instead.
-  const messages: unknown[] = [...prompt.messages.slice(0, -1), ...thread.turns, prompt.messages.at(-1)];
+  const topics = { marks: opts.topicMarks, settings: opts.topicSettings, now: (opts.now ?? new Date()).getTime() };
+  const { packet, sent, prompt, search, registers, resolve } = messagePrompt({ system: threadSystem(thread, opts.model, today, history), history: searchable, message, profile, embed: opts.embed, jobs: desk?.report().text, mutedRules: opts.mutedRules, loops: { ...opts.loops, quiet: true }, notes: opts.notes, files: await fileIndex(opts.disk, opts.store), topics });
+  // With no current session the packet sends no recent turns; the thread's own go in ahead of the message instead,
+  // as role and content only (saved turns carry topics, which the API refuses).
+  const own = thread.turns.map(({ role, content }) => ({ role, content }));
+  const messages: unknown[] = [...prompt.messages.slice(0, -1), ...own, prompt.messages.at(-1)];
   withAttachments(messages, opts.attachments);
   messages.push(...prompt.prefetch);
   const toolCtx: ToolContext = { history: searchable, profile, store: opts.store, disk: opts.disk, fetch: opts.fetch, embed: opts.embed, search, registers, resolve, said: ruleSources(thread.turns, message), jobs: desk };
   const first = [...messages];
-  const { answer, steps } = await reviewTurn(await runModel(prompt.system, messages, opts, toolCtx), { rules: packet.rules, message, system: prompt.system, messages: first, opts, toolCtx });
+  const run = await reviewTurn(await runModel(prompt.system, messages, opts, toolCtx), { rules: packet.rules, message, system: prompt.system, messages: first, opts, toolCtx });
+  const { steps } = run;
+  const { reply: answer, topics: named } = splitTopics(run.answer);
   if (!thread.title) thread.title = clip(message.replace(/\s+/g, " "), 60);
   // Talking again in a wrapped thread reopens it; the next wrap-up writes a new record.
   delete thread.wrap;
   delete thread.after;
-  thread.turns.push({ role: "user", content: message + attachedNote(opts.attachments) }, { role: "assistant", content: answer });
+  // The turn keeps its own day, so its topics count from when it was said, not from when the thread started.
+  thread.turns.push({ role: "user", content: message + attachedNote(opts.attachments), date: today, ...(named && { topics: named }) }, { role: "assistant", content: answer });
   desk?.done();
   // The thread keeps trimmed copies; the caller saves the whole records (Files.saveSteps) for GitHub.
   if (steps.length) (thread.steps ??= {})[thread.turns.length - 2] = trimSteps(steps);

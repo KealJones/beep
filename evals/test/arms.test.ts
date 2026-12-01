@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type Anthropic from "@anthropic-ai/sdk";
-import { buildPacket, LAST_ROUND_NOTE, NO_FILES, PREFETCH_ID, PREFETCH_NOTE, PROFILES, recall, RECALL_HINT, searchHistory, TRUST_NOTE, type Session } from "@beep/core";
+import { buildPacket, LAST_ROUND_NOTE, messagePrompt, NO_FILES, PREFETCH_ID, PREFETCH_NOTE, PROFILES, recall, RECALL_HINT, searchHistory, sessionTime, TRUST_NOTE, type Session } from "@beep/core";
 import type { Question } from "../src/longmemeval.ts";
 import { firstMessages, readerSystem } from "../src/arms.ts";
 import { embedderFor } from "../src/embedder.ts";
@@ -136,7 +136,7 @@ test("every packet reader request stays valid through search rounds, block or to
         if (maxToolRounds) assert.deepEqual(r.tools, READER_TOOLS);
         else assert.ok(!r.tools && !JSON.stringify(r.messages).includes("tool_use"));
         // The web chat's system prompt for what's offered: with no tools, it mentions none.
-        assert.equal(r.system, readerSystem(question, maxToolRounds ? READER_TOOLS : []));
+        assert.equal(r.system, readerSystem(question, maxToolRounds ? READER_TOOLS : [], profile));
         assert.equal(/tools/.test(r.system), maxToolRounds > 0);
       }
       if (maxToolRounds) assert.equal(readers.at(-1)!.toolChoice, "none");
@@ -258,4 +258,44 @@ test("the eval reader gets core's recall tool beside search_history, and each ga
     assert.ok(!JSON.stringify(readers[0]!.messages).includes(RECALL_HINT), arm);
     assert.ok(JSON.stringify(firstMessages(arm, question, { ...profile, recallHint: true }).messages).includes(RECALL_HINT), arm);
   }
+});
+
+class Tags extends EstimatingModel {
+  reqs: ModelRequest[] = [];
+  override async complete(req: ModelRequest): Promise<ModelResponse> {
+    this.reqs.push(req);
+    const res = await super.complete(req);
+    if (req.purpose !== "reader") return res;
+    const text = "Denver.\n<topics>family / sister move</topics>";
+    return { ...res, text, toolCalls: [], content: [{ type: "text", text }] };
+  }
+}
+
+test("the eval reader gets the app's topics note and topic list, and its topics line comes off before judging", async () => {
+  // A history whose user turns were tagged, as the web chat saves them.
+  const tagged: Question = { ...question, sessions: question.sessions.map((s) => (s.id === "a" ? { ...s, turns: [{ ...s.turns[0]!, topics: ["family / sister move"] }, s.turns[1]!] } : s)) };
+  const model = new Tags(false);
+  const [answer] = await runEval([tagged], { model, arms: ["packet", "bare"], reader: "claude-haiku-5-5", judgeModel: "claude-opus-5-5", profile, concurrency: 1 });
+  assert.ok(!answer!.error, answer!.error);
+  assert.equal(answer!.answer, "Denver.");
+  const readers = model.reqs.filter((r) => r.purpose === "reader");
+  for (const r of readers) assert.equal(r.system, readerSystem(tagged, READER_TOOLS, profile), "every arm, the same system prompt, with the topics note");
+  assert.match(readers[0]!.system!, /<topics>area \/ thread/);
+  assert.match(text(readers[0]!.messages[0]!), /Topic list \(area \/ thread\):\nOther areas: family/);
+  // The judge reads the stripped answer.
+  const judge = model.reqs.find((r) => r.purpose === "judge")!;
+  assert.doesNotMatch(JSON.stringify(judge.messages), /<topics>/);
+  // The same list the web chat would send for this history at the question's date.
+  const app = messagePrompt({ system: "", history: tagged.sessions, message: tagged.question, profile, embed: embedderFor(profile), topics: { now: sessionTime({ id: tagged.date }) } });
+  assert.equal(text(readers[0]!.messages[0]!), text(app.prompt.messages[0]!));
+});
+
+test("the eval packet arm sends the app's welcome back after a long gap, timed from the newest session", () => {
+  // A history whose last tagged thread is still active at the question's date, with a status line.
+  const sessions = question.sessions.map((s) => (s.id === "a" ? { ...s, date: "2023/05/27 (Sat) 09:00", turns: [{ ...s.turns[0]!, topics: ["family / sister move: moving to Denver next month"] }, s.turns[1]!] } : s));
+  const tagged: Question = { ...question, sessions };
+  const [msg] = firstMessages("packet", tagged, profile).messages;
+  assert.match(text(msg!), /Welcome back: the user's last message was 3 days ago\.[\s\S]*- family \/ sister move: moving to Denver next month/);
+  const app = messagePrompt({ system: "", history: sessions, message: tagged.question, profile, embed: embedderFor(profile), topics: { now: sessionTime({ id: tagged.date }), welcome: { lastAt: sessionTime(sessions.at(-1)!) } } });
+  assert.equal(text(msg!), text(app.prompt.messages[0]!), "the same packet the web chat sends when its last message was then");
 });

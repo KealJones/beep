@@ -11,6 +11,7 @@ import { fileSearch, FILES_TOOL, searchFiles, type FileIndex, type FileSearchInp
 import type { SymbolItem } from "./symbols.ts";
 import { estimateTokens } from "./text.ts";
 import { JOBS_PREFETCH_ID, JOBS_TOOL } from "./jobs.ts";
+import { sessionTime, topicList, topicSystem, topicTree, welcomeBack, type TopicOptions, type Welcome, type WelcomeOptions } from "./topics.ts";
 
 export interface PromptParts {
   system: string;
@@ -42,7 +43,8 @@ export function assemblePrompt({ system, packet, recentTurns, message }: PromptP
   // Back-to-back turns from the same role are fine: the API joins them into one.
   return {
     system,
-    messages: [{ role: "user", content: `<packet>\n${packet}\n</packet>` }, ...recentTurns, { role: "user", content: message }],
+    // Only role and content: saved turns carry fields (like topics) the API refuses.
+    messages: [{ role: "user", content: `<packet>\n${packet}\n</packet>` }, ...recentTurns.map(({ role, content }) => ({ role, content })), { role: "user", content: message }],
     prefetch: [],
   };
 }
@@ -98,6 +100,11 @@ export interface MessagePromptInput extends Omit<BuildPacketInput, "code"> {
    * way the packet's lookups are, in either packet form. Never in the block: it's command output, not packet.
    */
   jobs?: string;
+  /**
+   * For the topic list, when the profile names topics: the user's done marks, the time and the settings (topics.ts).
+   * With `welcome` and `now`, on a profile with status lines, a long gap since the last message adds the welcome back.
+   */
+  topics?: Omit<TopicOptions, "embed"> & { welcome?: WelcomeOptions };
 }
 
 /**
@@ -255,6 +262,8 @@ export interface MessagePromptResult extends TurnLookups {
   prompt: AssembledPrompt;
   /** Definitions the model was handed, in the block or through search_files. */
   codeItems: SymbolItem[];
+  /** The welcome back added to the packet, when there was one. */
+  welcome?: Welcome;
 }
 
 /**
@@ -262,7 +271,16 @@ export interface MessagePromptResult extends TurnLookups {
  * older, then the recent turns and the message. With profile.packetAs "tools", the packet's lookups are real tool
  * calls in `prompt.prefetch` (search_history, and search_files when the message names code) instead of sections of the block.
  */
-export function messagePrompt({ system, sendAs, note, jobs, files: index, ...input }: MessagePromptInput): MessagePromptResult {
+export function messagePrompt({ system: base, sendAs, note: extra, topics, jobs, files: index, ...input }: MessagePromptInput): MessagePromptResult {
+  // With profile.topics the model names each message's topics on a hidden last line, reusing the packet's list.
+  // With profile.statuses each name carries a status line, and a long gap since the last message adds a welcome back.
+  const system = topicSystem(base, input.profile);
+  const { welcome: welcomeOptions, ...treeOptions } = topics ?? {};
+  const tree = input.profile.topics ? topicTree(input.history, { ...treeOptions, embed: input.embed }) : undefined;
+  const list = tree ? topicList(tree, {}, input.profile.statuses) : "";
+  const lastAt = welcomeOptions?.lastAt ?? Math.max(-Infinity, ...input.history.filter((s) => s.turns.length).map((s) => sessionTime(s) ?? -Infinity));
+  const welcome = tree && input.profile.statuses && welcomeOptions && topics?.now !== undefined && lastAt > -Infinity ? welcomeBack(tree, topics.now, { ...welcomeOptions, lastAt }) : undefined;
+  const note = [extra, list, welcome?.text].filter(Boolean).join("\n\n") || undefined;
   const tools = input.profile.packetAs === "tools" && input.profile.maxToolRounds > 0;
   // In tools mode the code lookup is its own call, so the block gets no Code section.
   // One view for the packet and this turn's tools, so the registers are read once and both see the same turn.
@@ -279,7 +297,7 @@ export function messagePrompt({ system, sendAs, note, jobs, files: index, ...inp
     const block = [packetEmpty(packet.text) ? "" : packet.text, note ?? ""].filter(Boolean).join("\n\n");
     const prompt = assemblePrompt({ system, packet: block, recentTurns: packet.recentTurns, message });
     if (!block) prompt.messages.shift();
-    return withCalls(packet, block, block ? packet.tokens : 0, jobsCall, prompt, lookups, packet.code);
+    return withCalls(packet, block, block ? packet.tokens : 0, jobsCall, prompt, lookups, packet.code, welcome);
   }
 
   // Search runs whenever the packet would have searched and there's older history to search: an empty result is the
@@ -295,13 +313,13 @@ export function messagePrompt({ system, sendAs, note, jobs, files: index, ...inp
   const block = [head, note ?? ""].filter(Boolean).join("\n\n");
   const prompt = assemblePrompt({ system, packet: block, recentTurns: packet.recentTurns, message });
   if (!block) prompt.messages.shift();
-  return withCalls(packet, block, estimateTokens(block), [...calls, ...jobsCall], prompt, lookups, lookup?.items ?? []);
+  return withCalls(packet, block, estimateTokens(block), [...calls, ...jobsCall], prompt, lookups, lookup?.items ?? [], welcome);
 }
 
 /** The result with `calls` as one round of tool calls after the message, and in `sent` as text. */
 function withCalls(
   packet: Packet, block: string, blockTokens: number, calls: MessagePromptResult["prefetched"], prompt: AssembledPrompt,
-  lookups: TurnLookups, codeItems: SymbolItem[],
+  lookups: TurnLookups, codeItems: SymbolItem[], welcome?: Welcome,
 ): MessagePromptResult {
   if (calls.length)
     prompt.prefetch = [
@@ -310,5 +328,5 @@ function withCalls(
     ];
   const flat = calls.map((c) => `${c.name}${c.input.query === undefined ? "" : ` "${c.input.query}"`} returned:\n${c.result}`);
   const sent = [block, ...flat].filter(Boolean).join("\n\n");
-  return { ...lookups, packet, sent, tokens: blockTokens + (flat.length ? estimateTokens(flat.join("\n\n")) : 0), block, prefetched: calls, prompt, codeItems };
+  return { ...lookups, packet, sent, tokens: blockTokens + (flat.length ? estimateTokens(flat.join("\n\n")) : 0), block, prefetched: calls, prompt, codeItems, welcome };
 }

@@ -5,6 +5,10 @@
 export interface Turn {
   role: "user" | "assistant";
   content: string;
+  /** On a user turn: what the reply model said it was about, as `area / thread` names (topics.ts). */
+  topics?: string[];
+  /** The turn's own day, like "2026/11/30 (Mon)", where its session's date doesn't say: side-thread turns carry it. */
+  date?: string;
 }
 
 export interface Session {

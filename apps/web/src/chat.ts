@@ -1,7 +1,7 @@
 // One chat turn: build the packet from history, send it to Claude, and add both turns to history.
 // No DOM here, so the test can run it in Node with a fake fetch.
 
-import { estimateTokens, hooksIn, LAST_ROUND_NOTE, messagePrompt, parseHook, PROFILES, REMEMBER_TOOL, REVIEW_MODEL, reviewNote, reviewRequest, REVISE_NOTE, ruleSources, systemPrompt, withNote, type CostCall, type Embed, type Hook, type Jobs, type LoopMarks, type Note, type Profile, type Session } from "@beep/core";
+import { estimateTokens, hooksIn, LAST_ROUND_NOTE, messagePrompt, parseHook, PROFILES, REMEMBER_TOOL, REVIEW_MODEL, reviewNote, reviewRequest, REVISE_NOTE, ruleSources, splitTopics, systemPrompt, withNote, type CostCall, type Embed, type Hook, type Jobs, type LoopMarks, type Note, type Profile, type Session, type TopicMark, type TopicSettings, type Welcome, type WelcomeOptions } from "@beep/core";
 import { bashRule, costOf, usageOf, decide, DEFAULT_PERMISSIONS, githubRule, offeredTools, siteOf, spentLastHour, type Permissions, type Spend, type Usage } from "./permissions.ts";
 import { fileIndex, filesLabel, gapList, runTool, toolDefs, type ToolContext } from "./tools.ts";
 
@@ -84,6 +84,12 @@ export interface TurnOptions {
   jobs?: Jobs;
   /** Shows a background job's ask (a GitHub write) where it survives the chat being redrawn, until `signal` aborts. */
   approveJob?: (jobId: string, ask: Ask, signal: AbortSignal) => Promise<boolean>;
+  /** Threads the user marked done or reopened from the sidebar, for the packet's topic list. */
+  topicMarks?: TopicMark[];
+  /** When threads go quiet and get archived; core's TOPIC_SETTINGS when left out. */
+  topicSettings?: Partial<TopicSettings>;
+  /** Turns on the welcome back after a long gap: when the last message went out, the gap, and last time's wildcard. */
+  welcome?: WelcomeOptions;
 }
 
 /** A file sent with a message: base64 data, as the Messages API takes it. */
@@ -166,6 +172,8 @@ export interface TurnResult {
   calls: CostCall[];
   /** Tokens of packet and raw turns sent in place of the history. */
   context: number;
+  /** The welcome back the packet carried, when it carried one. */
+  welcome?: Welcome;
 }
 
 /** Sends one message. Only changes `history` once the answer is back, so a failed call loses nothing. */
@@ -178,21 +186,25 @@ export async function sendTurn(history: Session[], message: string, opts: TurnOp
   const system = systemPrompt({ tools: toolDefs(opts.model), today, notes: opts.voice ? [VOICE_NOTE] : [] });
   // core's messagePrompt, the code the evals run: a packet that found nothing older isn't sent at all.
   const desk = opts.jobs?.at("main");
-  const { packet, block, prefetched, tokens, prompt, search, registers, resolve } = messagePrompt({ system, history: searchable, message, profile, currentSessionId: today, embed: opts.embed, note: opts.note, jobs: desk?.report().text, mutedRules: opts.mutedRules, loops: opts.loops, notes: opts.notes, files: await fileIndex(opts.disk, opts.store) });
+  const topics = { marks: opts.topicMarks, settings: opts.topicSettings, now: (opts.now ?? new Date()).getTime(), welcome: opts.welcome };
+  const { packet, block, prefetched, tokens, prompt, search, registers, resolve, welcome } = messagePrompt({ system, history: searchable, message, profile, currentSessionId: today, embed: opts.embed, note: opts.note, jobs: desk?.report().text, mutedRules: opts.mutedRules, loops: opts.loops, notes: opts.notes, files: await fileIndex(opts.disk, opts.store), topics });
   const messages: unknown[] = [...prompt.messages];
   withAttachments(messages, opts.attachments);
   messages.push(...prompt.prefetch);
   const toolCtx: ToolContext = { history: searchable, profile, store: opts.store, disk: opts.disk, fetch: opts.fetch, embed: opts.embed, search, registers, resolve, said: ruleSources(history.flatMap((s) => s.turns), message), jobs: desk };
   const first = [...messages];
-  const { answer, steps, calls } = await reviewTurn(await runModel(prompt.system, messages, opts, toolCtx), { rules: packet.rules, message, system: prompt.system, messages: first, opts, toolCtx });
+  const run = await reviewTurn(await runModel(prompt.system, messages, opts, toolCtx), { rules: packet.rules, message, system: prompt.system, messages: first, opts, toolCtx });
+  const { steps, calls } = run;
+  // The hidden topics line comes off before the reply is shown, saved, synced or read aloud; its names go on the user turn.
+  const { reply: answer, topics: named } = splitTopics(run.answer);
   // What stood in for the history: the packet and the turns sent raw (the cost meter takes these out for a classic chat).
   const context = tokens + packet.recentTurns.reduce((n, t) => n + estimateTokens(t.content), 0);
 
   let session = history.find((s) => s.id === today);
   if (!session) history.push((session = { id: today, date: today, turns: [] }));
-  session.turns.push({ role: "user", content: message + attachedNote(opts.attachments) }, { role: "assistant", content: answer });
+  session.turns.push({ role: "user", content: message + attachedNote(opts.attachments), ...(named && { topics: named }) }, { role: "assistant", content: answer });
   desk?.done();
-  return { answer, packet: block, prefetch: prefetchSteps(prefetched), packetTokens: tokens, rawTurns: packet.recentTurns.length, sessionId: today, turn: session.turns.length - 2, steps, calls, context };
+  return { answer, packet: block, prefetch: prefetchSteps(prefetched), packetTokens: tokens, rawTurns: packet.recentTurns.length, sessionId: today, turn: session.turns.length - 2, steps, calls, context, ...(welcome ? { welcome } : {}) };
 }
 
 /** The packet's prefetched calls as steps, labeled the way the same tools label the model's own calls. */
@@ -237,8 +249,9 @@ export async function runModel(system: string, messages: unknown[], opts: TurnOp
   // Text not yet followed by a call. Each call keeps what was written right before it (Step.text), so the chat can
   // show it between the calls; the last round's text is the answer.
   let pending = "";
+  // A topics line (#28) only ends the final reply; any in text between calls comes off too.
   const said = (): Pick<Step, "text"> => {
-    const text = pending.trim();
+    const text = splitTopics(pending).reply.trim();
     pending = "";
     return text ? { text } : {};
   };
@@ -286,7 +299,8 @@ export async function runModel(system: string, messages: unknown[], opts: TurnOp
       if (body?.stop_reason !== "tool_use" || !calls.length) {
         // A reply sometimes ends with no text, most often right after tool results (every turn ends with the packet's
         // prefetched ones): ask once more with tools off and the last-round note, so it has to say something.
-        if (tools && !textOf(content) && !retried) {
+        // A reply that's only the hidden topics line counts as empty too (the evals' reader loop does the same).
+        if (tools && !splitTopics(textOf(content)).reply.trim() && !retried) {
           messages.pop();
           retried = true;
           continue;
@@ -317,13 +331,13 @@ export async function runModel(system: string, messages: unknown[], opts: TurnOp
     if (opts.signal?.aborted || !steps.length) throw err;
     stopped = err instanceof Error ? err.message : String(err);
   }
-  if (!stopped && answer) return { answer, steps, calls: billed, finished: true, approved };
+  if (!stopped && splitTopics(answer).reply.trim()) return { answer, steps, calls: billed, finished: true, approved };
   if (!steps.length) throw new Error(`No text in the answer (stop reason: ${body?.stop_reason ?? "unknown"})`);
   const ran = steps.map((s) => s.label ?? s.tool).join("; ");
   const note = `(Stopped before finishing${stopped ? `: ${stopped}` : " without a final reply"}. Tools it ran: ${ran}.)`;
   // What it said between calls stays in the saved answer, so the next message can pick it back up (replyText hides
   // the repeat on screen).
-  const between = [...steps.flatMap((s) => (s.text ? [s.text] : [])), pending.trim()].filter(Boolean);
+  const between = [...steps.flatMap((s) => (s.text ? [s.text] : [])), splitTopics(pending).reply.trim()].filter(Boolean);
   return { answer: [...between, note].join("\n\n"), steps, calls: billed, finished: false, approved };
 }
 

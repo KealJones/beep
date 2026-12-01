@@ -1,6 +1,6 @@
 // The page: a texting-style chat, a settings dialog, and a sidebar for topics and your data.
 
-import { compareCost, MINUTE, priceOf, trackLoops, type CostTurn, type LoopMarks, type LoopState, type Session } from "@beep/core";
+import { compareCost, MINUTE, priceOf, searchResults, topicTree, trackLoops, WELCOME, type CostTurn, type LoopMarks, type LoopState, type Session, type TopicArea, type TopicMark, type TopicThread } from "@beep/core";
 import { ATTACHED, attachedNote, dayLabel, MODELS, PROFILE, replyText, rounds, sendTurn, trimSteps, type Ask, type Attachment, type Step } from "./chat.ts";
 import * as Files from "./files.ts";
 import * as P from "./permissions.ts";
@@ -10,7 +10,7 @@ import * as Voice from "./voice.ts";
 import * as GH from "./github.ts";
 import * as R from "./remembered.ts";
 import { clearFiles, FILES_KEY, homeFiles, replaceHome, warmShell } from "./tools.ts";
-import { dayName, topics } from "./topics.ts";
+import { badge, cleanTopics, dayName, digHits, lastSentAt, markSession, markThread, rememberWildcard, threadPage, topicSettings, visibleTopics, welcomeFor, welcomeHours } from "./topics.ts";
 import { loadEmbedder } from "./embedder.ts";
 import * as Sounds from "./sounds.ts";
 import { renderMarkdown } from "./markdown.ts";
@@ -23,7 +23,12 @@ const embedder = () =>
     embedReady = null;
     throw new Error(`Couldn't load the search model: ${err instanceof Error ? err.message : err}`);
   }));
-embedder().catch(() => {});
+// The sidebar merges look-alike topic names with it once it's here, so opening the sidebar never waits.
+let embedLoaded: Embed | undefined;
+embedder().then((e) => {
+  embedLoaded = e;
+  if (app.classList.contains("side-open")) renderSidebar();
+}, () => {});
 // The shell's code loads now, while this deploy's files are still there, not on the first bash call hours later.
 setTimeout(warmShell, 1500);
 
@@ -138,6 +143,8 @@ const refreshLoops = () => {
   const key = `${history.length}|${history.reduce((n, s) => n + s.turns.length, 0)}|${history.at(-1)?.id}|${JSON.stringify(loopMarks)}`;
   if (key !== loopsFor) (loopState = trackLoops(history, undefined, undefined, loopMarks).loops), (loopsFor = key);
 };
+// shortcut: like undone rules, topics marked done or reopened in the sidebar live in this browser only.
+let topicMarks: TopicMark[] = load("beep:topic-marks", []);
 const savePerms = () => localStorage.setItem("beep:permissions", JSON.stringify(perms));
 /** Hooks made from the user's rules (add_hook), kept with the chat: here, in the export, and in the GitHub repo as hooks.json. */
 const hooks: Hook[] = load<unknown[]>("beep:hooks", []).filter(isHook);
@@ -164,6 +171,27 @@ const reviewSelect = $<HTMLSelectElement>("review");
 reviewSelect.append(new Option("Off", ""), new Option("On", "on"));
 reviewSelect.value = localStorage.getItem("beep:review") ?? "";
 reviewSelect.addEventListener("change", () => localStorage.setItem("beep:review", reviewSelect.value));
+
+// When topics go quiet and get archived (core's topicTree), counted in days since a topic last came up.
+for (const [id, days, fallback] of [["topic-quiet", [3, 7, 14], topicSettings(localStorage).quietDays], ["topic-archive", [14, 30, 60, 90], topicSettings(localStorage).archiveDays]] as const) {
+  const sel = $<HTMLSelectElement>(id);
+  for (const n of new Set([...days, fallback])) sel.append(new Option(`${n} days`, String(n)));
+  sel.value = String(fallback);
+  sel.addEventListener("change", () => {
+    localStorage.setItem(`beep:${id}`, sel.value);
+    if (app.classList.contains("side-open")) renderSidebar();
+  });
+}
+
+// The welcome back: hours since the last message before the next one gets a catch-up note (core's welcomeBack).
+{
+  const sel = $<HTMLSelectElement>("welcome-hours");
+  const saved = welcomeHours(localStorage);
+  for (const n of new Set([4, WELCOME.gapHours, 12, 24, saved])) if (n) sel.append(new Option(`${n} hours${n === WELCOME.gapHours ? " (default)" : ""}`, String(n)));
+  sel.append(new Option("Never", "0"));
+  sel.value = String(saved);
+  sel.addEventListener("change", () => localStorage.setItem("beep:welcome-hours", sel.value));
+}
 
 // Permissions: a preset, per-tool and per-site overrides, and the hourly spending cap.
 const RULES: Record<P.Rule, string> = { allow: "Allow", ask: "Ask", deny: "Block" };
@@ -570,19 +598,7 @@ for (const tab of ["topics", "loops", "data"]) {
 }
 
 function renderSidebar() {
-  // Topics
-  const chips = $("topics");
-  const found = topics(history);
-  chips.replaceChildren(...found.map(({ word, count }) => {
-    const b = btn("", word);
-    b.append(el("span", "", String(count)));
-    b.addEventListener("click", () => {
-      search.value = word;
-      renderResults();
-    });
-    return b;
-  }));
-  if (!found.length) chips.append(el("p", "hint", "Topics show up here once you've chatted a bit."));
+  renderTopics();
   renderResults();
   renderLoops();
 
@@ -676,10 +692,10 @@ function renderLoops() {
   $("loops").replaceChildren(...open.map(row));
   if (!open.length) $("loops").append(el("p", "hint", "Offers you haven't answered yet show up here."));
   $("archived-count").textContent = String(archived.length);
-  $("archived").hidden = !$<HTMLInputElement>("show-archived").checked;
+  $("archived").hidden = !$<HTMLInputElement>("show-archived-loops").checked;
   $("archived").replaceChildren(...archived.map(row));
 }
-$("show-archived").addEventListener("change", renderLoops);
+$("show-archived-loops").addEventListener("change", renderLoops);
 
 /** Flips a "keep it", "start fresh" or "reopen" tap, which the next packet and the sidebar go by. */
 function toggleMark(list: "kept" | "fresh" | "reopened", key: string) {
@@ -703,6 +719,119 @@ function loopChip(l: LoopState, list: "kept" | "fresh") {
   });
   show();
   return chip;
+}
+
+// Topics: areas with their threads nested under them, newest first, each with its state. Archived ones show only with
+// the toggle on. Tapping a thread opens its status page and tapping an area lists its threads with their status lines;
+// Done archives a thread at once, Reopen makes it active again.
+$("show-archived").addEventListener("change", () => renderTopics());
+/** The status page open in the sidebar, by area and thread id; null for the tree. */
+let topicPage: { area: string; thread?: string } | null = null;
+const openPage = (page: typeof topicPage) => {
+  topicPage = page;
+  renderTopics();
+};
+const topicSessions = () => [...history, ...T.threadSessions(threads)];
+const currentTree = (sessions = topicSessions()) => topicTree(sessions, { embed: embedLoaded, marks: topicMarks, now: Date.now(), settings: topicSettings(localStorage) });
+
+function renderTopics() {
+  const box = $("topics");
+  const pageBox = $("topic-page");
+  const showArchived = $<HTMLInputElement>("show-archived");
+  const sessions = topicSessions();
+  const tree = currentTree(sessions);
+  const area = topicPage && tree.areas.find((a) => a.id === topicPage!.area);
+  const thread = area && topicPage?.thread !== undefined ? area.threads.find((t) => t.id === topicPage!.thread) : undefined;
+  if (area && (topicPage?.thread === undefined || thread)) {
+    box.hidden = true;
+    pageBox.hidden = false;
+    pageBox.replaceChildren(...(thread ? threadPageNodes(area, thread, sessions) : areaPageNodes(area, showArchived.checked)));
+    return;
+  }
+  topicPage = null;
+  box.hidden = false;
+  pageBox.hidden = true;
+  const shown = visibleTopics(tree, showArchived.checked);
+  box.replaceChildren(...shown.map(({ area, threads: list }) => {
+    const div = el("div", "area");
+    const head = el("div", "area-head");
+    const open = btn("", area.name);
+    open.addEventListener("click", () => openPage({ area: area.id }));
+    head.append(open, el("span", `badge ${area.state}`, area.state));
+    const ul = el("ul");
+    for (const t of list) ul.append(threadRow(area, t, false));
+    div.append(head, ul);
+    return div;
+  }));
+  if (!shown.length) box.append(el("p", "hint", tree.areas.length ? "Nothing active. Show archived to see older topics." : "Topics show up here once you've chatted a bit."));
+}
+
+/** A thread in a list: its name (opens its status page), its status line when asked, its badge, and Done or Reopen. */
+function threadRow(area: TopicArea, t: TopicThread, withStatus: boolean) {
+  const li = el("li");
+  const name = btn("name", t.name);
+  name.append(el("small", "", String(t.turns.length)));
+  if (withStatus) name.append(el("span", "status", t.status ?? "No status yet"));
+  name.addEventListener("click", () => openPage({ area: area.id, thread: t.id }));
+  const mark = btn("mark", t.done ? "Reopen" : "Done");
+  mark.setAttribute("aria-label", `${t.done ? "Reopen" : "Mark done"}: ${area.name} / ${t.name}`);
+  mark.addEventListener("click", () => {
+    const now = new Date();
+    topicMarks = markThread(topicMarks, area, t, !t.done, now.getTime(), markSession(history, now));
+    localStorage.setItem("beep:topic-marks", JSON.stringify(topicMarks));
+    renderTopics();
+  });
+  li.append(name, el("span", `badge ${badge(t)}`, badge(t)), mark);
+  return li;
+}
+
+const backButton = (text: string, to: typeof topicPage) => {
+  const b = btn("back", `← ${text}`);
+  b.addEventListener("click", () => openPage(to));
+  return b;
+};
+
+/** A list of tappable lines, each jumping to the turn it came from. */
+function jumpList(items: { key: string; day?: string; text: string }[], empty: string) {
+  const list = el("ol", "results");
+  if (!items.length) list.append(el("li", "hint", empty));
+  for (const item of items) {
+    const b = btn();
+    if (item.day) b.append(el("small", "", item.day));
+    b.append(el("span", "", item.text));
+    b.addEventListener("click", () => jumpAny(item.key));
+    const li = el("li");
+    li.append(b);
+    list.append(li);
+  }
+  return list;
+}
+
+function areaPageNodes(area: TopicArea, showArchived: boolean): Node[] {
+  const head = el("h3", "", area.name);
+  head.append(" ", el("span", `badge ${area.state}`, area.state));
+  const ul = el("ul");
+  for (const t of area.threads.filter((t) => showArchived || t.state !== "archived")) ul.append(threadRow(area, t, true));
+  const hidden = showArchived ? 0 : area.threads.filter((t) => t.state === "archived").length;
+  return [backButton("Topics", null), head, ul, ...(hidden ? [el("p", "hint", `${hidden} archived. Show archived to see ${hidden === 1 ? "it" : "them"}.`)] : [])];
+}
+
+function threadPageNodes(area: TopicArea, thread: TopicThread, sessions: typeof history): Node[] {
+  const page = threadPage(area, thread, sessions);
+  const head = el("h3", "", page.title);
+  head.append(" ", el("span", `badge ${badge(thread)}`, badge(thread)));
+  const left = page.leftOff;
+  return [
+    backButton(area.name, { area: area.id }),
+    head,
+    el("p", "now", page.status ?? "No status yet. The next reply on this thread writes one."),
+    el("h4", "", "Where you left off"),
+    jumpList(left ? [{ key: left.key, day: left.day, text: `You: ${left.you}${left.reply ? `\nBeep: ${left.reply}` : ""}` }] : [], "Nothing yet."),
+    el("h4", "", "Unsettled"),
+    jumpList(page.unsettled, "Nothing open."),
+    el("h4", "", "Status lines"),
+    jumpList(page.timeline, "None yet."),
+  ];
 }
 
 /** Beep's real bill since the meter started, next to a classic chat that resends everything, at both cache lifetimes. */
@@ -741,31 +870,51 @@ const stat = (value: string | number, label: string) => {
   return d;
 };
 
+// Dig mode: core's searchResults, the search the packet and search_history run, over everything (side threads and
+// archived topics included), with more hits than the tool returns.
+const DIG_RESULTS = 20;
+$("dig").addEventListener("click", () => {
+  const box = $("dig-box");
+  box.hidden = !box.hidden;
+  $("dig").setAttribute("aria-expanded", String(!box.hidden));
+  if (box.hidden) search.value = "";
+  else search.focus();
+  renderResults();
+});
+
 function renderResults() {
-  const q = search.value.trim().toLowerCase();
+  const q = search.value.trim();
   const list = $("results");
   list.replaceChildren();
   if (!q) return;
-  const hits: { key: string; day: string; text: string }[] = [];
-  for (const s of history) s.turns.forEach((t, i) => t.content.toLowerCase().includes(q) && hits.push({ key: keyOf(s.id, i), day: `${dayName(s.id)} · ${t.role === "user" ? "you" : "Beep"}`, text: t.content }));
-  if (!hits.length) list.append(el("li", "hint", "Nothing yet."));
-  for (const h of hits.slice(-30).reverse()) {
-    const b = btn();
-    b.append(el("small", "", h.day), snippet(h.text, q));
-    b.addEventListener("click", () => jumpTo(h.key));
+  const sessions = topicSessions();
+  const hits = digHits(searchResults(sessions, q, { ...PROFILE, searchResults: DIG_RESULTS }, embedLoaded), q, currentTree(sessions), sessions);
+  if (!hits.length) list.append(el("li", "hint", "Nothing found."));
+  for (const h of hits) {
+    const b = btn(h.weak ? "weak" : "");
+    b.append(el("small", "", [h.day, ...h.threads].join(" · ")));
+    const text = el("span", "", h.snippet.before);
+    if (h.snippet.match) text.append(el("mark", "", h.snippet.match), h.snippet.after);
+    b.append(text);
+    b.addEventListener("click", () => jumpAny(h.key));
     const li = el("li");
     li.append(b);
     list.append(li);
   }
 }
-search.addEventListener("input", renderResults);
+let digTimer: ReturnType<typeof setTimeout> | undefined;
+search.addEventListener("input", () => {
+  clearTimeout(digTimer);
+  digTimer = setTimeout(renderResults, 200);
+});
 
-function snippet(text: string, q: string) {
-  const at = text.toLowerCase().indexOf(q);
-  const start = Math.max(0, at - 40);
-  const span = el("span", "", (start ? "…" : "") + text.slice(start, at));
-  span.append(el("mark", "", text.slice(at, at + q.length)), text.slice(at + q.length, at + q.length + 60) + (at + q.length + 60 < text.length ? "…" : ""));
-  return span;
+/** Jumps to a turn: in the main chat, or opens the side thread it's in. */
+function jumpAny(key: string) {
+  const sessionId = key.slice(0, key.lastIndexOf("#"));
+  const side = threads.find((t) => T.threadSessions([t])[0]?.id === sessionId);
+  if (!side) return jumpTo(key);
+  if (narrow.matches) setSidebar(false);
+  showThread(side);
 }
 
 function jumpTo(key: string) {
@@ -802,6 +951,7 @@ $<HTMLInputElement>("import").addEventListener("change", async (e) => {
     const incoming = importHooks(data.hooks, data.history);
     const note = incoming.length ? ` It brings ${incoming.length} ${incoming.length === 1 ? "hook" : "hooks"} from your rules, turned off: turn each on under its message.` : "";
     if ((history.length || incoming.length) && !confirm(`${history.length ? "Replace the chat in this browser with the imported one?" : "Import this chat?"}${note}`)) return;
+    cleanTopics(data.history);
     history.splice(0, history.length, ...data.history);
     for (const k of Object.keys(packets)) delete packets[k];
     Object.assign(packets, typeof data.packets === "object" && data.packets ? data.packets : {});
@@ -1303,6 +1453,14 @@ async function awakeWhile<R>(work: () => Promise<R>): Promise<R> {
   }
 }
 
+/** The welcome back's settings for this message: the gap setting, when the last message went out, and last time's wildcard. */
+async function welcomeOptions() {
+  const gapHours = welcomeHours(localStorage);
+  if (!gapHours) return undefined;
+  await packetsLoaded; // the last message's time is in the saved packets, and in last-sent since side threads count too
+  return welcomeFor(gapHours, lastSentAt(localStorage, packets), localStorage.getItem("beep:welcome-wildcard"));
+}
+
 async function reply(message: string, files: Attachment[], voice: boolean, apiKey: string, pending: HTMLElement, signal?: AbortSignal): Promise<string | null> {
   if (signal?.aborted) return null;
   if (mainLane.state.failed) {
@@ -1332,8 +1490,12 @@ async function reply(message: string, files: Attachment[], voice: boolean, apiKe
       permissions: perms, approve: approver(log, signal), spend,
       extraSessions: T.threadSessions(threads), note: T.threadsNote(threads, today),
       attachments: files, mutedRules, notes: keptNotes(), loops: loopMarks, signal, hooks, saveHooks, jobs, approveJob,
+      topicMarks, topicSettings: topicSettings(localStorage), welcome: await welcomeOptions(),
     });
     saveJobs(); // The results it carried are marked seen now.
+    // So the next welcome back brings a different older thread, or the same one again after one without.
+    rememberWildcard(localStorage, result.welcome);
+    localStorage.setItem("beep:last-sent", String(Date.now()));
     if (files.length) await keepFiles(keyOf(result.sessionId, result.turn), files, result.sessionId, result.turn);
     // Whole tool records go to IndexedDB (and from there to GitHub); this browser's packets keep trimmed copies.
     if (result.steps.length) await Files.saveSteps(keyOf(result.sessionId, result.turn), result.steps).catch(() => {});
@@ -1549,8 +1711,10 @@ async function threadReply(t: T.Thread, message: string, files: Attachment[], ap
     const began = Date.now();
     const { steps } = await T.sendThreadTurn(t, history, threads, message, {
       apiKey, model: modelSelect.value, permissions: perms, approve: approver(threadLog), spend, attachments: files, mutedRules, notes: keptNotes(), loops: loopMarks, embed: await embedder(), review: reviewSelect.value === "on", hooks, saveHooks,
+      topicMarks, topicSettings: topicSettings(localStorage),
       onStep: (steps) => live.update(steps), jobs, approveJob,
     });
+    localStorage.setItem("beep:last-sent", String(Date.now())); // a side thread counts as talking, for the welcome back
     // Jobs that ended while this reply was on its way show after it.
     for (const j of jobs.list) if (j.thread === t.id && j.ended && j.ended >= began) j.threadAt = t.turns.length;
     saveJobs();
