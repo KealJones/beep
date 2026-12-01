@@ -7,9 +7,9 @@
 
 import { CODE_TOOL, findCode, languageOf, NO_CODE, SEARCH_TOOL, searchHistory, SymbolIndex, type Embed, type Profile, type Session } from "@beep/core";
 import { calculate } from "./calc.ts";
-import { ESM, findDeps, globalsFor, link, servedVersion, splitSpec, usesModules, type Loader } from "./esm.ts";
-import { FS_SPECS, fsCall, fsPromisesShim, fsShim, snapshot, SNAP_LIMITS, type FsLike } from "./nodefs.ts";
+import { SNAP_LIMITS } from "./nodefs.ts";
 import { drive, WORKER_SRC, type Job, type OnFs } from "./runner.ts";
+import * as T from "./toolchain/commands.ts";
 import * as GH from "./github.ts";
 import { runGit } from "./gitcli.js";
 import { runGh } from "./ghcli.js";
@@ -29,8 +29,8 @@ export const HELP: Record<string, string> = {
   gh       GitHub's CLI: pr list/view/create/merge/…, issue …, repo …, run …, release …, api
   curl     curl URL: a web page as readable text (pipe it: curl URL | grep -i word)
   wiki     wiki NAME: what Wikipedia says about something
-  node     node -e CODE or node file.js: run JavaScript with the shell's files, the network and esm.sh packages
-  npm      npm install <pkg>: pin a package's exact esm.sh version in package.json for node (nothing downloads)
+  node     node -e CODE | node file.js|file.ts | node --test [files]: JavaScript/TypeScript with the shell's files
+  npm      npm test, npm run <script>, npm ci/install (pins versions, nothing downloads), npm ls
   bc       echo "5*5/129" | bc -l: maths with decimals and %
 Everything else is ordinary bash: cat, ls, grep, sed, awk, find, head, tail, wc, sort, jq, pipes, loops.
 Files: /home (kept in this browser between chats), /repos/<name> (git clones, kept too), /tmp (this page only).
@@ -69,9 +69,13 @@ For a web search use the web_search tool; for a page curl can't reach, the web_f
   Many sites refuse requests from a browser page; use the web_fetch tool for those.
   curl https://example.com | grep -i -m5 word     find a line without reading the whole page`,
   wiki: `wiki NAME: the opening of the best-matching Wikipedia articles, with their links.   wiki "Emma Stone"`,
-  node: `node -e "CODE" | node file.js [args] | echo CODE | node: run JavaScript in a Worker in this page and print
-  its console output (and, for plain code, the last expression's value). Like Node, it waits for timers, callbacks
-  and requests to finish, up to 30 seconds.
+  node: `node -e "CODE" | node file.js|file.ts [args] | echo CODE | node | node --test [files or globs]: run JavaScript
+  in a Worker in this page and print its console output (and, for plain code, the last expression's value). Like
+  Node, it waits for timers, callbacks and requests to finish, up to 2 minutes. TypeScript files run with their types
+  stripped, like Node 22.18+ (--experimental-strip-types and other Node flags are accepted).
+  node --test: Node's test runner. Each file runs in its own Worker with node:test (test/it/describe, hooks,
+  subtests, skip/todo/only, mock.fn/mock.method, --test-name-pattern) and node:assert; output and the ℹ totals look
+  like Node's spec reporter, exit 1 when a test fails. With no files it finds Node's default test file names.
   What it can do:
   - Files: node:fs reads and writes any of the shell's files (/home, /repos, /tmp), like any other command.
     fs/promises and callbacks work on every file, live. Sync calls (readFileSync, writeFileSync, appendFileSync,
@@ -81,16 +85,23 @@ For a web search use the web_search tool; for a page curl can't reach, the web_f
     A sync read outside that copy says so; use fs.promises there. No file descriptors or streams (openSync,
     createReadStream).
   - Network: fetch works (for sites that allow requests from a browser page).
-  - Packages: import or require them; they load from esm.sh at the exact version in the nearest package.json (npm
-    install pins one). A package that isn't there loads its latest version, and node says which one it got.
-    ./relative files come from the shell's files; Node's own modules (path, events, util, crypto, …) are
-    esm.sh's browser versions; process.argv, process.env and Buffer are there.
-  What it can't do: native addons, child processes (child_process, or running npm, npx, tsc, vitest), servers that
-  listen, or a real node_modules. For a real tsc or test run, push a branch and watch CI (gh run list, gh run view).`,
-  npm: `npm install <pkg>[@range] … [-D]   npm uninstall <pkg> …   npm ls
-  Nothing is downloaded: install asks esm.sh which version it serves for the range (latest if none) and writes
-  that exact version into the nearest package.json (making one here if there's none); node then loads exactly that
-  version. No node_modules, no install scripts, no npm run or npx.`,
+  - Packages: import or require them; they load from esm.sh at the version package-lock.json has (the copy Node
+    would find from that file), else the exact version in the nearest package.json (npm install pins one). A
+    package in neither loads its latest version, and node says which one it got. Workspace packages (npm
+    workspaces) load from their own files. ./relative files come from the shell's files; Node's own modules (path,
+    events, util, crypto, …) are esm.sh's browser versions, with createHash/createHmac and util.parseArgs filled
+    in; process.argv, process.env and Buffer are there.
+  What it can't do: native addons, child processes (child_process), servers that listen, a real node_modules,
+  mock.timers, symlinks, or file descriptors. Packages run their browser builds from esm.sh, so code that only works
+  on Node's own build of a package can differ. For anything that needs real Node, push a branch and watch CI
+  (gh run list, gh run view).`,
+  npm: `npm test | npm run <script> [-- args] | npm start | npm run (lists scripts) | -w <workspace> | -ws
+  npm ci | npm install (no names) | npm install <pkg>[@range] … [-D] | npm uninstall <pkg> … | npm ls
+  Nothing is downloaded and there's no node_modules. ci/install read package-lock.json (or resolve package.json's
+  ranges once) and print the exact versions every tool here then uses: code loads from esm.sh at those versions,
+  files from cdn.jsdelivr.net. npm install <pkg> pins the exact version in package.json.
+  Scripts run through this shell (pre/post scripts too), so they work when their commands do: node, node --test,
+  npm, git, and the ordinary shell commands.`,
   bc: `echo "EXPR" | bc -l   (or bc "EXPR"): maths with decimals; also 15% of 240, $1,200 * 3, sqrt(2).
   bash's own $((…)) is whole numbers only.`,
 };
@@ -130,7 +141,12 @@ export interface ToolContext {
   search?: (query: string) => string;
   /** This turn's find_code, the same way. */
   code?: (query: string) => string;
+  /** Strips TypeScript types for node (esbuild-wasm in the page when left out; tests pass Node's own). */
+  transform?: (code: string, path: string) => Promise<string>;
 }
+
+/** Lines that run the toolchain get longer than the shell's usual minute. */
+const LONG_RUN = /(^|[\s;&|(])(npm|npx|node|tsc|vitest|esbuild|vite)(\s|$)/;
 
 /**
  * The symbol index over the code files in /home, read from the shell's disk; none when there's no code, or no disk
@@ -285,7 +301,7 @@ async function bash(command: string, ctx: ToolContext): Promise<ToolRun> {
   tmpFs ??= new L.InMemoryFs({ "/tmp/.keep": "" });
   const fs = new WorkspaceFs(disk, tmpFs, links);
   await fs.refreshIndex();
-  const shell = new L.Bash({ fs, cwd: "/home", env: { HOME: "/home" }, customCommands: commands(L.defineCommand, ctx, disk), executionLimits: { maxExecutionTimeMs: 60_000 } } as never);
+  const shell = new L.Bash({ fs, cwd: "/home", env: { HOME: "/home" }, customCommands: commands(L.defineCommand, ctx, disk), executionLimits: { maxExecutionTimeMs: LONG_RUN.test(command) ? 15 * 60_000 : 60_000 } } as never);
   let r: { stdout: string; stderr: string; exitCode: number };
   try {
     r = await shell.exec(command);
@@ -455,117 +471,10 @@ function commands(defineCommand: JustBash["defineCommand"], ctx: ToolContext, di
     }
   });
 
-  const node = cmd("node", async (argv, c) => {
-    const f = flags(argv, ["e", "eval", "p", "print"]);
-    let code = (f.e || f.eval || (f.p || f.print ? `console.log(${f.p || f.print})` : "")) as string;
-    let file: string | null = null;
-    if (!code && f._[0]) {
-      file = c.fs.resolvePath(c.cwd, f._[0]);
-      try { code = await c.fs.readFile(file); } catch { return fail(`node: cannot read ${f._[0]}`); }
-    }
-    if (!code && c.stdin) code = c.stdin;
-    if (!code) return fail('usage: node -e "<code>" | node <file.js>');
-    if (!usesModules(code) && !/\b(process|Buffer)\b/.test(code)) return runJs({ code });
-
-    // Imports, require or Node's globals: link it (esm.ts) and run it as a module.
-    const texts = [code];
-    const imported: Record<string, string> = {};
-    const read = async (p: string) => {
-      const t = await c.fs.readFile(p).catch(() => null);
-      if (t !== null) {
-        texts.push(t);
-        imported[p] = t;
-      }
-      return t;
-    };
-    const urls: string[] = [];
-    const where = file ? file.slice(0, file.lastIndexOf("/")) || "/" : c.cwd;
-    const fs = c.fs as unknown as FsLike;
-    try {
-      const { deps } = await findDeps(where, (p) => c.fs.readFile(p).catch(() => null));
-      const loader: Loader = {
-        read, deps: { ...deps }, builtins: {},
-        latest: (name) => servedVersion(doFetch, name).then((r) => r.version, () => null),
-        url: (s) => {
-          const u = URL.createObjectURL(new Blob([s], { type: "text/javascript" }));
-          urls.push(u);
-          return u;
-        },
-      };
-      // node:fs is ours (nodefs.ts), and it fills in esm.sh's fs too, so packages that use fs get the shell's files.
-      const fsUrl = loader.url(fsShim(`${ESM}/node/fs.mjs`));
-      const shims = { fs: fsUrl, "fs/promises": loader.url(fsPromisesShim(fsUrl, `${ESM}/node/fs/promises.mjs`)) };
-      for (const [spec, which] of Object.entries(FS_SPECS)) loader.builtins![spec] = shims[which];
-      const main = await link(code, file ?? `${where === "/" ? "" : where}/[eval].mjs`, loader);
-      const notes = [...(loader.unpinned ?? [])].map(([name, v]) =>
-        `node: ${name} isn't in package.json, so this loaded ${v ? `its latest version, ${name}@${v}` : "its latest version (esm.sh didn't say which)"}; npm install ${name} pins it`);
-      const args = file ? [file, ...f._.slice(1)] : f._;
-      const snap = await snapshot(fs, c.cwd, [c.cwd, where, "/tmp"], imported);
-      const pre = `await import(${JSON.stringify(fsUrl)});\n${globalsFor(texts.join("\n"), args, c.cwd)}`;
-      // Packages load over the network the first time, so modules get longer than plain code.
-      const r = await runJs({ pre, main, snap }, 30_000, (op, a) => fsCall(fs, c.cwd, op, a));
-      return notes.length ? { ...r, stderr: notes.join("\n") + "\n" + r.stderr } : r;
-    } catch (e) {
-      return fail(`node: ${(e as Error).message}`);
-    } finally {
-      urls.forEach((u) => URL.revokeObjectURL(u));
-    }
-  });
-
-  // npm: nothing is downloaded. install/uninstall only edit the nearest package.json; node loads from esm.sh at that exact version.
-  const npm = cmd("npm", async (argv, c) => {
-    const [sub = "", ...rest] = argv;
-    const f = flags(rest);
-    const verb = ({ i: "install", install: "install", add: "install", uninstall: "uninstall", un: "uninstall", remove: "uninstall", rm: "uninstall", r: "uninstall", ls: "ls", list: "ls" } as Record<string, string>)[sub];
-    if (!verb) return fail(sub ? `npm ${sub}: not here. ${HELP.npm!.trim()}` : HELP.npm!.trim());
-    const found = await findDeps(c.cwd, (p) => c.fs.readFile(p).catch(() => null));
-    let pkg: Record<string, unknown> = {};
-    if (found.path) {
-      try { pkg = JSON.parse(await c.fs.readFile(found.path)); } catch { return fail(`npm: ${found.path} isn't valid JSON`); }
-    }
-    const listed = () =>
-      Object.entries(found.deps).map(([n, r]) => `${n}@${r}`).join("\n") || "(no dependencies)";
-    if (verb === "ls") return say(`${found.path ?? "no package.json"}\n${listed()}`);
-    const names = f._;
-    if (verb === "install" && !names.length)
-      return say(`Nothing to download: node loads packages from esm.sh at the versions in ${found.path ?? "package.json"}.\n${listed()}`);
-    if (!names.length) return fail("usage: npm uninstall <name> …");
-
-    const path = found.path ?? c.fs.resolvePath(c.cwd, "package.json");
-    if (!found.path) pkg = { name: c.cwd.split("/").pop() || "app", private: true, type: "module" };
-    const field = f.D || f["save-dev"] ? "devDependencies" : "dependencies";
-    const lines: string[] = [];
-    for (const spec of names) {
-      const [name, range] = splitSpec(spec);
-      if (verb === "uninstall") {
-        let had = false;
-        for (const k of ["dependencies", "devDependencies"]) {
-          const d = pkg[k] as Record<string, string> | undefined;
-          if (d && name in d) { delete d[name]; had = true; }
-        }
-        lines.push(had ? `removed ${name}` : `${name} wasn't in ${path}`);
-        continue;
-      }
-      if (/^(file|link|workspace|git|https?):/.test(range)) return fail(`npm: ${spec}: only registry packages (esm.sh) work here`);
-      let served: { status: number; version: string | null };
-      try {
-        served = await servedVersion(doFetch, name, range);
-      } catch {
-        return fail(`npm: couldn't reach esm.sh for ${spec}`);
-      }
-      if (served.status >= 400) return fail(`npm: ${spec} isn't on npm (esm.sh said HTTP ${served.status})`);
-      if (!served.version) return fail(`npm: esm.sh didn't say which version of ${spec} it serves, so there's nothing exact to pin`);
-      const save = served.version;
-      for (const k of ["dependencies", "devDependencies"]) if (k !== field) delete (pkg[k] as Record<string, string> | undefined)?.[name];
-      const into = ((pkg[field] as Record<string, string> | undefined) ?? {});
-      into[name] = save;
-      pkg[field] = Object.fromEntries(Object.entries(into).sort(([a], [b]) => a.localeCompare(b)));
-      lines.push(`added ${name}@${save}${range && range !== save ? ` (what ${range} gives today)` : ""}`);
-    }
-    for (const k of ["dependencies", "devDependencies"]) if (pkg[k] && !Object.keys(pkg[k] as object).length) delete pkg[k];
-    await c.fs.writeFile(path, JSON.stringify(pkg, null, 2) + "\n");
-    return say(`${lines.join("\n")}\nwrote ${path} (nothing downloaded; node loads these from esm.sh)`);
-  });
+  // node and npm (toolchain/commands.ts): lockfile-pinned packages from the CDN, TypeScript stripped, node --test.
+  const tenv: T.CmdEnv = { fetch: doFetch, runJs, transform: ctx.transform };
+  const node = cmd("node", (argv, c) => T.node(argv, c, tenv));
+  const npm = cmd("npm", (argv, c) => T.npm(argv, c, tenv, HELP.npm!));
 
   // bc: decimals and percentages (bash's own $((…)) is integers only: 5*5/129 → 0).
   const bc = cmd("bc", async (argv, c) => {

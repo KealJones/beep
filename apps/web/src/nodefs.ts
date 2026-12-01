@@ -67,7 +67,8 @@ export async function fsCall(fs: FsLike, cwd: string, op: string, args: unknown[
       case "realpath": return await fs.realpath(path(0));
     }
   } catch (e) {
-    const code = (e as { code?: string }).code;
+    // Some file systems only say the code in the message ("ENOENT: no such file…"); Node code checks e.code.
+    const code = (e as { code?: string }).code ?? /^(E[A-Z]+)\b/.exec(String((e as Error)?.message ?? ""))?.[1];
     throw code ? fsError(code, op, path(0)) : e;
   }
   throw fsError("ENOSYS", op, path(0), "not supported here");
@@ -83,6 +84,9 @@ export type Snapshot = { cwd: string; roots: string[]; entries: Record<string, S
 
 /** How much a snapshot takes: entries (files and folders), bytes in all, and the biggest file read. */
 export const SNAP_LIMITS = { entries: 2000, bytes: 16 << 20, file: 4 << 20 };
+
+/** Folders a snapshot keeps without copying what's in them. */
+export const SKIP_DIRS = new Set([".git", "node_modules"]);
 
 const inside = (p: string, dir: string) => dir === "/" || p === dir || p.startsWith(dir + "/");
 
@@ -126,7 +130,8 @@ export async function snapshot(fs: FsLike, cwd: string, roots: string[], extra: 
       count++;
       if (s.isDirectory) {
         entries[p] = { dir: true, mode: s.mode, mtimeMs: +s.mtime };
-        queue.push(p);
+        // .git and node_modules stay unlisted: big, and node_modules comes from the CDN (toolchain/cdnfs.ts).
+        if (!SKIP_DIRS.has(p.slice(p.lastIndexOf("/") + 1))) queue.push(p);
         continue;
       }
       const room = count <= limits.entries && s.size <= limits.file && bytes + s.size <= limits.bytes;
@@ -166,8 +171,8 @@ ${esm ? `export * from ${JSON.stringify(esm)};\n` : ""}export const { ${ASYNC.jo
 export default fs.promises;`;
 }
 
-const ASYNC = ["readFile", "writeFile", "appendFile", "readdir", "stat", "lstat", "access", "mkdir", "mkdtemp", "rm", "rmdir", "unlink", "rename", "copyFile", "cp", "realpath", "utimes", "chmod"];
-const SYNC = ["readFileSync", "writeFileSync", "appendFileSync", "existsSync", "readdirSync", "statSync", "lstatSync", "accessSync", "mkdirSync", "mkdtempSync", "rmSync", "rmdirSync", "unlinkSync", "renameSync", "copyFileSync", "cpSync", "realpathSync", "utimesSync", "chmodSync", "openSync", "readSync", "writeSync", "closeSync", "fstatSync"];
+const ASYNC = ["readFile", "writeFile", "appendFile", "readdir", "stat", "lstat", "access", "mkdir", "mkdtemp", "rm", "rmdir", "unlink", "rename", "copyFile", "cp", "realpath", "utimes", "chmod", "readlink", "symlink"];
+const SYNC = ["readlinkSync", "symlinkSync", "readFileSync", "writeFileSync", "appendFileSync", "existsSync", "readdirSync", "statSync", "lstatSync", "accessSync", "mkdirSync", "mkdtempSync", "rmSync", "rmdirSync", "unlinkSync", "renameSync", "copyFileSync", "cpSync", "realpathSync", "utimesSync", "chmodSync", "openSync", "readSync", "writeSync", "closeSync", "fstatSync"];
 
 // The shim's own code. The snapshot (mem) is shared by every copy of the shim in the Worker.
 const CORE = `
@@ -286,6 +291,9 @@ const fsp = {
   realpath: (p) => call("realpath", P(p)),
   async utimes() {},
   async chmod() {},
+  // No symlinks on the shell's disk: readlink says a path isn't one, like Node does for a regular file.
+  async readlink(p) { await call("stat", P(p)); throw fail("EINVAL", "readlink", P(p), "invalid argument"); },
+  async symlink(t, p) { throw fail("ENOSYS", "symlink", P(p), "symlinks aren't supported on the shell's disk"); },
 };
 fsp.constants = { F_OK: 0, R_OK: 4, W_OK: 2, X_OK: 1, O_RDONLY: 0, O_WRONLY: 1, O_RDWR: 2, O_CREAT: 64, O_EXCL: 128, O_TRUNC: 512, O_APPEND: 1024 };
 
@@ -320,6 +328,8 @@ const sync = {
   realpathSync: (p) => (get(P(p), "realpath"), P(p)),
   utimesSync: (p) => void get(P(p), "utime"),
   chmodSync: (p) => void get(P(p), "chmod"),
+  readlinkSync(p) { get(P(p), "readlink"); throw fail("EINVAL", "readlink", P(p), "invalid argument"); },
+  symlinkSync(t, p) { throw fail("ENOSYS", "symlink", P(p), "symlinks aren't supported on the shell's disk"); },
 };
 sync.realpathSync.native = sync.realpathSync;
 for (const k of ["openSync", "readSync", "writeSync", "closeSync", "fstatSync"]) sync[k] = nope(k);

@@ -47,10 +47,11 @@ self.__beep_fsSync = (op, args) => post({ fsSync: op, args });
 
 // Like Node: an uncaught error or rejection ends the run; process.exit() ends it with its code.
 let failed = null, exitCode = null;
-const crash = (err) => { if (err && err.isExit) exitCode ??= err.exitCode; else failed ??= err ?? new Error("unknown error"); };
+// node --test (toolchain/testapi.ts) takes errors thrown while a test runs: they fail that test, not the run.
+const crash = (err) => { if (err && err.isExit) exitCode ??= err.exitCode; else if (!(self.__beep_onCrash && self.__beep_onCrash(err))) failed ??= err ?? new Error("unknown error"); };
 self.addEventListener("error", (e) => { e.preventDefault(); crash(e.error ?? e.message); });
 self.addEventListener("unhandledrejection", (e) => { e.preventDefault(); crash(e.reason); });
-const busy = () => timers.size + pending.size + requests > 0;
+const busy = () => timers.size + pending.size + requests + (self.__beep_holds ? self.__beep_holds.size : 0) > 0;
 const tick = (ms) => new Promise((r) => _setTimeout(r, ms));
 
 self.onmessage = async (e) => {
