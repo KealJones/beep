@@ -4,7 +4,9 @@ import ts from "typescript";
 import { CdnFs, parseListing, type Io } from "../src/toolchain/cdnfs.ts";
 import { ownerOf, type Layout } from "../src/toolchain/pins.ts";
 import { runTsc, toolFs, type SyncFs } from "../src/toolchain/tsc.ts";
-import { npxArgs } from "../src/toolchain/commands.ts";
+import { npxArgs, wasmSwap } from "../src/toolchain/commands.ts";
+import { runtimeImports } from "../src/toolchain/bundle.ts";
+import { goFs } from "../src/toolchain/gofs.ts";
 
 /** A sync fs over a path → text map (folders implied by the paths). */
 function memFs(files: Record<string, string>): SyncFs & { files: Record<string, string> } {
@@ -101,4 +103,45 @@ test("npxArgs: npx's own options, then the command and its arguments", () => {
   assert.deepEqual(npxArgs(["-y", "-p", "typescript@5.9.3", "tsc", "--noEmit"]), { packages: ["typescript@5.9.3"], command: "tsc", args: ["--noEmit"], call: "" });
   assert.deepEqual(npxArgs(["--package=a", "--package", "b", "x", "-p", "y"]), { packages: ["a", "b"], command: "x", args: ["-p", "y"], call: "" });
   assert.equal(npxArgs(["-c", "echo hi"]).call, "echo hi");
+});
+
+test("runtimeImports: computed import() goes to the run's hook; literals, methods and plain templates stay", () => {
+  const code = [
+    `const a = import("./x.js");`,
+    "const b = import(url);",
+    "const c = require(`./locale/${l}.js`);",
+    "const d = require(`util`);",
+    "class M { import(spec) { return spec; } }",
+    `const e = new Function("m", "return import(m)");`,
+  ].join("\n");
+  const out = runtimeImports(code, "/p/a.js").split("\n");
+  assert.equal(out[0], `const a = import("./x.js");`);
+  assert.equal(out[1], `const b = __beep_import("/p/a.js")(url);`);
+  assert.equal(out[2], "const c = (0, require)(`./locale/${l}.js`);");
+  assert.equal(out[3], "const d = require(`util`);");
+  assert.equal(out[4], "class M { import(spec) { return spec; } }");
+  assert.equal(out[5], `const e = new Function("m", "return globalThis.__beep_import(\\"/p/a.js\\")(m)");`);
+});
+
+test("wasmSwap: native packages and the wasm build run instead", () => {
+  assert.equal(wasmSwap("esbuild"), "esbuild-wasm");
+  assert.equal(wasmSwap("@esbuild/linux-x64"), "esbuild-wasm");
+  assert.equal(wasmSwap("rollup"), "@rollup/wasm-node");
+  assert.equal(wasmSwap("@rollup/rollup-darwin-arm64"), "@rollup/wasm-node");
+  assert.equal(wasmSwap("prettier"), null);
+});
+
+test("CdnFs: the project folder lists node_modules, and a workspace link reads like npm's symlink", () => {
+  const layout: Layout = { root: "/p", source: "package-lock.json", packages: { "/p/node_modules/a": { name: "a", version: "1.0.0" }, "/p/node_modules/@w/lib": { name: "@w/lib", version: "0.0.0", link: "/p/packages/lib" } }, skipped: [], workspaces: [] };
+  const cdn = new CdnFs(layout, {});
+  assert.deepEqual(cdn.readdirSync("/p"), ["node_modules"]);
+  assert.deepEqual(cdn.readdirSync("/p/node_modules"), ["@w", "a"]);
+  const fs = memFs({ "/p/packages/lib/index.ts": "x" });
+  const files = toolFs(fs, cdn);
+  assert.equal(files.link("/p/node_modules/@w/lib"), "/p/packages/lib");
+  assert.equal(files.realpath("/p/node_modules/@w/lib/index.ts"), "/p/packages/lib/index.ts");
+  assert.deepEqual(files.list("/p"), ["node_modules", "packages"]);
+  let target = "";
+  goFs(files, {} as never, { stdout() {}, stderr() {} }, "/p").readlink("node_modules/@w/lib", (_e, t) => void (target = String(t)));
+  return new Promise<void>((done) => queueMicrotask(() => (assert.equal(target, "../../packages/lib"), done())));
 });

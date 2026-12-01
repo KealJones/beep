@@ -31,8 +31,13 @@ export const HELP: Record<string, string> = {
   wiki     wiki NAME: what Wikipedia says about something
   node     node -e CODE | node file.js|file.ts | node --test [files]: JavaScript/TypeScript with the shell's files
   npm      npm test, npm run <script>, npm ci/install (pins versions, nothing downloads), npm ls
+  tsc      the project's TypeScript compiler: tsc -p . / tsc --noEmit / tsc -b, types from the CDN, no node_modules
+  esbuild  esbuild's own CLI (esbuild-wasm, same version as the lockfile's esbuild)
+  npx      npx <pkg> [args]: a package's bin (prettier, eslint, …) at the lockfile's version, else latest
   bc       echo "5*5/129" | bc -l: maths with decimals and %
 Everything else is ordinary bash: cat, ls, grep, sed, awk, find, head, tail, wc, sort, jq, pipes, loops.
+For anything these don't cover: Settings → Real Node, or push a branch and read CI with gh run list / gh run view
+(there is no gh run watch).
 Files: /home (kept in this browser between chats), /repos/<name> (git clones, kept too), /tmp (this page only).
 For a web search use the web_search tool; for a page curl can't reach, the web_fetch tool.`,
   git: `git: real git on clones in /repos/<name> (cd there first, or git -C /repos/<name> …).
@@ -101,13 +106,24 @@ For a web search use the web_search tool; for a page curl can't reach, the web_f
   ranges once) and print the exact versions every tool here then uses: code loads from esm.sh at those versions,
   files from cdn.jsdelivr.net. npm install <pkg> pins the exact version in package.json.
   Scripts run through this shell (pre/post scripts too), so they work when their commands do: node, node --test,
-  npm, git, and the ordinary shell commands.`,
-  tsc: `tsc [args]: the real TypeScript compiler, at the version this project's package-lock.json (or package.json)
-  pins, loaded from esm.sh. Type definitions (lib.*.d.ts, packages' own .d.ts and @types/*) are read from the CDN
-  at the lockfile's versions as tsc asks for them: no node_modules. Every tsc flag works (-p, --noEmit, -b, …);
-  output and exit codes are tsc's. With no typescript in the project: npx -p typescript@5.9.3 tsc ….`,
-  npx: `npx [-p pkg@version] <command> [args]: tsc (and the other commands here) at the project's version; any other
-  package's bin runs in node from esm.sh at the lockfile's version (latest if it isn't there). Nothing installs.`,
+  npm, npx, tsc, esbuild, git, and the ordinary shell commands.`,
+  tsc: `tsc [args]: the real TypeScript compiler's command line (-p ., --noEmit, -b, --checkJs, a list of files, …) at
+  the version package-lock.json pins, from esm.sh. lib.*.d.ts, packages' own .d.ts and @types/* are read from
+  jsDelivr at the lockfile's versions only when tsc asks for them; workspace packages resolve to their own folders.
+  Output and exit codes are tsc's. The first run in a project fetches each file as tsc reads it (tens of seconds for
+  a big project); later runs fetch the same files side by side and take a few seconds. With no typescript in the
+  project: npx -p typescript@5.9.3 tsc … (or npx tsc: latest, and it says so).`,
+  esbuild: `esbuild [args]: esbuild's own command line (entry points, --bundle, --outfile/--outdir, --format, --minify,
+  --platform, tsconfig, …) from esbuild-wasm at the lockfile's esbuild version (latest if there's none, and it
+  says so). It reads the shell's files and node_modules from jsDelivr, and writes its output to the shell's files.
+  esbuild's JavaScript API inside a node script (import { build } from "esbuild") isn't covered yet.`,
+  npx: `npx [-y] [-p pkg@version] <command>[@version] [args]: runs a package's bin like npm's npx, with nothing installed.
+  Which version: -p's or command@version if given, else the lockfile's, else npm's latest (npx says so).
+  tsc and esbuild go to the commands above. Native packages run their WebAssembly build of the same version:
+  esbuild → esbuild-wasm, rollup (and @rollup/rollup-<platform>) → @rollup/wasm-node.
+  Any other bin (prettier, eslint, …) runs in node from the package's own published files on jsDelivr, with its
+  dependencies at the lockfile's versions; it reads and writes the shell's files and loads config files.
+  It can't run what needs a child process, a native addon, or a server that listens.`,
   bc: `echo "EXPR" | bc -l   (or bc "EXPR"): maths with decimals; also 15% of 240, $1,200 * 3, sqrt(2).
   bash's own $((…)) is whole numbers only.`,
 };
@@ -352,8 +368,10 @@ function commands(defineCommand: JustBash["defineCommand"], ctx: ToolContext, di
   const doFetch = ctx.fetch ?? fetch;
   const cmd = (name: string, run: (argv: string[], c: Ctx) => Promise<Result>) =>
     defineCommand(name, async (argv: string[], c: unknown) =>
-      // git commit -h and git log -h aren't asking for help.
-      (argv.includes("--help") || argv.includes("-h")) && !(name === "git" && ["commit", "log"].includes(argv[0]!)) ? say(HELP[name]!.trim()) : run(argv, c as Ctx),
+      // git commit -h and git log -h aren't asking for help, and npx prettier --help asks prettier.
+      (name === "npx" ? ["--help", "-h"].includes(argv[0]!) : argv.includes("--help") || argv.includes("-h")) && !(name === "git" && ["commit", "log"].includes(argv[0]!))
+        ? say(HELP[name]!.trim())
+        : run(argv, c as Ctx),
     );
 
   // ── git and gh ──
@@ -481,9 +499,9 @@ function commands(defineCommand: JustBash["defineCommand"], ctx: ToolContext, di
   const tenv: T.CmdEnv = { fetch: doFetch, runJs, transform: ctx.transform };
   const node = cmd("node", (argv, c) => T.node(argv, c, tenv));
   const npm = cmd("npm", (argv, c) => T.npm(argv, c, tenv, HELP.npm!));
-  const toolCmds: T.Tools = { tsc: T.tsc };
   const tsc = cmd("tsc", (argv, c) => T.tsc(argv, c, tenv));
-  const npx = cmd("npx", (argv, c) => T.npx(argv, c, tenv, toolCmds));
+  const esbuild = cmd("esbuild", (argv, c) => T.esbuild(argv, c, tenv));
+  const npx = cmd("npx", (argv, c) => T.npx(argv, c, tenv));
 
   // bc: decimals and percentages (bash's own $((…)) is integers only: 5*5/129 → 0).
   const bc = cmd("bc", async (argv, c) => {
@@ -504,7 +522,7 @@ function commands(defineCommand: JustBash["defineCommand"], ctx: ToolContext, di
     return say(HELP[page ?? "all"].trim());
   });
 
-  return [git, gh, curl, wiki, node, npm, npx, tsc, bc, man];
+  return [git, gh, curl, wiki, node, npm, npx, tsc, esbuild, bc, man];
 }
 
 /** A page's readable text: no scripts, styles or hidden parts. Browser only (DOMParser). */

@@ -294,7 +294,7 @@ export function globalsFor(code: string, argv: string[], cwd = "/"): string {
   if (/\bprocess\b/.test(code))
     out.push(
       `const { default: p } = await import("${ESM}/node/process.mjs");`,
-      `self.process = p; p.argv = ${JSON.stringify(["node", ...argv])}; p.env = {}; p.cwd = () => ${JSON.stringify(cwd)}; p.exit = (c = 0) => { throw Object.assign(new Error("process.exit(" + c + ")"), { exitCode: c, isExit: true }); };`,
+      `self.process = p; p.argv = ${JSON.stringify(["node", ...argv])}; p.env = {}; p.cwd = () => ${JSON.stringify(cwd)}; for (const [k, v] of [["version", "v22.18.0"], ["versions", { ...p.versions, node: "22.18.0" }]]) Object.defineProperty(p, k, { value: v, writable: true, configurable: true }); p.exit = (c = 0) => { throw Object.assign(new Error("process.exit(" + c + ")"), { exitCode: c, isExit: true }); };`,
       `p.stdout.write = (s) => (console.log(String(s).replace(/\\n$/, "")), true); p.stderr.write = (s) => (console.error(String(s).replace(/\\n$/, "")), true);`,
     );
   if (/\bBuffer\b/.test(code)) out.push(`self.Buffer ??= (await import("${ESM}/node/buffer.mjs")).Buffer;`);

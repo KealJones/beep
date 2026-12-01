@@ -18,6 +18,8 @@ export interface SyncFs {
 export interface CdnLike {
   covers(p: string): boolean;
   redirect(p: string): string | null;
+  /** The folder a workspace link at exactly `p` points to (node_modules/@w/lib → packages/lib). */
+  linkAt(p: string): string | null;
   statSync(p: string): { dir: boolean; size: number } | null;
   readdirSync(p: string): string[] | null;
   readFileSync(p: string): Uint8Array | null;
@@ -29,6 +31,9 @@ export type Entry = { dir: boolean; size: number; mtime?: Date };
 export interface ToolFs {
   stat(p: string): Entry | null;
   read(p: string): string | undefined;
+  bytes(p: string): Uint8Array | undefined;
+  /** A workspace link's target, as a symlink would give it (null for anything else). */
+  link(p: string): string | null;
   list(p: string): string[];
   write(p: string, data: string): void;
   mkdir(p: string): void;
@@ -76,13 +81,27 @@ export function toolFs(fs: SyncFs, cdn: CdnLike | null): ToolFs {
         return undefined;
       }
     },
+    bytes(p) {
+      if (fromCdn(p)) return cdn!.readFileSync(p) ?? undefined;
+      try {
+        const d = fs.readFileSync(real(p));
+        return typeof d === "string" ? new TextEncoder().encode(d) : new Uint8Array(d);
+      } catch {
+        return undefined;
+      }
+    },
+    link: (p) => (cdn?.covers(p) ? cdn.linkAt(p) : null),
     list(p) {
       if (fromCdn(p)) return cdn!.readdirSync(p) ?? [];
+      let names: string[] = [];
       try {
-        return fs.readdirSync(real(p)).map(String);
+        names = fs.readdirSync(real(p)).map(String);
       } catch {
-        return [];
+        // Missing: maybe only node_modules is there.
       }
+      // A folder with packages under it lists its node_modules, which only the CDN has.
+      const more = cdn?.readdirSync(real(p)) ?? [];
+      return more.length ? [...new Set([...names, ...more])].sort() : names;
     },
     write(p, data) {
       const r = real(p);
@@ -137,6 +156,8 @@ function relativeTo(cwd: string, fs: ToolFs): ToolFs {
   return {
     stat: (p) => fs.stat(a(p)),
     read: (p) => fs.read(a(p)),
+    bytes: (p) => fs.bytes(a(p)),
+    link: (p) => fs.link(a(p)),
     list: (p) => fs.list(a(p)),
     write: (p, d) => fs.write(a(p), d),
     mkdir: (p) => fs.mkdir(a(p)),

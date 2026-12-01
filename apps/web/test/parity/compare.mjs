@@ -28,13 +28,17 @@ function summary(kind, c) {
   const head = `exit ${c.exit}`;
   if (kind === "tsc") {
     const d = diags(c.stdout + c.stderr);
-    return `${head}, ${d.length ? `${d.length} diagnostics (${[...new Set(d.map((x) => x.split(" ").pop()))].join(", ")})` : "no diagnostics"}`;
+    return `${head}, ${d.length ? `${d.length} diagnostic${d.length === 1 ? "" : "s"} (${[...new Set(d.map((x) => x.split(" ").pop()))].join(", ")})` : "no diagnostics"}`;
   }
   if (kind === "test") {
     const t = tap(c.stdout);
     return `${head}, ${t.tests} tests, ${t.pass} pass${t.fail ? `, ${t.fail} fail` : ""}${t.skipped ? `, ${t.skipped} skipped` : ""}`;
   }
   if (kind === "files") return `${head}, ${(c.files ?? []).length} files`;
+  if (kind === "out") {
+    const n = c.stdout.split("\n").filter(Boolean).length;
+    return `${head}, ${n} line${n === 1 ? "" : "s"} of stdout`;
+  }
   return head;
 }
 

@@ -5,6 +5,7 @@
 //   test   exit code, pass/fail counts and the names of failing tests
 //   files  exit code and the files the command wrote under `out` (names with hashes blanked, sizes)
 //   git    exit code and the output, with commit hashes and dates blanked
+//   out    exit code and stdout, exactly
 // `setup` runs first (both sides, through the same shell), `after` lists output folders to look at.
 
 export const REPOS = [
@@ -33,7 +34,11 @@ export const REPOS = [
       { id: "npm test", cmd: "npm test", kind: "test" },
       { id: "tsc --checkJs (typescript via npx -p)", cmd: "npx -p typescript@5.9.3 tsc --noEmit --allowJs --checkJs --skipLibCheck --target es2022 --module nodenext --moduleResolution nodenext --lib es2023,dom app/src/find.js app/src/calc.js scripts/vendor.mjs", kind: "tsc" },
       { id: "npm run vendor (esbuild API)", cmd: "rm -rf app/vendor && npm run vendor", kind: "files", out: "app/vendor" },
-      { id: "npx eslint", cmd: "npx eslint app/src/calc.js", kind: "exit" },
+      { id: "npx esbuild (lockfile version + packages)", cmd: "printf \"export { marked } from 'marked';\\nexport { default as DOMPurify } from 'dompurify';\\n\" > zz-entry.js && npx esbuild zz-entry.js --bundle --format=esm --minify --outfile=out-esbuild/md.js; r=$?; rm zz-entry.js; exit $r", kind: "files", out: "out-esbuild" },
+      { id: "npx prettier --check (not in the project)", cmd: "npx prettier@3.6.2 --check app/src/calc.js app/src/merge.js", kind: "out" },
+      { id: "npx prettier (format)", cmd: "npx prettier@3.6.2 app/src/merge.js", kind: "out" },
+      { id: "npx eslint", cmd: "npx eslint app/src/calc.js", kind: "out" },
+      { id: "npx eslint (problems)", cmd: "printf 'var unused = 1;\\nif (x == 1) {}\\n' > app/src/zz-parity.js && npx eslint app/src/zz-parity.js > zz-eslint.txt; r=$?; grep -c error zz-eslint.txt; rm app/src/zz-parity.js zz-eslint.txt; exit $r", kind: "out" },
     ],
   },
   {
@@ -58,5 +63,6 @@ export const FIXTURE = {
     { id: "npx vitest run", cmd: "npx vitest run", kind: "test" },
     { id: "npm run build (vite)", cmd: "npm run build", kind: "files", out: "dist" },
     { id: "npx esbuild (bundle)", cmd: "npx esbuild src/main.ts --bundle --format=esm --outfile=out-esbuild/main.js", kind: "files", out: "out-esbuild" },
+    { id: "npx rollup (wasm build)", cmd: "printf 'export const a = 1;\\nexport default () => a + 1;\\n' > zz.js && npx rollup@4.52.0 zz.js --format cjs -o out-rollup/zz.js; r=$?; rm zz.js; exit $r", kind: "files", out: "out-rollup" },
   ],
 };

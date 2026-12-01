@@ -74,13 +74,13 @@ export class CdnFs {
     for (const dir of Object.keys(this.layout.packages)) this.addDir(dir);
   }
 
+  /** Registers the folders above a package, up to the one that has the top node_modules (it lists node_modules). */
   private addDir(dir: string) {
     for (let d = dir; d.includes("/node_modules"); d = dirOf(d)) {
       const parent = dirOf(d);
       const names = this.vdirs.get(parent) ?? new Set();
       names.add(d.slice(parent.length + 1));
       this.vdirs.set(parent, names);
-      if (parent.endsWith("/node_modules") && !this.layout.packages[parent.slice(0, -13)] && !parent.slice(0, -13).includes("/node_modules")) break;
     }
   }
 
@@ -110,11 +110,16 @@ export class CdnFs {
     return ownerOf(this.layout, p);
   }
 
-  /** Adds a package at the top of the tree (no lockfile: pinned on first use). */
-  adopt(name: string, version: string) {
-    const dir = `${this.layout.root === "/" ? "" : this.layout.root}/node_modules/${name}`;
+  /** Adds a package at the top of the tree (no lockfile: pinned on first use), or in the node_modules under `base`. */
+  adopt(name: string, version: string, base = this.layout.root) {
+    const dir = `${base === "/" ? "" : base}/node_modules/${name}`;
     this.layout.packages[dir] ??= { name, version };
     this.addDir(dir);
+  }
+
+  /** The folder a workspace link at exactly `p` points to. */
+  linkAt(p: string): string | null {
+    return this.layout.packages[p]?.link ?? null;
   }
 
   /** The pinned package at a folder, if any. */

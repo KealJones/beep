@@ -7,9 +7,11 @@
 import { BUILTINS, ESM, findDeps, globalsFor, link, remoteUrl, scan, servedVersion, splitSpec, TS_FILE, usesModules, type Loader } from "../esm.ts";
 import { FS_SPECS, fsCall, fsPromisesShim, fsShim, snapshot, type FsLike } from "../nodefs.ts";
 import type { Job, OnFs } from "../runner.ts";
-import { dirOf, esmUrl, findPkg, join, pinsFile, resolveUrl, splitName, summary, wanted, withPins, type Layout } from "./pins.ts";
-import { bundleForRun, buildErrors, type EsbuildApi } from "./bundle.ts";
-import { bareImport, loadEsbuild, loadProject, stripTypes, type Project } from "./project.ts";
+import { dirOf, esmUrl, findPkg, join, JSDELIVR, pinsFile, resolveUrl, splitName, summary, wanted, withPins, type Layout } from "./pins.ts";
+import { CdnFs } from "./cdnfs.ts";
+import { inPackage, NODE } from "./resolve.ts";
+import { bundleForRun, buildErrors, type BundleIo, type EsbuildApi } from "./bundle.ts";
+import { bareImport, loadEsbuild, loadProject, stripTypes, workspaceEntry, type Project } from "./project.ts";
 import { addResult, emptyResult, footer, NODE_TEST_SRC, RESULT_MARK, takeResult, type FileResult } from "./testapi.ts";
 
 export type Result = { stdout: string; stderr: string; exitCode: number };
@@ -126,7 +128,8 @@ export const NODE_VERSION = "v22.18.0";
  * Response that keep every header they're given (a browser drops Origin, Cookie and the like; Node doesn't). Code
  * and tests (globalThis.caches = …, new Request(url, { headers: { Origin } })) then see what they see in Node.
  */
-export const NODE_GLOBALS = String.raw`for (const k of ["caches", "indexedDB", "localStorage", "sessionStorage", "importScripts", "FileReaderSync"]) try { Object.defineProperty(self, k, { value: undefined, writable: true, configurable: true, enumerable: false }); } catch {}
+export const NODE_GLOBALS = String.raw`globalThis.global ??= globalThis;
+for (const k of ["caches", "indexedDB", "localStorage", "sessionStorage", "importScripts", "FileReaderSync"]) try { Object.defineProperty(self, k, { value: undefined, writable: true, configurable: true, enumerable: false }); } catch {}
 // Node 22's navigator: no gpu, storage or serviceWorker, so code that looks for them takes its Node path.
 try { Object.defineProperty(self, "navigator", { value: { hardwareConcurrency: navigator.hardwareConcurrency || 4, language: "en-US", languages: ["en-US"], platform: "linux", userAgent: "Node.js/22" }, writable: true, configurable: true }); } catch {}
 {
@@ -184,7 +187,8 @@ export function createRequire(from) {
     if (/^\\.{0,2}\\//.test(spec) && /\\.json$/.test(spec)) { const p = spec.startsWith("/") ? spec : dirOf(base) + "/" + spec; return JSON.parse(fs.readFileSync(p, "utf8")); }
     throw Object.assign(new Error("Cannot find module '" + spec + "' (require here only knows modules a file requires with a plain string, loaded before it runs, and .json files)"), { code: "MODULE_NOT_FOUND" });
   };
-  req.resolve = (spec) => spec;
+  // With node_modules from the CDN (workerlib): Node's lookup, throwing when it isn't there.
+  req.resolve = (spec) => (globalThis.__beep_lib ? globalThis.__beep_lib.resolveSync(String(spec), base, fs, isBuiltin) : spec);
   req.cache = {};
   return req;
 }
@@ -204,11 +208,16 @@ export function requiredSpecs(code: string): string[] {
 }
 
 /** node:util: esm.sh's (unenv), plus parseArgs from @pkgjs/parseargs (Node's own, published), which unenv lacks. */
-export const UTIL_SHIM = `import * as base from "${ESM}/node/util.mjs";
+export const UTIL_SHIM = String.raw`import * as base from "${ESM}/node/util.mjs";
 import { parseArgs } from "${ESM}/@pkgjs/parseargs@0.11.0";
 export * from "${ESM}/node/util.mjs";
+// Node's own pattern for ANSI escapes.
+const ansi = new RegExp("[\u001B\u009B][[\]()#;?]*(?:(?:(?:(?:;[-a-zA-Z\d\/\#&.:=?%@~_]+)*|[a-zA-Z\d]+(?:;[-a-zA-Z\d\/\#&.:=?%@~_]*)*)?(?:\u0007|\u001B\u005C|\u009C))|(?:(?:\d{1,4}(?:;\d{0,4})*)?[\dA-PR-TZcf-ntqry=><~]))", "g");
+export const stripVTControlCharacters = (s) => String(s).replace(ansi, "");
+// stdout isn't a terminal here, so styleText gives the text plain, as Node does for a pipe.
+export const styleText = (format, text) => String(text);
 export { parseArgs };
-export default { ...(base.default ?? base), parseArgs };`;
+export default { ...(base.default ?? base), parseArgs, stripVTControlCharacters, styleText };`;
 
 type Prepared = { job: Job; onFs: OnFs; notes: string[]; cleanup: () => void };
 
@@ -222,7 +231,17 @@ export async function prepareModule(
   args: string[],
   c: ShellCtx,
   env: CmdEnv,
-  more: { builtins?: (url: (s: string) => string) => Record<string, string>; wrap?: (main: string) => string; project?: Project | null; bundle?: boolean; layout?: Layout } = {},
+  more: {
+    builtins?: (url: (s: string) => string) => Record<string, string>;
+    wrap?: (main: string) => string;
+    project?: Project | null;
+    bundle?: boolean;
+    layout?: Layout;
+    /** Where the bundle's files and bare imports come from instead (npx: a package's files from the CDN). */
+    io?: Pick<BundleIo, "read" | "bare" | "runtimeImports">;
+    /** Node modules taken from a package bundled for the run instead of esm.sh's shim (npx: node:stream). */
+    nodeModules?: Record<string, NodeModule>;
+  } = {},
 ): Promise<Prepared> {
   const texts = [code];
   const imported: Record<string, string> = {};
@@ -263,12 +282,44 @@ export async function prepareModule(
     Object.assign(loader.builtins!, { crypto: cryptoUrl, "node:crypto": cryptoUrl, util: utilUrl, "node:util": utilUrl }, more.builtins?.(loader.url) ?? {});
     const entry = file ?? `${where === "/" ? "" : where}/[eval].mjs`;
     let main: string;
+    for (const [name, m] of Object.entries(more.nodeModules ?? {})) {
+      const r = await more.io?.bare?.(m.spec, m.from, "require-call");
+      if (!r || typeof r === "string") continue;
+      const esbuild = await (env.esbuild ?? loadEsbuild)();
+      const b = await bundleForRun(esbuild, r.local, { ...more.io!, builtins: loader.builtins!, deps: loader.deps });
+      const inner = loader.url((await requireHead(b.text, r.local, loader)) + b.text);
+      loader.builtins![name] = loader.builtins![`node:${name}`] = loader.url(`import m from ${JSON.stringify(inner)};\nexport default m;\nexport const { ${m.names.join(", ")} } = m;`);
+    }
+    // npx: a module the program imports by a computed name (__beep_import): a URL to load, or a file bundled now.
+    const runtimeImport = async (spec: string, from: string): Promise<{ url: string } | { text: string }> => {
+      let s = spec.startsWith("file://") ? decodeURIComponent(new URL(spec).pathname) : spec.replace(/[?#].*$/, "");
+      if (/^(\.{1,2}\/|\/)/.test(s)) s = join(dirOf(from), s);
+      else {
+        const bare = s.replace(/^node:/, "");
+        const builtin = loader.builtins![s] ?? loader.builtins![bare] ?? (s.startsWith("node:") || BUILTINS.has(bare) ? `${ESM}/node/${bare}.mjs` : null);
+        if (builtin) return { url: builtin };
+        if (/^(https?:|data:|blob:)/.test(s)) return { url: s };
+        const r = await more.io!.bare?.(s, from, "dynamic-import");
+        if (r === false) throw Object.assign(new Error(`Cannot find package '${s}' imported from ${from}`), { code: "ERR_MODULE_NOT_FOUND" });
+        if (typeof r === "string" || !r) return { url: r ?? remoteUrl(s, loader.deps)! };
+        s = r.local;
+      }
+      const esbuild = await (env.esbuild ?? loadEsbuild)();
+      try {
+        const b = await bundleForRun(esbuild, s, { ...more.io!, builtins: loader.builtins!, deps: loader.deps });
+        return { text: (await requireHead(b.text, s, loader)) + b.text };
+      } catch (e) {
+        throw Object.assign(new Error(`Cannot find module '${spec}' imported from ${from}: ${buildErrors(e)}`), { code: "ERR_MODULE_NOT_FOUND" });
+      }
+    };
     if (more.bundle) {
       // esbuild-wasm: local files in one module (types stripped, cycles fine), packages from esm.sh.
       const esbuild = await (env.esbuild ?? loadEsbuild)();
       let b;
       try {
-        b = await bundleForRun(esbuild, entry, { read, bare: loader.bare, builtins: loader.builtins!, deps: loader.deps }, code);
+        b = more.io
+          ? await bundleForRun(esbuild, entry, { ...more.io, builtins: loader.builtins!, deps: loader.deps })
+          : await bundleForRun(esbuild, entry, { read, bare: loader.bare, builtins: loader.builtins!, deps: loader.deps }, code);
       } catch (e) {
         throw new Error(buildErrors(e));
       }
@@ -287,13 +338,32 @@ export async function prepareModule(
       : "";
     // Debugging aid: with /tmp/beep-trace present, every CDN request is printed to stderr.
     const trace = (await exists(c)("/tmp/beep-trace")) ? "globalThis.__beep_trace = true;\n" : "";
-    const pre = `${trace}${NODE_GLOBALS}\n${cdnSetup}\nawait import(${JSON.stringify(fsUrl)});\nawait import(${JSON.stringify(moduleUrl)});\n${globalsFor(texts.join("\n") + (more.wrap ? "\nprocess" : ""), file ? [file, ...args] : args, c.cwd)}`;
-    return { job: { pre, main, snap }, onFs: (op, a) => fsCall(fs, c.cwd, op, a), notes, cleanup };
+    const importHook = more.io?.runtimeImports ? `${RUNTIME_IMPORT}\n` : "";
+    const pre = `${trace}${NODE_GLOBALS}\n${importHook}${cdnSetup}\nawait import(${JSON.stringify(fsUrl)});\nawait import(${JSON.stringify(moduleUrl)});\n${globalsFor(texts.join("\n") + (more.wrap ? "\nprocess" : ""), file ? [file, ...args] : args, c.cwd)}`;
+    const onFs: OnFs = (op, a) => (op === "import" && more.io ? runtimeImport(String(a[0]), String(a[1])) : fsCall(fs, c.cwd, op, a));
+    return { job: { pre, main, snap }, onFs, notes, cleanup };
   } catch (e) {
     cleanup();
     throw e;
   }
 }
+
+/**
+ * __beep_import (bundle.ts's runtimeImports): the page says where a module imported by a computed name goes (its
+ * built-in shim, an esm.sh URL) or bundles that file for this run (a config file, a plugin, the CLI's own lazy part).
+ */
+const RUNTIME_IMPORT = String.raw`globalThis.__beep_import = (from) => async (spec) => {
+  // Held while it loads, so the run doesn't end in the gap (a module loading isn't a timer or a request).
+  const hold = {};
+  (globalThis.__beep_holds ??= new Set()).add(hold);
+  try {
+    const s = spec instanceof URL ? spec.href : String(spec);
+    const r = await globalThis.__beep_fs("import", [s, from]);
+    return await import(r.url ?? URL.createObjectURL(new Blob([r.text], { type: "text/javascript" })));
+  } finally {
+    globalThis.__beep_holds.delete(hold);
+  }
+};`;
 
 /** Imports for what a bundle requires, registered for node:module's require (it can't load anything itself). */
 async function requireHead(code: string, from: string, loader: Loader): Promise<string> {
@@ -550,51 +620,210 @@ export function npxArgs(argv: string[]) {
   return { packages, command: argv[i] ?? "", args: argv.slice(i + 1), call: "" };
 }
 
-export type Tools = Record<string, (args: string[], c: ShellCtx, env: CmdEnv, pinned?: string) => Promise<Result>>;
+/** Commands whose package has another name. */
+export const TOOL_PACKAGES: Record<string, string> = { tsc: "typescript", tsserver: "typescript" };
 
-/** npx <cmd>: the toolchain's own commands (tsc, …) at the project's version, else the package's bin. */
-export async function npx(argv: string[], c: ShellCtx, env: CmdEnv, tools: Tools): Promise<Result> {
+/**
+ * Packages that need a native binary, and the WebAssembly build of the same version run instead: esbuild's CLI is
+ * esbuild-wasm's (the same Go program, through gofs.ts), and rollup is @rollup/wasm-node, rollup's own build with its
+ * native parser (@rollup/rollup-<platform>) as wasm; @rollup/browser is the same for code that runs in a page.
+ */
+export const WASM_SWAPS: [RegExp, string][] = [
+  [/^esbuild$/, "esbuild-wasm"],
+  [/^@esbuild\/[\w-]+$/, "esbuild-wasm"],
+  [/^rollup$/, "@rollup/wasm-node"],
+  [/^@rollup\/rollup-[\w-]+$/, "@rollup/wasm-node"],
+];
+export const wasmSwap = (name: string) => WASM_SWAPS.find(([re]) => re.test(name))?.[1] ?? null;
+
+type Picked = { name: string; version: string; bin?: Record<string, string>; how: "lockfile" | "asked" | "latest" };
+
+const exact = (v: string) => /^\d+\.\d+\.\d+(-[\w.]+)?$/.test(v);
+
+/** npm's registry answer for a range (exact version), through jsDelivr. */
+async function resolveVersion(env: CmdEnv, name: string, range: string): Promise<string | null> {
+  if (exact(range)) return range;
+  const get = env.fetch;
+  const r = await get(resolveUrl(name, range || "latest")).then((x) => (x.ok ? x.json() : null), () => null);
+  return (r as { version?: string } | null)?.version ?? null;
+}
+
+/** Which package (and version) `npx <command>` runs: -p's, command@version, the lockfile's, else npm's latest. */
+async function pickPackage(a: ReturnType<typeof npxArgs>, project: Project | null, cwd: string, env: CmdEnv): Promise<Picked | string> {
+  const [cmd, range] = splitSpec(a.command);
+  const name = TOOL_PACKAGES[cmd] ?? cmd;
+  if (a.packages.length) {
+    const specs = a.packages.map(splitSpec);
+    const [n, r] = specs.find(([x]) => x === name) ?? specs[0]!;
+    const v = await resolveVersion(env, n, r);
+    return v ? { name: n, version: v, how: "asked" } : `npx: ${n}${r ? "@" + r : ""} isn't on npm`;
+  }
+  if (range) {
+    const v = await resolveVersion(env, name, range);
+    return v ? { name, version: v, how: "asked" } : `npx: ${name}@${range} isn't on npm`;
+  }
+  if (project) {
+    // Like npm: the bin in node_modules/.bin from here up (the nearest package with that bin), else one named so.
+    const found = findPkg(project.layout, cwd, name);
+    if (found && !found.pkg.link) return { ...found.pkg, how: "lockfile" };
+    const base = (d: string) => `${d === "/" ? "" : d}/node_modules/`;
+    for (const d of [cwd, project.root]) {
+      const hit = Object.entries(project.layout.packages).find(([dir, p]) => !p.link && p.bin?.[cmd] && dir.startsWith(base(d)) && !dir.slice(base(d).length).includes("/node_modules/"));
+      if (hit) return { ...hit[1], how: "lockfile" };
+    }
+  }
+  const v = await resolveVersion(env, name, "latest");
+  return v ? { name, version: v, how: "latest" } : `npx: ${name} isn't a package on npm`;
+}
+
+const latestNote = (p: Picked, project: Project | null) =>
+  p.how === "latest" ? `npx: ${p.name} isn't in this project${project?.lock ? "'s package-lock.json" : ""}, so this ran its latest version, ${p.name}@${p.version}\n` : "";
+
+/** npx <command>: tsc and esbuild through their own runners, any other package's bin in node, pinned like npm would. */
+export async function npx(argv: string[], c: ShellCtx, env: CmdEnv): Promise<Result> {
   const a = npxArgs(argv);
   if (a.call) return c.exec ? c.exec(a.call, { cwd: c.cwd }) : fail("npx -c: this shell can't run lines here");
   if (!a.command) return fail("usage: npx [-p pkg@version] <command> [args]");
-  const [cmdName, cmdVersion] = splitSpec(a.command);
-  const pins = new Map(a.packages.map((p) => splitSpec(p)));
-  const pkgName = TOOL_PACKAGES[cmdName] ?? cmdName;
-  const pinned = pins.get(pkgName) || (cmdVersion && pkgName === cmdName ? cmdVersion : undefined) || undefined;
-  if (tools[cmdName]) return tools[cmdName]!(a.args, c, env, pinned);
-  return binRun(cmdName, a.args, c, env, pins, cmdVersion);
+  const project = await loadProject(readFs(c), c.cwd).catch(() => null);
+  const p = await pickPackage(a, project, c.cwd, env);
+  if (typeof p === "string") return fail(p);
+  const note = latestNote(p, project);
+  const withNote = (r: Result) => (note ? { ...r, stderr: note + r.stderr } : r);
+  const [cmd] = splitSpec(a.command);
+  if (p.name === "typescript" && (cmd === "tsc" || cmd === "typescript")) return withNote(await tsc(a.args, c, env, p.how === "lockfile" ? undefined : p.version));
+  const swap = wasmSwap(p.name);
+  if (swap === "esbuild-wasm") return withNote(await esbuild(a.args, c, env, p.version));
+  return withNote(await binRun(swap ? { name: swap, version: p.version, how: "asked" } : p, cmd, a.args, c, env, project));
 }
 
-/** The package each built-in tool command comes from. */
-export const TOOL_PACKAGES: Record<string, string> = { tsc: "typescript", tsserver: "typescript", vitest: "vitest", esbuild: "esbuild", vite: "vite" };
+// ── esbuild ──
 
-/** Any other bin: the package's bin file, run by node from esm.sh at the pinned version. */
-async function binRun(cmd: string, args: string[], c: ShellCtx, env: CmdEnv, pins: Map<string, string>, version: string): Promise<Result> {
+/** esbuild: its real command line from esbuild-wasm (gofs.ts) at the project's esbuild version, else latest. */
+export async function esbuild(args: string[], c: ShellCtx, env: CmdEnv, version?: string): Promise<Result> {
   const project = await loadProject(readFs(c), c.cwd).catch(() => null);
-  // Which package has this bin: -p ones first, then the lockfile's bins, then a package named like the command.
-  let pkg: { name: string; version: string; bin?: Record<string, string> } | null = null;
-  for (const [n, v] of pins) pkg ??= { name: n, version: v };
-  if (!pkg && project) for (const p of Object.values(project.layout.packages)) if (p.bin?.[cmd] && !p.link) pkg ??= p;
-  if (!pkg && project) {
-    const f = findPkg(project.layout, c.cwd, cmd);
-    if (f && !f.pkg.link) pkg = f.pkg;
+  let v = version ?? (project && findPkg(project.layout, c.cwd, "esbuild")?.pkg.version);
+  let note = "";
+  if (!v) {
+    v = await resolveVersion(env, "esbuild", "latest");
+    if (!v) return fail("esbuild: couldn't reach jsDelivr to find esbuild's latest version");
+    note = `esbuild: esbuild isn't in this project, so this ran its latest version, esbuild@${v}\n`;
   }
-  if (!pkg) {
-    const r = await env.fetch(resolveUrl(cmd, version || "latest")).then((x) => (x.ok ? x.json() : null), () => null);
-    if (!r?.version) return fail(`npx: ${cmd} isn't a package on npm`);
-    pkg = { name: cmd, version: r.version };
+  const base = `${JSDELIVR}/esbuild-wasm@${v}`;
+  const script = `import fs from "node:fs";
+const lib = globalThis.__beep_lib, cdn = globalThis.__beep_cdn ?? null;
+const say = (m) => globalThis.__beep_trace && console.error("esbuild:", m, Math.round(performance.now()), "ms");
+say("start");
+const [wasmExec, wasm] = await Promise.all([fetch(${JSON.stringify(base + "/wasm_exec.js")}).then((r) => r.text()), fetch(${JSON.stringify(base + "/esbuild.wasm")}).then((r) => r.arrayBuffer())]);
+// process is esbuild's own while it runs (gofs.ts): keep hold of the run's stdout and stderr.
+const so = process.stdout, se = process.stderr;
+const out = lib.lineWriter((s) => so.write(s)), err = lib.lineWriter((s) => se.write(s));
+const writes = { writeFileSync: (p, d) => fs.writeFileSync(p, d), mkdirSync: (p) => fs.mkdirSync(p), unlinkSync: (p) => fs.unlinkSync(p), rmdirSync: (p) => fs.rmdirSync(p), renameSync: (a, b) => fs.renameSync(a, b) };
+say("fetched " + wasm.byteLength);
+const code = await lib.runEsbuild({ wasmExec, wasm: new Uint8Array(wasm), args: ${JSON.stringify(args)}, cwd: ${JSON.stringify(c.cwd)}, files: lib.toolFs(fs, cdn), writes, out: { stdout: out.write, stderr: err.write } });
+out.end(); err.end();
+process.exitCode = code;`;
+  const r = await runScript_(script, c, env, project, project?.layout ?? { root: c.cwd, source: "none", packages: {}, skipped: [], workspaces: [] });
+  return note ? { ...r, stderr: note + r.stderr } : r;
+}
+
+// ── any other bin ──
+
+/** Packages that only install on another OS (npm skips them on Linux): never fetched for a package npx adds. */
+const NOT_HERE = new Set(["fsevents"]);
+
+/** A Node module from a package (`spec`, resolved from `from`) and the names it exports. */
+export type NodeModule = { spec: string; from: string; names: string[] };
+
+/**
+ * Where npx's tools get node:events and node:stream: the packages that port Node's own (function-style classes that
+ * subclasses can call, PassThrough, …), bundled for the run, where unenv's shims fall short. Events first: streams use it.
+ */
+const NODE_PKG_ROOT = "/__node";
+const NODE_PKGS: Record<string, { pkg: string; version: string; names: string[] }> = {
+  events: { pkg: "events", version: "3.3.0", names: ["EventEmitter", "once", "on", "defaultMaxListeners", "getEventListeners", "setMaxListeners", "errorMonitor", "captureRejectionSymbol", "listenerCount"] },
+  stream: { pkg: "readable-stream", version: "4.7.0", names: ["Stream", "Readable", "Writable", "Duplex", "Transform", "PassThrough", "pipeline", "finished", "addAbortSignal", "compose", "promises", "destroy", "isReadable", "isErrored", "isDisturbed", "duplexPair"] },
+};
+
+/**
+ * A package's bin, run by node the way Node runs it from node_modules/.bin: the package's own published files from
+ * jsDelivr at the picked version, bundled with every file they import (esbuild-wasm, CommonJS and ESM both), its
+ * dependencies the same way at the lockfile's versions. Node's own modules are the shell's shims.
+ */
+async function binRun(p: Picked, cmd: string, args: string[], c: ShellCtx, env: CmdEnv, project: Project | null): Promise<Result> {
+  const root = project?.root ?? c.cwd;
+  let layout: Layout = project?.layout ?? { root, source: "none", packages: {}, skipped: [], workspaces: [] };
+  let dir = p.how === "lockfile" ? findPkg(layout, c.cwd, p.name)?.dir : undefined;
+  if (!dir) {
+    // Not in the tree (asked for, or latest): at the top, as npx's own cache would put it; its deps resolve to latest.
+    dir = `${root === "/" ? "" : root}/node_modules/${p.name}`;
+    layout = { ...layout, packages: { ...layout.packages, [dir]: { name: p.name, version: p.version } } };
   }
-  let bin = pkg.bin?.[cmd];
-  if (!bin) {
-    const j = await env.fetch(`https://cdn.jsdelivr.net/npm/${pkg.name}@${pkg.version}/package.json`).then((x) => (x.ok ? x.json() : null), () => null);
-    const b = j?.bin;
-    bin = typeof b === "string" ? b : b?.[cmd] ?? (b && Object.values(b)[0]);
-    if (!bin) return fail(`npx: ${pkg.name}@${pkg.version} has no bin named ${cmd}`);
+  const get = env.fetch;
+  const io = { get: async (url: string) => get(url).then(async (r) => ({ status: r.status, body: new Uint8Array(await r.arrayBuffer()) }), () => null) };
+  const cdn = new CdnFs(layout, io, { auto: true });
+  const text = (b: Uint8Array | null) => (b ? new TextDecoder().decode(b) : null);
+  const pkgJson = JSON.parse(text(await cdn.readFile(`${dir}/package.json`).catch(() => null)) ?? "null") as { bin?: string | Record<string, string> } | null;
+  if (!pkgJson) return fail(`npx: couldn't read ${p.name}@${p.version}'s package.json from jsDelivr`);
+  const b = pkgJson.bin;
+  const bin = typeof b === "string" ? b : (b?.[cmd] ?? (b && Object.keys(b).length === 1 ? Object.values(b)[0] : undefined));
+  if (!bin) return fail(`npx: ${p.name}@${p.version} has no bin named ${cmd}${b && typeof b === "object" ? ` (it has ${Object.keys(b).join(", ")})` : ""}`);
+  const entry = join(dir, bin);
+  const fromCdn = (q: string) => cdn.covers(q) && !cdn.redirect(q);
+  const resolveFs = {
+    isFile: async (q: string) => (fromCdn(q) ? (await cdn.stat(q).catch(() => null))?.dir === false : exists(c)(q)),
+    isDir: async (q: string) => (fromCdn(q) ? (await cdn.stat(q).catch(() => null))?.dir === true : false),
+    readJson: async (q: string) => {
+      try {
+        return JSON.parse((fromCdn(q) ? text(await cdn.readFile(q)) : await c.fs.readFile(q)) ?? "null");
+      } catch {
+        return null;
+      }
+    },
+  };
+  // Node's streams and events as the packages that port them (function-style classes, like Node's), not unenv's.
+  for (const m of Object.values(NODE_PKGS)) cdn.adopt(m.pkg, m.version, NODE_PKG_ROOT);
+  const nodeModules = Object.fromEntries(Object.entries(NODE_PKGS).map(([k, m]) => [k, { spec: m.pkg, from: `${NODE_PKG_ROOT}/index.js`, names: m.names }]));
+  const io2 = {
+    runtimeImports: true,
+    read: async (q: string) => (fromCdn(q) ? text(await cdn.readFile(q).catch(() => null)) : c.fs.readFile(cdn.covers(q) ? (cdn.redirect(q) ?? q) : q).catch(() => null)),
+    bare: async (spec: string, from: string, kind?: string): Promise<string | { local: string } | false | null> => {
+      const [name, sub] = splitName(spec);
+      // A native build for another OS or CPU that npm left out (fsevents, …): not installed, as in Node here.
+      if (cdn.layout.skipped.some((x) => x.name === name) || NOT_HERE.has(name)) return false;
+      const swap = wasmSwap(name);
+      let found = findPkg(cdn.layout, dirOf(from), name);
+      if (swap && found) {
+        // The wasm build at the same version, beside it.
+        const at = dirOf(found.dir.slice(0, found.dir.lastIndexOf("/node_modules/") + 13));
+        cdn.adopt(swap, found.pkg.version, at);
+        found = findPkg(cdn.layout, `${at}/x`, swap);
+      }
+      if (!found) {
+        // Not in the tree (a package npx fetched itself): its dependency at npm's latest, like a fresh install.
+        const v = await resolveVersion(env, name, "latest");
+        if (!v) return null;
+        cdn.adopt(name, v, from.startsWith(NODE_PKG_ROOT + "/") ? NODE_PKG_ROOT : root);
+        found = findPkg(cdn.layout, dirOf(from), name);
+        if (!found) return null;
+      }
+      if (found.pkg.link) return { local: await workspaceEntry(readFs(c), found.pkg.link, sub) };
+      const conditions = kind === "require-call" || kind === "require-resolve" ? ["node", "require", "default"] : ["node", "import", "default"];
+      // Node itself: exports, else main (it never reads module).
+      const f = await inPackage(resolveFs, found.dir, sub, { ...NODE, mainFields: ["main"], conditions });
+      return f ? { local: f } : null;
+    },
+  };
+  let prep: Prepared;
+  try {
+    prep = await prepareModule("", entry, args, c, env, { project, layout: cdn.layout, bundle: true, io: io2, nodeModules });
+  } catch (e) {
+    return fail(`npx: ${p.name}@${p.version}: ${(e as Error).message}`);
   }
-  const file = String(bin).replace(/^\.\//, "");
-  const script = `process.argv = ["node", ${JSON.stringify(`/node_modules/${pkg.name}/${file}`)}, ...${JSON.stringify(args)}];
-await import(${JSON.stringify(esmUrl(pkg.name, pkg.version, "/" + file))});`;
-  return runScript_(script, c, env, project, project?.layout);
+  try {
+    return withNotes(await env.runJs(prep.job, 10 * 60_000, prep.onFs), prep.notes);
+  } finally {
+    prep.cleanup();
+  }
 }
 
 // ── npm ──────────────────────────────────────────────────────────────────
