@@ -8,19 +8,19 @@ These are tuning numbers, not results: the segment cap and the cutoff were picke
 
 | Profile | Budget ceiling | Evidence chats found | Evidence turns found | All evidence in packet | 95% interval | Mean packet tokens | Largest packet |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| claude | 8,000 | 92.1% | 86.5% | 78.7% | 66.0% to 89.4% | 3,546 | 7,980 |
-| claude: pointers as found | | | 87.6% | 80.9% | | | |
-| claude: readable (pointers open in 3 searches) | | | | 80.9% | | | |
+| claude | 8,000 | 93.8% | 88.7% | 83.0% | 72.3% to 93.6% | 3,704 | 7,980 |
+| claude: pointers as found | | | 89.7% | 85.1% | | | |
+| claude: readable (pointers open in 3 searches) | | | | 85.1% | | | |
 | claude: plain BM25 top-k | 8,000 | 93.0% | 85.1% | 76.6% | 63.8% to 87.2% | 7,886 | 8,000 |
-| small-local | 2,500 | 77.8% | 72.2% | 66.0% | 53.2% to 78.7% | 1,348 | 2,482 |
+| small-local | 2,500 | 79.6% | 73.6% | 68.1% | 55.3% to 80.9% | 1,490 | 2,493 |
 | small-local: plain BM25 top-k | 2,500 | 85.9% | 72.5% | 59.6% | 44.7% to 72.3% | 2,476 | 2,499 |
 
 Packet against plain BM25 top-k on the same questions:
 
 | Profile | All-evidence difference | 95% interval | Questions only the packet gets whole | Questions only BM25 gets whole |
 | --- | --- | --- | --- | --- |
-| claude | +2.1 | +0.0 to +6.4 | 1 | 0 |
-| small-local | +6.4 | -6.4 to +19.1 | 7 | 4 |
+| claude | +6.4 | +0.0 to +14.9 | 3 | 0 |
+| small-local | +8.5 | -4.3 to +23.4 | 8 | 4 |
 
 Plain BM25 top-k is the baseline: the same units ranked by BM25 over all words and filled to the same ceiling, with nothing else. It also shows what ranking by the user's words adds, which suits LongMemEval, where 95% of the dev slice's evidence turns are user turns, and may not carry over to real chats.
 
@@ -28,10 +28,10 @@ Plain BM25 top-k is the baseline: the same units ranked by BM25 over all words a
 
 System prompt, tool definitions, packet and question; then the same plus one search result. Room for the answer is kept out of the window.
 
-| Profile | Context window | First call, mean | First call, largest | With one search, mean | With one search, largest | Fits with room to answer |
+| Profile | Context window | First call, mean | First call, largest | With one lookup, mean | With one lookup, largest | Fits with room to answer |
 | --- | --- | --- | --- | --- | --- | --- |
-| claude | 200,000 | 3,509 | 8,153 | 4,343 | 9,026 | 50 of 50 |
-| small-local | 6,000 | 1,446 | 2,650 | 1,744 | 3,103 | 50 of 50 |
+| claude | 200,000 | 6,024 | 10,515 | 6,966 | 11,842 | 50 of 50 |
+| small-local | 6,000 | 3,615 | 4,708 | 3,938 | 5,182 | 50 of 50 |
 
 ## Recall against packet size
 
@@ -41,14 +41,14 @@ System prompt, tool definitions, packet and question; then the same plus one sea
 
 | Budget ceiling | Fixed: all evidence | Fixed: mean tokens | Adaptive: all evidence | Adaptive: mean tokens |
 | --- | --- | --- | --- | --- |
-| 1,000 | 51.1% | 851 | 51.1% | 816 |
-| 1,500 | 66.0% | 1,235 | 68.1% | 1,176 |
-| 2,000 | 70.2% | 1,629 | 72.3% | 1,524 |
-| 2,500 | 70.2% | 1,990 | 72.3% | 1,844 |
-| 3,000 | 72.3% | 2,291 | 74.5% | 2,077 |
-| 4,000 | 74.5% | 2,932 | 76.6% | 2,545 |
-| 6,000 | 74.5% | 4,159 | 76.6% | 3,215 |
-| 8,000 | 76.6% | 5,230 | 78.7% | 3,546 |
+| 1,000 | 55.3% | 902 | 57.4% | 880 |
+| 1,500 | 66.0% | 1,296 | 68.1% | 1,253 |
+| 2,000 | 72.3% | 1,691 | 74.5% | 1,616 |
+| 2,500 | 72.3% | 2,057 | 74.5% | 1,934 |
+| 3,000 | 76.6% | 2,375 | 78.7% | 2,195 |
+| 4,000 | 78.7% | 3,013 | 80.9% | 2,666 |
+| 6,000 | 78.7% | 4,251 | 80.9% | 3,353 |
+| 8,000 | 80.9% | 5,321 | 83.0% | 3,704 |
 
 Smallest ceiling within 2 points of its own 8K score: fixed 8,000, adaptive 8,000.
 
@@ -56,14 +56,14 @@ Smallest ceiling within 2 points of its own 8K score: fixed 8,000, adaptive 8,00
 
 | Budget ceiling | Fixed: all evidence | Fixed: mean tokens | Adaptive: all evidence | Adaptive: mean tokens |
 | --- | --- | --- | --- | --- |
-| 1,000 | 46.8% | 690 | 46.8% | 669 |
-| 1,500 | 55.3% | 974 | 57.4% | 953 |
-| 2,000 | 61.7% | 1,208 | 63.8% | 1,166 |
-| 2,500 | 63.8% | 1,414 | 66.0% | 1,348 |
-| 3,000 | 63.8% | 1,605 | 66.0% | 1,494 |
-| 4,000 | 66.0% | 1,896 | 66.0% | 1,712 |
-| 6,000 | 66.0% | 2,207 | 66.0% | 1,840 |
-| 8,000 | 66.0% | 2,348 | 66.0% | 1,840 |
+| 1,000 | 51.1% | 765 | 51.1% | 744 |
+| 1,500 | 57.4% | 1,082 | 57.4% | 1,071 |
+| 2,000 | 63.8% | 1,331 | 66.0% | 1,303 |
+| 2,500 | 66.0% | 1,542 | 68.1% | 1,490 |
+| 3,000 | 66.0% | 1,742 | 68.1% | 1,653 |
+| 4,000 | 68.1% | 2,056 | 68.1% | 1,894 |
+| 6,000 | 68.1% | 2,386 | 68.1% | 2,040 |
+| 8,000 | 68.1% | 2,529 | 68.1% | 2,040 |
 
 Smallest ceiling within 2 points of its own 8K score: fixed 4,000, adaptive 2,500.
 
@@ -73,20 +73,20 @@ Smallest ceiling within 2 points of its own 8K score: fixed 4,000, adaptive 2,50
 
 | Type | Questions | Evidence turns found | All evidence in packet | Mean packet tokens |
 | --- | --- | --- | --- | --- |
-| knowledge-update | 8 | 93.8% | 87.5% | 3,500 |
-| multi-session | 11 | 72.7% | 54.5% | 1,082 |
-| single-session-assistant | 6 | 100.0% | 100.0% | 2,885 |
-| single-session-preference | 3 | 83.3% | 66.7% | 5,733 |
+| knowledge-update | 8 | 93.8% | 87.5% | 3,771 |
+| multi-session | 11 | 81.8% | 72.7% | 1,265 |
+| single-session-assistant | 6 | 100.0% | 100.0% | 3,130 |
+| single-session-preference | 3 | 83.3% | 66.7% | 5,889 |
 | single-session-user | 6 | 100.0% | 100.0% | 3,857 |
-| temporal-reasoning | 13 | 82.1% | 76.9% | 5,318 |
+| temporal-reasoning | 13 | 82.1% | 76.9% | 5,418 |
 
 ### small-local
 
 | Type | Questions | Evidence turns found | All evidence in packet | Mean packet tokens |
 | --- | --- | --- | --- | --- |
-| knowledge-update | 8 | 87.5% | 87.5% | 1,330 |
-| multi-session | 11 | 58.3% | 36.4% | 592 |
-| single-session-assistant | 6 | 100.0% | 100.0% | 1,992 |
-| single-session-preference | 3 | 16.7% | 0.0% | 977 |
+| knowledge-update | 8 | 87.5% | 87.5% | 1,545 |
+| multi-session | 11 | 64.4% | 45.5% | 848 |
+| single-session-assistant | 6 | 100.0% | 100.0% | 2,112 |
+| single-session-preference | 3 | 16.7% | 0.0% | 1,249 |
 | single-session-user | 6 | 100.0% | 100.0% | 1,843 |
-| temporal-reasoning | 13 | 61.5% | 61.5% | 1,559 |
+| temporal-reasoning | 13 | 61.5% | 61.5% | 1,605 |

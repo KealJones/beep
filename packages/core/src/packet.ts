@@ -280,6 +280,33 @@ export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(i
   const gone = new Set([...medium.map((m) => m.c), ...chosen.filter((c) => c.medium && far(c))]);
   for (let i = chosen.length - 1; i >= 0; i--) if (gone.has(chosen[i]!)) chosen.splice(i, 1);
 
+  // Embedding recall: BM25 scores shared words only, so "how many siblings do I have" never ranks "I bought my sister
+  // a necklace". The user turns reading closest to the message by cosine come in too, up to embedRecall.k of them over its floor,
+  // and only when the BM25 units found something (evals/loop/embed-recall.ts: on dev +8.5 all-evidence on claude for about 400 tokens).
+  // shortcut: embeds every user turn on every message; cache turn vectors if long histories get slow.
+  if (gateOpen && embed && profile.embedRecall && (chosen.length || pointed.length)) {
+    const q = embed(resolution.query);
+    const covered = (sid: string, t: number) => [...chosen, ...pointed].some((c) => c.segment.sessionId === sid && t >= c.segment.start && t <= c.segment.end);
+    const near = history
+      .flatMap((session) => session.turns.map((turn, t) => ({ session, turn, t })))
+      .filter(({ session, turn, t }) => turn.role === "user" && !(session.id === current?.id && t >= recentStart) && !covered(session.id, t))
+      .map((x) => ({ ...x, sim: cosine(q, embed(x.turn.content)) }))
+      .filter((x) => x.sim >= profile.embedRecall!.floor)
+      .sort((a, b) => b.sim - a.sim)
+      .slice(0, profile.embedRecall.k);
+    const seen = new Set(chosen.map((c) => c.segment.turns.map((t) => t.content).join("\n")));
+    for (const { session, turn, t, sim } of near) {
+      if (seen.has(turn.content)) continue;
+      const segment: Segment = { sessionId: session.id, date: session.date, start: t, end: t, turns: [turn] };
+      const hit = { item: segment, score: 0, matched: ["similar meaning"] };
+      const cost = estimateTokens("\n" + renderSegment(segment, registers, sim, hit.matched, history));
+      if (cost > budget) continue;
+      seen.add(turn.content);
+      budget -= cost;
+      chosen.push({ segment, hit, confidence: sim, medium: false, p: 1, sim });
+    }
+  }
+
   // Oldest first reads like the chat did, and keeps dates in order for "how long ago" questions.
   chosen.sort((a, b) => order(history, a.segment).localeCompare(order(history, b.segment)));
   pointed.sort((a, b) => order(history, a.segment).localeCompare(order(history, b.segment)));
