@@ -6,7 +6,8 @@ import type { Question } from "./longmemeval.ts";
 import { BilledError, type ModelClient } from "./model.ts";
 import { MAX_OUTPUT } from "./arms.ts";
 
-export function judgePrompt(q: Question, response: string): string {
+export function judgePrompt(asked: Question, response: string): string {
+  const q = { ...asked, question: asked.judgeQuestion ?? asked.question };
   if (q.abstention) {
     return `I will give you an unanswerable question, an explanation, and a response from a model. Please answer yes if the model correctly identifies the question as unanswerable. The model could say that the information is incomplete, or some other information is given but the asked information is not.\n\nQuestion: ${q.question}\n\nExplanation: ${q.answer}\n\nModel Response: ${response}\n\nDoes the model correctly identify the question as unanswerable? Answer yes or no only.`;
   }
@@ -16,6 +17,8 @@ export function judgePrompt(q: Question, response: string): string {
   switch (q.type) {
     case "single-session-user":
     case "single-session-assistant":
+    // Real-chat recall questions (real-chats.ts) ask for one fact, like these.
+    case "real-chat":
     case "multi-session":
       return `${base} ${body("Correct Answer")}Is the model response correct? Answer yes or no only.`;
     case "temporal-reasoning":

@@ -31,9 +31,9 @@ export interface ArmConfig {
   /** Which repeat this is. Real models vary run to run; the subagent backend keys answers by it. */
   seed?: number;
   /**
-   * Compaction summaries by question and repeat, so `compaction` and `compaction-search` read the same summary
-   * and differ only in the tool. Each arm still reports the summary's cost as its own; the second arm's copy is
-   * marked reused, so run totals count it once.
+   * Compaction summaries by history and repeat, so `compaction` and `compaction-search` read the same summary and
+   * differ only in the tool, and real-chat questions asked at one point of a chat share one, as the chat would. Each
+   * arm still reports the summary's cost as its own; later copies are marked reused, so run totals count it once.
    */
   summaries?: Map<string, Promise<{ context: string; calls: Call[] }>>;
 }
@@ -57,6 +57,8 @@ export interface ArmResult {
   toolCalls: number;
   /** Fresh contexts the reader's turn started for room (core's runTurn). */
   chains?: number;
+  /** The reader's own search queries, in order (not the packet's prefetched one). */
+  queries?: string[];
 }
 
 /**
@@ -65,10 +67,13 @@ export interface ArmResult {
  * profile names topics (messagePrompt adds it the same way in the app).
  */
 export const readerSystem = (q: Question, tools: readonly { name: string }[], profile: Profile, notes: string[] = []) =>
-  topicSystem(systemPrompt({ tools, today: q.date, notes }), profile);
+  topicSystem(systemPrompt({ tools, today: today(q), notes }), profile);
 
 export const SUMMARY_NOTE = (canSearch: boolean, recallHint = false) =>
   `Earlier chat history was summarized to fit, and the summary may leave details out.${canSearch ? ` The search_history tool can reach all of it.${recallHint ? ` ${RECALL_HINT}` : ""}` : ""}`;
+
+/** The question's day ("2023/05/30 (Tue)", its time dropped), as the web chat names today (#30). */
+export const today = (q: Question) => q.date.replace(/ \d{1,2}:\d{2}$/, "");
 
 /**
  * The reader's first message for an arm, exactly as sent. Compaction needs the model, so it isn't here. `lookups` are the
@@ -78,11 +83,12 @@ export function firstMessages(
   arm: Exclude<ArmName, "compaction" | "compaction-search">,
   q: Question,
   profile: Profile,
-): { messages: Anthropic.MessageParam[]; contextTokens: number; lookups?: TurnLookups; prefetch?: number } {
+): { messages: Anthropic.MessageParam[]; contextTokens: number; lookups?: TurnLookups; search?: (query: string) => string; prefetch?: number } {
   switch (arm) {
     case "full": {
-      const context = renderChats(q.sessions);
-      return { messages: [{ role: "user", content: `Past chats:\n\n${context}\n\n${q.question}` }], contextTokens: estimateTokens(context) };
+      const { context, cut } = fitFull(q.sessions);
+      const head = cut ? "Past chats (the oldest were left out to fit the context window):" : "Past chats:";
+      return { messages: [{ role: "user", content: `${head}\n\n${context}\n\n${q.question}` }], contextTokens: estimateTokens(context) };
     }
     case "packet": {
       // core's messagePrompt with the profile as is: exactly what the web chat sends, which builds a packet on every
@@ -90,11 +96,12 @@ export function firstMessages(
       // The system prompt is set per request in the reader loop, from the tools that request offers.
       // The topic list is judged at the question's date, as the app judges it at the time of the message. The welcome
       // back runs as in the app, timing the gap from the newest session's date (the app passes its last message's time).
-      const lookups = messagePrompt({ system: "", history: q.sessions, message: q.question, profile, embed: embedderFor(profile), topics: { now: sessionTime({ id: q.date }), welcome: {} } });
+      // A real chat's question (#30) is asked in its own session, so that session's latest turns go word for word.
+      const lookups = messagePrompt({ system: "", history: q.sessions, message: q.question, profile, currentSessionId: q.current, embed: embedderFor(profile), topics: { now: sessionTime({ id: q.date }), welcome: {} } });
       const { tokens, prompt } = lookups;
       // `prefetch`: how many of the messages at the end are the prefetched calls, which runTurn gets apart, as in the app,
       // so a fresh context can leave them out when they don't fit.
-      return { messages: [...prompt.messages, ...prompt.prefetch] as Anthropic.MessageParam[], contextTokens: tokens, lookups, prefetch: prompt.prefetch.length };
+      return { messages: [...prompt.messages, ...prompt.prefetch] as Anthropic.MessageParam[], contextTokens: tokens, lookups, search: lookups.search, prefetch: prompt.prefetch.length };
     }
     // Ablations: the same packet with one part of its head left out. The builder drops it, so the freed tokens go back to the budget.
     case "packet-notrust":
@@ -137,7 +144,7 @@ export async function runArm(arm: ArmName, q: Question, cfg: ArmConfig): Promise
 }
 
 function summarize(q: Question, cfg: ArmConfig): Promise<{ context: string; calls: Call[] }> {
-  const key = `${q.id}#${cfg.seed ?? 0}`;
+  const key = `${q.historyKey ?? q.id}#${cfg.seed ?? 0}`;
   const cached = cfg.summaries?.get(key);
   if (cached) {
     const reuse = (calls: Call[]) => calls.map((c) => ({ ...c, reused: true }));
@@ -174,6 +181,7 @@ async function readerLoop(cfg: ArmConfig, calls: Call[], messages: Anthropic.Mes
   const found = () => (lookups ??= turnLookups({ history: q.sessions, message: q.question, profile: cfg.profile, embed: embedderFor(cfg.profile) }));
   // The question's own shell disk, made on its first bash call.
   let disk: ReturnType<typeof emptyDisk> | undefined;
+  const queries: string[] = [];
   const provider = cfg.provider;
   // On a provider without Anthropic's server tools (the local LFM3 reader), the web chat offers no web tools and says
   // so (#27); the reader does the same.
@@ -211,10 +219,14 @@ async function readerLoop(cfg: ArmConfig, calls: Call[], messages: Anthropic.Mes
       });
       return { content: res.content as ReplyBlock[], stop_reason: res.toolCalls.length ? "tool_use" : "end_turn" };
     },
-    runTool: (c) => runReaderTool(c.name, c.input, { lookups: found, disk: () => (disk ??= emptyDisk()), profile: cfg.profile }),
+    runTool: (c) => {
+      // The reader's own search queries (#30), not the packet's prefetched one.
+      if (c.name === "search_history") queries.push(String(c.input.query ?? ""));
+      return runReaderTool(c.name, c.input, { lookups: found, disk: () => (disk ??= emptyDisk()), profile: cfg.profile });
+    },
   });
   // The hidden topics line (when the profile names topics) comes off the answer before it's judged, with the app's own splitTopics.
-  return { answer: splitTopics(out.answer).reply.trim(), calls, contextTokens, toolCalls: out.toolCalls, chains: out.chains };
+  return { answer: splitTopics(out.answer).reply.trim(), calls, contextTokens, toolCalls: out.toolCalls, chains: out.chains, queries };
 }
 
 async function call(cfg: ArmConfig, calls: Call[], req: ModelRequest) {
@@ -255,7 +267,7 @@ async function compact(sessions: Session[], cfg: ArmConfig, calls: Call[]): Prom
     summary = res.text;
     pending = "";
   };
-  for (const chat of renderEach(sessions)) {
+  for (const chat of renderEach(sessions).flatMap(foldParts)) {
     if (pending && estimateTokens(summary + pending + chat) > compactAt) await fold();
     pending += chat + "\n\n";
   }
@@ -264,6 +276,59 @@ async function compact(sessions: Session[], cfg: ArmConfig, calls: Call[]): Prom
   return `${summary ? `Summary of earlier chats:\n${summary}\n\n` : ""}Recent chats:\n\n${pending.trim()}`;
 }
 
+
+/**
+ * Most a full-history reader is sent, in estimated tokens (3.5 characters each): a 200K window less the answer's
+ * room, the prompt, and headroom for text that tokenizes denser than the estimate (code, other languages). No
+ * LongMemEval_S history comes near it (the largest is about 149K); a real chat that passed the window does, and then
+ * the oldest turns drop, as a chat app with no compaction would cut them. A prompt that still runs past the window
+ * comes back as an API error counted as an outage, not a wrong answer (model.ts isOutage).
+ */
+export const FULL_TOKENS = 160_000;
+
+function fitFull(sessions: Session[]): { context: string; cut: boolean } {
+  // Newest turns first, until the next one wouldn't fit; a history that fits renders exactly as before.
+  let room = FULL_TOKENS;
+  let cut = false;
+  const kept: Session[] = [];
+  for (let i = sessions.length - 1; i >= 0 && !cut; i--) {
+    const s = sessions[i]!;
+    const turns: Session["turns"] = [];
+    room -= estimateTokens(`### Chat on ${s.date ?? "an unknown date"}\n`);
+    for (let j = s.turns.length - 1; j >= 0; j--) {
+      const cost = estimateTokens(`${s.turns[j]!.role}: ${s.turns[j]!.content}\n`);
+      if (cost > room) {
+        cut = true;
+        break;
+      }
+      room -= cost;
+      turns.unshift(s.turns[j]!);
+    }
+    if (turns.length) kept.unshift({ ...s, turns });
+  }
+  return { context: renderChats(kept), cut };
+}
+
+/**
+ * Most new chat one summary call reads, in estimated tokens. A chat bigger than this (a long real day; no LongMemEval_S
+ * chat is over 23K) is folded in parts split between turns, so no call runs past the model's window.
+ */
+export const FOLD_TOKENS = 100_000;
+
+function foldParts(chat: string): string[] {
+  if (estimateTokens(chat) <= FOLD_TOKENS) return [chat];
+  // Each later part keeps the chat's date line, so the summary still knows when it was said.
+  const [header, ...turns] = chat.split(/\n(?=user: |assistant: )/);
+  const parts: string[] = [];
+  let part = header!;
+  let empty = true;
+  for (const turn of turns) {
+    if (!empty && estimateTokens(`${part}\n${turn}`) > FOLD_TOKENS) parts.push(part), (part = `${header} (continued)`);
+    part = `${part}\n${turn}`;
+    empty = false;
+  }
+  return [...parts, part];
+}
 
 const renderEach = (sessions: Session[]) =>
   sessions.map((s) => `### Chat on ${s.date ?? "an unknown date"}\n${s.turns.map((t) => `${t.role}: ${t.content}`).join("\n")}`);

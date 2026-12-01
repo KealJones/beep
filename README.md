@@ -8,11 +8,11 @@ The bet: a good packet beats classic compaction, and matches the full long conve
 
 ## Status
 
-Early, but the core works end to end. The packet builder runs in the web app every turn and is tuned on a LongMemEval dev slice. It hasn't been scored on held-out yet, or against compaction with a real reader.
+Early, but the core works end to end. The packet builder runs in the web app every turn and is tuned on a LongMemEval dev slice. A free recall check on 100 held-out questions held its recall, and at the same tokens it still beats plain BM25 retrieval by 12 to 15 points ([results](evals/results/longmemeval-s-heldout100-check.md)). It hasn't been scored against compaction with a real reader yet.
 
 | Step | What | State |
 | --- | --- | --- |
-| 1 | Eval harness, canary set and scorer, run from the CLI | LongMemEval harness, free recall and should-be-empty scorers, and the nightly R&D loop are built. Canaries and the pain-mined set are waiting on a real chat export |
+| 1 | Eval harness, canary set and scorer, run from the CLI | LongMemEval harness, free recall and should-be-empty scorers, a bad-query set, and the nightly R&D loop are built. The real-chat runner is built and waits on the private chats being run locally; canaries are waiting on a real chat export |
 | 2 | Core log, session splitter and sorter | log and size-based splitter built; topics are named by the reply model as `area / thread`, merged by Potion and faded by time ([results](evals/results/topic-sort.md)), with a status line per thread, shown in the sidebar as status pages and in a welcome-back note after a long gap, not used by the packet's retrieval yet |
 | 3 | Packet builder v1 on a frontier model, tuned until it beats compaction | built: hybrid BM25, unit gate, registers (rules, open offers and their lifecycle, results, corrections, updates), resolver, interest notes, code lookup. Beating compaction isn't shown yet |
 | 4 | Web app on the same core | chat with packets, tools, hooks from your rules, side threads, voice and GitHub sync, live at [kealjones.com/beep](https://kealjones.com/beep/) |

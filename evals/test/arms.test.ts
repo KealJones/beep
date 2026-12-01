@@ -91,8 +91,9 @@ test("packet-tools: the packet's search is a real search_history call after the 
   assert.equal(head!.content, `<packet>\n${packet.head}\n\n${PREFETCH_NOTE}\n</packet>`);
   assert.match(text(head!), /Standing rules/);
   assert.doesNotMatch(text(head!), /Retrieved history|Denver/);
-  // The date is in the system prompt, where the web chat puts today's; the message is the question alone.
+  // The date is in the system prompt, where the web chat puts today's (#47), as the day alone (#30); the message is the question alone.
   assert.equal(asked!.content, question.question);
+  assert.match(readerSystem(question, READER_TOOLS, profile), /\n\nToday is 2023\/05\/30 \(Tue\)\.(\n\n|$)/);
   assert.deepEqual(call!.content, [{ type: "tool_use", id: PREFETCH_ID, name: "search_history", input: { query: question.question } }]);
   const output = ((result!.content as Anthropic.ContentBlockParam[])[0] as Anthropic.ToolResultBlockParam).content;
   assert.match(String(output), /Denver/);

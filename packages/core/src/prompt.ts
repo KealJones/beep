@@ -60,6 +60,18 @@ export const SEARCH_TOOL = {
   input_schema: { type: "object" as const, properties: { query: { type: "string", description: "What to look for" } }, required: ["query"] },
 };
 
+const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+/** A day as every entry point names it, "2026/11/26 (Thu)": session ids, dates, and the system prompt's day line. Local time unless `utc`. */
+export function dayLabel(d: Date, utc = false): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const [y, m, day, w] = utc ? [d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), d.getUTCDay()] : [d.getFullYear(), d.getMonth(), d.getDate(), d.getDay()];
+  return `${y}/${pad(m + 1)}/${pad(day)} (${DAYS[w]})`;
+}
+
+/** The system prompt with today's day line at its end, the one way every entry point tells the model the date. */
+export const withToday = (system: string, today: string) => `${system}\n\nToday is ${today}.`;
+
 /** The recall tool's definition, the same in every entry point; recall runs it. Offered wherever search_history is. */
 export const RECALL_TOOL = {
   name: "recall",
@@ -92,8 +104,8 @@ export interface MessagePromptInput extends Omit<BuildPacketInput, "code"> {
   system: string;
   /** The user's files (/home and /repos), for search_files and the block form's Code section. */
   files?: FileIndex;
-  /** The text the model gets for the message, when it isn't the message itself. */
-  sendAs?: string;
+  /** Today's day label: when given, the system prompt ends with it (withToday, #30). The web chat and the eval reader put it there through systemPrompt instead. */
+  today?: string;
   /** A note added to the end of the packet, like the web chat's list of open side threads. */
   note?: string;
   /**
@@ -211,7 +223,7 @@ export function systemPrompt({ tools, today, notes = [] }: SystemPromptInput): s
     "Write like you're texting a friend: plain and conversational, no headings or tables.",
     has(HOOK_TOOL.name) ? HOOK_NOTE : "",
   ];
-  return [sentences.filter(Boolean).join(" "), ...notes, `Today is ${today}.`].join("\n\n");
+  return withToday([sentences.filter(Boolean).join(" "), ...notes].join("\n\n"), today);
 }
 
 /** The lookup tools every entry point offers the model, besides search_files (which needs the user's files). */
@@ -288,9 +300,10 @@ export interface MessagePromptResult extends TurnLookups {
  * older, then the recent turns and the message. With profile.packetAs "tools", the packet's lookups are real tool
  * calls in `prompt.prefetch` (search_history, and search_files when the message names code) instead of sections of the block.
  */
-export function messagePrompt({ system: base, sendAs, note: extra, topics, jobs, lastCalls, files: index, ...input }: MessagePromptInput): MessagePromptResult {
+export function messagePrompt({ system: given, today, note: extra, topics, jobs, lastCalls, files: index, ...input }: MessagePromptInput): MessagePromptResult {
   // With profile.topics the model names each message's topics on a hidden last line, reusing the packet's list.
   // With profile.statuses each name carries a status line, and a long gap since the last message adds a welcome back.
+  const base = today ? withToday(given, today) : given;
   const system = topicSystem(base, input.profile);
   const { welcome: welcomeOptions, ...treeOptions } = topics ?? {};
   const tree = input.profile.topics ? topicTree(input.history, { ...treeOptions, embed: input.embed }) : undefined;
@@ -306,7 +319,7 @@ export function messagePrompt({ system: base, sendAs, note: extra, topics, jobs,
   const { current } = view;
   const lookups = turnLookups(input, view, index);
   const { search } = lookups;
-  const message = sendAs ?? input.message;
+  const message = input.message;
   const calls: { id: string; name: string; input: Record<string, string>; result: string }[] = [];
   const jobsCall = jobs ? [{ id: JOBS_PREFETCH_ID, name: JOBS_TOOL.name, input: {}, result: jobs }] : [];
   const recentCall = lastCalls?.length ? [{ id: RECENT_CALLS_ID, name: RECENT_CALLS_TOOL.name, input: {}, result: recentCallsText(lastCalls, input.profile) }] : [];

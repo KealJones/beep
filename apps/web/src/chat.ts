@@ -1,7 +1,7 @@
 // One chat turn: build the packet from history, send it to the model, and add both turns to history.
 // No DOM here, so the test can run it in Node with a fake fetch.
 
-import { anthropicProvider, estimateTokens, hooksIn, messagePrompt, NO_WEB_NOTE, parseHook, PROFILES, REMEMBER_TOOL, REVIEW_MODEL, reviewNote, reviewRequest, REVISE_NOTE, ruleSources, runTurn, splitTopics, systemPrompt, type CallGist, type CostCall, type Embed, type Hook, type Jobs, type LoopMarks, type Msg, type Note, type Profile, type Provider, type ReplyBlock, type Session, type Task, type TopicMark, type TopicSettings, type TurnError, type Welcome, type WelcomeOptions } from "@beep/core";
+import { anthropicProvider, dayLabel as coreDayLabel, estimateTokens, hooksIn, messagePrompt, NO_WEB_NOTE, parseHook, PROFILES, REMEMBER_TOOL, REVIEW_MODEL, reviewNote, reviewRequest, REVISE_NOTE, ruleSources, runTurn, splitTopics, systemPrompt, type CallGist, type CostCall, type Embed, type Hook, type Jobs, type LoopMarks, type Msg, type Note, type Profile, type Provider, type ReplyBlock, type Session, type Task, type TopicMark, type TopicSettings, type TurnError, type Welcome, type WelcomeOptions } from "@beep/core";
 import { bashRule, costOf, usageOf, decide, DEFAULT_PERMISSIONS, githubRule, offeredTools, siteOf, spentLastHour, type Permissions, type Spend, type Usage } from "./permissions.ts";
 import { fileIndex, filesLabel, gapList, runTool, saveOutput, toolDefs, type ToolContext } from "./tools.ts";
 
@@ -33,11 +33,7 @@ export const VOICE_NOTE =
 export const MODELS = ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"];
 
 /** One session per local day, so retrieved history carries a date. The format sorts as text, like core expects. */
-export function dayLabel(now: Date): string {
-  const pad = (n: number) => String(n).padStart(2, "0");
-  const weekday = now.toLocaleDateString("en-US", { weekday: "short" });
-  return `${now.getFullYear()}/${pad(now.getMonth() + 1)}/${pad(now.getDate())} (${weekday})`;
-}
+export const dayLabel = (now: Date): string => coreDayLabel(now);
 
 export interface TurnOptions {
   /** The Anthropic key, used when there's no `provider`. */

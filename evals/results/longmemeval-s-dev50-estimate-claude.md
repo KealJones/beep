@@ -12,7 +12,7 @@ Reader claude-haiku-5-5, judge claude-opus-5-5. Token counts are estimates (abou
 | packet | 11,853 | 0 | 924 | 3.0 | $0.0017 | $0.0039 | $0.28 |
 | bare | 8,824 | 0 | 34 | 3.0 | $0.0014 | $0.0039 | $0.27 |
 
-## Floor: no arm searches. Total **$9.33**
+## Floor: no arm searches. Total **$9.31**
 
 | Arm | Reader input tokens | Summarizer input tokens | Packet or context tokens | Searches | Arm cost / question | Judge cost / question | Total cost, judge included |
 | --- | --- | --- | --- | --- | --- | --- | --- |

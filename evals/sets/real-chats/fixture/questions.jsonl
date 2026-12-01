@@ -1,0 +1,3 @@
+{"chat": "claude-fixture-0001", "at": 16, "question": "What did the lumber yard quote for the cedar?", "answer": "214 dollars", "evidence": [2]}
+{"chat": "claude-fixture-0001", "at": 16, "question": "What day does my Lisbon flight leave?", "answer": "The 16th (it moved from the 14th)", "evidence": [10]}
+{"chat": "claude-fixture-0001", "question": "What's the confirmation code for the flat in Alfama?", "answer": "88317", "evidence": [8]}
