@@ -29,6 +29,8 @@ export interface BuildPacketInput {
   mutedRules?: string[];
   /** A text embedder (embed.ts), for profiles that also judge units by cosine (profile.embedSim). Optional. */
   embed?: Embed;
+  /** Notes the remember tool saved (notes.ts rememberNote). They go through the same section and bar as rule notes. */
+  notes?: Note[];
 }
 
 /** One retrieved unit of history in the packet, with the labels the model sees. */
@@ -123,7 +125,7 @@ export const ruleLine = (history: Session[], r: { text: string; from: TurnRef })
 
 /** @param view this turn's view, when the caller already built it (messagePrompt does, to share it with the tools). */
 export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(input)): Packet {
-  const { history, message, profile, code, embed } = input;
+  const { history, message, profile, code, embed, notes = [] } = input;
   const { current, recentStart, recentTurns, registers } = view;
   const isRecent = (ref: TurnRef) => ref.sessionId === current?.id && ref.turn >= recentStart;
   const resolution = resolveIn(view, message);
@@ -175,7 +177,7 @@ export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(i
     if (found && profile.noteCoverage > 0) {
       const words = [...new Set(contentWords(resolution.query, profile.stemmer))];
       const total = words.reduce((a, w) => a + idf(w), 0);
-      const groups = groupNotes(extractNotes(history, isRecent))
+      const groups = groupNotes(extractNotes(history, isRecent, notes))
         .map((g) => ({ g, hit: words.filter((w) => groupWords(g, profile.stemmer).has(w)) }))
         // One shared word is chance ("good morning!" fully covered by "morning walks in the park"), so it takes two.
         .filter(({ hit }) => hit.length >= MIN_NOTE_WORDS)
@@ -467,7 +469,7 @@ function fuse<T>(...lists: Hit<T>[][]): Hit<T>[] {
 const RETRIEVED = "Retrieved history, oldest first:";
 export const RECENT_ANSWERS = "Your latest answers, so you stay consistent:";
 const CODE = "Code the message names, from the workspace's symbol index (read the file before editing):";
-export const NOTES = "Notes on what the user said they like, newest value first:";
+export const NOTES = "Notes on what the user said they like or asked you to remember, newest value first:";
 // shortcut: a fixed cap; make it per profile once a reader run shows how many notes help.
 const MAX_NOTE_GROUPS = 3;
 const MIN_NOTE_WORDS = 2;

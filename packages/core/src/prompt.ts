@@ -3,6 +3,7 @@
 
 import type { Turn } from "./chat.ts";
 import { readRegisters, REGISTERS_TOOL, RESOLVE_TOOL, resolveReference } from "./lookups.ts";
+import { REMEMBER_TOOL } from "./notes.ts";
 import { buildPacket, searchHistory, turnView, type BuildPacketInput, type Packet, type TurnView } from "./packet.ts";
 import type { Profile } from "./profiles.ts";
 import { fileSearch, FILES_TOOL, searchFiles, type FileIndex, type FileSearchInput } from "./filesearch.ts";
@@ -106,6 +107,7 @@ export function toolDefs(model: string) {
     },
     ...LOOKUP_TOOLS,
     FILES_TOOL,
+    REMEMBER_TOOL,
     { type: basic ? "web_search_20250305" : "web_search_20260209", name: "web_search", max_uses: 5 },
     { type: basic ? "web_fetch_20250910" : "web_fetch_20260209", name: "web_fetch", max_uses: 5 },
   ];

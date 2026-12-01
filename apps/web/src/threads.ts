@@ -39,12 +39,15 @@ export function newThread(parent: string, parentRole: Thread["parentRole"], pare
   return { id: `t${now.getTime().toString(36)}`, parent, parentRole, parentText, title: "", day: dayLabel(now), turns: [] };
 }
 
+/** The session id a thread's turns go by in the main chat's search (and its remembered notes). */
+export const threadSessionId = (t: Thread) => `${t.day} · side thread “${t.title}”`;
+
 /** Threads as sessions, so the main chat's packet search can find what was said in them. */
 export function threadSessions(threads: Thread[]): Session[] {
   return threads
     .filter((t) => t.turns.length)
     .map((t) => ({
-      id: `${t.day} · side thread “${t.title}”`,
+      id: threadSessionId(t),
       date: t.day,
       turns: [...t.turns, ...(t.wrap ? [{ role: "assistant" as const, content: `Wrap-up: ${t.wrap}` }] : [])],
     }));
@@ -87,7 +90,7 @@ export async function sendThreadTurn(thread: Thread, history: Session[], others:
   const searchable = [...history, ...threadSessions(others.filter((o) => o.id !== thread.id))];
   // No session is "current", so the whole main chat is searchable; the thread's own turns go word for word instead.
   const profile = turnProfile(opts, 0);
-  const { sent, prompt, search, registers, resolve } = messagePrompt({ system: threadSystem(thread, opts.model, today, history), history: searchable, message, profile, embed: opts.embed, mutedRules: opts.mutedRules, files: await fileIndex(opts.disk, opts.store) });
+  const { sent, prompt, search, registers, resolve } = messagePrompt({ system: threadSystem(thread, opts.model, today, history), history: searchable, message, profile, embed: opts.embed, mutedRules: opts.mutedRules, notes: opts.notes, files: await fileIndex(opts.disk, opts.store) });
   // With no current session the packet sends no recent turns; the thread's own go in ahead of the message instead.
   const messages: unknown[] = [...prompt.messages.slice(0, -1), ...thread.turns, prompt.messages.at(-1)];
   withAttachments(messages, opts.attachments);

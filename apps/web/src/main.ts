@@ -8,6 +8,7 @@ import * as T from "./threads.ts";
 import { extractRules } from "@beep/core";
 import * as Voice from "./voice.ts";
 import * as GH from "./github.ts";
+import * as R from "./remembered.ts";
 import { clearFiles, FILES_KEY, homeFiles, replaceHome, warmShell } from "./tools.ts";
 import { dayName, topics } from "./topics.ts";
 import { loadEmbedder } from "./embedder.ts";
@@ -99,6 +100,11 @@ const perms: P.Permissions = { ...P.DEFAULT_PERMISSIONS, ...load<Partial<P.Permi
 // shortcut: undone rules live in this browser only; sync them with the chat if undo on one device should hold on all.
 const mutedRules: string[] = load("beep:muted-rules", []);
 const saveMuted = () => localStorage.setItem("beep:muted-rules", JSON.stringify(mutedRules));
+/** Remembered notes the user removed (or put back); synced to GitHub beside the chat (remembered.ts). */
+const noteMarks: R.NoteMarks = load("beep:note-marks", {});
+const saveMarks = () => localStorage.setItem("beep:note-marks", JSON.stringify(noteMarks));
+/** The remembered notes the packet gets: the main chat's and the side threads', minus the removed ones. */
+const keptNotes = () => R.rememberedNotes(packets, threads, noteMarks);
 const savePerms = () => localStorage.setItem("beep:permissions", JSON.stringify(perms));
 const spendLog: P.Spend[] = load<P.Spend[]>("beep:spend", []).filter((s) => Date.now() - s.at < 3_600_000);
 const spend = { log: spendLog, record: (s: P.Spend) => (spendLog.push(s), localStorage.setItem("beep:spend", JSON.stringify(spendLog)), renderSpent()) };
@@ -450,12 +456,21 @@ function saveToGitHub(loud = false) {
       // Changes are spotted on the trimmed copy kept here; what goes up carries the whole tool records.
       const threadsJson = JSON.stringify(threads, null, 2);
       if (threads.length && threadsJson !== localStorage.getItem("beep:threads-saved")) sending["threads.json"] = Files.toBase64(new TextEncoder().encode(JSON.stringify(await withFullSteps(threads), null, 2) + "\n"));
-      // Turns saved from another browser come in first, so this save never writes over them.
-      if (!replying() && (await GH.pull(ghEnv, history, packets, () => !replying(), (k, s) => void Files.saveSteps(k, s).catch(() => {})))) {
+      // Turns saved from another browser come in first, so this save never writes over them. Note marks merge too.
+      const marksBefore = JSON.stringify(noteMarks);
+      const pulling = !replying();
+      const pulled = pulling && (await GH.pull(ghEnv, history, packets, () => !replying(), (k, s) => void Files.saveSteps(k, s).catch(() => {}), { [R.MARKS_FILE]: (json) => R.mergeMarks(noteMarks, json as R.NoteMarks) }));
+      const marksJson = JSON.stringify(noteMarks);
+      if (marksJson !== marksBefore) saveMarks();
+      if (pulled || marksJson !== marksBefore) {
         saveChat();
         renderLog();
         renderSidebar();
       }
+      // The marks go up whole once they've changed, and only after a pull merged in another device's; a skipped pull
+      // leaves them for the next save.
+      const marksOut = R.marksUpload(noteMarks, localStorage.getItem("beep:note-marks-saved"), pulling);
+      if (marksOut) sending[R.MARKS_FILE] = Files.toBase64(new TextEncoder().encode(JSON.stringify(noteMarks, null, 2) + "\n"));
       const full: Record<string, Step[]> = {};
       for (const k of GH.unsyncedKeys(ghEnv, history)) {
         for (const key of [k, `${k}:prefetch`]) {
@@ -466,6 +481,7 @@ function saveToGitHub(loud = false) {
       await GH.sync(ghEnv, history, packets, new Date(), sending, full);
       for (const k of Object.keys(sending)) delete unsavedFiles[k];
       if (sending["threads.json"]) localStorage.setItem("beep:threads-saved", threadsJson);
+      if (marksOut) localStorage.setItem("beep:note-marks-saved", marksOut);
       ghSaved = new Date();
       renderGitHub();
     } catch (err) {
@@ -516,6 +532,28 @@ function renderSidebar() {
   if (!found.length) chips.append(el("p", "hint", "Topics show up here once you've chatted a bit."));
   renderResults();
 
+  // Remembered notes, newest first: each opens the message it came from, and the bin removes it.
+  const notes = keptNotes().reverse();
+  $("notes").replaceChildren(...notes.map((n) => {
+    const li = el("li");
+    const go = btn("go", `${n.topic}: ${n.value}`);
+    go.append(el("small", "", ` · ${n.date ?? ""}`));
+    // A side thread's note opens its thread, since its turns have no row in the main chat.
+    const thread = n.thread && threads.find((t) => t.id === n.thread);
+    go.addEventListener("click", () => {
+      if (!thread) return jumpTo(keyOf(n.from.sessionId, n.from.turn));
+      if (narrow.matches) setSidebar(false);
+      showThread(thread);
+    });
+    const del = btn("icon");
+    del.setAttribute("aria-label", `Remove the note ${n.topic}`);
+    del.innerHTML = BIN;
+    del.addEventListener("click", () => markNote(n.key, true));
+    li.append(go, del);
+    return li;
+  }));
+  if (!notes.length) $("notes").append(el("li", "hint", "When you ask Beep to remember something, it shows up here."));
+
   // Data
   const messages = history.reduce((n, s) => n + s.turns.length, 0);
   // shortcut: counts localStorage only, not the shell's files and clones in IndexedDB; add navigator.storage.estimate() if that matters.
@@ -529,7 +567,7 @@ function renderSidebar() {
     go.addEventListener("click", () => jumpTo(keyOf(s.id, 0)));
     const del = btn("icon");
     del.setAttribute("aria-label", `Delete ${dayName(s.id)}`);
-    del.innerHTML = `<svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>`;
+    del.innerHTML = BIN;
     del.addEventListener("click", () => {
       if (!confirm(`Delete everything from ${dayName(s.id)}? This can't be undone.`)) return;
       history.splice(history.indexOf(s), 1);
@@ -543,6 +581,17 @@ function renderSidebar() {
     li.append(go, del);
     return li;
   }));
+}
+
+const BIN = `<svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>`;
+
+/** Removes a remembered note from later packets, or puts it back, everywhere it shows. */
+function markNote(key: string, removed: boolean) {
+  noteMarks[key] = { removed, at: Date.now() };
+  saveMarks();
+  for (const chip of document.querySelectorAll<HTMLElement>(".note-chip")) if (chip.dataset.note === key) chip.dispatchEvent(new Event("redraw"));
+  renderSidebar();
+  saveToGitHub();
 }
 
 /** Beep's real bill since the meter started, next to a classic chat that resends everything, at both cache lifetimes. */
@@ -619,7 +668,7 @@ function jumpTo(key: string) {
 
 $("export").addEventListener("click", async () => {
   const files = await homeFiles().catch(() => ({}));
-  const blob = new Blob([JSON.stringify({ history, packets, files }, null, 2)], { type: "application/json" });
+  const blob = new Blob([JSON.stringify({ history, packets, files, noteMarks }, null, 2)], { type: "application/json" });
   const a = el("a") as HTMLAnchorElement;
   a.href = URL.createObjectURL(blob);
   a.download = `beep-${new Date().toISOString().slice(0, 10)}.json`;
@@ -642,6 +691,9 @@ $<HTMLInputElement>("import").addEventListener("change", async (e) => {
     history.splice(0, history.length, ...data.history);
     for (const k of Object.keys(packets)) delete packets[k];
     Object.assign(packets, typeof data.packets === "object" && data.packets ? data.packets : {});
+    for (const k of Object.keys(noteMarks)) delete noteMarks[k];
+    R.mergeMarks(noteMarks, typeof data.noteMarks === "object" && data.noteMarks ? data.noteMarks : {});
+    saveMarks();
     const files = data.files && typeof data.files === "object" ? Object.entries(data.files).filter(([p, c]) => p.startsWith("/home/") && typeof c === "string") : [];
     await replaceHome(Object.fromEntries(files) as Record<string, string>);
     saveChat();
@@ -729,6 +781,7 @@ function addTurn(sessionId: string, turn: number, role: "user" | "assistant", co
     } else row.append(...parts);
   }
   if (steps?.length && !said) row.append(...toolCalls(steps).parts);
+  if (role === "assistant") for (const n of R.notesFromSteps(steps, sessionId, turn - 1, sessionId)) row.append(noteChip(n));
   // A rule the packet will pin from now on says so under the message, with undo, so a stray "always" can't stick unseen.
   if (role === "user") for (const rule of extractRules(content)) row.append(ruleChip(rule));
   const branches = threads.filter((t) => t.parent === row.dataset.key && t.turns.length);
@@ -743,6 +796,17 @@ function addTurn(sessionId: string, turn: number, role: "user" | "assistant", co
     log.append(recordCard(t));
     lastRow = null;
   }
+}
+
+/** "Remembered “topic: value” · Remove" under the reply that saved it, so a note never sticks unseen. */
+function noteChip(n: R.SavedNote) {
+  const chip = btn("replies note-chip");
+  chip.dataset.note = n.key;
+  const show = () => (chip.textContent = noteMarks[n.key]?.removed ? `Removed “${n.topic}: ${n.value}” from notes · Put it back` : `Remembered “${n.topic}: ${n.value}” · Remove`);
+  chip.addEventListener("click", () => markNote(n.key, !noteMarks[n.key]?.removed));
+  chip.addEventListener("redraw", show);
+  show();
+  return chip;
 }
 
 function ruleChip(rule: string) {
@@ -1010,7 +1074,7 @@ async function reply(message: string, files: Attachment[], voice: boolean, apiKe
       apiKey, model, voice, rawTurns: Number(rawSelect.value), onStep, embed: await embedder(),
       permissions: perms, approve: approver(log, signal), spend,
       extraSessions: T.threadSessions(threads), note: T.threadsNote(threads, today),
-      attachments: files, mutedRules, signal,
+      attachments: files, mutedRules, notes: keptNotes(), signal,
     });
     if (files.length) await keepFiles(keyOf(result.sessionId, result.turn), files, result.sessionId, result.turn);
     // Whole tool records go to IndexedDB (and from there to GitHub); this browser's packets keep trimmed copies.
@@ -1171,6 +1235,7 @@ function addThreadTurn(t: T.Thread, i: number, animate: boolean) {
   row.append(bubble);
   if (ATTACHED.test(turn.content)) showSavedFiles(row, `${t.id}#${i}`);
   if (steps?.length && !said) row.append(...toolCalls(steps).parts);
+  for (const n of R.notesFromSteps(steps, T.threadSessionId(t), i - 1, t.day)) row.append(noteChip(n));
   threadLog.append(row);
 }
 
@@ -1216,7 +1281,7 @@ async function threadReply(t: T.Thread, message: string, files: Attachment[], ap
   try {
     const wasWrapped = !!t.wrap;
     const { steps } = await T.sendThreadTurn(t, history, threads, message, {
-      apiKey, model: modelSelect.value, permissions: perms, approve: approver(threadLog), spend, attachments: files, mutedRules, embed: await embedder(),
+      apiKey, model: modelSelect.value, permissions: perms, approve: approver(threadLog), spend, attachments: files, mutedRules, notes: keptNotes(), embed: await embedder(),
       onStep: (steps) => live.update(steps),
     });
     if (steps.length) await Files.saveSteps(`${t.id}#${t.turns.length - 2}`, steps).catch(() => {});

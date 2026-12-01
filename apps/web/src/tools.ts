@@ -1,12 +1,12 @@
 // The model's tools, after Squiggle's (github.com/KealJones/squiggle, app/src/tools/bash.js): one `bash` tool on
 // just-bash (a bash interpreter in TypeScript), with custom commands for what a shell in a browser can't do on its
 // own. Plus core's lookups (search_history, read_registers, resolve_reference: the ones the packet uses), search_files
-// (core's file search over /home and /repos) and Anthropic's own web search and fetch.
+// (core's file search over /home and /repos), remember (core's interest notes) and Anthropic's own web search and fetch.
 //
 // Files (workspace.ts): /home and /repos (git clones) are kept in this browser (IndexedDB) between chats; /tmp and
 // the rest live for the page. git and gh are Squiggle's (gitcli.js, ghcli.js) on isomorphic-git and Beep's GitHub sign-in.
 
-import { FileIndexCache, runLookup, searchFiles, searchHistory, type FileIndex, type FileSearchInput, type Embed, type Profile, type Session, type TurnLookups } from "@beep/core";
+import { FileIndexCache, REMEMBER_TOOL, rememberResult, runLookup, searchFiles, searchHistory, type FileIndex, type FileSearchInput, type Embed, type Profile, type Session, type TurnLookups } from "@beep/core";
 import { calculate } from "./calc.ts";
 import * as GH from "./github.ts";
 import { runGit } from "./gitcli.js";
@@ -152,6 +152,8 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
     return { output: looked, isError: false, label };
   }
   if (name === "bash") return bash(String(input.command ?? "").trim(), ctx);
+  // The call is the note: once the turn is saved, remembered.ts reads it back from the turn's tool record.
+  if (name === REMEMBER_TOOL.name) return { ...rememberResult(input), label: `remembered “${input.topic ?? ""}: ${input.value ?? ""}”` };
   return { output: `No tool named ${name}.`, isError: true, label: name };
 }
 

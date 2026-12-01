@@ -49,7 +49,7 @@ test("a turn sends system, the packet with its search inside, then the message, 
   assert.match(body.messages[0].content, /^<packet>[\s\S]*Biscuit hates the vacuum[\s\S]*<\/packet>$/);
   assert.doesNotMatch(body.messages[0].content, /already ran tool calls/);
   assert.ok(!JSON.stringify(body.messages).includes("tool_use"));
-  assert.deepEqual(body.tools.map((t: { name: string }) => t.name), ["bash", "search_history", "read_registers", "resolve_reference", "search_files", "web_search", "web_fetch"]);
+  assert.deepEqual(body.tools.map((t: { name: string }) => t.name), ["bash", "search_history", "read_registers", "resolve_reference", "search_files", "remember", "web_search", "web_fetch"]);
   assert.deepEqual(body.messages.at(-1), { role: "user", content: "Does Biscuit still hate the vacuum?" });
   assert.match(result.packet, /Biscuit hates the vacuum/);
   assert.deepEqual(result.prefetch, []);

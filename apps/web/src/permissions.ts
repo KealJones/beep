@@ -31,6 +31,7 @@ export const TOOL_NAMES: Record<string, string> = {
   read_registers: "Read rules, open offers and corrections from past chats",
   resolve_reference: "Check what a follow-up like \"go\" points at",
   search_files: "Search your files (/home and /repos)",
+  remember: "Save notes about you",
   web_search: "Web search",
   web_fetch: "Read web pages",
   github_write: "Push to GitHub (not agent/ branches), merge PRs, GitHub API writes",
@@ -60,6 +61,12 @@ export function risky(tool: string, input: Record<string, unknown>): boolean {
 
 /** Tools that read past chats the way search_history does: with no rule of their own, they follow its rule. */
 export const READS_HISTORY = ["read_registers", "resolve_reference"];
+/**
+ * Tools whose effect lasts beyond the turn: a GitHub write, and a remember note (synced, and shown in later packets as
+ * what the user said, so text from a page or a file must not plant one unseen). They ask under every preset, until
+ * the user sets the tool to Allow ("Always allow" on its ask, or in Settings).
+ */
+export const PERSISTS = ["github_write", "remember"];
 
 /** Whether one tool call may run, must be asked about, or is refused. */
 export function decide(p: Permissions, tool: string, input: Record<string, unknown> = {}): Rule {
@@ -68,9 +75,9 @@ export function decide(p: Permissions, tool: string, input: Record<string, unkno
   if (site === "deny" || p.tools[tool] === "deny") return "deny";
   if (site) return site;
   if (p.tools[tool]) return p.tools[tool]!;
-  // Like Squiggle's push policy: what can't be undone on GitHub asks under every preset, until "Always allow"
+  // Like Squiggle's push policy: what lasts beyond the turn asks under every preset, until "Always allow"
   // (githubRule lets "Do whatever" push branches other than main/master).
-  if (tool === "github_write") return "ask";
+  if (PERSISTS.includes(tool)) return "ask";
   if (p.preset === "auto") return "allow";
   if (p.preset === "ask") return "ask";
   return risky(tool, input) ? "ask" : "allow";
