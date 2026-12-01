@@ -33,6 +33,7 @@ export const TOOL_NAMES: Record<string, string> = {
   search_files: "Search your files (/home and /repos)",
   remember: "Save notes about you",
   add_hook: "Turn your rules into hooks (asks every time)",
+  job_status: "Check background jobs",
   web_search: "Web search",
   web_fetch: "Read web pages",
   github_write: "Push to GitHub (not agent/ branches), merge PRs, GitHub API writes",
