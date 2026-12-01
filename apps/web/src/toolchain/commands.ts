@@ -4,7 +4,7 @@
  * TypeScript files have their types stripped (esbuild-wasm), like Node 22.18+.
  */
 
-import { BUILTINS, ESM, findDeps, globalsFor, link, servedVersion, splitSpec, TS_FILE, usesModules, type Loader } from "../esm.ts";
+import { BUILTINS, ESM, findDeps, globalsFor, link, remoteUrl, scan, servedVersion, splitSpec, TS_FILE, usesModules, type Loader } from "../esm.ts";
 import { FS_SPECS, fsCall, fsPromisesShim, fsShim, snapshot, type FsLike } from "../nodefs.ts";
 import type { Job, OnFs } from "../runner.ts";
 import { dirOf, join, pinsFile, resolveUrl, summary, wanted } from "./pins.ts";
@@ -115,10 +115,87 @@ export function nodeArgs(argv: string[]): NodeOpts {
 export const NODE_VERSION = "v22.18.0";
 
 /**
- * Browser globals Node doesn't have, made plain writable undefined values in the Worker: code (and tests that stub
- * them, like globalThis.caches = …) then sees what it sees in Node.
+ * Browser globals Node doesn't have, made plain writable undefined values in the Worker, and Headers, Request and
+ * Response that keep every header they're given (a browser drops Origin, Cookie and the like; Node doesn't). Code
+ * and tests (globalThis.caches = …, new Request(url, { headers: { Origin } })) then see what they see in Node.
  */
-export const NODE_GLOBALS = `for (const k of ["caches", "indexedDB", "localStorage", "sessionStorage", "importScripts", "FileReaderSync"]) try { Object.defineProperty(self, k, { value: undefined, writable: true, configurable: true, enumerable: false }); } catch {}`;
+export const NODE_GLOBALS = String.raw`for (const k of ["caches", "indexedDB", "localStorage", "sessionStorage", "importScripts", "FileReaderSync"]) try { Object.defineProperty(self, k, { value: undefined, writable: true, configurable: true, enumerable: false }); } catch {}
+// Node 22's navigator: no gpu, storage or serviceWorker, so code that looks for them takes its Node path.
+try { Object.defineProperty(self, "navigator", { value: { hardwareConcurrency: navigator.hardwareConcurrency || 4, language: "en-US", languages: ["en-US"], platform: "linux", userAgent: "Node.js/22" }, writable: true, configurable: true }); } catch {}
+{
+  const RealHeaders = Headers, RealRequest = Request, RealResponse = Response;
+  const pairs = (init) => !init ? [] : typeof init[Symbol.iterator] === "function" ? [...init] : Object.entries(init);
+  class NodeHeaders {
+    #m = new Map();
+    constructor(init) { for (const [k, v] of pairs(init)) this.append(k, v); }
+    append(k, v) { k = String(k).toLowerCase(); v = String(v); this.#m.set(k, this.#m.has(k) ? (k === "set-cookie" ? [].concat(this.#m.get(k), v) : this.#m.get(k) + ", " + v) : (k === "set-cookie" ? [v] : v)); }
+    set(k, v) { k = String(k).toLowerCase(); this.#m.set(k, k === "set-cookie" ? [String(v)] : String(v)); }
+    get(k) { const v = this.#m.get(String(k).toLowerCase()); return v === undefined ? null : Array.isArray(v) ? v.join(", ") : v; }
+    getSetCookie() { return [].concat(this.#m.get("set-cookie") ?? []); }
+    has(k) { return this.#m.has(String(k).toLowerCase()); }
+    delete(k) { this.#m.delete(String(k).toLowerCase()); }
+    forEach(f, that) { for (const [k, v] of this) f.call(that, v, k, this); }
+    *entries() { for (const k of [...this.#m.keys()].sort()) yield [k, this.get(k)]; }
+    *keys() { for (const [k] of this.entries()) yield k; }
+    *values() { for (const [, v] of this.entries()) yield v; }
+    [Symbol.iterator]() { return this.entries(); }
+    get [Symbol.toStringTag]() { return "Headers"; }
+  }
+  class NodeRequest extends RealRequest {
+    #h;
+    constructor(input, init = {}) { super(input, init); this.#h = new NodeHeaders(init.headers ?? (input && typeof input === "object" && input.headers) ?? super.headers); }
+    get headers() { return this.#h; }
+    clone() { return new NodeRequest(super.clone(), { headers: this.#h }); }
+  }
+  class NodeResponse extends RealResponse {
+    #h;
+    constructor(body, init = {}) { super(body, init); this.#h = new NodeHeaders(init.headers ?? super.headers); }
+    get headers() { return this.#h; }
+    clone() { return new NodeResponse(super.clone().body, { status: this.status, statusText: this.statusText, headers: this.#h }); }
+    static json(data, init = {}) { const h = new NodeHeaders(init.headers); if (!h.has("content-type")) h.set("content-type", "application/json"); return new NodeResponse(JSON.stringify(data), { ...init, headers: h }); }
+    static redirect(url, status = 302) { return new NodeResponse(null, { status, headers: { location: String(url) } }); }
+    static error() { return RealResponse.error(); }
+  }
+  Object.assign(self, { Headers: NodeHeaders, Request: NodeRequest, Response: NodeResponse });
+}`;
+
+/**
+ * node:module: esm.sh's, with createRequire. require() is sync, so the packages a file requires with a plain string
+ * are imported up front (requireHead) and require() hands them over; .json files are read through node:fs.
+ */
+export const moduleShim = (fsUrl: string) => `import * as base from "${ESM}/node/module.mjs";
+import fs from ${JSON.stringify(fsUrl)};
+export * from "${ESM}/node/module.mjs";
+const loaded = (globalThis.__beep_required ??= {});
+const interop = (m) => { if (!m || typeof m !== "object" || !("default" in m)) return m; const d = m.default; const named = Object.keys(m).filter((k) => k !== "default"); return d && (typeof d === "object" || typeof d === "function") && named.every((k) => k in d) ? d : m; };
+const dirOf = (p) => p.slice(0, p.lastIndexOf("/")) || "/";
+export function createRequire(from) {
+  const base = String(from).startsWith("file://") ? decodeURIComponent(new URL(String(from)).pathname) : String(from);
+  const req = (spec) => {
+    const m = loaded[spec] ?? loaded[String(spec).replace(/^node:/, "")];
+    if (m) return interop(m);
+    if (/^\\.{0,2}\\//.test(spec) && /\\.json$/.test(spec)) { const p = spec.startsWith("/") ? spec : dirOf(base) + "/" + spec; return JSON.parse(fs.readFileSync(p, "utf8")); }
+    throw Object.assign(new Error("Cannot find module '" + spec + "' (require here only knows modules a file requires with a plain string, loaded before it runs, and .json files)"), { code: "MODULE_NOT_FOUND" });
+  };
+  req.resolve = (spec) => spec;
+  req.cache = {};
+  return req;
+}
+globalThis.require ??= createRequire("/");
+export const builtinModules = ${JSON.stringify([...BUILTINS])};
+export const isBuiltin = (s) => builtinModules.includes(String(s).replace(/^node:/, ""));
+export default { ...(base.default ?? base), createRequire, builtinModules, isBuiltin };`;
+
+/** The bare and built-in modules `code` requires with a plain string (require("x"), esbuild's __require("x")). */
+export function requiredSpecs(code: string): string[] {
+  const { masked, strings } = scan(code);
+  const out = new Set<string>();
+  for (const m of masked.matchAll(/(?<![.\w$])(?:__)?require\d*\s*\(\s*(["'])/g)) {
+    const lit = strings.get(m.index + m[0].length - 1);
+    if (lit && !/^\.{0,2}\//.test(lit.value)) out.add(lit.value);
+  }
+  return [...out];
+}
 
 /** node:util: esm.sh's (unenv), plus parseArgs from @pkgjs/parseargs (Node's own, published), which unenv lacks. */
 export const UTIL_SHIM = `import * as base from "${ESM}/node/util.mjs";
@@ -175,6 +252,8 @@ export async function prepareModule(
     for (const [spec, which] of Object.entries(FS_SPECS)) loader.builtins![spec] = shims[which];
     const cryptoUrl = loader.url(CRYPTO_SHIM);
     const utilUrl = loader.url(UTIL_SHIM);
+    const moduleUrl = loader.url(moduleShim(fsUrl));
+    loader.builtins!.module = loader.builtins!["node:module"] = moduleUrl;
     Object.assign(loader.builtins!, { crypto: cryptoUrl, "node:crypto": cryptoUrl, util: utilUrl, "node:util": utilUrl }, more.builtins?.(loader.url) ?? {});
     const entry = file ?? `${where === "/" ? "" : where}/[eval].mjs`;
     let main: string;
@@ -188,19 +267,37 @@ export async function prepareModule(
         throw new Error(buildErrors(e));
       }
       texts.push(b.text);
-      main = loader.url(b.text);
+      main = loader.url((await requireHead(b.text, entry, loader)) + b.text);
     } else main = await link(code, entry, loader);
     if (more.wrap) main = loader.url(more.wrap(main));
     const notes = [...(loader.unpinned ?? [])].map(([name, v]) =>
       `node: ${name} isn't in package.json, so this loaded ${v ? `its latest version, ${name}@${v}` : "its latest version (esm.sh didn't say which)"}; npm install ${name} pins it`);
     const roots = [c.cwd, where, "/tmp", ...(project ? [project.root] : [])];
     const snap = await snapshot(fs, c.cwd, roots, imported);
-    const pre = `${NODE_GLOBALS}\nawait import(${JSON.stringify(fsUrl)});\n${globalsFor(texts.join("\n") + (more.wrap ? "\nprocess" : ""), file ? [file, ...args] : args, c.cwd)}`;
+    const pre = `${NODE_GLOBALS}\nawait import(${JSON.stringify(fsUrl)});\nawait import(${JSON.stringify(moduleUrl)});\n${globalsFor(texts.join("\n") + (more.wrap ? "\nprocess" : ""), file ? [file, ...args] : args, c.cwd)}`;
     return { job: { pre, main, snap }, onFs: (op, a) => fsCall(fs, c.cwd, op, a), notes, cleanup };
   } catch (e) {
     cleanup();
     throw e;
   }
+}
+
+/** Imports for what a bundle requires, registered for node:module's require (it can't load anything itself). */
+async function requireHead(code: string, from: string, loader: Loader): Promise<string> {
+  const lines: string[] = [];
+  let i = 0;
+  for (const spec of requiredSpecs(code)) {
+    const bare = spec.replace(/^node:/, "");
+    let url = loader.builtins?.[spec] ?? loader.builtins?.[bare] ?? (spec.startsWith("node:") || BUILTINS.has(bare) ? `${ESM}/node/${bare}.mjs` : null);
+    if (!url) {
+      const r = loader.bare ? await loader.bare(spec, from) : null;
+      url = typeof r === "string" ? r : r ? null : remoteUrl(spec, loader.deps);
+    }
+    if (!url) continue;
+    lines.push(`import * as __beep_req${i} from ${JSON.stringify(url)}; (globalThis.__beep_required ??= {})[${JSON.stringify(spec)}] = __beep_req${i};`);
+    i++;
+  }
+  return lines.length ? lines.join("\n") + "\n" : "";
 }
 
 const withNotes = (r: Result, notes: string[]) => (notes.length ? { ...r, stderr: notes.join("\n") + "\n" + r.stderr } : r);
