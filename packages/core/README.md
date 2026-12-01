@@ -10,7 +10,8 @@ The first packet builder, for the evals. It works on plain sessions of turns, no
 | --- | --- |
 | `packet.ts` | `buildPacket`: gate, resolve, registers, search, fit, in that order. Whole segments only, oldest first, each with its date, confidence and why. Stops below the profile's confidence cutoff, so the packet is the smallest one that still has what's needed. |
 | `resolver.ts` | Rules for follow-ups like "multiply that by 32" or "the second one". Says unsure rather than guessing. |
-| `registers.ts` | Rules the user gave, recent results, recent answers, and answers the user rejected. |
+| `registers.ts` | Rules the user gave, recent results, recent answers, open offers, and answers the user rejected. |
+| `loops.ts` | The open-loop lifecycle: each offer open, taken up, declined or archived, brought back at natural breaks, last call, then archived by silence. |
 | `segments.ts`, `bm25.ts`, `text.ts` | Segments capped per profile (a longer turn splits at paragraph breaks and is marked as part of one), BM25 search, word handling. |
 | `profiles.ts` | The Claude and small local profiles. |
 | `prompt.ts` | Fixed prompt order: system, packet, recent turns, message. `systemPrompt` and `toolDefs`: the system prompt and tools every entry point sends, the web chat and the evals alike. |

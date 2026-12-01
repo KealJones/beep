@@ -564,3 +564,14 @@ test("a background job's GitHub write asks through approveJob, not the turn that
   assert.deepEqual(jobAsks, ["1 github_write: Push 1 commit to main in k/demo?"]);
   assert.match(jobs.list[0]!.output!, /didn't allow pushing to main in k\/demo/);
 });
+
+test("an offer left unanswered yesterday comes back in today's packet", async () => {
+  const id = dayLabel(new Date(2026, 10, 25, 12));
+  const history: Session[] = [
+    { id, date: id, turns: [{ role: "user", content: "the shard upload keeps failing" }, { role: "assistant", content: "It's the 64 MB limit. Should I write a script that splits the files?" }] },
+  ];
+  const api = fakeApi("Try a scarf.");
+  await sendTurn(history, "what should i get my mom for her birthday", { apiKey: "k", model: "claude-sonnet-5-5", now, fetch: api.fetch });
+  const body = JSON.parse(String(api.calls[0]!.init.body));
+  assert.match(body.messages[0].content, /never answered[\s\S]*splits the files/);
+});

@@ -1,7 +1,7 @@
 // One chat turn: build the packet from history, send it to Claude, and add both turns to history.
 // No DOM here, so the test can run it in Node with a fake fetch.
 
-import { estimateTokens, hooksIn, LAST_ROUND_NOTE, messagePrompt, parseHook, PROFILES, REMEMBER_TOOL, REVIEW_MODEL, reviewNote, reviewRequest, REVISE_NOTE, ruleSources, systemPrompt, withNote, type CostCall, type Embed, type Hook, type Jobs, type Note, type Profile, type Session } from "@beep/core";
+import { estimateTokens, hooksIn, LAST_ROUND_NOTE, messagePrompt, parseHook, PROFILES, REMEMBER_TOOL, REVIEW_MODEL, reviewNote, reviewRequest, REVISE_NOTE, ruleSources, systemPrompt, withNote, type CostCall, type Embed, type Hook, type Jobs, type LoopMarks, type Note, type Profile, type Session } from "@beep/core";
 import { bashRule, costOf, usageOf, decide, DEFAULT_PERMISSIONS, githubRule, offeredTools, siteOf, spentLastHour, type Permissions, type Spend, type Usage } from "./permissions.ts";
 import { fileIndex, filesLabel, gapList, runTool, toolDefs, type ToolContext } from "./tools.ts";
 
@@ -66,6 +66,8 @@ export interface TurnOptions {
   mutedRules?: string[];
   /** Notes the remember tool saved and the user kept (remembered.ts); the packet shows them like the rule noter's. */
   notes?: Note[];
+  /** Open loops the user tapped "keep it" or "start fresh" on (core's trackLoops). */
+  loops?: LoopMarks;
   /** Cancels the turn: the call throws and history is left as it was. Background jobs it started keep running. */
   signal?: AbortSignal;
   /** The reviewer gate (Settings, off by default): a cheaper model checks the reply before it's shown (reviewTurn). */
@@ -176,7 +178,7 @@ export async function sendTurn(history: Session[], message: string, opts: TurnOp
   const system = systemPrompt({ tools: toolDefs(opts.model), today, notes: opts.voice ? [VOICE_NOTE] : [] });
   // core's messagePrompt, the code the evals run: a packet that found nothing older isn't sent at all.
   const desk = opts.jobs?.at("main");
-  const { packet, block, prefetched, tokens, prompt, search, registers, resolve } = messagePrompt({ system, history: searchable, message, profile, currentSessionId: today, embed: opts.embed, note: opts.note, jobs: desk?.report().text, mutedRules: opts.mutedRules, notes: opts.notes, files: await fileIndex(opts.disk, opts.store) });
+  const { packet, block, prefetched, tokens, prompt, search, registers, resolve } = messagePrompt({ system, history: searchable, message, profile, currentSessionId: today, embed: opts.embed, note: opts.note, jobs: desk?.report().text, mutedRules: opts.mutedRules, loops: opts.loops, notes: opts.notes, files: await fileIndex(opts.disk, opts.store) });
   const messages: unknown[] = [...prompt.messages];
   withAttachments(messages, opts.attachments);
   messages.push(...prompt.prefetch);

@@ -49,6 +49,7 @@ export function threadSessions(threads: Thread[]): Session[] {
     .map((t) => ({
       id: threadSessionId(t),
       date: t.day,
+      sideThread: true,
       turns: [...t.turns, ...(t.wrap ? [{ role: "assistant" as const, content: `Wrap-up: ${t.wrap}` }] : [])],
     }));
 }
@@ -89,9 +90,10 @@ export async function sendThreadTurn(thread: Thread, history: Session[], others:
   const today = dayLabel(opts.now ?? new Date());
   const searchable = [...history, ...threadSessions(others.filter((o) => o.id !== thread.id))];
   // No session is "current", so the whole main chat is searchable; the thread's own turns go word for word instead.
+  // Open loops stay quiet here, since a thread stays on its one topic.
   const profile = turnProfile(opts, 0);
   const desk = opts.jobs?.at(thread.id);
-  const { packet, sent, prompt, search, registers, resolve } = messagePrompt({ system: threadSystem(thread, opts.model, today, history), history: searchable, message, profile, embed: opts.embed, jobs: desk?.report().text, mutedRules: opts.mutedRules, notes: opts.notes, files: await fileIndex(opts.disk, opts.store) });
+  const { packet, sent, prompt, search, registers, resolve } = messagePrompt({ system: threadSystem(thread, opts.model, today, history), history: searchable, message, profile, embed: opts.embed, jobs: desk?.report().text, mutedRules: opts.mutedRules, loops: { ...opts.loops, quiet: true }, notes: opts.notes, files: await fileIndex(opts.disk, opts.store) });
   // With no current session the packet sends no recent turns; the thread's own go in ahead of the message instead.
   const messages: unknown[] = [...prompt.messages.slice(0, -1), ...thread.turns, prompt.messages.at(-1)];
   withAttachments(messages, opts.attachments);

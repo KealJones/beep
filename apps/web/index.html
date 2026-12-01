@@ -14,6 +14,7 @@
         <div class="side-head">
           <div class="tabs" role="tablist">
             <button role="tab" id="tab-topics" aria-selected="true" aria-controls="panel-topics">Topics</button>
+            <button role="tab" id="tab-loops" aria-selected="false" aria-controls="panel-loops">Loops</button>
             <button role="tab" id="tab-data" aria-selected="false" aria-controls="panel-data">Data</button>
           </div>
           <button class="icon only-narrow" id="close-side" aria-label="Close sidebar">
@@ -28,6 +29,13 @@
           <div id="topics" class="chips"></div>
           <h2>What Beep remembers</h2>
           <ol id="notes" class="days"></ol>
+        </section>
+
+        <section id="panel-loops" role="tabpanel" aria-labelledby="tab-loops" hidden>
+          <h2>Open loops</h2>
+          <ol id="loops" class="days"></ol>
+          <label class="hint"><input id="show-archived" type="checkbox" /> Show archived and answered (<span id="archived-count">0</span>)</label>
+          <ol id="archived" class="days" hidden></ol>
         </section>
 
         <section id="panel-data" role="tabpanel" aria-labelledby="tab-data" hidden>

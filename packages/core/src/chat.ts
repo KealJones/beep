@@ -12,6 +12,8 @@ export interface Session {
   /** When the session happened, as the source wrote it. Shown to the model next to retrieved history. */
   date?: string;
   turns: Turn[];
+  /** A side thread branched off the main chat. Searchable, but the open-loop lifecycle (loops.ts) leaves it out. */
+  sideThread?: boolean;
 }
 
 /** A stable pointer to one turn. */

@@ -219,7 +219,9 @@ export function turnLookups(input: Omit<BuildPacketInput, "code">, view?: TurnVi
   const at = () => (view ??= turnView(input));
   const search = (query: string, limit = input.profile.searchResults) => {
     const { current, recentStart } = at();
-    return searchHistory(input.history, query, { ...input.profile, searchResults: limit }, input.embed, current && { sessionId: current.id, from: recentStart });
+    // Archived offers the user started fresh on stay masked here too (loops.ts), as in the packet.
+    const { due } = at();
+    return searchHistory(input.history, query, { ...input.profile, searchResults: limit }, input.embed, { ...(current && { sessionId: current.id, from: recentStart }), hide: due.hidden });
   };
   return {
     search,

@@ -13,6 +13,7 @@ import { unitProbability } from "./gate.ts";
 import { contentWords, estimateTokens, type Stemmer } from "./text.ts";
 import { lookupSymbols, type SymbolIndex, type SymbolItem } from "./symbols.ts";
 import { cosine, type Embed } from "./embed.ts";
+import { loopLines, maskTurns, trackLoops, type LoopMarks, type LoopsDue } from "./loops.ts";
 
 export interface BuildPacketInput {
   history: Session[];
@@ -31,6 +32,11 @@ export interface BuildPacketInput {
   embed?: Embed;
   /** Notes the remember tool saved (notes.ts rememberNote). They go through the same section and bar as rule notes. */
   notes?: Note[];
+  /**
+   * The user's taps on open loops (loops.ts): "keep it" and "start fresh". `quiet` leaves out the lines that bring loops
+   * back, for a side thread, which stays on its one topic; archived material the user started fresh on stays hidden.
+   */
+  loops?: LoopMarks & { quiet?: boolean };
 }
 
 /** One retrieved unit of history in the packet, with the labels the model sees. */
@@ -70,6 +76,8 @@ export interface Packet {
   code: SymbolItem[];
   /** Standing rules shown, word for word, so a front end can echo them and offer undo (mutedRules). */
   rules: string[];
+  /** Open loops this packet brings back or recaps, and archived turns it keeps out (loops.ts). */
+  loops: LoopsDue;
 }
 
 /** Mentions the search tool only when the model has one, so no arm is told about a tool it can't use. */
@@ -92,13 +100,21 @@ export interface TurnView {
   recentTurns: Turn[];
   registers: Registers;
   loops: LoopsInView;
+  /** Open loops this turn brings back or recaps, and archived turns it keeps out (loops.ts). */
+  due: LoopsDue;
+  /** The history with the turns of archived offers the user started fresh on masked out (the rest of their units kept). */
+  history: Session[];
 }
 
-export function turnView({ history, profile, currentSessionId, mutedRules = [] }: Omit<BuildPacketInput, "message">): TurnView {
-  const current = history.find((s) => s.id === currentSessionId);
+export function turnView({ history: full, message, profile, currentSessionId, mutedRules = [], loops: marks = {} }: BuildPacketInput): TurnView {
+  const current = full.find((s) => s.id === currentSessionId);
   const recentStart = current ? topicStart(current.turns, Math.max(0, current.turns.length - profile.rawTurns), profile.topicTokens ?? 0, profile.stemmer) : 0;
   const recentTurns = current ? current.turns.slice(recentStart) : [];
-  const registers = buildRegisters(history, profile.recentAnswers);
+  const registers = buildRegisters(full, profile.recentAnswers);
+  const tracked = trackLoops(full, message, currentSessionId, marks, registers).due;
+  const due: LoopsDue = marks.quiet ? { mention: [], lastCall: [], circled: [], hidden: tracked.hidden } : tracked;
+  // Archived offers the user started fresh on: their two turns are masked from here on, the rest of their units kept.
+  const history = maskTurns(full, due.hidden);
   const isRecent = (ref: TurnRef) => ref.sessionId === current?.id && ref.turn >= recentStart;
   // "It" points at something just said, so only results from the recent turns count.
   registers.results = registers.results.filter((r) => isRecent(r.from));
@@ -109,7 +125,7 @@ export function turnView({ history, profile, currentSessionId, mutedRules = [] }
   const sessionLoops = registers.openLoops.filter((l) => l.from.sessionId === current?.id);
   const newest = sessionLoops.at(-1);
   const loops = { all: sessionLoops, latest: newest && isRecent(newest.from) ? sessionLoops.filter((l) => l.from.turn === newest.from.turn) : [] };
-  return { current, recentStart, recentTurns, registers, loops };
+  return { current, recentStart, recentTurns, registers, loops, due, history };
 }
 
 /** What the resolver makes of a message in this turn's view. */
@@ -127,8 +143,8 @@ export const ruleLine = (history: Session[], r: { text: string; from: TurnRef })
 
 /** @param view this turn's view, when the caller already built it (messagePrompt does, to share it with the tools). */
 export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(input)): Packet {
-  const { history, message, profile, code, embed, notes = [] } = input;
-  const { current, recentStart, recentTurns, registers } = view;
+  const { message, profile, code, embed, notes = [] } = input;
+  const { current, recentStart, recentTurns, registers, due, history } = view;
   const isRecent = (ref: TurnRef) => ref.sessionId === current?.id && ref.turn >= recentStart;
   const resolution = resolveIn(view, message);
 
@@ -146,6 +162,7 @@ export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(i
     head.push("", RECENT_ANSWERS);
     for (const a of registers.recentAnswers) head.push(`- ${a.text}`);
   }
+  head.push(...loopLines(due));
 
   // "Thanks!!", "lol" and a "go" with nothing on offer need no lookup.
   const gateOpen = !profile.gate || resolution.status !== "none" || (contentWords(message).length > 0 && !isAck(message) && !isSmallTalk(message));
@@ -295,6 +312,7 @@ export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(i
     notes: shownNotes,
     code: symbols?.items ?? [],
     rules: profile.standingRules !== false ? registers.rules.map((r) => r.text) : [],
+    loops: due,
   };
 }
 
@@ -426,15 +444,19 @@ export function searchHistory(history: Session[], query: string, profile: Profil
     .join("\n\n");
 }
 
-/** Turns the model already has word for word this turn: a session's turns from `from` on, left out of search_history. */
+/**
+ * Turns left out of search_history this turn: a session's turns from `from` on, which the model already has word for
+ * word, and `hide`, archived offers the user chose to start fresh on (loops.ts), whose turns are masked, not their whole units.
+ */
 export interface SearchSkip {
-  sessionId: string;
-  from: number;
+  sessionId?: string;
+  from?: number;
+  hide?: TurnRef[];
 }
 
 /** The units search_history returns, best first, with their marks. */
 export function searchResults(history: Session[], query: string, profile: Profile, embed?: Embed, skip?: SearchSkip): SearchResult[] {
-  const { hits } = searchUnits(history, query, profile.segmentTokens, skip?.sessionId, skip?.from ?? 0, profile.stemmer, profile.gateKey);
+  const { hits } = searchUnits(maskTurns(history, skip?.hide ?? []), query, profile.segmentTokens, skip?.sessionId, skip?.from ?? 0, profile.stemmer, profile.gateKey);
   return markResults(hits, profile, embed && profile.embedSim ? unitSimilarity(embed, query, profile.embedSim) : undefined);
 }
 

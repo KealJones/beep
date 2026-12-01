@@ -11,6 +11,7 @@ export type { Resolution } from "./resolver.ts";
 export { extractRules } from "./registers.ts";
 export { REGISTERS_TOOL, RESOLVE_TOOL, REGISTER_KINDS, readRegisters, resolveReference, type RegisterKind } from "./lookups.ts";
 export { REMEMBER_TOOL, REMEMBERED, rememberNote, rememberResult, type Note } from "./notes.ts";
+export { trackLoops, loopLines, maskTurns, STARTED_FRESH, LAST_CALL_AFTER, type LoopState, type LoopStatus, type LoopMarks, type LoopsDue } from "./loops.ts";
 export { SymbolIndex, indexSource, identifiersIn, languageOf, lookupSymbols, type SymbolDef, type SymbolItem, type SymbolKind, type SymbolLookup, type SymbolBudget, type SourceFile } from "./symbols.ts";
 export { UNIT_FEATURES, UNIT_WEIGHTS, unitProbability } from "./gate.ts";
 export { staticEmbedder, fileEmbedder, embedModelOf, EMBED_FILES, wordPiece, readSafetensors, cosine, type Embed } from "./embed.ts";

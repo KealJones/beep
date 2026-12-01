@@ -1,6 +1,6 @@
 // The page: a texting-style chat, a settings dialog, and a sidebar for topics and your data.
 
-import { compareCost, MINUTE, priceOf, type CostTurn, type Session } from "@beep/core";
+import { compareCost, MINUTE, priceOf, trackLoops, type CostTurn, type LoopMarks, type LoopState, type Session } from "@beep/core";
 import { ATTACHED, attachedNote, dayLabel, MODELS, PROFILE, replyText, rounds, sendTurn, trimSteps, type Ask, type Attachment, type Step } from "./chat.ts";
 import * as Files from "./files.ts";
 import * as P from "./permissions.ts";
@@ -128,6 +128,16 @@ const noteMarks: R.NoteMarks = load("beep:note-marks", {});
 const saveMarks = () => localStorage.setItem("beep:note-marks", JSON.stringify(noteMarks));
 /** The remembered notes the packet gets: the main chat's and the side threads', minus the removed ones. */
 const keptNotes = () => R.rememberedNotes(packets, threads, noteMarks);
+// shortcut: like undone rules, "keep it", "start fresh" and "reopen" taps live in this browser only.
+const loopMarks: Required<LoopMarks> = { kept: [], fresh: [], reopened: [], ...load<LoopMarks>("beep:loop-marks", {}) };
+/** Every offer's state, from core's trackLoops (side threads aren't part of it), for the sidebar and the chips under replies. */
+let loopState: LoopState[] = [];
+let loopsFor = "";
+/** Reruns the walk only when the chat or the taps changed since the last time. */
+const refreshLoops = () => {
+  const key = `${history.length}|${history.reduce((n, s) => n + s.turns.length, 0)}|${history.at(-1)?.id}|${JSON.stringify(loopMarks)}`;
+  if (key !== loopsFor) (loopState = trackLoops(history, undefined, undefined, loopMarks).loops), (loopsFor = key);
+};
 const savePerms = () => localStorage.setItem("beep:permissions", JSON.stringify(perms));
 /** Hooks made from the user's rules (add_hook), kept with the chat: here, in the export, and in the GitHub repo as hooks.json. */
 const hooks: Hook[] = load<unknown[]>("beep:hooks", []).filter(isHook);
@@ -550,9 +560,9 @@ $("open-side").addEventListener("click", () => setSidebar(!app.classList.contain
 $("close-side").addEventListener("click", () => setSidebar(false));
 scrim.addEventListener("click", () => setSidebar(false));
 
-for (const tab of ["topics", "data"]) {
+for (const tab of ["topics", "loops", "data"]) {
   $(`tab-${tab}`).addEventListener("click", () => {
-    for (const t of ["topics", "data"]) {
+    for (const t of ["topics", "loops", "data"]) {
       $(`tab-${t}`).setAttribute("aria-selected", String(t === tab));
       $(`panel-${t}`).hidden = t !== tab;
     }
@@ -574,6 +584,7 @@ function renderSidebar() {
   }));
   if (!found.length) chips.append(el("p", "hint", "Topics show up here once you've chatted a bit."));
   renderResults();
+  renderLoops();
 
   // Remembered notes, newest first: each opens the message it came from, and the bin removes it.
   const notes = keptNotes().reverse();
@@ -635,6 +646,63 @@ function markNote(key: string, removed: boolean) {
   for (const chip of document.querySelectorAll<HTMLElement>(".note-chip")) if (chip.dataset.note === key) chip.dispatchEvent(new Event("redraw"));
   renderSidebar();
   saveToGitHub();
+}
+
+/** Open loops, newest first; archived, taken-up and turned-down ones only behind the toggle, each with a way back. */
+function renderLoops() {
+  refreshLoops();
+  const row = (l: LoopState) => {
+    const li = el("li");
+    const go = btn("go", l.text);
+    const said = l.mentions.length ? ` · brought up ${l.mentions.length === 1 ? "once" : "twice"}` : "";
+    const state = l.status === "taken" ? " · taken up" : l.status === "declined" ? " · turned down" : l.status === "archived" && l.fresh ? " · starting fresh" : "";
+    go.append(el("small", "", ` · ${l.date ? dayName(l.date) : "earlier"}${said}${state}`));
+    go.addEventListener("click", () => jumpTo(keyOf(l.from.sessionId, l.from.turn)));
+    li.append(go);
+    if (l.status === "archived") {
+      // Bringing it back also ends "start fresh": only archived offers are kept out of the packet.
+      const back = btn("replies", l.fresh ? "Bring back, stop starting fresh" : "Bring back");
+      back.addEventListener("click", () => toggleMark("kept", l.key));
+      li.append(back);
+    } else if (l.closedAt && l.status !== "open") {
+      const reopen = btn("replies", "Reopen");
+      reopen.addEventListener("click", () => toggleMark("reopened", `${l.key}@${keyOf(l.closedAt!.sessionId, l.closedAt!.turn)}`));
+      li.append(reopen);
+    }
+    return li;
+  };
+  const open = loopState.filter((l) => l.status === "open").reverse();
+  const archived = loopState.filter((l) => l.status !== "open").reverse();
+  $("loops").replaceChildren(...open.map(row));
+  if (!open.length) $("loops").append(el("p", "hint", "Offers you haven't answered yet show up here."));
+  $("archived-count").textContent = String(archived.length);
+  $("archived").hidden = !$<HTMLInputElement>("show-archived").checked;
+  $("archived").replaceChildren(...archived.map(row));
+}
+$("show-archived").addEventListener("change", renderLoops);
+
+/** Flips a "keep it", "start fresh" or "reopen" tap, which the next packet and the sidebar go by. */
+function toggleMark(list: "kept" | "fresh" | "reopened", key: string) {
+  const i = loopMarks[list].indexOf(key);
+  if (i >= 0) loopMarks[list].splice(i, 1);
+  else loopMarks[list].push(key);
+  localStorage.setItem("beep:loop-marks", JSON.stringify(loopMarks));
+  refreshLoops();
+  if (app.classList.contains("side-open")) renderLoops();
+}
+
+/** A tap under a reply that brought a loop back: "keep it" on a last call, "start fresh" on a recap of an archived one. */
+function loopChip(l: LoopState, list: "kept" | "fresh") {
+  const chip = btn("replies");
+  const what = l.text.length > 48 ? `${l.text.slice(0, 47).trimEnd()}…` : l.text;
+  const show = () =>
+    (chip.textContent = list === "kept" ? (loopMarks.kept.includes(l.key) ? `Kept: ${what} · Undo` : `Keep it: ${what}`) : loopMarks.fresh.includes(l.key) ? `Starting fresh on: ${what} · Undo` : `Start fresh on: ${what}`);
+  chip.addEventListener("click", () => {
+    toggleMark(list, l.key);
+    show();
+  });
+  show();
+  return chip;
 }
 
 /** Beep's real bill since the meter started, next to a classic chat that resends everything, at both cache lifetimes. */
@@ -838,6 +906,12 @@ function addTurn(sessionId: string, turn: number, role: "user" | "assistant", co
   // A rule the packet will pin from now on says so under the message, with undo, so a stray "always" can't stick unseen.
   if (role === "user") for (const rule of extractRules(content)) row.append(ruleChip(rule));
   if (role === "user") row.append(...hookChips(content));
+  if (role === "assistant")
+    for (const l of loopState) {
+      const here = (at: { sessionId: string; turn: number }) => at.sessionId === sessionId && at.turn === turn;
+      if (l.mentions.some((m) => m.lastCall && here(m.at))) row.append(loopChip(l, "kept"));
+      if (l.circled.some(here)) row.append(loopChip(l, "fresh"));
+    }
   const branches = threads.filter((t) => t.parent === row.dataset.key && t.turns.length);
   for (const t of branches) {
     const chip = btn("replies", `${t.turns.length / 2} ${t.turns.length === 2 ? "reply" : "replies"} · ${t.title}`);
@@ -1015,6 +1089,7 @@ function renderLog() {
     empty.append(el("div", "avatar", "B"), el("h1", "", "One chat, forever"), el("p", "", "Text like you would a friend. Every reply gets a fresh packet of what matters from everything you've said, and you can peek at it under each message."));
     log.append(empty);
   }
+  refreshLoops();
   for (const s of history) s.turns.forEach((t, i) => addTurn(s.id, i, t.role, t.content, false));
   // Jobs that ended during the reply still on its way: at the bottom until that reply is saved.
   for (const j of jobs.list.filter((j) => j.status !== "running" && !j.after)) log.append(jobCard(j));
@@ -1256,7 +1331,7 @@ async function reply(message: string, files: Attachment[], voice: boolean, apiKe
       apiKey, model, voice, rawTurns: Number(rawSelect.value), onStep, embed: await embedder(), review: reviewSelect.value === "on",
       permissions: perms, approve: approver(log, signal), spend,
       extraSessions: T.threadSessions(threads), note: T.threadsNote(threads, today),
-      attachments: files, mutedRules, notes: keptNotes(), signal, hooks, saveHooks, jobs, approveJob,
+      attachments: files, mutedRules, notes: keptNotes(), loops: loopMarks, signal, hooks, saveHooks, jobs, approveJob,
     });
     saveJobs(); // The results it carried are marked seen now.
     if (files.length) await keepFiles(keyOf(result.sessionId, result.turn), files, result.sessionId, result.turn);
@@ -1269,6 +1344,7 @@ async function reply(message: string, files: Attachment[], voice: boolean, apiKe
     pending.remove();
     live.remove();
     showTyping(false);
+    refreshLoops();
     addTurn(result.sessionId, result.turn, "user", message + attachedNote(files), false);
     addTurn(result.sessionId, result.turn + 1, "assistant", result.answer, true);
     placeJobs();
@@ -1472,7 +1548,7 @@ async function threadReply(t: T.Thread, message: string, files: Attachment[], ap
     await jobsLoaded;
     const began = Date.now();
     const { steps } = await T.sendThreadTurn(t, history, threads, message, {
-      apiKey, model: modelSelect.value, permissions: perms, approve: approver(threadLog), spend, attachments: files, mutedRules, notes: keptNotes(), embed: await embedder(), review: reviewSelect.value === "on", hooks, saveHooks,
+      apiKey, model: modelSelect.value, permissions: perms, approve: approver(threadLog), spend, attachments: files, mutedRules, notes: keptNotes(), loops: loopMarks, embed: await embedder(), review: reviewSelect.value === "on", hooks, saveHooks,
       onStep: (steps) => live.update(steps), jobs, approveJob,
     });
     // Jobs that ended while this reply was on its way show after it.
