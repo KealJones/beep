@@ -2,7 +2,7 @@
 // same order (web search and fetch as stand-ins, the one listed gap), and the same messages.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { NO_CODE, PROFILES, toolDefs, type Session } from "@beep/core";
+import { NO_FILES, PROFILES, toolDefs, type Session } from "@beep/core";
 import { dayLabel, sendTurn } from "@beep/web/src/chat.ts";
 import { runArm } from "../src/arms.ts";
 import { embedderFor } from "../src/embedder.ts";
@@ -56,7 +56,7 @@ test("the web chat and the packet arm send the same system text, tools and messa
 
   assert.equal(evalReq.system, app.system[0].text);
   assert.deepEqual(evalReq.tools!.map((t) => t.name), app.tools.map((t: { name: string }) => t.name));
-  // bash, search_history and find_code are the app's definitions as they are; only the server tools are stand-ins.
+  // bash, search_history and search_files are the app's definitions as they are; only the server tools are stand-ins.
   const server = toolDefs(reader).filter((t) => "type" in t).map((t) => t.name);
   assert.deepEqual(server, ["web_search", "web_fetch"]);
   evalReq.tools!.forEach((t, i) => (server.includes(t.name) ? assert.ok("input_schema" in t && !("type" in t)) : assert.deepEqual(t, app.tools[i])));
@@ -70,7 +70,7 @@ test("the reader's tools: search_history searches, the shell runs on an empty di
   assert.deepEqual(await run("search_history", { query: "dog" }), { output: "searched dog", isError: false });
   assert.deepEqual(await run("web_search", { query: "dog" }), { output: notInEval("web_search"), isError: true });
   assert.deepEqual(await run("web_fetch", { url: "https://example.com" }), { output: notInEval("web_fetch"), isError: true });
-  assert.equal((await run("find_code", { query: "buildPacket" })).output, NO_CODE);
+  assert.equal((await run("search_files", { query: "buildPacket" })).output, NO_FILES);
   // The web chat's own shell: /home starts empty and keeps what's written for the rest of the question.
   assert.equal((await run("bash", { command: "ls /home" })).output, "(no output)");
   await run("bash", { command: "echo hi > /home/note.txt" });

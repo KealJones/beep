@@ -21,7 +21,7 @@ const STUBS: Record<string, Anthropic.Tool> = {
   web_fetch: stub("web_fetch", "Read a web page.", "url"),
 };
 
-/** What the reader is offered, in the web chat's order: its bash, search_history and find_code as they are, web search and fetch as stand-ins. */
+/** What the reader is offered, in the web chat's order: its bash, search_history and search_files as they are, web search and fetch as stand-ins. */
 export const READER_TOOLS: Anthropic.Tool[] = toolDefs("").map((t) => STUBS[t.name] ?? (t as Anthropic.Tool));
 
 /**
@@ -71,7 +71,7 @@ const offline = (async () => {
 
 /**
  * Runs one reader tool call. search_history is the question's search (the same one a prefetched call came from);
- * bash, find_code and any unknown name go to the web chat's runTool over this question's disk.
+ * bash, search_files and any unknown name go to the web chat's runTool over this question's disk.
  */
 export async function runReaderTool(name: string, input: Record<string, unknown>, ctx: { search: (query: string) => string; disk: () => Disk; profile: Profile }): Promise<{ output: string; isError: boolean }> {
   if (name === "search_history") return { output: ctx.search(String(input.query ?? "")), isError: false };
