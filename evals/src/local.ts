@@ -35,12 +35,28 @@ export const DEFAULT_MODEL = "lfm3-beep";
  */
 export const SERVER_CTX = 8192;
 
+/**
+ * A server that can't be reached or answers 408, 429 or 5xx is tried again, as the API client is (10 retries with
+ * backoff), only slower, since a local server may be loading the model: 1, 2, 4, 8, then 15 seconds, about 1.75
+ * minutes in all. One that still fails is an outage: left out of accuracy and counted apart, like the API's.
+ */
+export const RETRY = { retries: 10, firstMs: 1000, maxMs: 15_000 };
+
 export interface ServerOptions {
   api: LocalApi;
   url?: string;
   model?: string;
   /** The window core holds calls to: small-local's, as the app loads Tilde with. */
   ctx?: number;
+  retry?: Retry;
+}
+
+export interface Retry {
+  retries: number;
+  firstMs: number;
+  maxMs: number;
+  /** Told before each wait. Default: a line on stderr, so a stalled run says why. */
+  onRetry?: (attempt: number, waitMs: number, err: Error) => void;
 }
 
 /** The reader: core's localProvider over a local server, named and profiled as the app's on-device model. */
@@ -50,8 +66,9 @@ export function localReader(o: ServerOptions): Provider {
 }
 
 /** Core's LocalModel over one of the three servers. */
-export function serverModel({ api, url = DEFAULT_URL[api], model = DEFAULT_MODEL, ctx = PROFILES.smallLocal.contextWindow }: ServerOptions): LocalModel {
+export function serverModel({ api, url = DEFAULT_URL[api], model = DEFAULT_MODEL, ctx = PROFILES.smallLocal.contextWindow, retry = RETRY }: ServerOptions): LocalModel {
   const base = url.replace(/\/+$/, "");
+  const post = (url: string, body: unknown, signal?: AbortSignal) => postRetrying(url, body, signal, retry);
   // localProvider counts the prompt, then generates it, and the turn loop counts each request before it: one count per text.
   const counted = new Map<string, unknown[]>();
   const remember = (prompt: string, items: unknown[]) => {
@@ -187,7 +204,34 @@ export function serverModel({ api, url = DEFAULT_URL[api], model = DEFAULT_MODEL
   };
 }
 
-type HttpError = Error & { status?: number; body?: string };
+type HttpError = Error & { status?: number; body?: string; unreachable?: boolean; outage?: boolean };
+
+/** What's worth trying again: no connection, a dropped one, or the server saying it's busy or broken. */
+const passing = (err: HttpError) =>
+  err.name !== "AbortError" && (Boolean(err.unreachable) || (([408, 429].includes(err.status ?? 0) || (err.status ?? 0) >= 500) && !/exceed|too long|context (?:length|size)/i.test(err.body ?? "")));
+
+/** `post`, tried again on a passing failure (RETRY); one that outlasts the retries is marked an outage (evals' isOutage). */
+export async function postRetrying(url: string, body: unknown, signal: AbortSignal | undefined, retry: Retry = RETRY): Promise<unknown> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await post(url, body, signal);
+    } catch (err) {
+      const e = err as HttpError;
+      if (!passing(e)) throw err;
+      if (attempt >= retry.retries) throw Object.assign(e, { outage: true, message: `${e.message} (tried ${retry.retries + 1} times)` });
+      const wait = Math.min(retry.firstMs * 2 ** attempt, retry.maxMs);
+      (retry.onRetry ?? ((n, ms, x) => console.error(`${x.message} Trying again in ${Math.round(ms / 1000)}s (retry ${n} of ${retry.retries}).`)))(attempt + 1, wait, e);
+      await sleep(wait, signal);
+    }
+  }
+}
+
+const sleep = (ms: number, signal?: AbortSignal) =>
+  new Promise<void>((resolve, reject) => {
+    if (signal?.aborted) return reject(new DOMException("Aborted", "AbortError"));
+    const t = setTimeout(resolve, ms);
+    signal?.addEventListener("abort", () => (clearTimeout(t), reject(new DOMException("Aborted", "AbortError"))), { once: true });
+  });
 
 /**
  * A JSON POST with no timeout: on a CPU a 6K prompt and a 600-token answer can take minutes, past fetch's 5-minute
@@ -209,9 +253,9 @@ export function post(url: string, body: unknown, signal?: AbortSignal): Promise<
           reject(new Error(`${u.host}${u.pathname} sent something that isn't JSON: ${text.slice(0, 200)}`));
         }
       });
-      res.on("error", reject);
+      res.on("error", (err) => reject(err.name === "AbortError" ? new DOMException("Aborted", "AbortError") : Object.assign(err, { unreachable: true })));
     });
-    req.on("error", (err) => reject(err.name === "AbortError" ? new DOMException("Aborted", "AbortError") : Object.assign(err, { message: `Can't reach ${u.host}: ${err.message}. Is the server running?` })));
+    req.on("error", (err) => reject(err.name === "AbortError" ? new DOMException("Aborted", "AbortError") : Object.assign(err, { message: `Can't reach ${u.host}: ${err.message || (err as { code?: string }).code || err.name}. Is the server running?`, unreachable: true })));
     req.end(data);
   });
 }

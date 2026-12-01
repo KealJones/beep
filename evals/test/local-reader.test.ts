@@ -10,7 +10,8 @@ import type { Question } from "../src/longmemeval.ts";
 import { runArm, SYSTEM } from "../src/arms.ts";
 import { embedderFor } from "../src/embedder.ts";
 import { EstimatingModel } from "../src/estimate.ts";
-import { LFM3_GGUF, localReader, SAMPLING, SERVER_CTX, serverModel } from "../src/local.ts";
+import { LFM3_GGUF, localReader, RETRY, SAMPLING, SERVER_CTX, serverModel, type Retry } from "../src/local.ts";
+import { runEval, summarize } from "../src/run.ts";
 
 const profile = PROFILES.smallLocal;
 const question: Question = {
@@ -37,7 +38,7 @@ const ask = `Current date: ${question.date}\n\n${question.question}`;
 const CALL = "<tool_call>\n<function=search_history>\n<parameter=query>\nsister moving\n</parameter>\n</function>\n</tool_call>";
 
 /** A fake server. Its tokenizer is one token per 4 characters, so a count is the prompt's length / 4, rounded up. */
-async function fake(handle: (path: string, body: Record<string, any>, prompt: string) => { status?: number; json: unknown }, extra = (_text: string) => 0) {
+async function fake(handle: (path: string, body: Record<string, any>, prompt: string) => { status?: number; json: unknown }, extra = (_text: string) => 0, port = 0) {
   const table: string[] = [];
   const bodies: { path: string; body: Record<string, any>; prompt: string }[] = [];
   const server: Server = createServer((req, res) => {
@@ -55,7 +56,7 @@ async function fake(handle: (path: string, body: Record<string, any>, prompt: st
       res.writeHead(out.status ?? 200, { "content-type": "application/json" }).end(JSON.stringify(out.json));
     });
   });
-  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  await new Promise<void>((r) => server.listen(port, "127.0.0.1", r));
   const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   return { url, bodies, close: () => new Promise((r) => server.close(r)) };
 }
@@ -198,6 +199,72 @@ test("LM Studio: /v1/completions with core's prompt text and usage for the count
   } finally {
     await s.close();
   }
+});
+
+/** A port nothing listens on: connections to it are refused. */
+async function freePort() {
+  const srv = createServer();
+  await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+  const { port } = srv.address() as { port: number };
+  await new Promise((r) => srv.close(r));
+  return port;
+}
+const ollamaAnswer = (_: string, body: Record<string, any>, prompt: string) => ({ json: { response: body.options.num_predict === 1 ? "I" : "Your sister is moving to Denver.", prompt_eval_count: tokens(prompt), eval_count: 2 } });
+const evalOnce = (url: string, retry: Retry) =>
+  runEval([question], { model: new EstimatingModel(false), reader: "lfm3-1.7b", profile, provider: localReader({ api: "ollama", url, retry }), arms: ["packet"], judgeModel: "claude-opus-5-5", concurrency: 1, judged: false });
+
+test("a local server that's down is tried again with backoff, as the API client is, and the answer goes on once it's back", async () => {
+  // As many tries as the API client's 10 retries, waits doubling from 1s to 15s (a server may be loading the model).
+  assert.deepEqual({ retries: RETRY.retries, firstMs: RETRY.firstMs, maxMs: RETRY.maxMs }, { retries: 10, firstMs: 1000, maxMs: 15_000 });
+  const port = await freePort();
+  const waits: number[] = [];
+  let up: ReturnType<typeof fake> | undefined;
+  try {
+    const [answer] = await evalOnce(`http://127.0.0.1:${port}`, {
+      retries: 10,
+      firstMs: 5,
+      maxMs: 40,
+      // Refused twice, then the server comes up.
+      onRetry: (n, ms, err) => {
+        assert.match(err.message, /Can't reach 127\.0\.0\.1:\d+: .*ECONNREFUSED.*Is the server running\?/);
+        waits.push(ms);
+        if (n === 2) up = fake(ollamaAnswer, undefined, port);
+      },
+    });
+    assert.deepEqual(waits.slice(0, 2), [5, 10], "backoff doubles");
+    assert.equal(answer!.error, undefined);
+    assert.equal(answer!.outage, undefined);
+    assert.equal(answer!.answer, "Your sister is moving to Denver.");
+  } finally {
+    await (await up)?.close();
+  }
+});
+
+test("a local server that stays down, or keeps answering 5xx, is an outage: left out of accuracy and counted apart, like the API's", async () => {
+  const retry = (seen: number[]): Retry => ({ retries: 3, firstMs: 1, maxMs: 4, onRetry: (n) => void seen.push(n) });
+  const refused: number[] = [];
+  const [down] = await evalOnce(`http://127.0.0.1:${await freePort()}`, retry(refused));
+  assert.deepEqual(refused, [1, 2, 3]);
+  assert.equal(down!.outage, true);
+  assert.match(down!.error!, /Can't reach 127\.0\.0\.1:\d+: .*Is the server running\? \(tried 4 times\)/);
+
+  // The count goes through and the answer fails, so the error comes up through core's "stopped" error, as its cause.
+  const s = await fake((_, body, prompt) => (body.options.num_predict === 1 ? { json: { response: "I", prompt_eval_count: tokens(prompt), eval_count: 1 } } : { status: 503, json: { error: "loading model" } }));
+  try {
+    const busy: number[] = [];
+    const [broken] = await evalOnce(s.url, retry(busy));
+    assert.deepEqual(busy, [1, 2, 3]);
+    assert.equal(broken!.outage, true);
+    assert.match(broken!.error!, /LFM3 1\.7B stopped: .*answered 503[\s\S]*\(tried 4 times\)/);
+    assert.equal(s.bodies.filter((b) => b.body.options.num_predict !== 1).length, 4, "the answer, tried 4 times");
+  } finally {
+    await s.close();
+  }
+
+  const [row] = summarize([down!, { ...down!, questionId: "q2", outage: undefined, error: "Error: lfm3-1.7b ran out of output tokens (600) before answering" }], ["packet"]);
+  assert.equal(row!.outages, 1);
+  assert.equal(row!.errors, 1, "a real failure still counts as wrong");
+  assert.equal(row!.questions, 2);
 });
 
 test("the eval's model file is the app's, and the download script checks the same size and sha256", () => {

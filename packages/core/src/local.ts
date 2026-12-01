@@ -189,7 +189,8 @@ async function generate(name: string, llm: LocalModel, req: ModelCall, prompt: s
   } catch (err) {
     // A model that only finds out while reading that the prompt is too big (a server's own window) says so, and the turn carries on fresh.
     if ((err as Error)?.name === "AbortError" || err instanceof ContextFullError) throw err;
-    throw new Error(`${name} stopped: ${err instanceof Error ? err.message : String(err)}`);
+    // The cause goes along, so a caller can still tell what failed (the eval reader: a server that's down).
+    throw Object.assign(new Error(`${name} stopped: ${err instanceof Error ? err.message : String(err)}`), { cause: err });
   }
   if (req.signal?.aborted) throw new DOMException("Aborted", "AbortError");
   return { ...fromLFM3(text, req.tools, out >= maxTokens), usage: { input_tokens: n, output_tokens: out } };
