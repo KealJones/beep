@@ -13,7 +13,7 @@ export interface LogTurn {
   content: string;
   /** On a reply: the ID of the message it answers. */
   re?: string;
-  /** Only on a turn migrated from the per-day store: the key it had there, "<day>#<index>". */
+  /** Only on a migrated turn: the key it had before, "<day>#<index>" (or "<side thread id>#<index>"). */
   legacy?: string;
 }
 
@@ -23,8 +23,11 @@ export const SESSION_GAP = 30 * 60_000;
 const pad = (n: number, width = 2) => String(n).padStart(width, "0");
 const TAG = 36 ** 4;
 const ID = /^\d{8}-\d{9}-[0-9a-z]{4}$/;
+const DAY = /^(\d{4})\/(\d{2})\/(\d{2})/;
 
-export const isTurnId = (s: string) => ID.test(s);
+export const isTurnId = (s: unknown) => typeof s === "string" && ID.test(s);
+/** A day id from before the turn log always starts with its date, like "2026/11/27 (Fri)". */
+export const isDayId = (s: unknown) => typeof s === "string" && DAY.test(s);
 
 /** An ID for a turn written at `at`. The tag is random unless given, so two browsers never need to agree first. */
 export function turnId(at: Date, tag = (crypto.getRandomValues(new Uint32Array(1))[0]! % TAG).toString(36).padStart(4, "0")): string {
@@ -44,31 +47,37 @@ function hashTag(text: string): string {
   return (h % TAG).toString(36).padStart(4, "0");
 }
 
+/** UTC+14 is the earliest local time anywhere: a stand-in this far before the date's UTC midnight precedes every real turn that local day. */
+const EARLIEST_ZONE = 14 * 3_600_000;
+
 /**
- * Turn `index` of an old day session, as the migration writes it: `at` is noon UTC that day plus `index` milliseconds
- * (the real time was never saved), and the ID's tag is hashed from the day, role and content, so every browser
- * migrating the same turn gets the same ID. A day id with no date in it counts from 1970-01-01, one day per `dayOrder`.
+ * Turn `index` of an old day session (`scope` is the day id) or side thread (`scope` is the thread id), as the
+ * migration writes it. The real time was never saved, so `at` is a stand-in: midnight UTC of `day` minus 14 hours, plus
+ * `index` milliseconds, which sorts before any real turn written that local day. The tag is hashed from scope, role
+ * and content, so every browser migrating the same turn gets the same ID. Throws on a day id with no date.
  */
-export function legacyTurn(day: string, index: number, role: LogTurn["role"], content: string, dayOrder = 0): LogTurn {
-  const m = day.match(/^(\d{4})\/(\d{2})\/(\d{2})/);
-  const noon = m ? Date.UTC(+m[1]!, +m[2]! - 1, +m[3]!, 12) : Date.UTC(1970, 0, 1 + dayOrder, 12);
-  const at = new Date(noon + index);
-  return { id: turnId(at, hashTag(`${day}\u0000${role}\u0000${content}`)), at: at.toISOString(), role, content, legacy: `${day}#${index}` };
+export function legacyTurn(day: string, index: number, role: LogTurn["role"], content: string, scope = day): LogTurn {
+  const m = day.match(DAY);
+  if (!m) throw new Error(`"${day}" isn't a dated day id.`);
+  const at = new Date(Date.UTC(+m[1]!, +m[2]! - 1, +m[3]!) - EARLIEST_ZONE + index);
+  return { id: turnId(at, hashTag(`${scope}\u0000${role}\u0000${content}`)), at: at.toISOString(), role, content, legacy: `${scope}#${index}` };
 }
 
-/** History saved as one session per calendar day (the format before the log), as a log. Deterministic. */
-export function migrateDays(days: { id: string; turns: { role: LogTurn["role"]; content: string }[] }[]): LogTurn[] {
+/** Turns from an old session (a day, or a side thread), with each reply linked to the message before it. */
+export function legacyTurns(day: string, turns: readonly { role: LogTurn["role"]; content: string }[], scope = day): LogTurn[] {
   const out: LogTurn[] = [];
-  days.forEach((s, n) => {
-    let prev: LogTurn | undefined;
-    s.turns.forEach((t, i) => {
-      const turn = legacyTurn(s.id, i, t.role, t.content, n);
-      if (t.role === "assistant" && prev?.role === "user") turn.re = prev.id;
-      out.push((prev = turn));
-    });
+  turns.forEach((t, i) => {
+    const turn = legacyTurn(day, i, t.role, t.content, scope);
+    const prev = out.at(-1);
+    if (t.role === "assistant" && prev?.role === "user") turn.re = prev.id;
+    out.push(turn);
   });
-  return orderLog(out);
+  return out;
 }
+
+/** History saved as one session per calendar day (the format before the log), as a log. Deterministic; throws on an undated day. */
+export const migrateDays = (days: readonly { id: string; turns: readonly { role: LogTurn["role"]; content: string }[] }[]): LogTurn[] =>
+  orderLog(days.flatMap((s) => legacyTurns(s.id, s.turns)));
 
 /** The log's order: by `at`, then ID, with each reply right after the message it answers. Returns a new array. */
 export function orderLog(turns: readonly LogTurn[]): LogTurn[] {
@@ -84,12 +93,37 @@ export function orderLog(turns: readonly LogTurn[]): LogTurn[] {
     .map(([, t]) => t);
 }
 
-/** Adds the turns whose IDs `log` doesn't have yet, keeping its order, in place. Returns how many were added. */
-export function mergeTurns(log: LogTurn[], incoming: readonly LogTurn[]): number {
+/**
+ * Adds the turns `log` doesn't have yet, keeping its order, in place. A turn is the same when its ID is. A migrated
+ * exchange is also the same as one already here with the same old day, message and reply, since old builds moved
+ * exchanges to other positions when they merged a pull (which changes the stand-in time in the ID).
+ * Returns the turns added, and for each migrated message left out that way, the ID of its twin here.
+ */
+export function mergeTurns(log: LogTurn[], incoming: readonly LogTurn[]): { added: LogTurn[]; twins: Map<string, string> } {
   const have = new Set(log.map((t) => t.id));
-  const fresh = incoming.filter((t) => !have.has(t.id) && (have.add(t.id), true));
-  if (fresh.length) log.splice(0, log.length, ...orderLog([...log, ...fresh]));
-  return fresh.length;
+  const oldKey = (turns: readonly LogTurn[]) => {
+    const replies = new Map(turns.flatMap((t) => (t.re ? [[t.re, t] as const] : [])));
+    return (t: LogTurn) => `${dayOf(t)}\u0000${t.content}\u0000${replies.get(t.id)?.content ?? ""}`;
+  };
+  const here = oldKey(log);
+  const old = new Map(log.filter((t) => t.legacy && !t.re && t.role === "user").map((t) => [here(t), t.id]));
+  const there = oldKey(incoming);
+  const twins = new Map<string, string>();
+  const left = new Set<string>();
+  const added: LogTurn[] = [];
+  for (const t of incoming) {
+    if (have.has(t.id) || (t.re && left.has(t.re))) continue;
+    const twin = t.legacy && t.role === "user" && !t.re ? old.get(there(t)) : undefined;
+    if (twin) {
+      twins.set(t.id, twin);
+      left.add(t.id);
+      continue;
+    }
+    have.add(t.id);
+    added.push(t);
+  }
+  if (added.length) log.splice(0, log.length, ...orderLog([...log, ...added]));
+  return { added, twins };
 }
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -100,8 +134,14 @@ export function timeLabel(d: Date, withTime = true): string {
   return withTime ? `${day} ${pad(d.getHours())}:${pad(d.getMinutes())}` : day;
 }
 
-/** The calendar day a turn is shown under: its old day for a migrated turn, else its local date. Display only. */
-export const dayOf = (t: LogTurn) => (t.legacy ? t.legacy.slice(0, t.legacy.lastIndexOf("#")) : timeLabel(new Date(t.at), false));
+/** A migrated main-chat turn's old day id. */
+const oldDay = (t: LogTurn) => {
+  const day = t.legacy?.slice(0, t.legacy.lastIndexOf("#"));
+  return day && isDayId(day) ? day : undefined;
+};
+
+/** The calendar day a turn is shown under: its old day for a migrated main-chat turn, else its local date. Display only. */
+export const dayOf = (t: LogTurn) => oldDay(t) ?? timeLabel(new Date(t.at), false);
 
 /** The log grouped by calendar day, in order of each day's first turn. Display only. */
 export function byDay(log: readonly LogTurn[]): { day: string; turns: LogTurn[] }[] {
@@ -119,63 +159,32 @@ export function sessionsOf(log: readonly LogTurn[], gap = SESSION_GAP): Session[
   let prev: LogTurn | undefined;
   for (const t of log) {
     const starts = !prev || (!t.re && Date.parse(t.at) - Date.parse(prev.at) >= gap);
-    if (starts) out.push({ id: t.id, date: t.legacy ? dayOf(t) : timeLabel(new Date(t.at)), turns: [] });
+    if (starts) out.push({ id: t.id, date: oldDay(t) ?? timeLabel(new Date(t.at)), turns: [] });
     out.at(-1)!.turns.push({ role: t.role, content: t.content, id: t.id, at: t.at });
     prev = t;
   }
   return out;
 }
 
-/** The session still going at `now`: the one holding the newest turn, if that turn is under `gap` old. Turns without a time never count. */
-export function currentSession(history: readonly Session[], now: Date, gap = SESSION_GAP): Session | undefined {
+/** The session a message at `now` continues, and how long ago its last turn was. */
+export interface Current {
+  session: Session;
+  /** Milliseconds since its last turn. At `gap` or more, it's the chat's last session after a break, not a live one. */
+  idle: number;
+}
+
+/**
+ * The session holding the newest timed turn at or before `now` (a turn dated after `now`, from a clock that runs
+ * ahead, is ignored). Under `gap` old it's live; older, it's still the chat's latest context, so a follow-up after a
+ * break still has something to point at, and `idle` says how old it is. Sessions without times are never current.
+ */
+export function currentSession(history: readonly Session[], now: Date): Current | undefined {
   let newest: Session | undefined;
   let last = -Infinity;
-  for (const s of history) {
-    const at = s.turns.at(-1)?.at;
-    const ms = at ? Date.parse(at) : NaN;
-    if (ms > last) [newest, last] = [s, ms];
-  }
-  return newest && now.getTime() - last < gap ? newest : undefined;
-}
-
-/** A character range [start, end) of one turn's content, counted as JavaScript counts string length. */
-export interface Span {
-  turn: string;
-  start: number;
-  end: number;
-}
-
-/** `from` carries on from the earlier `to`. A thread is a connected group of linked spans. */
-export interface Link {
-  kind: "continues";
-  from: Span;
-  to: Span;
-}
-
-/** "<id>:<start>-<end>". */
-export const spanKey = (s: Span) => `${s.turn}:${s.start}-${s.end}`;
-
-export function parseSpan(key: string): Span | undefined {
-  const m = key.match(/^(.+):(\d+)-(\d+)$/);
-  const span = m && { turn: m[1]!, start: Number(m[2]), end: Number(m[3]) };
-  return span && span.start < span.end ? span : undefined;
-}
-
-export const wholeTurn = (t: LogTurn): Span => ({ turn: t.id, start: 0, end: t.content.length });
-
-/** The span's text, or undefined when its turn isn't in the log or the range doesn't fit the turn. */
-export function spanText(log: readonly LogTurn[], span: Span): string | undefined {
-  const t = log.find((x) => x.id === span.turn);
-  if (!t || !(0 <= span.start && span.start < span.end && span.end <= t.content.length)) return undefined;
-  return t.content.slice(span.start, span.end);
-}
-
-/** A "continues" link. Check it against the log with validLink before keeping it. */
-export const continues = (from: Span, to: Span): Link => ({ kind: "continues", from, to });
-
-/** Both spans point at real text, and `to` comes first: an earlier turn, or earlier in the same turn without overlapping. */
-export function validLink(log: readonly LogTurn[], link: Link): boolean {
-  if (spanText(log, link.from) === undefined || spanText(log, link.to) === undefined) return false;
-  const at = (s: Span) => log.findIndex((t) => t.id === s.turn);
-  return at(link.to) < at(link.from) || (link.to.turn === link.from.turn && link.to.end <= link.from.start);
+  for (const s of history)
+    for (const t of s.turns) {
+      const ms = t.at ? Date.parse(t.at) : NaN;
+      if (ms <= now.getTime() && ms > last) [newest, last] = [s, ms];
+    }
+  return newest && { session: newest, idle: now.getTime() - last };
 }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { migrateDays, type LogTurn } from "@beep/core";
+import { migrateDays, newTurn, type LogTurn } from "@beep/core";
 import { sendTurn } from "../src/chat.ts";
 import { newThread, sendThreadTurn, threadSessions, threadsNote, wrapUp } from "../src/threads.ts";
 
@@ -37,13 +37,16 @@ test("a thread hangs off its message, keeps its own turns, and searches the main
   assert.deepEqual(msgs.slice(-3), ["What was the garage door code again?", "Sage or olive.", "Let's do olive."]);
   assert.ok(!msgs.includes("Should I repaint the garage?"));
   assert.equal(t.turns.length, 4);
+  // Thread turns get IDs like the main chat's; the reply names its message, and only role and content go to the API.
+  assert.equal(t.turns[1]!.re, t.turns[0]!.id);
+  assert.ok(!JSON.stringify(api.bodies[1].messages).includes(t.turns[0]!.id));
   assert.equal(history.length, 4, "the main chat is untouched");
 });
 
 test("open threads ride on the main chat's packet as loose ends, wrapped ones as records", async () => {
   const t = newThread(`${day}#0`, "user", "Should I repaint the garage?", now);
   t.title = "Garage colors";
-  t.turns.push({ role: "user", content: "Garage colors?" }, { role: "assistant", content: "Olive works." });
+  t.turns.push(newTurn("user", "Garage colors?", now), newTurn("assistant", "Olive works.", now));
   assert.match(threadsNote([t], day), /Open, not wrapped up: “Garage colors”, last said: Olive works\./);
 
   const api = fakeApi("Picked olive for the garage and ordered a sample pot.");
@@ -65,7 +68,7 @@ test("open threads ride on the main chat's packet as loose ends, wrapped ones as
 test("talking again in a wrapped thread reopens it", async () => {
   const t = newThread(`${day}#0`, "user", "x", now);
   t.title = "x";
-  t.turns.push({ role: "user", content: "a" }, { role: "assistant", content: "b" });
+  t.turns.push(newTurn("user", "a", now), newTurn("assistant", "b", now));
   t.wrap = "done";
   t.after = `${day}#1`;
   await sendThreadTurn(t, [], [t], "one more thing", { apiKey: "k", model: "m", now, fetch: fakeApi("sure").fetch });

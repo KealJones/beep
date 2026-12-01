@@ -25,9 +25,9 @@ test("a turn sends system, packet, the message, then the packet's search as a se
     return { id, turns: [{ role: "user" as const, content: user }, { role: "assistant" as const, content: assistant }] };
   };
   const history = migrateDays([
-    day(18, "Thinking about repainting the kitchen green.", "Sage green works well with wood."),
+    day(18, "My dog Biscuit hates the vacuum.", "Poor Biscuit."),
     day(19, "Work was rough, the build broke twice.", "Sounds exhausting."),
-    day(20, "My dog Biscuit hates the vacuum.", "Poor Biscuit."),
+    day(20, "Thinking about repainting the kitchen green.", "Sage green works well with wood."),
   ]);
   const api = fakeApi("Probably, yes.");
   const result = await sendTurn(history, "Does Biscuit still hate the vacuum?", { apiKey: "k", model: "claude-sonnet-5-5", now, fetch: api.fetch });
@@ -53,9 +53,11 @@ test("a turn sends system, packet, the message, then the packet's search as a se
   assert.deepEqual(result.prefetch, [{ tool: "search_history", id: PREFETCH_ID, input: { query: "Does Biscuit still hate the vacuum?" }, label: "searched past chats for “Does Biscuit still hate the vacuum?”", output: found.content }]);
 
   assert.equal(result.answer, "Probably, yes.");
-  // The trust note is off in the web chat, and a new session has no turns to send raw yet.
+  // The trust note is off in the web chat. Days later, the chat's last exchange still rides along raw, marked as old.
   assert.doesNotMatch(result.packet, /best guess/);
-  assert.equal(result.rawTurns, 0);
+  assert.equal(result.rawTurns, 2);
+  assert.deepEqual(body.messages.slice(-5, -3).map((m: { content: string }) => m.content), ["Thinking about repainting the kitchen green.", "Sage green works well with wood."]);
+  assert.match(result.packet, /The last messages before this one were \d+ days ago\./);
   // Both turns join the log with IDs and times; the reply names the message it answers, and the message's ID keys the packet.
   assert.deepEqual(history.slice(-2), [result.message, result.reply]);
   assert.deepEqual(
@@ -82,7 +84,7 @@ test("with nothing older to find, no packet is sent, only the current session's 
   assert.equal(history.length, 4);
 });
 
-test("the current session is the one under 30 minutes old: after a longer gap its turns come back through search instead", async () => {
+test("the current session is live under 30 minutes; after a longer gap only its last exchange rides along and the rest comes back through search", async () => {
   const history: LogTurn[] = [];
   const at = (minutes: number) => new Date(now.getTime() + minutes * 60_000);
   await sendTurn(history, "My cat Mochi loves cardboard boxes.", { apiKey: "k", model: "m", now: at(0), fetch: fakeApi("Cute!").fetch });
@@ -91,10 +93,11 @@ test("the current session is the one under 30 minutes old: after a longer gap it
   const same = await sendTurn(history, "What does Mochi love?", { apiKey: "k", model: "m", now: at(29), fetch: soon.fetch });
   assert.equal(same.rawTurns, 2);
   assert.deepEqual(JSON.parse(String(soon.calls[0]!.init.body)).messages.map((m: { content: unknown }) => m.content).slice(0, 2), ["My cat Mochi loves cardboard boxes.", "Cute!"]);
-  // 30 minutes after the last turn: a new session, nothing raw, and the earlier turns are found by search.
+  // 30 minutes after the last turn: only the last exchange rides along, and the first is found by search.
   const later = fakeApi("Still boxes.");
   const fresh = await sendTurn(history, "What does Mochi love again?", { apiKey: "k", model: "m", now: at(59), fetch: later.fetch });
-  assert.equal(fresh.rawTurns, 0);
+  assert.equal(fresh.rawTurns, 2);
+  assert.match(fresh.packet, /were 30 minutes ago/);
   const sent = JSON.parse(String(later.calls[0]!.init.body)).messages;
   assert.match(sent.at(-1).content[0].content, /cardboard boxes/);
   // What goes to the API is role and content only, never the log's IDs and times.
@@ -167,7 +170,10 @@ test("the model running the prefetched query again gets the same text, and the s
 });
 
 test("when the user's settings block search_history, the search stays in the packet block", async () => {
-  const history = migrateDays([{ id: "2026/11/20 (Fri)", turns: [{ role: "user", content: "My dog Biscuit hates the vacuum." }, { role: "assistant", content: "Poor Biscuit." }] }]);
+  const history = migrateDays([
+    { id: "2026/11/20 (Fri)", turns: [{ role: "user", content: "My dog Biscuit hates the vacuum." }, { role: "assistant", content: "Poor Biscuit." }] },
+    { id: "2026/11/21 (Sat)", turns: [{ role: "user", content: "Nice weather today." }, { role: "assistant", content: "Enjoy it." }] },
+  ]);
   const api = fakeApi("Probably.");
   const permissions = { ...DEFAULT_PERMISSIONS, tools: { search_history: "deny" as const } };
   await sendTurn(history, "Does Biscuit still hate the vacuum?", { apiKey: "k", model: "m", now, fetch: api.fetch, permissions });

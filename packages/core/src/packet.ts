@@ -2,7 +2,7 @@
 // Order of work follows docs/architecture.md: gate, resolve, registers, search, filter, fit.
 
 import type { Session, Turn, TurnRef } from "./chat.ts";
-import { currentSession } from "./log.ts";
+import { currentSession, SESSION_GAP, type Current } from "./log.ts";
 import { Bm25, type Hit } from "./bm25.ts";
 import { buildRegisters, isAck, isSmallTalk, refKey, type Registers } from "./registers.ts";
 import { resolve, type Resolution } from "./resolver.ts";
@@ -21,7 +21,10 @@ export interface BuildPacketInput {
   profile: Profile;
   /** Set when the message continues an existing session; its latest turns ride along raw. */
   currentSessionId?: string;
-  /** When the message is sent. With no currentSessionId, the session whose last turn is under 30 minutes old is current (log.ts). */
+  /**
+   * When the message is sent. With no currentSessionId, the session with the newest turn is current (log.ts): live when
+   * that turn is under 30 minutes old, and after a longer break only its last exchange rides along raw.
+   */
   now?: Date;
   /**
    * The workspace's symbol index, when the caller has one. A message naming an identifier with exactly one definition
@@ -80,8 +83,15 @@ export const TRUST_NOTE = (canSearch = true) =>
   `This packet is a best guess at what's relevant. Don't rely on anything in it that looks wrong${canSearch ? "; use the tools instead" : ""}.`;
 
 export function buildPacket({ history, message, profile, currentSessionId, now, code, embed, mutedRules = [] }: BuildPacketInput): Packet {
-  const current = currentOf(history, currentSessionId, now);
-  const recentStart = current ? topicStart(current.turns, Math.max(0, current.turns.length - profile.rawTurns), profile.topicTokens ?? 0, profile.stemmer) : 0;
+  const live = currentOf(history, currentSessionId, now);
+  const current = live?.session;
+  // After a break the chat's last exchange still rides along, so "go" and "it" have something to point at, but no more.
+  const away = live && live.idle >= SESSION_GAP ? live.idle : 0;
+  const recentStart = !current
+    ? 0
+    : away
+      ? Math.max(0, current.turns.length - Math.min(profile.rawTurns, AFTER_BREAK_TURNS))
+      : topicStart(current.turns, Math.max(0, current.turns.length - profile.rawTurns), profile.topicTokens ?? 0, profile.stemmer);
   const recentTurns = current ? current.turns.slice(recentStart) : [];
   const registers = buildRegisters(history, profile.recentAnswers);
   const isRecent = (ref: TurnRef) => ref.sessionId === current?.id && ref.turn >= recentStart;
@@ -99,6 +109,7 @@ export function buildPacket({ history, message, profile, currentSessionId, now, 
   const canSearch = profile.maxToolRounds > 0;
   const hasOlder = recentStart > 0 || history.some((s) => s.id !== current?.id && s.turns.length);
   const head: string[] = [HISTORY_NOTICE(earliestDate(history), canSearch)];
+  if (away && recentTurns.length) head.push(AFTER_BREAK(away));
   if (profile.trustNote) head.push(TRUST_NOTE(canSearch));
   if (profile.standingRules !== false && registers.rules.length) {
     head.push("", "Standing rules from the user, word for word:");
@@ -515,10 +526,24 @@ function topicStart(turns: Turn[], start: number, maxTokens: number, stemmer: St
   return start;
 }
 
-/** The session the message continues: the one named, else the one still going at `now`. */
-export function currentOf(history: Session[], id?: string, now?: Date): Session | undefined {
-  return id !== undefined ? history.find((s) => s.id === id) : now && currentSession(history, now);
+/** The session the message continues: the one named, else the newest one at `now` (log.ts's currentSession). */
+export function currentOf(history: Session[], id?: string, now?: Date): Current | undefined {
+  if (id === undefined) return now && currentSession(history, now);
+  const session = history.find((s) => s.id === id);
+  return session && { session, idle: 0 };
 }
+
+/** Turns that ride along raw after a break of 30 minutes or more: the last exchange. */
+// shortcut: fixed, not per profile; make it a profile setting if the evals ever get timed chats to sweep it on.
+export const AFTER_BREAK_TURNS = 2;
+/** Said when the turns riding along raw are from before a break, so the model knows they're old. */
+export const AFTER_BREAK = (ms: number) => {
+  const minutes = Math.round(ms / 60_000);
+  const hours = Math.round(minutes / 60);
+  const days = Math.round(hours / 24);
+  const ago = minutes < 90 ? `${minutes} minutes` : hours < 48 ? `${hours} hours` : `${days} days`;
+  return `The last messages before this one were ${ago} ago.`;
+};
 
 function label(history: Session[], ref: TurnRef): string {
   const date = history.find((s) => s.id === ref.sessionId)?.date;

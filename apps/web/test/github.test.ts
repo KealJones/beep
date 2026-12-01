@@ -43,7 +43,8 @@ const day = "2026/11/27 (Fri)";
 const history = (): LogTurn[] => migrateDays([{ id: day, turns: [{ role: "user", content: "hi" }, { role: "assistant", content: "hey!" }] }]);
 const [hi, hey] = history() as [LogTurn, LogTurn];
 const packets: GH.Packets = { [hi.id]: { text: "NOTICE\nPACKET ```x```", tokens: 12, model: "claude-opus-5-5", raw: 6, steps: [{ label: "$ ls", output: "a.txt" }] } };
-const turnFile = (t: LogTurn) => `turns/${t.id.slice(0, 4)}-${t.id.slice(4, 6)}-${t.id.slice(6, 8)}/${t.id}.json`;
+/** Migrated turns are filed under their old day, others under the UTC date in their ID. */
+const turnFile = (t: LogTurn) => `turns/${t.legacy ? "2026-11-27" : `${t.id.slice(0, 4)}-${t.id.slice(4, 6)}-${t.id.slice(6, 8)}`}/${t.id}.json`;
 const signedInEnv = (fetch: typeof globalThis.fetch) => {
   const env = { store: memStore(), fetch };
   env.store.setItem(GH.AUTH_KEY, JSON.stringify({ access_token: "tok" }));
@@ -121,7 +122,7 @@ test("a later turn sends only its day and its own exchange, old per-day sync cou
   const gh = fakeGitHub({ conflictOnce: true });
   const env = signedInEnv(gh.fetch);
   // What a browser recorded before the turn log: two turns of the day were in the repo.
-  env.store.setItem(GH.SYNCED_KEY, JSON.stringify({ [day]: 2 }));
+  env.store.setItem(GH.OLD_SYNCED_KEY, JSON.stringify({ [day]: 2 }));
   const again = newTurn("user", "again", new Date(2026, 10, 27, 15));
   const yep = newTurn("assistant", "yep", new Date(2026, 10, 27, 15, 1), again.id);
   const log = [...history(), again, yep];
@@ -132,6 +133,10 @@ test("a later turn sends only its day and its own exchange, old per-day sync cou
   assert.deepEqual(trees[1]!.body.tree.map((f: { path: string }) => f.path), ["days/2026-11-27.md", turnFile(again)]);
   assert.match(trees[1]!.body.tree[0].content, /hi[\s\S]*hey![\s\S]*again[\s\S]*yep/);
   assert.deepEqual(JSON.parse(env.store.getItem(GH.SYNCED_KEY)!), [hi.id, again.id]);
+  // An old build in another tab writes its per-day counts again: the IDs are kept apart, so nothing is sent twice.
+  env.store.setItem(GH.OLD_SYNCED_KEY, JSON.stringify({ [day]: 2 }));
+  assert.deepEqual(GH.unsyncedTurns(env, log), []);
+  assert.equal(await GH.sync(env, log, packets), 0);
 });
 
 test("attachments go up as blobs under their day, named by the message's ID, even when no text changed", async () => {
@@ -179,7 +184,7 @@ test("a pull merges by ID: old-format and new files from other browsers come in 
 
   // This browser has the day's first exchange (in the repo already, by the old per-day record) and one of its own.
   const env = signedInEnv(fetch);
-  env.store.setItem(GH.SYNCED_KEY, JSON.stringify({ [day]: 2 }));
+  env.store.setItem(GH.OLD_SYNCED_KEY, JSON.stringify({ [day]: 2 }));
   const desk = newTurn("user", "desktop only", new Date("2026-11-28T09:00:00.000Z"));
   const deskReply = newTurn("assistant", "desk answer", new Date("2026-11-28T09:00:05.000Z"), desk.id);
   const log = [...history(), desk, deskReply];
@@ -237,4 +242,45 @@ test("an exchange's prefetched calls go up as structured records, whole", () => 
   assert.deepEqual(JSON.parse(files[turnFile(hi)]!).prefetch, [call]);
   assert.match(files["days/2026-11-27.md"]!, /search_history \{"query":"boiler"\}/);
   assert.equal(GH.packetLabel(p[hi.id]!), "packet · 9 tokens · 1 tool call");
+});
+
+/** A repo holding these files (path → content), counting blob fetches. */
+function repoWith(files: Record<string, unknown>) {
+  const fetched: string[] = [];
+  const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+  const fetch = (async (url: string) => {
+    const p = url.replace("https://api.github.com", "");
+    if (p === "/repos/KealJones/chats/git/ref/heads/main") return json({ object: { sha: "c9" } });
+    if (p === "/repos/KealJones/chats/git/trees/c9?recursive=1") return json({ tree: Object.keys(files).map((path) => ({ path, type: "blob", sha: Buffer.from(path).toString("hex") })) });
+    const blob = p.match(/^\/repos\/KealJones\/chats\/git\/blobs\/(\w+)$/);
+    if (blob) {
+      const path = Buffer.from(blob[1]!, "hex").toString();
+      fetched.push(path);
+      return json({ content: Buffer.from(JSON.stringify(files[path])).toString("base64") });
+    }
+    return json({ message: `unexpected ${p}` }, 500);
+  }) as typeof globalThis.fetch;
+  return { fetch, fetched };
+}
+
+test("a deleted day's old-format files aren't fetched at all", async () => {
+  const repo = repoWith({ "turns/2026-11-26/001.json": { day: "2026/11/26 (Thu)", turn: 1, message: "gone", answer: "x" }, "turns/2026-11-26/002.json": { day: "2026/11/26 (Thu)", turn: 2, message: "gone too" } });
+  const env = signedInEnv(repo.fetch);
+  GH.skipTurns(env, ["2026/11/26 (Thu)"]);
+  const log: LogTurn[] = [];
+  assert.equal(await GH.pull(env, log, {}), 0);
+  assert.deepEqual(repo.fetched, []);
+});
+
+test("an old file whose exchange an old build moved to another position comes in once, and counts as synced", async () => {
+  // This browser has "b" at index 2; the repo has it at index 4, after the phone's exchange, as an old build's pull left it.
+  const log = migrateDays([{ id: day, turns: [{ role: "user", content: "a" }, { role: "assistant", content: "1" }, { role: "user", content: "b" }, { role: "assistant", content: "2" }] }]);
+  const old = (n: number, message: string, answer: string) => ({ day, turn: n, message, answer });
+  const repo = repoWith({ "turns/2026-11-27/001.json": old(1, "a", "1"), "turns/2026-11-27/002.json": old(2, "phone", "3"), "turns/2026-11-27/003.json": old(3, "b", "2") });
+  const env = signedInEnv(repo.fetch);
+  env.store.setItem(GH.OLD_SYNCED_KEY, JSON.stringify({ [day]: 2 }));
+  assert.equal(await GH.pull(env, log, {}), 2);
+  assert.deepEqual(log.map((t) => t.content).sort(), ["1", "2", "3", "a", "b", "phone"]);
+  // "b" is in the repo (at another position), so it isn't sent again.
+  assert.deepEqual(GH.unsyncedTurns(env, log), []);
 });

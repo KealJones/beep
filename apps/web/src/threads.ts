@@ -5,7 +5,7 @@
 // "Wrap up" writes a short record of what was decided and done, which shows in the main chat and joins its packets.
 // Threads never wrapped up are listed in every main-chat packet as loose ends.
 
-import { messagePrompt, sessionsOf, type LogTurn, type Session, type Turn } from "@beep/core";
+import { messagePrompt, newTurn, sessionsOf, type LogTurn, type Session } from "@beep/core";
 import { attachedNote, dayLabel, PROFILE, runModel, SYSTEM, trimSteps, turnProfile, withAttachments, type TurnOptions, type Step } from "./chat.ts";
 import { codeIndex } from "./tools.ts";
 
@@ -18,9 +18,10 @@ export interface Thread {
   title: string;
   /** The day it started, as a session id. */
   day: string;
-  turns: Turn[];
-  /** Tool calls behind each answer, by the index of its user turn. */
-  steps?: Record<number, Step[]>;
+  /** The thread's own turns, with IDs and times like the main chat's (store.ts gives older ones IDs). */
+  turns: LogTurn[];
+  /** Tool calls behind each answer, by its message's turn ID (by index before the turn log; store.ts moves those). */
+  steps?: Record<string, Step[]>;
   /** The wrap-up record, once wrapped. */
   wrap?: string;
   /** ID of the main-chat turn the record shows after (the latest one when it was wrapped). */
@@ -40,7 +41,8 @@ export function threadSessions(threads: Thread[]): Session[] {
     .map((t) => ({
       id: `${t.day} · side thread “${t.title}”`,
       date: t.day,
-      turns: [...t.turns, ...(t.wrap ? [{ role: "assistant" as const, content: `Wrap-up: ${t.wrap}` }] : [])],
+      // No times: a side thread is never the main chat's current session.
+      turns: [...t.turns.map(({ role, content, id }) => ({ role, content, id })), ...(t.wrap ? [{ role: "assistant" as const, content: `Wrap-up: ${t.wrap}` }] : [])],
     }));
 }
 
@@ -73,13 +75,14 @@ const threadSystem = (t: Thread, today: string, log: readonly LogTurn[] = []) =>
 
 /** One turn in a thread. Like sendTurn, it only changes the thread once the answer is back. */
 export async function sendThreadTurn(thread: Thread, log: readonly LogTurn[], others: Thread[], message: string, opts: TurnOptions) {
-  const today = dayLabel(opts.now ?? new Date());
+  const sentAt = opts.now ?? new Date();
+  const today = dayLabel(sentAt);
   const searchable = [...sessionsOf(log), ...threadSessions(others.filter((o) => o.id !== thread.id))];
   // No session is "current" (no `now`), so the whole main chat is searchable; the thread's own turns go word for word instead.
   const profile = turnProfile(opts, 0);
   const { sent, prompt, search, code } = messagePrompt({ system: threadSystem(thread, today, log), history: searchable, message, profile, embed: opts.embed, mutedRules: opts.mutedRules, code: await codeIndex(opts.disk, opts.store) });
   // With no current session the packet sends no recent turns; the thread's own go in ahead of the message instead.
-  const messages: unknown[] = [...prompt.messages.slice(0, -1), ...thread.turns, prompt.messages.at(-1)];
+  const messages: unknown[] = [...prompt.messages.slice(0, -1), ...thread.turns.map(({ role, content }) => ({ role, content })), prompt.messages.at(-1)];
   withAttachments(messages, opts.attachments);
   messages.push(...prompt.prefetch);
   const { answer, steps } = await runModel(prompt.system, messages, opts, { history: searchable, profile, store: opts.store, disk: opts.disk, fetch: opts.fetch, embed: opts.embed, search, code });
@@ -87,10 +90,12 @@ export async function sendThreadTurn(thread: Thread, log: readonly LogTurn[], ot
   // Talking again in a wrapped thread reopens it; the next wrap-up writes a new record.
   delete thread.wrap;
   delete thread.after;
-  thread.turns.push({ role: "user", content: message + attachedNote(opts.attachments) }, { role: "assistant", content: answer });
+  const sentTurn = newTurn("user", message + attachedNote(opts.attachments), sentAt);
+  const reply = newTurn("assistant", answer, opts.now ?? new Date(), sentTurn.id);
+  thread.turns.push(sentTurn, reply);
   // The thread keeps trimmed copies; the caller saves the whole records (Files.saveSteps) for GitHub.
-  if (steps.length) (thread.steps ??= {})[thread.turns.length - 2] = trimSteps(steps);
-  return { answer, packet: sent, steps };
+  if (steps.length) (thread.steps ??= {})[sentTurn.id] = trimSteps(steps);
+  return { answer, packet: sent, steps, message: sentTurn, reply };
 }
 
 export const WRAP_PROMPT =

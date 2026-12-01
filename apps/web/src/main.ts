@@ -40,7 +40,7 @@ for (const old of Object.keys(localStorage).filter((k) => k.startsWith("long-con
   }
 }
 
-// The turn log and threads stay in localStorage (it caps out around 5 MB); packets live in IndexedDB (see loadPackets).
+// Threads stay in localStorage (it caps out around 5 MB); the turn log and packets live in IndexedDB (see openLog and loadPackets).
 const load = <T>(key: string, fallback: T): T => {
   try {
     return JSON.parse(localStorage.getItem(key) ?? "null") ?? fallback;
@@ -50,11 +50,12 @@ const load = <T>(key: string, fallback: T): T => {
 };
 const saveChat = () => {
   try {
-    localStorage.setItem(Store.LOG_KEY, JSON.stringify(chatLog));
     localStorage.setItem("beep:threads", JSON.stringify(threads));
   } catch {
     setStatus("Couldn't save to this browser's storage. Export your chat so nothing is lost.");
   }
+  // The log goes to IndexedDB once the saved one is open, so an early save can't write over it.
+  if (logReady) Files.logDb.save(chatLog).catch(() => setStatus("Couldn't save the chat to this browser's storage. Export your chat so nothing is lost."));
   // Packets go to IndexedDB, and only once the saved ones are in, so an early save can't write over them.
   if (packetsReady)
     Files.savePackets(packets).then(
@@ -63,6 +64,7 @@ const saveChat = () => {
     );
 };
 let packetsReady = false;
+let logReady = false;
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const app = document.querySelector<HTMLElement>(".app")!;
@@ -79,11 +81,21 @@ const sidebar = $("sidebar");
 const scrim = $("scrim");
 const search = $<HTMLInputElement>("search");
 
-/** Every turn of the main chat, oldest first (docs/architecture.md, "The turn log format"). Old per-day history moves into it once. */
-const chatLog: LogTurn[] = Store.loadLog(localStorage);
+/** Every turn of the main chat, oldest first (docs/architecture.md, "The turn log format"). Filled once IndexedDB answers. */
+const chatLog: LogTurn[] = [];
+const threads: T.Thread[] = load("beep:threads", []);
+/** Opens the log, moving older history into it (old per-day history, even one an old tab wrote after the move). Sends wait for it. */
+const logOpened = Store.openLog(Files.logDb, localStorage).then(({ log, ready, error }) => {
+  chatLog.push(...log);
+  logReady = ready;
+  if (error) setStatus(error);
+  // Side threads saved before the turn log point at old keys and have turns without IDs.
+  Store.migrateThreads(chatLog, threads);
+}).catch((e) => setStatus(`Couldn't open the chat: ${e instanceof Error ? e.message : e}`));
 // Packets from before they moved to IndexedDB come from localStorage once; loadPackets merges them in and clears it.
 const packets: Packets = load("beep:packets", {});
-const packetsLoaded = Files.loadPackets<Packets>()
+const packetsLoaded = logOpened
+  .then(() => Files.loadPackets<Packets>())
   .then((saved) => {
     // What this page already has (old localStorage packets, a pull, a reply) is newer than what was saved.
     for (const [k, v] of Object.entries(saved ?? {})) packets[k] ??= v;
@@ -96,8 +108,6 @@ const packetsLoaded = Files.loadPackets<Packets>()
     saveChat();
     renderLog();
   });
-const threads: T.Thread[] = load("beep:threads", []);
-Store.rekeyThreads(chatLog, threads);
 const perms: P.Permissions = { ...P.DEFAULT_PERMISSIONS, ...load<Partial<P.Permissions>>("beep:permissions", {}) };
 // shortcut: undone rules live in this browser only; sync them with the chat if undo on one device should hold on all.
 const mutedRules: string[] = load("beep:muted-rules", []);
@@ -439,14 +449,17 @@ function signOut() {
 
 // One sync at a time; each one sends whatever is new by then.
 // Waits for the saved packets, so a startup pull or sync never works from a half-loaded set.
-let ghQueue: Promise<unknown> = packetsLoaded;
+let ghQueue: Promise<unknown> = packetsLoaded; // which waits for the log
 /** Threads with each turn's whole tool records in place of the trimmed copies they keep here. */
 async function withFullSteps(list: T.Thread[]): Promise<T.Thread[]> {
   return Promise.all(
     list.map(async (t) => {
       if (!t.steps) return t;
-      const steps: Record<number, Step[]> = {};
-      for (const [i, s] of Object.entries(t.steps)) steps[Number(i)] = (await Files.loadSteps(`${t.id}#${i}`).catch(() => undefined)) ?? s;
+      const steps: Record<string, Step[]> = {};
+      for (const [id, s] of Object.entries(t.steps)) {
+        const turn = t.turns.find((x) => x.id === id);
+        steps[id] = (await loadFirst(Files.loadSteps, turn ? Store.storeKeys(turn) : [id])) ?? s;
+      }
       return { ...t, steps };
     }),
   );
@@ -529,8 +542,9 @@ function renderSidebar() {
   renderResults();
 
   // Data
-  // shortcut: counts localStorage only, not the shell's files and clones in IndexedDB; add navigator.storage.estimate() if that matters.
-  const bytes = [Store.LOG_KEY, "beep:packets", FILES_KEY].reduce((n, k) => n + (localStorage.getItem(k)?.length ?? 0), 0);
+  // shortcut: counts the log and the shell's saved files, not packets or the shell's clones in IndexedDB; add navigator.storage.estimate() if that matters.
+  // The log is in IndexedDB: its JSON is about its text plus ~150 characters a turn.
+  const bytes = [FILES_KEY].reduce((n, k) => n + (localStorage.getItem(k)?.length ?? 0), 0) + chatLog.reduce((n, t) => n + t.content.length + 150, 0);
   const days = byDay(chatLog);
   $("stats").replaceChildren(stat(chatLog.length, "messages"), stat(days.length, "days"), stat(`${bytes ? Math.max(1, Math.round(bytes / 1024)) : 0} KB`, "stored"));
   renderCost();
@@ -648,11 +662,12 @@ $<HTMLInputElement>("import").addEventListener("change", async (e) => {
   const file = (e.target as HTMLInputElement).files?.[0];
   (e.target as HTMLInputElement).value = "";
   if (!file) return;
+  await logOpened;
   try {
     const data = JSON.parse(await file.text());
     // Only the shapes the chat reads get in (a log, or an export from before it); anything else is refused.
     const imported = Store.asLog(data ?? {});
-    if (!imported) throw new Error("That file isn't a Beep export.");
+    if (!imported) throw new Error("That file isn't a Beep export (or it has a day without a date).");
     if (chatLog.length && !confirm("Replace the chat in this browser with the imported one?")) return;
     chatLog.splice(0, chatLog.length, ...imported);
     for (const k of Object.keys(packets)) delete packets[k];
@@ -671,6 +686,7 @@ $<HTMLInputElement>("import").addEventListener("change", async (e) => {
 
 $("clear").addEventListener("click", async () => {
   if (!confirm("Delete the whole chat and its files (and the shell's git clones) from this browser? This can't be undone. Export first if you want a copy.")) return;
+  await logOpened;
   forget([...chatLog]);
   localStorage.removeItem(FILES_KEY);
   await clearFiles().catch((e) => alert(`The shell's files couldn't be deleted: ${e?.message ?? e}`));
@@ -834,6 +850,7 @@ function renderLog() {
   log.replaceChildren();
   lastDay = "";
   lastRow = null;
+  if (!logReady && !chatLog.length) return; // Still opening: no "empty chat" flash.
   if (!chatLog.length) {
     const empty = el("div", "empty");
     empty.append(el("div", "avatar", "B"), el("h1", "", "One chat, forever"), el("p", "", "Text like you would a friend. Every reply gets a fresh packet of what matters from everything you've said, and you can peek at it under each message."));
@@ -938,6 +955,7 @@ async function ask(message: string, voice = false, signal?: AbortSignal): Promis
 }
 
 async function reply(message: string, files: Attachment[], voice: boolean, apiKey: string, pending: HTMLElement, signal?: AbortSignal): Promise<string | null> {
+  await logOpened;
   if (signal?.aborted) return null;
   if (mainLane.state.failed) {
     pending.remove();
@@ -1116,8 +1134,8 @@ function addThreadTurn(t: T.Thread, i: number, animate: boolean) {
   const bubble = el("div", `bubble last${animate ? "" : " still"}`);
   bubble.append(richText(turn.content.replace(ATTACHED, "")));
   row.append(bubble);
-  if (ATTACHED.test(turn.content)) showSavedFiles(row, [`${t.id}#${i}`]);
-  const steps = turn.role === "assistant" ? t.steps?.[i - 1] : undefined;
+  if (ATTACHED.test(turn.content)) showSavedFiles(row, Store.storeKeys(turn));
+  const steps = turn.re ? t.steps?.[turn.re] : undefined;
   if (steps?.length) row.append(...toolCalls(steps).parts);
   threadLog.append(row);
 }
@@ -1151,6 +1169,7 @@ threadForm.addEventListener("submit", async (event) => {
 
 const threadLane = lane();
 async function threadReply(t: T.Thread, message: string, files: Attachment[], apiKey: string, pending: HTMLElement) {
+  await logOpened;
   const shown = () => openThread === t;
   if (threadLane.state.failed) {
     pending.remove();
@@ -1164,14 +1183,14 @@ async function threadReply(t: T.Thread, message: string, files: Attachment[], ap
   if (shown()) threadLog.append(pending, liveRow), (threadPresence.textContent = "typing…");
   try {
     const wasWrapped = !!t.wrap;
-    const { steps } = await T.sendThreadTurn(t, chatLog, threads, message, {
+    const { steps, message: sent } = await T.sendThreadTurn(t, chatLog, threads, message, {
       apiKey, model: modelSelect.value, permissions: perms, approve: approver(threadLog), spend, attachments: files, mutedRules, embed: await embedder(),
       onStep: (steps) => live.update(steps),
     });
-    if (steps.length) await Files.saveSteps(`${t.id}#${t.turns.length - 2}`, steps).catch(() => {});
+    if (steps.length) await Files.saveSteps(sent.id, steps).catch(() => {});
     if (!threads.includes(t)) threads.push(t);
     if (files.length) {
-      await Files.saveFiles(`${t.id}#${t.turns.length - 2}`, files).catch(() => {});
+      await Files.saveFiles(sent.id, files).catch(() => {});
       for (const f of files) unsavedFiles[`attachments/threads/${t.id}/${f.name.replace(/[^\w.-]+/g, "-")}`] = f.data;
     }
     saveThreads();

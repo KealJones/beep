@@ -1,7 +1,7 @@
 // @beep/core: the engine every front end shares.
 export type { Session, Turn, TurnRef } from "./chat.ts";
-export { byDay, continues, currentSession, dayOf, isTurnId, legacyTurn, mergeTurns, migrateDays, newTurn, orderLog, parseSpan, sessionsOf, SESSION_GAP, spanKey, spanText, timeLabel, turnId, validLink, wholeTurn, type Link, type LogTurn, type Span } from "./log.ts";
-export { buildPacket, pickPointers, searchHistory, searchResults, markResults, searchUnits, unitSimilarity, HISTORY_NOTICE, TRUST_NOTE, type SearchSkip, type Packet, type PacketSegment, type PacketPointer, type BuildPacketInput, type SearchResult } from "./packet.ts";
+export { byDay, currentSession, dayOf, isDayId, isTurnId, legacyTurn, legacyTurns, mergeTurns, migrateDays, newTurn, orderLog, sessionsOf, SESSION_GAP, timeLabel, turnId, type Current, type LogTurn } from "./log.ts";
+export { buildPacket, AFTER_BREAK, AFTER_BREAK_TURNS, pickPointers, searchHistory, searchResults, markResults, searchUnits, unitSimilarity, HISTORY_NOTICE, TRUST_NOTE, type SearchSkip, type Packet, type PacketSegment, type PacketPointer, type BuildPacketInput, type SearchResult } from "./packet.ts";
 export { assemblePrompt, messagePrompt, packetEmpty, SEARCH_TOOL, PREFETCH_ID, CODE_PREFETCH_ID, LAST_ROUND_NOTE, withNote, PREFETCH_NOTE, CODE_TOOL, NO_CODE, findCode, type AssembledPrompt, type PromptParts, type MessagePromptInput, type MessagePromptResult, type PromptBlock, type PromptMessage } from "./prompt.ts";
 export { PROFILES, profileByName, type PointerPick, type Profile } from "./profiles.ts";
 export { Bm25, type Hit } from "./bm25.ts";

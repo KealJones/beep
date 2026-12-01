@@ -3,7 +3,7 @@
 // One commit per sync: each day as readable markdown, and each exchange as JSON with its exact packet.
 // No DOM here, so the test can run it in Node with a fake fetch.
 
-import { byDay, dayOf, isTurnId, legacyTurn, mergeTurns, type CostCall, type LogTurn } from "@beep/core";
+import { byDay, dayOf, isDayId, isTurnId, legacyTurn, mergeTurns, type CostCall, type LogTurn } from "@beep/core";
 import { trimSteps, type Step } from "./chat.ts";
 
 // shortcut: borrows Squiggle's relay and GitHub App (it already allows kealjones.com); give Beep its own
@@ -15,8 +15,10 @@ export const NEW_REPO_URL = `https://github.com/new?name=${REPO_NAME}&visibility
 const REST = "https://api.github.com";
 export const AUTH_KEY = "beep:github";
 export const REPO_KEY = "beep:github-repo";
-/** IDs of the messages whose exchange is in the repo, so a sync only sends what's new (before the turn log: day id → turn count). */
-export const SYNCED_KEY = "beep:github-synced";
+/** IDs of the messages whose exchange is in the repo, so a sync only sends what's new. */
+export const SYNCED_KEY = "beep:github-synced-ids";
+/** Before the turn log: day id → how many of its turns were in the repo. Read once into SYNCED_KEY; old builds may still write it. */
+export const OLD_SYNCED_KEY = "beep:github-synced";
 const MARKER = ".beep.json";
 /** Chats repos set up before the rename carry this marker instead. */
 const OLD_MARKER = ".long-con.json";
@@ -211,6 +213,7 @@ export async function useRepo(env: Env, spec: string): Promise<Repo> {
   const repo = { owner: r.owner.login, name: r.name, branch: r.default_branch || "main" };
   write(env, REPO_KEY, repo);
   env.store.removeItem(SYNCED_KEY); // A new repo gets everything.
+  env.store.removeItem(OLD_SYNCED_KEY);
   env.store.removeItem(PULLED_KEY);
   return repo;
 }
@@ -218,22 +221,30 @@ export async function useRepo(env: Env, spec: string): Promise<Repo> {
 export function forgetRepo(env: Env) {
   env.store.removeItem(REPO_KEY);
   env.store.removeItem(SYNCED_KEY);
+  env.store.removeItem(OLD_SYNCED_KEY);
   env.store.removeItem(PULLED_KEY);
 }
 
 /** "2026/11/27 (Fri)" → "2026-11-27". */
 const slug = (day: string) => day.match(/^(\d{4})\/(\d{2})\/(\d{2})/)?.slice(1).join("-") ?? day.replace(/[^\w-]+/g, "-");
-/** A turn file's folder: the UTC date in its ID, so every browser files it in the same place. */
-const idDate = (id: string) => `${id.slice(0, 4)}-${id.slice(4, 6)}-${id.slice(6, 8)}`;
-const turnPath = (id: string) => `turns/${idDate(id)}/${id}.json`;
+/** A turn file's folder: a migrated turn's old day, else the UTC date in its ID, so every browser files it in the same place. */
+const turnPath = (t: LogTurn) => {
+  const old = t.legacy?.slice(0, t.legacy.lastIndexOf("#"));
+  const date = old && isDayId(old) ? slug(old) : `${t.id.slice(0, 4)}-${t.id.slice(4, 6)}-${t.id.slice(6, 8)}`;
+  return `turns/${date}/${t.id}.json`;
+};
 /** Where an old day's exchange n (from 1) was saved, before the turn log. */
 const legacyPath = (day: string, n: number) => `turns/${slug(day)}/${String(n).padStart(3, "0")}.json`;
 
-/** The IDs of messages whose exchange is in the repo. The old per-day counts ("<day>" → turns saved) become IDs the first time. */
+/**
+ * The IDs of messages whose exchange is in the repo. The first time, the old per-day counts become IDs. They're kept
+ * under a new key after that, so an old build still open in another tab can't write over them.
+ */
 export function syncedIds(env: Env, log: readonly LogTurn[]): Set<string> {
   const saved = read<unknown>(env, SYNCED_KEY);
   if (Array.isArray(saved)) return new Set(saved as string[]);
-  const counts = (saved && typeof saved === "object" ? saved : {}) as Record<string, number>;
+  const old = read<unknown>(env, OLD_SYNCED_KEY);
+  const counts = (old && typeof old === "object" && !Array.isArray(old) ? old : {}) as Record<string, number>;
   const ids = new Set<string>();
   for (const t of log) {
     if (t.role !== "user" || !t.legacy) continue;
@@ -274,7 +285,7 @@ export function changedFiles(log: readonly LogTurn[], packets: Packets, synced: 
       steps: full[t.id] ?? p?.steps ?? [],
       ...(p?.calls ? { calls: p.calls, context: p.context } : {}),
     };
-    files[turnPath(t.id)] = JSON.stringify(record, null, 2) + "\n";
+    files[turnPath(t)] = JSON.stringify(record, null, 2) + "\n";
   }
   return files;
 }
@@ -384,15 +395,17 @@ export async function pull(env: Env, log: LogTurn[], packets: Packets, canMerge 
   if (read<string>(env, PULLED_KEY) === head) return 0;
   const { tree } = await gh(env, `${base}/git/trees/${head}?recursive=1`);
   const skip = new Set(read<string[]>(env, SKIP_KEY) ?? []);
+  // A deleted day's old-format folder is never fetched.
+  const skipFolders = new Set([...skip].filter(isDayId).map((d) => `turns/${slug(d)}/`));
   const synced = syncedIds(env, log);
   const have = new Set(log.map((t) => t.id));
   // Old-format files this browser saved or pulled before: their path is known from the message's old key.
   // shortcut: misses another browser rewriting an old file this one already has, which only happened when both saved offline from each other.
   const oldHave = new Set(log.flatMap((t) => (t.legacy && synced.has(t.id) ? [legacyPath(t.legacy.slice(0, t.legacy.lastIndexOf("#")), Number(t.legacy.slice(t.legacy.lastIndexOf("#") + 1)) / 2 + 1)] : [])));
   const wanted = (tree as { path: string; sha: string; type: string }[]).filter((f) => {
-    const m = f.type === "blob" && f.path.match(/^turns\/[^/]+\/([^/]+)\.json$/);
+    const m = f.type === "blob" && f.path.match(/^(turns\/[^/]+\/)([^/]+)\.json$/);
     if (!m) return false;
-    return isTurnId(m[1]!) ? !have.has(m[1]!) && !skip.has(m[1]!) : /^\d+$/.test(m[1]!) && !oldHave.has(f.path);
+    return isTurnId(m[2]!) ? !have.has(m[2]!) && !skip.has(m[2]!) : /^\d+$/.test(m[2]!) && !oldHave.has(f.path) && !skipFolders.has(m[1]!);
   });
   const fetched: unknown[] = [];
   // shortcut: one request per turn file, 20 at a time; a first pull of a long chat is hundreds of requests (GitHub allows 5,000 an hour).
@@ -400,7 +413,7 @@ export async function pull(env: Env, log: LogTurn[], packets: Packets, canMerge 
     fetched.push(...(await Promise.all(wanted.slice(i, i + 20).map(async (f) => JSON.parse(new TextDecoder().decode(Uint8Array.from(atob((await gh(env, `${base}/git/blobs/${f.sha}`)).content.replace(/\s/g, "")), (c) => c.charCodeAt(0))))))));
   // A turn started while this was fetching: merge next time, so nothing moves under it.
   if (!canMerge()) return 0;
-  const incoming: LogTurn[] = [];
+  const files: { turns: LogTurn[]; saved: Saved }[] = [];
   for (const file of fetched) {
     let turns: LogTurn[];
     const saved = file as Saved & Partial<OldSaved> & { turns?: unknown[] };
@@ -408,27 +421,30 @@ export async function pull(env: Env, log: LogTurn[], packets: Packets, canMerge 
       if (!saved.turns.every(isTurn) || saved.turns[0]?.role !== "user") continue;
       turns = saved.turns as LogTurn[];
     } else {
-      // Mapped by the migration's rule, so it lands on the ID the browser that wrote it gave it.
-      if (typeof saved.day !== "string" || typeof saved.message !== "string" || skip.has(saved.day)) continue;
+      // Mapped by the migration's rule, so it lands on the ID the browser that wrote it gave it. Undated days are refused.
+      if (!isDayId(saved.day) || typeof saved.message !== "string" || skip.has(saved.day!)) continue;
       const i = (Number(saved.turn) - 1) * 2;
-      const message = legacyTurn(saved.day, i, "user", saved.message);
-      turns = saved.answer === undefined ? [message] : [message, { ...legacyTurn(saved.day, i + 1, "assistant", saved.answer), re: message.id }];
+      const message = legacyTurn(saved.day!, i, "user", saved.message);
+      turns = saved.answer === undefined ? [message] : [message, { ...legacyTurn(saved.day!, i + 1, "assistant", saved.answer), re: message.id }];
     }
+    synced.add(turns[0]!.id); // The repo has it, so a sync never sends it again.
+    if (!skip.has(turns[0]!.id)) files.push({ turns, saved });
+  }
+  const { added, twins } = mergeTurns(log, files.flatMap((f) => f.turns));
+  // An old exchange this browser already has at another position: the repo has that one too.
+  for (const twin of twins.values()) synced.add(twin);
+  const fresh = new Set(added.map((t) => t.id));
+  for (const { turns, saved } of files) {
     const id = turns[0]!.id;
-    synced.add(id); // The repo has it, so a sync never sends it again.
-    if (skip.has(id)) continue;
-    if (!have.has(id)) {
-      if (saved.steps?.length) keepFull?.(id, saved.steps);
-      if (saved.prefetch?.length) keepFull?.(`${id}:prefetch`, saved.prefetch);
-    }
+    if (!fresh.has(id)) continue;
+    if (saved.steps?.length) keepFull?.(id, saved.steps);
+    if (saved.prefetch?.length) keepFull?.(`${id}:prefetch`, saved.prefetch);
     if (saved.packet !== undefined)
       packets[id] ??= { text: saved.packet, tokens: saved.packetTokens ?? 0, model: saved.model, raw: saved.rawTurns, ...(saved.prefetch?.length ? { prefetch: trimSteps(saved.prefetch) } : {}), ...(saved.steps?.length ? { steps: trimSteps(saved.steps) } : {}), ...(saved.calls ? { calls: saved.calls, context: saved.context } : {}) };
-    incoming.push(...turns);
   }
-  const added = mergeTurns(log, incoming);
   write(env, SYNCED_KEY, [...synced]);
   write(env, PULLED_KEY, head);
-  return added;
+  return added.length;
 }
 
 const b64 = (text: string) => btoa(String.fromCharCode(...new TextEncoder().encode(text)));
