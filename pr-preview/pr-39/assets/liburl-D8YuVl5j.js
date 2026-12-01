@@ -1,1 +1,0 @@
-var e=new URL(`workerlib-BsL-ojSy.js`,import.meta.url).href,t=new URL(e,location.href).href;export{t as default};
