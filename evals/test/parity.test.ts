@@ -65,9 +65,11 @@ test("the web chat and the packet arm send the same system text, tools and messa
 
 test("the reader's tools: search_history searches, the shell runs on an empty disk with no network, web tools aren't here", async () => {
   let disk: ReturnType<typeof emptyDisk> | undefined;
-  const ctx = { search: (q: string) => `searched ${q}`, disk: () => (disk ??= emptyDisk()), profile: PROFILES.claude };
+  const ctx = { lookups: () => ({ search: (q: string) => `searched ${q}` }), disk: () => (disk ??= emptyDisk()), profile: PROFILES.claude };
   const run = (name: string, input: Record<string, unknown>) => runReaderTool(name, input, ctx);
   assert.deepEqual(await run("search_history", { query: "dog" }), { output: "searched dog", isError: false });
+  // read_registers goes through core's runLookup over the question's lookups, like search_history.
+  assert.deepEqual(await runReaderTool("read_registers", {}, { ...ctx, lookups: () => ({ registers: () => "rules" }) }), { output: "rules", isError: false });
   assert.deepEqual(await run("web_search", { query: "dog" }), { output: notInEval("web_search"), isError: true });
   assert.deepEqual(await run("web_fetch", { url: "https://example.com" }), { output: notInEval("web_fetch"), isError: true });
   assert.equal((await run("search_files", { query: "buildPacket" })).output, NO_FILES);
@@ -78,5 +80,6 @@ test("the reader's tools: search_history searches, the shell runs on an empty di
   assert.match((await run("bash", { command: "echo '2*21' | bc" })).output, /^42/);
   assert.match((await run("bash", { command: "wiki dogs" })).output, /isn't available in this eval/);
   assert.match((await run("bash", { command: "gh pr list" })).output, /sign in to GitHub/);
-  assert.equal(READER_TOOLS.length, 5);
+  // bash, search_history, read_registers, resolve_reference, search_files, and the two web stand-ins.
+  assert.equal(READER_TOOLS.length, 7);
 });
