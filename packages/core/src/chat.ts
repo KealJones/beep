@@ -9,6 +9,8 @@ export interface Turn {
   topics?: string[];
   /** The turn's own day, like "2026/11/30 (Mon)", where its session's date doesn't say: side-thread turns carry it. */
   date?: string;
+  /** On a user turn: said on a voice call, so `content` is speech recognition's text with misheard-word hints (voice.ts). */
+  voice?: boolean;
 }
 
 export interface Session {

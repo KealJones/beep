@@ -255,7 +255,7 @@ export function changedFiles(history: Session[], packets: Packets, synced: Recor
     for (let i = done - (done % 2); i < s.turns.length; i += 2) {
       const user = s.turns[i]!;
       const p = packets[keyOf(s.id, i)];
-      const turn = { day: s.id, turn: i / 2 + 1, model: p?.model, message: user.content, ...(user.topics?.length ? { topics: user.topics } : {}), packet: p?.text, packetTokens: p?.tokens, rawTurns: p?.raw, ...(p?.prefetch?.length ? { prefetch: full[`${keyOf(s.id, i)}:prefetch`] ?? p.prefetch } : {}), steps: full[keyOf(s.id, i)] ?? p?.steps ?? [], answer: s.turns[i + 1]?.content, ...(p?.calls ? { calls: p.calls, context: p.context } : {}), ...(p?.log?.length ? { log: p.log } : {}), ...(p?.task ? { task: p.task } : {}) };
+      const turn = { day: s.id, turn: i / 2 + 1, model: p?.model, message: user.content, ...(user.topics?.length ? { topics: user.topics } : {}), ...(user.voice ? { voice: true } : {}), packet: p?.text, packetTokens: p?.tokens, rawTurns: p?.raw, ...(p?.prefetch?.length ? { prefetch: full[`${keyOf(s.id, i)}:prefetch`] ?? p.prefetch } : {}), steps: full[keyOf(s.id, i)] ?? p?.steps ?? [], answer: s.turns[i + 1]?.content, ...(p?.calls ? { calls: p.calls, context: p.context } : {}), ...(p?.log?.length ? { log: p.log } : {}), ...(p?.task ? { task: p.task } : {}) };
       files[`turns/${slug(s.id)}/${String(i / 2 + 1).padStart(3, "0")}.json`] = JSON.stringify(turn, null, 2) + "\n";
     }
   }
@@ -280,7 +280,7 @@ function dayMarkdown(s: Session, packets: Packets): string {
       if (r.text) out.push("**Beep**", "", r.text, "");
       calls(r.steps);
     }
-    out.push(`**${t.role === "user" ? "You" : "Beep"}**`, "", said ? replyText(t.content, p!.steps!) : t.content, "");
+    out.push(`**${t.role === "user" ? (t.voice ? "You (voice)" : "You") : "Beep"}**`, "", said ? replyText(t.content, p!.steps!) : t.content, "");
     if (p && t.role === "user") {
       // The packet block, then each call made for the model before it saw the message, like the answer's tool calls.
       const calls = (p.prefetch ?? []).map((x) => `${x.tool} ${JSON.stringify(x.input ?? {})}\n${x.output ?? ""}`).join("\n\n");
@@ -345,7 +345,7 @@ export const SKIP_KEY = "beep:github-skip";
 const PULLED_KEY = "beep:github-pulled";
 export const skipDays = (env: Env, ids: string[]) => write(env, SKIP_KEY, [...new Set([...(read<string[]>(env, SKIP_KEY) ?? []), ...ids])]);
 
-interface SavedTurn { day: string; message: string; topics?: unknown[]; answer?: string; model?: string; packet?: string; packetTokens?: number; rawTurns?: number; prefetch?: Step[]; steps?: Step[]; calls?: CostCall[]; context?: number; log?: CallGist[]; task?: Task }
+interface SavedTurn { day: string; message: string; topics?: unknown[]; voice?: boolean; answer?: string; model?: string; packet?: string; packetTokens?: number; rawTurns?: number; prefetch?: Step[]; steps?: Step[]; calls?: CostCall[]; context?: number; log?: CallGist[]; task?: Task }
 
 /** Brings in turns saved from another browser (the phone, say), merging them into `history` and `packets` in place.
  * A day the repo has more of, or different turns of, becomes the repo's turns followed by any turns only this browser has.
@@ -397,7 +397,7 @@ export async function pull(env: Env, history: Session[], packets: Packets, canMe
       if (t.steps?.length) keepFull?.(keyOf(id, turns.length), t.steps);
       if (t.prefetch?.length) keepFull?.(`${keyOf(id, turns.length)}:prefetch`, t.prefetch);
       if (t.packet !== undefined) dayPackets[keyOf(id, turns.length)] = { text: t.packet, tokens: t.packetTokens ?? 0, model: t.model, raw: t.rawTurns, ...(t.prefetch?.length ? { prefetch: trimSteps(t.prefetch) } : {}), ...(t.steps?.length ? { steps: trimSteps(t.steps) } : {}), ...(t.calls ? { calls: t.calls, context: t.context } : {}), ...(t.log?.length ? { log: t.log } : {}), ...(t.task ? { task: t.task } : {}) };
-      turns.push({ role: "user", content: t.message, ...(Array.isArray(t.topics) && t.topics.length ? { topics: t.topics.filter((x): x is string => typeof x === "string") } : {}) });
+      turns.push({ role: "user", content: t.message, ...(Array.isArray(t.topics) && t.topics.length ? { topics: t.topics.filter((x): x is string => typeof x === "string") } : {}), ...(t.voice === true ? { voice: true } : {}) });
       if (t.answer !== undefined) turns.push({ role: "assistant", content: t.answer });
     }
     const inRepo = turns.length;

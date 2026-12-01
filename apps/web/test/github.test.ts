@@ -72,6 +72,12 @@ test("an empty repo gets its marker, then one commit with the day and the turn",
   assert.equal(gh.calls.length, before);
 });
 
+test("a message said on a call is saved as voice, so it can be told apart later", () => {
+  const files = GH.changedFiles([{ id: day, date: day, turns: [{ role: "user", content: "push it", voice: true }, { role: "assistant", content: "done" }] }], {}, {});
+  assert.equal(JSON.parse(files["turns/2026-11-27/001.json"]!).voice, true);
+  assert.match(files["days/2026-11-27.md"]!, /\*\*You \(voice\)\*\*\n\npush it/);
+});
+
 test("a later turn sends only its day and its own turn, and retries when someone else pushed first", async () => {
   const gh = fakeGitHub({ conflictOnce: true });
   const env = { store: memStore(), fetch: gh.fetch };

@@ -28,7 +28,7 @@ export { NO_WEB_NOTE } from "@beep/core";
 export const providerNotes = (opts: Pick<TurnOptions, "provider">) => (opts.provider && !opts.provider.serverTools ? [NO_WEB_NOTE] : []);
 
 export const VOICE_NOTE =
-  "You're on a voice call: your reply is read aloud. Keep it short and spoken, with no lists, links, code or markdown. Their message was dictated by speech recognition, so words may be misheard (\"get\" for \"git\"): read it charitably and only ask if it's truly unclear.";
+  "You're on a voice call: your reply is read aloud. Keep it short and spoken, with no lists, links, code or markdown. Their message was dictated by speech recognition, so words may be misheard (\"get\" for \"git\"): read it charitably and only ask if it's truly unclear. Words often misheard come with a hint, like `\"get hub\" (commonly mistranscribed; likely \"GitHub\")`: usually go with the likely word, but they may really have said what was heard.";
 
 export const MODELS = ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"];
 
@@ -221,7 +221,7 @@ export async function sendTurn(history: Session[], message: string, opts: TurnOp
 
   let session = history.find((s) => s.id === today);
   if (!session) history.push((session = { id: today, date: today, turns: [] }));
-  session.turns.push({ role: "user", content: message + attachedNote(opts.attachments), ...(named && { topics: named }) }, { role: "assistant", content: answer });
+  session.turns.push({ role: "user", content: message + attachedNote(opts.attachments), ...(named && { topics: named }), ...(opts.voice && { voice: true }) }, { role: "assistant", content: answer });
   desk?.done();
   return { answer, packet: block, prefetch: prefetchSteps(prefetched), packetTokens: tokens, rawTurns: packet.recentTurns.length, sessionId: today, turn: session.turns.length - 2, steps, calls, context, log, ...(task ? { task } : {}), ...(welcome ? { welcome } : {}) };
 }

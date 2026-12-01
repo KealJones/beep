@@ -1146,17 +1146,27 @@ function richText(text: string) {
 }
 
 /** A sent message waiting on its reply, rendered like the saved bubble it turns into. */
-function pendingBubble(message: string) {
+function pendingBubble(message: string, voice = false) {
   const bubble = el("div", "bubble last");
-  if (message) bubble.append(richText(message));
+  if (message) bubble.append(richText(voice ? Voice.unmarkWords(message) : message));
   else bubble.textContent = "(attached)";
+  if (voice) bubble.prepend(waveform());
   return bubble;
+}
+
+/** The mark on a message said on a call. */
+function waveform() {
+  const icon = el("span", "voice-mark");
+  icon.setAttribute("role", "img");
+  icon.setAttribute("aria-label", "Said on a call");
+  icon.innerHTML = `<svg viewBox="0 0 24 24"><path d="M3 10v4M7 6v12M11 3v18M15 7v10M19 10v4"/></svg>`;
+  return icon;
 }
 
 let lastDay = "";
 let lastRow: HTMLElement | null = null;
 
-function addTurn(sessionId: string, turn: number, role: "user" | "assistant", content: string, animate: boolean) {
+function addTurn(sessionId: string, turn: number, role: "user" | "assistant", content: string, animate: boolean, voice = false) {
   log.querySelector(".empty")?.remove();
   if (sessionId !== lastDay) {
     log.append(el("div", "day", dayName(sessionId)));
@@ -1173,7 +1183,8 @@ function addTurn(sessionId: string, turn: number, role: "user" | "assistant", co
   const row = el("div", `row ${role}`);
   row.dataset.key = keyOf(sessionId, turn);
   const bubble = el("div", `bubble last${animate ? "" : " still"}`);
-  bubble.append(richText((said ? replyText(content, steps!) : content).replace(ATTACHED, "")));
+  bubble.append(richText((said ? replyText(content, steps!) : voice ? Voice.unmarkWords(content) : content).replace(ATTACHED, "")));
+  if (voice) bubble.prepend(waveform());
   row.append(bubble);
   if (ATTACHED.test(content)) showSavedFiles(row, row.dataset.key);
   if (packet && role === "user") {
@@ -1377,7 +1388,7 @@ function renderLog() {
     log.append(empty);
   }
   refreshLoops();
-  for (const s of history) s.turns.forEach((t, i) => addTurn(s.id, i, t.role, t.content, false));
+  for (const s of history) s.turns.forEach((t, i) => addTurn(s.id, i, t.role, t.content, false, t.voice));
   // Jobs that ended during the reply still on its way: at the bottom until that reply is saved.
   for (const j of jobs.list.filter((j) => j.status !== "running" && !j.after)) log.append(jobCard(j));
   log.scrollTop = log.scrollHeight;
@@ -1569,7 +1580,7 @@ async function ask(message: string, voice = false, signal?: AbortSignal): Promis
   // The message shows right away like a sent text; it's only saved once the reply is back.
   if (!voice) mainFiles.clear();
   const pending = el("div", "row user pending");
-  pending.append(pendingBubble(message));
+  pending.append(pendingBubble(message, voice));
   if (files.length) pending.append(fileStrip(files));
   log.querySelector(".empty")?.remove();
   log.append(pending);
@@ -1648,7 +1659,7 @@ async function reply(message: string, files: Attachment[], voice: boolean, conn:
     live.remove();
     showTyping(false);
     refreshLoops();
-    addTurn(result.sessionId, result.turn, "user", message + attachedNote(files), false);
+    addTurn(result.sessionId, result.turn, "user", message + attachedNote(files), false, voice);
     addTurn(result.sessionId, result.turn + 1, "assistant", result.answer, true);
     placeJobs();
     saveJobs();
@@ -1946,7 +1957,8 @@ const vocabInput = $<HTMLTextAreaElement>("vocab");
 vocabInput.value = localStorage.getItem("beep:vocab") ?? "";
 vocabInput.addEventListener("input", () => localStorage.setItem("beep:vocab", vocabInput.value));
 /** A call's words with known mishearings fixed, the user's own list over the built-in one. */
-const fixHeard = (text: string) => Voice.fixWords(text, { ...Voice.VOCAB, ...Voice.parseVocab(vocabInput.value) });
+const heardVocab = () => ({ ...Voice.VOCAB, ...Voice.parseVocab(vocabInput.value) });
+const fixHeard = (text: string) => Voice.fixWords(text, heardVocab());
 let hangUp: (() => void) | null = null;
 const CALL_STATES = { loading: "getting ready…", listening: "listening…", thinking: "thinking…", speaking: "speaking…" };
 function endCall() {
@@ -2075,7 +2087,8 @@ callButton.addEventListener("click", () => {
     ask: async (text, cancel) => {
       showHeard("");
       // A reply that was talked over stays whole; the note on this message says where they stopped hearing it.
-      text = fixHeard(text);
+      // The model and the saved turn keep what was heard, with hints on likely mishearings; the screen shows the fixes.
+      text = Voice.markWords(text, heardVocab());
       const answer = await ask(note ? `${note}\n\n${text}` : text, true, cancel);
       if (answer) note = ""; // a cancelled turn goes again with the note
       return answer;

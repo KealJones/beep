@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { canStart, fixWords, interruptNote, parseVocab, saidMore, sentences, speakable, VOCAB } from "../src/voice.ts";
+import { canStart, fixWords, interruptNote, markWords, parseVocab, saidMore, sentences, speakable, unmarkWords, VOCAB } from "../src/voice.ts";
 
 test("known mishearings get fixed as whole phrases, and a bare 'get' or 'cocoa' is left alone", () => {
   assert.equal(fixWords("push it to get hub and get the cocoa row voice", VOCAB), "push it to GitHub and get the Kokoro voice");
@@ -8,6 +8,14 @@ test("known mishearings get fixed as whole phrases, and a bare 'get' or 'cocoa' 
   assert.equal(fixWords("budget hub", VOCAB), "budget hub");
   const mine = { ...VOCAB, ...parseVocab("squiggly → Squiggle\nget hub -> GitHub!\nnonsense line\n") };
   assert.equal(fixWords("open squiggly on get hub", mine), "open Squiggle on GitHub!");
+});
+
+test("the model gets what was heard with a hint, and the screen shows the same text fixWords makes", () => {
+  const said = "push it to Get Hub, then n p m";
+  const marked = markWords(said, VOCAB);
+  assert.equal(marked, 'push it to "Get Hub" (commonly mistranscribed; likely "GitHub"), then "n p m" (commonly mistranscribed; likely "npm")');
+  assert.equal(unmarkWords(marked), fixWords(said, VOCAB));
+  assert.equal(markWords("budget hub", VOCAB), "budget hub");
 });
 
 test("replies read aloud lose markdown and links, and split into sentences with tiny ones joined", () => {
