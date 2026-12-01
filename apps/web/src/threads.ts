@@ -5,8 +5,8 @@
 // "Wrap up" writes a short record of what was decided and done, which shows in the main chat and joins its packets.
 // Threads never wrapped up are listed in every main-chat packet as loose ends.
 
-import { messagePrompt, ruleSources, splitTopics, systemPrompt, toolDefs, type Session, type Turn } from "@beep/core";
-import { ATTACHED, attachedNote, dayLabel, PROFILE, reviewTurn, runModel, trimSteps, turnProfile, withAttachments, type TurnOptions, type Step } from "./chat.ts";
+import { messagePrompt, ruleSources, splitTopics, systemPrompt, type Session, type Turn } from "@beep/core";
+import { ATTACHED, attachedNote, dayLabel, PROFILE, providerNotes, reviewTurn, runModel, trimSteps, turnProfile, turnTools, withAttachments, type TurnOptions, type Step } from "./chat.ts";
 import { fileIndex, type ToolContext } from "./tools.ts";
 
 export interface Thread {
@@ -73,11 +73,12 @@ function forkContext(t: Thread, history: Session[]): string {
   return before.length ? `Just before it in the main chat:\n${before.map((x) => `${x.role}: ${clip(x.content.replace(/\s+/g, " "), 300)}`).join("\n")}\n` : "";
 }
 
-const threadSystem = (t: Thread, model: string, today: string, history: Session[] = []) =>
+const threadSystem = (t: Thread, today: string, opts: Pick<TurnOptions, "model" | "provider">, history: Session[] = []) =>
   systemPrompt({
-    tools: toolDefs(model),
+    tools: turnTools(opts),
     today,
     notes: [
+      ...providerNotes(opts),
       "This is a side thread the user branched off one message in the main chat, to talk about it on its own. " +
         forkContext(t, history) +
         `That message (${t.parentRole === "user" ? "theirs" : "yours"}):\n"""\n${t.parentText}\n"""\n` +
@@ -94,7 +95,7 @@ export async function sendThreadTurn(thread: Thread, history: Session[], others:
   const profile = turnProfile(opts, 0);
   const desk = opts.jobs?.at(thread.id);
   const topics = { marks: opts.topicMarks, settings: opts.topicSettings, now: (opts.now ?? new Date()).getTime() };
-  const { packet, sent, prompt, search, registers, resolve } = messagePrompt({ system: threadSystem(thread, opts.model, today, history), history: searchable, message, profile, embed: opts.embed, jobs: desk?.report().text, mutedRules: opts.mutedRules, loops: { ...opts.loops, quiet: true }, notes: opts.notes, files: await fileIndex(opts.disk, opts.store), topics });
+  const { packet, sent, prompt, search, registers, resolve } = messagePrompt({ system: threadSystem(thread, today, opts, history), history: searchable, message, profile, embed: opts.embed, jobs: desk?.report().text, mutedRules: opts.mutedRules, loops: { ...opts.loops, quiet: true }, notes: opts.notes, files: await fileIndex(opts.disk, opts.store), topics });
   // With no current session the packet sends no recent turns; the thread's own go in ahead of the message instead,
   // as role and content only (saved turns carry topics, which the API refuses).
   const own = thread.turns.map(({ role, content }) => ({ role, content }));
@@ -126,7 +127,7 @@ export const WRAP_PROMPT =
 export async function wrapUp(thread: Thread, after: string, opts: TurnOptions): Promise<string> {
   const transcript = thread.turns.map((t) => `${t.role === "user" ? "User" : "You"}: ${t.content}`).join("\n\n");
   const messages: unknown[] = [{ role: "user", content: `${transcript}\n\n${WRAP_PROMPT}` }];
-  const { answer } = await runModel(threadSystem(thread, opts.model, dayLabel(opts.now ?? new Date())), messages, opts, { history: [], profile: PROFILE }, false);
+  const { answer } = await runModel(threadSystem(thread, dayLabel(opts.now ?? new Date()), opts), messages, opts, { history: [], profile: opts.profile ?? PROFILE }, false);
   thread.wrap = answer.trim();
   thread.after = after;
   return thread.wrap;

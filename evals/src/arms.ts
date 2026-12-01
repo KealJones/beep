@@ -3,7 +3,7 @@
 // tools (core's lookups among them), so `compaction` stays the classic approach and `compaction-search` is the fair comparison.
 
 import type Anthropic from "@anthropic-ai/sdk";
-import { LAST_ROUND_NOTE, messagePrompt, RECALL_HINT, sessionTime, splitTopics, systemPrompt, topicSystem, turnLookups, withNote, estimateTokens, HISTORY_NOTICE, type Profile, type Session, type TurnLookups } from "@beep/core";
+import { LAST_ROUND_NOTE, messagePrompt, RECALL_HINT, replyTokens, sessionTime, splitTopics, systemPrompt, topicSystem, turnLookups, withNote, estimateTokens, HISTORY_NOTICE, type Profile, type Session, type TurnLookups } from "@beep/core";
 import { embedderFor } from "./embedder.ts";
 import type { Question } from "./longmemeval.ts";
 import { BilledError, costOf, type ModelClient, type ModelRequest } from "./model.ts";
@@ -15,7 +15,7 @@ export const DEFAULT_ARMS: ArmName[] = ["full", "compaction", "compaction-search
 /** Every arm: the main five plus packet variants that each change one thing. The variants are ablations, not what the app runs. */
 export const ARMS: ArmName[] = [...DEFAULT_ARMS, "packet-tools", "packet-notrust", "packet-norules"];
 
-/** Output cap per call. Generous, since a cut-off answer is a measurement error; profile.answerTokens only budgets the window. */
+/** Output cap for the summarizer and the judge, generous since a cut-off there is a measurement error. The reader gets the app's cap (core's replyTokens). */
 export const MAX_OUTPUT = 16_000;
 
 /** Everything model-specific comes from the profile: budgets, windows, tools, search size. */
@@ -167,7 +167,7 @@ async function readerLoop(cfg: ArmConfig, calls: Call[], messages: Anthropic.Mes
     const tools = defined ? { tools: READER_TOOLS, toolChoice: canSearch ? ("auto" as const) : ("none" as const) } : {};
     const sent = defined && !canSearch ? withNote(messages, LAST_ROUND_NOTE) : messages;
     // The hidden topics line (when the profile names topics) comes off the answer before it's judged, with the app's own splitTopics.
-    const res = await call(cfg, calls, { model: cfg.reader, system: readerSystem(q, defined ? READER_TOOLS : [], cfg.profile), messages: sent, maxTokens: MAX_OUTPUT, purpose: "reader", ...tools });
+    const res = await call(cfg, calls, { model: cfg.reader, system: readerSystem(q, defined ? READER_TOOLS : [], cfg.profile), messages: sent, maxTokens: replyTokens(cfg.profile), purpose: "reader", ...tools });
     const answer = splitTopics(res.text).reply;
     if (!answer.trim() && !res.toolCalls.length && defined && !retried) {
       retried = true;

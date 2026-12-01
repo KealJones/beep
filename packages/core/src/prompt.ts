@@ -107,6 +107,9 @@ export interface MessagePromptInput extends Omit<BuildPacketInput, "code"> {
   topics?: Omit<TopicOptions, "embed"> & { welcome?: WelcomeOptions };
 }
 
+/** The output cap on a reply to the user: the profile's answerTokens. The web chat and the eval reader both use it. */
+export const replyTokens = (profile: Pick<Profile, "answerTokens">) => profile.answerTokens;
+
 /**
  * Said on a forced last round (tools off): the evals' round cap, or the retry after an empty reply in the web chat and
  * the evals. It asks for the answer, not a status report: LFM3 1.7B read the old "what you did, where it stands, and

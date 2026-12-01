@@ -2,6 +2,7 @@
 
 import { compareCost, MINUTE, priceOf, searchResults, topicTree, trackLoops, WELCOME, type CostTurn, type LoopMarks, type LoopState, type Session, type TopicArea, type TopicMark, type TopicThread } from "@beep/core";
 import { ATTACHED, attachedNote, dayLabel, MODELS, PROFILE, replyText, rounds, sendTurn, trimSteps, type Ask, type Attachment, type Step } from "./chat.ts";
+import { hostOf, presetById, PRESETS, profileOf, providerOf } from "./presets.ts";
 import * as Files from "./files.ts";
 import * as P from "./permissions.ts";
 import * as T from "./threads.ts";
@@ -14,21 +15,23 @@ import { badge, cleanTopics, dayName, digHits, lastSentAt, markSession, markThre
 import { loadEmbedder } from "./embedder.ts";
 import * as Sounds from "./sounds.ts";
 import { renderMarkdown } from "./markdown.ts";
-import type { Embed } from "@beep/core";
+import { embedModelOf, profileFor, PROFILES, type Embed } from "@beep/core";
 
 // The evals' embedding veto runs here too. Loading starts now; a send waits for it, and a failed load is retried next send.
-let embedReady: Promise<Embed | undefined> | null = null;
-const embedder = () =>
-  (embedReady ??= loadEmbedder(PROFILE).catch((err) => {
-    embedReady = null;
-    throw new Error(`Couldn't load the search model: ${err instanceof Error ? err.message : err}`);
-  }));
+const embedReady = new Map<string, Promise<Embed | undefined>>();
+const embedder = () => {
+  const profile = currentProfile();
+  const name = embedModelOf(profile) ?? "";
+  let ready = embedReady.get(name);
+  if (!ready)
+    embedReady.set(name, (ready = loadEmbedder(profile).catch((err) => {
+      embedReady.delete(name);
+      throw new Error(`Couldn't load the search model: ${err instanceof Error ? err.message : err}`);
+    })));
+  return ready;
+};
 // The sidebar merges look-alike topic names with it once it's here, so opening the sidebar never waits.
 let embedLoaded: Embed | undefined;
-embedder().then((e) => {
-  embedLoaded = e;
-  if (app.classList.contains("side-open")) renderSidebar();
-}, () => {});
 // The shell's code loads now, while this deploy's files are still there, not on the first bash call hours later.
 setTimeout(warmShell, 1500);
 
@@ -157,14 +160,76 @@ const keyOf = (sessionId: string, turn: number) => `${sessionId}#${turn}`;
 
 // ---------- Settings ----------
 
-keyInput.value = localStorage.getItem("beep:key") ?? "";
-keyInput.addEventListener("input", () => localStorage.setItem("beep:key", keyInput.value.trim()));
-for (const m of MODELS) modelSelect.add(new Option(m, m));
-modelSelect.value = localStorage.getItem("beep:model") ?? MODELS[0]!;
-modelSelect.addEventListener("change", () => localStorage.setItem("beep:model", modelSelect.value));
+// Provider, key, base URL and model. Each provider keeps its own key, URL and model in this browser; Claude's keep their old names.
+const providerSelect = $<HTMLSelectElement>("provider");
+const baseInput = $<HTMLInputElement>("base-url");
+const modelName = $<HTMLInputElement>("model-name");
+const profileSelect = $<HTMLSelectElement>("profile");
 const rawSelect = $<HTMLSelectElement>("raw-turns");
-for (let n = 0; n <= PROFILE.rawTurns; n++) rawSelect.append(new Option(n === PROFILE.rawTurns ? `${n} (default)` : String(n), String(n)));
-rawSelect.value = localStorage.getItem("beep:raw-turns") ?? String(PROFILE.rawTurns);
+for (const p of PRESETS) providerSelect.add(new Option(p.name, p.id));
+providerSelect.value = presetById(localStorage.getItem("beep:provider")).id;
+const preset = () => presetById(providerSelect.value);
+const slot = (what: "key" | "model" | "base") => (preset().id === "anthropic" ? `beep:${what}` : `beep:${what}:${preset().id}`);
+const modelValue = () => (preset().models.length ? modelSelect.value : modelName.value.trim());
+const currentProfile = () => profileOf(profileSelect.value, modelValue());
+/** What the model call needs, as sendTurn takes it. */
+const connection = () => ({ apiKey: keyInput.value.trim(), model: modelValue(), provider: providerOf(preset(), keyInput.value.trim(), baseInput.value.trim()), profile: currentProfile() });
+/** What's still missing before a message can go, or "" when nothing is. */
+const missing = () =>
+  !keyInput.value.trim() ? `Add your ${preset().keyLabel} in Settings first.` : preset().kind === "openai" && !hostOf(baseInput.value.trim()) ? "Add the provider's base URL in Settings first." : !modelValue() ? "Add a model in Settings first." : "";
+
+function showProvider() {
+  const p = preset();
+  keyInput.value = localStorage.getItem(slot("key")) ?? "";
+  keyInput.placeholder = p.keyPlaceholder;
+  $("key-label").textContent = p.keyLabel;
+  baseInput.value = localStorage.getItem(slot("base")) ?? p.baseUrl;
+  baseInput.placeholder = p.id === "cloudflare" ? "https://<relay>.workers.dev/client/v4/accounts/<account id>/ai/v1" : "https://example.com/v1";
+  $("base-row").hidden = p.kind === "anthropic";
+  const note = $("provider-note");
+  note.replaceChildren(p.note);
+  const link = (href: string, text: string) => Object.assign(document.createElement("a"), { href, target: "_blank", rel: "noopener", textContent: text });
+  if (p.setupUrl) note.append(" ", link(p.setupUrl, "Set up the relay"), ".");
+  if (p.keyUrl) note.append(" ", link(p.keyUrl, "Get a key"), ".");
+  const saved = localStorage.getItem(slot("model"));
+  modelSelect.replaceChildren(...p.models.map((m) => new Option(m, m)));
+  modelSelect.value = saved && p.models.includes(saved) ? saved : (p.models[0] ?? "");
+  modelName.value = saved ?? "";
+  modelSelect.hidden = !p.models.length;
+  modelName.hidden = !!p.models.length;
+  showKeyHint();
+  showProfile();
+}
+const showKeyHint = () => {
+  const host = preset().kind === "anthropic" ? "api.anthropic.com" : hostOf(baseInput.value.trim());
+  $("key-hint").textContent = `Stays in this browser and goes only to ${host || "the base URL above"}.`;
+};
+/** The profile picker, with what Auto means for this model, and the raw-turn choices up to the profile's default. */
+function showProfile() {
+  const choice = localStorage.getItem("beep:profile") ?? "auto";
+  profileSelect.replaceChildren(
+    new Option(`Auto (${profileFor(modelValue()).name === "claude" ? "long" : "small"} for this model)`, "auto"),
+    new Option("Long (claude)", PROFILES.claude.name),
+    new Option("Small (small-local, about 3K tokens)", PROFILES.smallLocal.name),
+  );
+  profileSelect.value = choice;
+  const top = currentProfile().rawTurns;
+  const saved = Number(localStorage.getItem("beep:raw-turns") ?? top);
+  rawSelect.replaceChildren(...Array.from({ length: top + 1 }, (_, n) => new Option(n === top ? `${n} (default)` : String(n), String(n))));
+  rawSelect.value = String(saved <= top ? saved : top);
+  // Loading starts as soon as the profile is known (#27); the sidebar's topic merging (#28) uses it once it's here.
+  embedder().then((e) => {
+    embedLoaded = e;
+    if (app.classList.contains("side-open")) renderSidebar();
+  }, () => {});
+}
+providerSelect.addEventListener("change", () => (localStorage.setItem("beep:provider", providerSelect.value), showProvider()));
+keyInput.addEventListener("input", () => localStorage.setItem(slot("key"), keyInput.value.trim()));
+baseInput.addEventListener("input", () => (localStorage.setItem(slot("base"), baseInput.value.trim()), showKeyHint()));
+modelSelect.addEventListener("change", () => (localStorage.setItem(slot("model"), modelSelect.value), showProfile()));
+modelName.addEventListener("change", () => (localStorage.setItem(slot("model"), modelName.value.trim()), showProfile()));
+// A new profile starts from its own raw-turn default.
+profileSelect.addEventListener("change", () => (localStorage.setItem("beep:profile", profileSelect.value), localStorage.removeItem("beep:raw-turns"), showProfile()));
 rawSelect.addEventListener("change", () => localStorage.setItem("beep:raw-turns", rawSelect.value));
 // The reviewer gate: off unless turned on here, since it costs extra calls.
 const reviewSelect = $<HTMLSelectElement>("review");
@@ -192,6 +257,8 @@ for (const [id, days, fallback] of [["topic-quiet", [3, 7, 14], topicSettings(lo
   sel.value = String(saved);
   sel.addEventListener("change", () => localStorage.setItem("beep:welcome-hours", sel.value));
 }
+
+showProvider();
 
 // Permissions: a preset, per-tool and per-site overrides, and the hourly spending cap.
 const RULES: Record<P.Rule, string> = { allow: "Allow", ask: "Ask", deny: "Block" };
@@ -1419,13 +1486,13 @@ form.addEventListener("submit", (event) => {
 async function ask(message: string, voice = false, signal?: AbortSignal): Promise<string | null> {
   const files = voice ? [] : mainFiles.files.slice();
   if (!message && !files.length) return null;
-  const apiKey = keyInput.value.trim();
-  if (!apiKey) {
-    setStatus("Add your Anthropic API key in Settings first.");
+  if (missing()) {
+    setStatus(missing());
     settings.showModal();
     return null;
   }
   Sounds.beepIfNew(() => JSON.stringify([history, message]));
+  const conn = connection();
   setStatus("");
   if (!voice) input.value = "";
   sync();
@@ -1439,7 +1506,7 @@ async function ask(message: string, voice = false, signal?: AbortSignal): Promis
   log.scrollTop = log.scrollHeight;
   // A cancelled turn (a call heard more words before the reply came) leaves no bubble; the call sends it again whole.
   signal?.addEventListener("abort", () => pending.remove(), { once: true });
-  return awakeWhile(() => mainLane.run(() => reply(message, files, voice, apiKey, pending, signal)));
+  return awakeWhile(() => mainLane.run(() => reply(message, files, voice, conn, pending, signal)));
 }
 
 /** Keeps the screen on from send until the reply is back (or fails), so the phone doesn't sleep while waiting. */
@@ -1461,7 +1528,7 @@ async function welcomeOptions() {
   return welcomeFor(gapHours, lastSentAt(localStorage, packets), localStorage.getItem("beep:welcome-wildcard"));
 }
 
-async function reply(message: string, files: Attachment[], voice: boolean, apiKey: string, pending: HTMLElement, signal?: AbortSignal): Promise<string | null> {
+async function reply(message: string, files: Attachment[], voice: boolean, conn: ReturnType<typeof connection>, pending: HTMLElement, signal?: AbortSignal): Promise<string | null> {
   if (signal?.aborted) return null;
   if (mainLane.state.failed) {
     pending.remove();
@@ -1482,11 +1549,11 @@ async function reply(message: string, files: Attachment[], voice: boolean, apiKe
       live.update(steps);
       if (pinned) log.scrollTop = log.scrollHeight;
     };
-    const model = modelSelect.value;
+    const model = conn.model;
     const today = dayLabel(new Date());
     await jobsLoaded;
     const result = await sendTurn(history, message, {
-      apiKey, model, voice, rawTurns: Number(rawSelect.value), onStep, embed: await embedder(), review: reviewSelect.value === "on",
+      ...conn, voice, rawTurns: Number(rawSelect.value), onStep, embed: await embedder(), review: reviewSelect.value === "on",
       permissions: perms, approve: approver(log, signal), spend,
       extraSessions: T.threadSessions(threads), note: T.threadsNote(threads, today),
       attachments: files, mutedRules, notes: keptNotes(), loops: loopMarks, signal, hooks, saveHooks, jobs, approveJob,
@@ -1678,8 +1745,8 @@ threadForm.addEventListener("submit", async (event) => {
   const message = threadInput.value.trim();
   const files = threadFiles.files.slice();
   if (!t || (!message && !files.length)) return;
-  const apiKey = keyInput.value.trim();
-  if (!apiKey) return settings.showModal();
+  if (missing()) return settings.showModal();
+  const conn = connection();
   threadBusy = true;
   threadStatus.textContent = "";
   threadInput.value = "";
@@ -1690,11 +1757,11 @@ threadForm.addEventListener("submit", async (event) => {
   if (files.length) pending.append(fileStrip(files));
   threadLog.append(pending);
   threadLog.scrollTop = threadLog.scrollHeight;
-  await awakeWhile(() => threadLane.run(() => threadReply(t, message, files, apiKey, pending)));
+  await awakeWhile(() => threadLane.run(() => threadReply(t, message, files, conn, pending)));
 });
 
 const threadLane = lane();
-async function threadReply(t: T.Thread, message: string, files: Attachment[], apiKey: string, pending: HTMLElement) {
+async function threadReply(t: T.Thread, message: string, files: Attachment[], conn: ReturnType<typeof connection>, pending: HTMLElement) {
   const shown = () => openThread === t;
   if (threadLane.state.failed) {
     pending.remove();
@@ -1710,7 +1777,7 @@ async function threadReply(t: T.Thread, message: string, files: Attachment[], ap
     await jobsLoaded;
     const began = Date.now();
     const { steps } = await T.sendThreadTurn(t, history, threads, message, {
-      apiKey, model: modelSelect.value, permissions: perms, approve: approver(threadLog), spend, attachments: files, mutedRules, notes: keptNotes(), loops: loopMarks, embed: await embedder(), review: reviewSelect.value === "on", hooks, saveHooks,
+      ...conn, permissions: perms, approve: approver(threadLog), spend, attachments: files, mutedRules, notes: keptNotes(), loops: loopMarks, embed: await embedder(), review: reviewSelect.value === "on", hooks, saveHooks,
       topicMarks, topicSettings: topicSettings(localStorage),
       onStep: (steps) => live.update(steps), jobs, approveJob,
     });
@@ -1757,15 +1824,14 @@ async function threadReply(t: T.Thread, message: string, files: Attachment[], ap
 threadWrap.addEventListener("click", async () => {
   const t = openThread;
   if (!t?.turns.length || threadBusy) return;
-  const apiKey = keyInput.value.trim();
-  if (!apiKey) return settings.showModal();
+  if (missing()) return settings.showModal();
   threadBusy = true;
   threadSync();
   threadPresence.textContent = "wrapping up…";
   try {
     const last = history.at(-1);
     const after = last?.turns.length ? keyOf(last.id, last.turns.length - 1) : t.parent;
-    await T.wrapUp(t, after, { apiKey, model: modelSelect.value, permissions: perms, spend });
+    await T.wrapUp(t, after, { ...connection(), permissions: perms, spend });
     saveThreads();
     renderLog();
     showThread(t);
@@ -1920,8 +1986,8 @@ $("reader-stop").addEventListener("click", () => reading?.stop());
 
 callButton.addEventListener("click", () => {
   if (hangUp) return endCall();
-  if (!keyInput.value.trim()) {
-    setStatus("Add your Anthropic API key in Settings first.");
+  if (missing()) {
+    setStatus(missing());
     return settings.showModal();
   }
   // Pulses while getting ready; turns red once it's really listening.
@@ -1994,5 +2060,5 @@ if (GH.signedIn(ghEnv) && !GH.savedRepo(ghEnv)) setUpRepo();
 saveToGitHub(); // Anything a failed save left behind, after pulling what other browsers saved.
 document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && saveToGitHub());
 setSidebar(!narrow.matches && !!localStorage.getItem("beep:sidebar"));
-if (!keyInput.value) settings.showModal();
+if (missing()) settings.showModal();
 else input.focus();
