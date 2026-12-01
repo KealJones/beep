@@ -80,6 +80,6 @@ test("the reader's tools: search_history searches, the shell runs on an empty di
   assert.match((await run("bash", { command: "echo '2*21' | bc" })).output, /^42/);
   assert.match((await run("bash", { command: "wiki dogs" })).output, /isn't available in this eval/);
   assert.match((await run("bash", { command: "gh pr list" })).output, /sign in to GitHub/);
-  // bash, search_history, read_registers, resolve_reference, search_files, and the two web stand-ins.
-  assert.equal(READER_TOOLS.length, 7);
+  // Every tool the web chat offers, by name and in order (the web ones as stand-ins).
+  assert.deepEqual(READER_TOOLS.map((t) => t.name), toolDefs("").map((t) => t.name));
 });
