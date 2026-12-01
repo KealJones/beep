@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type Anthropic from "@anthropic-ai/sdk";
-import { buildPacket, LAST_ROUND_NOTE, NO_FILES, PREFETCH_ID, PREFETCH_NOTE, PROFILES, searchHistory, TRUST_NOTE, type Session } from "@beep/core";
+import { buildPacket, LAST_ROUND_NOTE, NO_FILES, PREFETCH_ID, PREFETCH_NOTE, PROFILES, recall, RECALL_HINT, searchHistory, TRUST_NOTE, type Session } from "@beep/core";
 import type { Question } from "../src/longmemeval.ts";
 import { firstMessages, readerSystem } from "../src/arms.ts";
 import { embedderFor } from "../src/embedder.ts";
@@ -226,4 +226,36 @@ test("the eval reader is offered core's remember tool, as the web chat is, and a
   assert.deepEqual(readers[0]!.tools, READER_TOOLS);
   assert.ok(READER_TOOLS.some((t) => t.name === "remember"));
   assert.deepEqual(readers[1]!.messages.at(-1)!.content, [{ type: "tool_result", tool_use_id: "toolu_r", content: "Saved: sister: moving to Denver" }]);
+});
+
+class Recaller extends EstimatingModel {
+  reqs: ModelRequest[] = [];
+  override async complete(req: ModelRequest): Promise<ModelResponse> {
+    this.reqs.push(req);
+    const first = req.purpose === "reader" && this.reqs.filter((r) => r.purpose === "reader").length === 1;
+    if (!first) return super.complete(req);
+    const call = { id: "toolu_recall", name: "recall", input: { gaps: ["where the sister is moving", "distance units"] } };
+    return { text: "", toolCalls: [call], content: [{ type: "tool_use", ...call }], usage: { input: 1, output: 1 }, latencyMs: 0 };
+  }
+}
+
+test("the eval reader gets core's recall tool beside search_history, and each gap runs through the question's own search", async () => {
+  for (const arm of ["packet", "bare"] as const) {
+    const model = new Recaller(false);
+    const [answer] = await runEval([question], { model, arms: [arm], reader: "claude-haiku-5-5", judgeModel: "claude-opus-5-5", profile, concurrency: 1 });
+    assert.ok(!answer!.error, answer!.error);
+    const readers = model.reqs.filter((r) => r.purpose === "reader");
+    // The web chat's tool list (#47's shared definitions), with recall beside search_history.
+    assert.deepEqual(readers[0]!.tools, READER_TOOLS);
+    assert.deepEqual(READER_TOOLS.map((t) => t.name).slice(1, 3), ["search_history", "recall"]);
+    assertValidRequest(readers[1]!.messages);
+    const result = (readers[1]!.messages.at(-1)!.content as Anthropic.ToolResultBlockParam[])[0]!;
+    assert.equal(result.tool_use_id, "toolu_recall");
+    const search = firstMessages(arm, question, profile).lookups?.search ?? ((q: string, n = profile.searchResults) => searchHistory(question.sessions, q, { ...profile, searchResults: n }, embedderFor(profile)));
+    assert.equal(result.content, recall(search, ["where the sister is moving", "distance units"], profile.searchResults));
+    assert.match(String(result.content), /^Gap: where the sister is moving\n[\s\S]*Denver[\s\S]*\n\nGap: distance units\n[\s\S]*kilometers/);
+    // The hint to call it is behind recallHint, off in the shipped profiles as in the web chat, and the same notice either way.
+    assert.ok(!JSON.stringify(readers[0]!.messages).includes(RECALL_HINT), arm);
+    assert.ok(JSON.stringify(firstMessages(arm, question, { ...profile, recallHint: true }).messages).includes(RECALL_HINT), arm);
+  }
 });

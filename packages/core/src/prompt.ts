@@ -55,6 +55,34 @@ export const SEARCH_TOOL = {
   input_schema: { type: "object" as const, properties: { query: { type: "string", description: "What to look for" } }, required: ["query"] },
 };
 
+/** The recall tool's definition, the same in every entry point; recall runs it. Offered wherever search_history is. */
+export const RECALL_TOOL = {
+  name: "recall",
+  description:
+    "Look up several things you're missing from past chats in one call. List each gap as a short description of what you need (a name, a date, what was decided, what the user asked for), most important first. Each gap is searched the way search_history searches, one search's worth of results split across the gaps, grouped by gap.",
+  input_schema: {
+    type: "object" as const,
+    properties: { gaps: { type: "array", items: { type: "string" }, description: "What you're missing, one short description per item, most important first" } },
+    required: ["gaps"],
+  },
+};
+
+/**
+ * The recall tool: each gap through this turn's search_history function, results grouped by gap. The whole result is one
+ * search's worth of units (`units`, the profile's searchResults) split across the gaps, so it fits wherever a search
+ * does: at most `units` gaps, the first ones taking any extra unit. Gaps past that are named so the model can ask again.
+ */
+export function recall(search: (query: string, limit: number) => string, gaps: unknown, units: number): string {
+  const list = (Array.isArray(gaps) ? gaps : [gaps]).map((g) => (typeof g === "string" ? g.trim() : "")).filter(Boolean);
+  if (!list.length) return "No gaps given: pass a list of what you're missing.";
+  const cap = Math.max(1, units);
+  const taken = list.slice(0, cap);
+  const searched = taken.map((gap, i) => `Gap: ${gap}\n${search(gap, Math.floor(cap / taken.length) + (i < cap % taken.length ? 1 : 0))}`);
+  const skipped = list.slice(cap);
+  if (skipped.length) searched.push(`Not searched (${cap} ${cap === 1 ? "gap" : "gaps"} a call): ${skipped.join("; ")}`);
+  return searched.join("\n\n");
+}
+
 export interface MessagePromptInput extends Omit<BuildPacketInput, "code"> {
   system: string;
   /** The user's files (/home and /repos), for search_files and the block form's Code section. */
@@ -149,15 +177,18 @@ export function systemPrompt({ tools, today, notes = [] }: SystemPromptInput): s
 }
 
 /** The lookup tools every entry point offers the model, besides search_files (which needs the user's files). */
-export const LOOKUP_TOOLS = [SEARCH_TOOL, REGISTERS_TOOL, RESOLVE_TOOL];
+export const LOOKUP_TOOLS = [SEARCH_TOOL, RECALL_TOOL, REGISTERS_TOOL, RESOLVE_TOOL];
 
 /** This turn's lookup tools. Each reads the same turn the packet builder read, so a rerun in the same turn returns identical text. */
 export interface TurnLookups {
   /**
    * search_history. The prefetched call came from it, so the model running the same query again gets the same text.
    * It leaves out the turns that ride along raw, since the model already has them word for word.
+   * `limit` (default the profile's searchResults) is for recall, which splits one search's units across its gaps.
    */
-  search: (query: string) => string;
+  search: (query: string, limit?: number) => string;
+  /** recall: each gap through this turn's search, one search's worth of units split across the gaps. */
+  recall: (gaps: unknown) => string;
   /** read_registers: this turn's registers, as the packet builder holds them. */
   registers: (kind?: string) => string;
   /** resolve_reference: what the resolver makes of a message (the current one by default), as the packet's line says it. */
@@ -172,11 +203,13 @@ export interface TurnLookups {
  */
 export function turnLookups(input: Omit<BuildPacketInput, "code">, view?: TurnView, index?: FileIndex): TurnLookups {
   const at = () => (view ??= turnView(input));
+  const search = (query: string, limit = input.profile.searchResults) => {
+    const { current, recentStart } = at();
+    return searchHistory(input.history, query, { ...input.profile, searchResults: limit }, input.embed, current && { sessionId: current.id, from: recentStart });
+  };
   return {
-    search: (query) => {
-      const { current, recentStart } = at();
-      return searchHistory(input.history, query, input.profile, input.embed, current && { sessionId: current.id, from: recentStart });
-    },
+    search,
+    recall: (gaps) => recall(search, gaps, input.profile.searchResults),
     registers: (kind) => readRegisters(at(), input.history, input.profile.packetTokens, kind),
     resolve: (message) => resolveReference(at(), message ?? input.message),
     files: (query) => searchFiles(index, query, input.profile),
@@ -187,6 +220,7 @@ export function turnLookups(input: Omit<BuildPacketInput, "code">, view?: TurnVi
 export function runLookup(name: string, input: Record<string, unknown>, lookups: Partial<TurnLookups>): string | undefined {
   const text = (key: string) => (typeof input[key] === "string" && input[key] ? (input[key] as string) : undefined);
   if (name === SEARCH_TOOL.name) return lookups.search?.(text("query") ?? "");
+  if (name === RECALL_TOOL.name) return lookups.recall?.(input.gaps);
   if (name === REGISTERS_TOOL.name) return lookups.registers?.(text("kind"));
   if (name === RESOLVE_TOOL.name) return lookups.resolve?.(text("message"));
   return undefined;

@@ -75,8 +75,8 @@ const offline = (async () => {
  * bash, search_files and any unknown name go to the web chat's runTool over this question's disk.
  */
 export async function runReaderTool(name: string, input: Record<string, unknown>, ctx: { lookups: () => Partial<TurnLookups>; disk: () => Disk; profile: Profile }): Promise<{ output: string; isError: boolean }> {
-  // search_history, read_registers and resolve_reference: core's dispatch over this question's lookups, as the web chat runs them.
-  if (["search_history", "read_registers", "resolve_reference"].includes(name)) {
+  // search_history, recall, read_registers and resolve_reference: core's dispatch over this question's lookups, as the web chat runs them.
+  if (["search_history", "recall", "read_registers", "resolve_reference"].includes(name)) {
     const looked = runLookup(name, input, ctx.lookups());
     if (looked !== undefined) return { output: looked, isError: false };
   }

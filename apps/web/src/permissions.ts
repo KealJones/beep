@@ -27,7 +27,7 @@ export const PRESETS: Record<Preset, string> = {
 
 export const TOOL_NAMES: Record<string, string> = {
   bash: "Shell (files in this browser)",
-  search_history: "Search past chats",
+  search_history: "Search past chats (and recall)",
   read_registers: "Read rules, open offers and corrections from past chats",
   resolve_reference: "Check what a follow-up like \"go\" points at",
   search_files: "Search your files (/home and /repos)",
@@ -70,6 +70,8 @@ export const PERSISTS = ["github_write", "remember"];
 
 /** Whether one tool call may run, must be asked about, or is refused. */
 export function decide(p: Permissions, tool: string, input: Record<string, unknown> = {}): Rule {
+  // recall is several past-chat searches in one call, so search_history's rule covers it.
+  if (tool === "recall") tool = "search_history";
   if (READS_HISTORY.includes(tool) && !p.tools[tool]) return decide(p, "search_history");
   const site = tool === "web_fetch" ? siteRule(p, siteOf(String(input.url ?? ""))) : undefined;
   if (site === "deny" || p.tools[tool] === "deny") return "deny";
@@ -81,6 +83,16 @@ export function decide(p: Permissions, tool: string, input: Record<string, unkno
   if (p.preset === "auto") return "allow";
   if (p.preset === "ask") return "ask";
   return risky(tool, input) ? "ask" : "allow";
+}
+
+/**
+ * What "Always allow" on an ask saves: a GitHub write only its own grant (one repo + branch or action), a site its site,
+ * anything else its tool's rule (recall asks as search_history, so it saves that).
+ */
+export function remember(p: Permissions, ask: { tool: string; site?: string; grant?: string }) {
+  if (ask.grant) p.grants = [...new Set([...(p.grants ?? []), ask.grant])];
+  else if (ask.site) p.sites[ask.site] = "allow";
+  else p.tools[ask.tool] = "allow";
 }
 
 /** Pushes to these always ask, even under "Do whatever": the default branches, and gh-pages, which deploys a live site. */

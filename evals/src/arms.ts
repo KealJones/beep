@@ -3,7 +3,7 @@
 // tools (core's lookups among them), so `compaction` stays the classic approach and `compaction-search` is the fair comparison.
 
 import type Anthropic from "@anthropic-ai/sdk";
-import { LAST_ROUND_NOTE, messagePrompt, systemPrompt, turnLookups, withNote, estimateTokens, HISTORY_NOTICE, type Profile, type Session, type TurnLookups } from "@beep/core";
+import { LAST_ROUND_NOTE, messagePrompt, RECALL_HINT, systemPrompt, turnLookups, withNote, estimateTokens, HISTORY_NOTICE, type Profile, type Session, type TurnLookups } from "@beep/core";
 import { embedderFor } from "./embedder.ts";
 import type { Question } from "./longmemeval.ts";
 import { BilledError, costOf, type ModelClient, type ModelRequest } from "./model.ts";
@@ -58,8 +58,8 @@ export interface ArmResult {
  */
 export const readerSystem = (q: Question, tools: readonly { name: string }[]) => systemPrompt({ tools, today: q.date });
 
-export const SUMMARY_NOTE = (canSearch: boolean) =>
-  `Earlier chat history was summarized to fit, and the summary may leave details out.${canSearch ? " The search_history tool can reach all of it." : ""}`;
+export const SUMMARY_NOTE = (canSearch: boolean, recallHint = false) =>
+  `Earlier chat history was summarized to fit, and the summary may leave details out.${canSearch ? ` The search_history tool can reach all of it.${recallHint ? ` ${RECALL_HINT}` : ""}` : ""}`;
 
 /**
  * The reader's first message for an arm, exactly as sent. Compaction needs the model, so it isn't here. `lookups` are the
@@ -92,7 +92,7 @@ export function firstMessages(
     case "packet-tools":
       return firstMessages("packet", q, { ...profile, packetAs: "tools" });
     case "bare": {
-      const notice = HISTORY_NOTICE(q.sessions.map((s) => s.date ?? "").filter(Boolean).sort()[0] ?? "", profile.maxToolRounds > 0);
+      const notice = HISTORY_NOTICE(q.sessions.map((s) => s.date ?? "").filter(Boolean).sort()[0] ?? "", profile.maxToolRounds > 0, profile.recallHint);
       return { messages: [{ role: "user", content: `${notice}\n\n${q.question}` }], contextTokens: estimateTokens(notice) };
     }
   }
@@ -109,7 +109,7 @@ export async function runArm(arm: ArmName, q: Question, cfg: ArmConfig): Promise
       calls.push(...paid);
       const reader = arm === "compaction" ? { ...cfg, profile: { ...cfg.profile, maxToolRounds: 0 } } : cfg;
       // Told what the packet and bare arms are told: history was cut, and the tool (when there is one) reaches all of it.
-      const note = SUMMARY_NOTE(reader.profile.maxToolRounds > 0);
+      const note = SUMMARY_NOTE(reader.profile.maxToolRounds > 0, reader.profile.recallHint);
       return await readerLoop(reader, calls, [{ role: "user", content: `${note}\n\n${context}\n\n${q.question}` }], estimateTokens(`${note}\n\n${context}`), q);
     }
     const { messages, contextTokens, lookups } = firstMessages(arm, q, cfg.profile);

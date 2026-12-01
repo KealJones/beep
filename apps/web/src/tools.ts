@@ -1,12 +1,13 @@
 // The model's tools, after Squiggle's (github.com/KealJones/squiggle, app/src/tools/bash.js): one `bash` tool on
 // just-bash (a bash interpreter in TypeScript), with custom commands for what a shell in a browser can't do on its
-// own. Plus core's lookups (search_history, read_registers, resolve_reference: the ones the packet uses), search_files
-// (core's file search over /home and /repos), remember (core's interest notes) and Anthropic's own web search and fetch.
+// own. Plus core's lookups (search_history, recall, read_registers, resolve_reference: the ones the packet uses),
+// search_files (core's file search over /home and /repos), remember (core's interest notes) and Anthropic's own web
+// search and fetch.
 //
 // Files (workspace.ts): /home and /repos (git clones) are kept in this browser (IndexedDB) between chats; /tmp and
 // the rest live for the page. git and gh are Squiggle's (gitcli.js, ghcli.js) on isomorphic-git and Beep's GitHub sign-in.
 
-import { FileIndexCache, REMEMBER_TOOL, rememberResult, runLookup, searchFiles, searchHistory, type FileIndex, type FileSearchInput, type Embed, type Profile, type Session, type TurnLookups } from "@beep/core";
+import { FileIndexCache, recall, REMEMBER_TOOL, rememberResult, runLookup, searchFiles, searchHistory, type FileIndex, type FileSearchInput, type Embed, type Profile, type Session, type TurnLookups } from "@beep/core";
 import { calculate } from "./calc.ts";
 import * as GH from "./github.ts";
 import { runGit } from "./gitcli.js";
@@ -85,7 +86,7 @@ export interface ToolContext {
   /** Asks the user before a push to a branch that isn't agent/, a PR merge or a GitHub API write. Absent: those are refused. */
   approve?: (ask: ops.Ask) => Promise<boolean>;
   /** This turn's search_history (core's messagePrompt), so a prefetched call and the model's own agree word for word. */
-  search?: (query: string) => string;
+  search?: (query: string, limit?: number) => string;
   /** This turn's read_registers and resolve_reference (core's messagePrompt), so they read what the packet read. */
   registers?: TurnLookups["registers"];
   resolve?: TurnLookups["resolve"];
@@ -138,6 +139,10 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
     const query = String(input.query ?? "");
     return { output: ctx.search ? ctx.search(query) : searchHistory(ctx.history, query, ctx.profile, ctx.embed), isError: false, label: `searched past chats for “${query}”` };
   }
+  if (name === "recall") {
+    const search = ctx.search ?? ((query: string, limit: number) => searchHistory(ctx.history, query, { ...ctx.profile, searchResults: limit }, ctx.embed));
+    return { output: recall(search, input.gaps, ctx.profile.searchResults), isError: false, label: `recalled ${gapList(input.gaps)}` };
+  }
   if (name === "search_files") {
     const args = filesInput(input);
     // The index as the files are now, not as the turn began: a clone or edit earlier in the turn is searchable. With
@@ -156,6 +161,10 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
   if (name === REMEMBER_TOOL.name) return { ...rememberResult(input), label: `remembered “${input.topic ?? ""}: ${input.value ?? ""}”` };
   return { output: `No tool named ${name}.`, isError: true, label: name };
 }
+
+/** A recall call's gaps as one line: “a”, “b”. */
+export const gapList = (gaps: unknown) =>
+  (Array.isArray(gaps) ? gaps : [gaps]).filter((g) => typeof g === "string" && g.trim()).map((g) => `“${g}”`).join(", ") || "nothing";
 
 // ── The shell ────────────────────────────────────────────────────────────
 

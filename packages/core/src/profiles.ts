@@ -81,6 +81,11 @@ export interface Profile {
   gate: boolean;
   /** The fixed "this is a best guess" line. Tested on and off per model. */
   trustNote: boolean;
+  /**
+   * The history notice also says to call recall with everything missing before answering (RECALL_HINT). Off unless set:
+   * a nudge toward tools can multiply searches and tokens (the trust note did), so it waits for a dev-slice run.
+   */
+  recallHint?: boolean;
   /** The standing-rules register in the packet's head. On unless set false; the eval's packet-norules arm turns it off. */
   standingRules?: boolean;
   /** Searches the model may run per turn. 0 gives it no search tool. */

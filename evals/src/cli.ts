@@ -3,7 +3,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { Bm25, buildPacket, contentWords, estimateTokens, PROFILES, profileByName, searchHistory, splitIntoSegments, type Profile, type Segment } from "@beep/core";
+import { Bm25, buildPacket, contentWords, estimateTokens, PROFILES, profileByName, recall, searchHistory, splitIntoSegments, type Profile, type Segment } from "@beep/core";
 import { ARMS, DEFAULT_ARMS, firstMessages, readerSystem, type ArmName } from "./arms.ts";
 import { READER_TOOLS } from "./tools.ts";
 import { recallChart, type Series } from "./chart.ts";
@@ -281,14 +281,20 @@ function bm25Runs(questions: Question[], profile: Profile): RecallRun[] {
   });
 }
 
-/** The reader's real input: system prompt, tool definitions, packet and question, plus one search if it runs one. */
+/**
+ * The reader's real input: system prompt, tool definitions, packet and question, plus one lookup round if it runs one:
+ * the larger of a search_history call and a recall with as many gaps as it takes (one search's units, split), each on the question.
+ */
 function readerInput(q: Question, profile: Profile): { first: number; withSearch: number } {
-  const { messages } = firstMessages("packet", q, profile);
+  const { messages, lookups } = firstMessages("packet", q, profile);
   const text = messages.map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content))).join("\n");
   const tools = profile.maxToolRounds > 0 ? READER_TOOLS : [];
   const first = estimateTokens(readerSystem(q, tools) + (tools.length ? JSON.stringify(tools) : "") + text);
-  const search = profile.maxToolRounds > 0 ? estimateTokens(searchHistory(q.sessions, q.question, profile, embedderFor(profile))) + 50 : 0;
-  return { first, withSearch: first + search };
+  if (profile.maxToolRounds <= 0) return { first, withSearch: first };
+  const find = lookups?.search ?? ((query: string, limit = profile.searchResults) => searchHistory(q.sessions, query, { ...profile, searchResults: limit }, embedderFor(profile)));
+  const gaps = Array.from({ length: Math.max(1, profile.searchResults) }, () => q.question);
+  const lookup = Math.max(estimateTokens(find(q.question)), estimateTokens(recall(find, gaps, profile.searchResults)));
+  return { first, withSearch: first + lookup + 50 };
 }
 
 function recallReport(dev: Question[], profiles: Profile[]): { report: string; chart: string } {
@@ -413,7 +419,7 @@ function recallReport(dev: Question[], profiles: Profile[]): { report: string; c
     "",
     "System prompt, tool definitions, packet and question; then the same plus one search result. Room for the answer is kept out of the window.",
     "",
-    "| Profile | Context window | First call, mean | First call, largest | With one search, mean | With one search, largest | Fits with room to answer |",
+    "| Profile | Context window | First call, mean | First call, largest | With one lookup, mean | With one lookup, largest | Fits with room to answer |",
     "| --- | --- | --- | --- | --- | --- | --- |",
     ...input,
     "",

@@ -123,6 +123,11 @@ const rawSelect = $<HTMLSelectElement>("raw-turns");
 for (let n = 0; n <= PROFILE.rawTurns; n++) rawSelect.append(new Option(n === PROFILE.rawTurns ? `${n} (default)` : String(n), String(n)));
 rawSelect.value = localStorage.getItem("beep:raw-turns") ?? String(PROFILE.rawTurns);
 rawSelect.addEventListener("change", () => localStorage.setItem("beep:raw-turns", rawSelect.value));
+// The reviewer gate: off unless turned on here, since it costs extra calls.
+const reviewSelect = $<HTMLSelectElement>("review");
+reviewSelect.append(new Option("Off", ""), new Option("On", "on"));
+reviewSelect.value = localStorage.getItem("beep:review") ?? "";
+reviewSelect.addEventListener("change", () => localStorage.setItem("beep:review", reviewSelect.value));
 
 // Permissions: a preset, per-tool and per-site overrides, and the hourly spending cap.
 const RULES: Record<P.Rule, string> = { allow: "Allow", ask: "Ask", deny: "Block" };
@@ -202,10 +207,7 @@ const approver = (where: HTMLElement, signal?: AbortSignal) => (ask: Ask) =>
     const acts = el("div", "acts");
     const choose = (ok: boolean, always = false) => {
       if (always) {
-        // A GitHub write remembers only its own grant (one repo + branch or action), never the whole rule.
-        if (ask.grant) perms.grants = [...new Set([...(perms.grants ?? []), ask.grant])];
-        else if (ask.site) perms.sites[ask.site] = "allow";
-        else perms.tools[ask.tool] = "allow";
+        P.remember(perms, ask);
         savePerms();
         renderRules();
       }
@@ -1071,7 +1073,7 @@ async function reply(message: string, files: Attachment[], voice: boolean, apiKe
     const model = modelSelect.value;
     const today = dayLabel(new Date());
     const result = await sendTurn(history, message, {
-      apiKey, model, voice, rawTurns: Number(rawSelect.value), onStep, embed: await embedder(),
+      apiKey, model, voice, rawTurns: Number(rawSelect.value), onStep, embed: await embedder(), review: reviewSelect.value === "on",
       permissions: perms, approve: approver(log, signal), spend,
       extraSessions: T.threadSessions(threads), note: T.threadsNote(threads, today),
       attachments: files, mutedRules, notes: keptNotes(), signal,
@@ -1281,7 +1283,7 @@ async function threadReply(t: T.Thread, message: string, files: Attachment[], ap
   try {
     const wasWrapped = !!t.wrap;
     const { steps } = await T.sendThreadTurn(t, history, threads, message, {
-      apiKey, model: modelSelect.value, permissions: perms, approve: approver(threadLog), spend, attachments: files, mutedRules, notes: keptNotes(), embed: await embedder(),
+      apiKey, model: modelSelect.value, permissions: perms, approve: approver(threadLog), spend, attachments: files, mutedRules, notes: keptNotes(), embed: await embedder(), review: reviewSelect.value === "on",
       onStep: (steps) => live.update(steps),
     });
     if (steps.length) await Files.saveSteps(`${t.id}#${t.turns.length - 2}`, steps).catch(() => {});
