@@ -4,7 +4,7 @@
 
 import type Anthropic from "@anthropic-ai/sdk";
 import { runLookup, toolDefs, type Profile, type TurnLookups } from "@beep/core";
-import type { Disk } from "@beep/web/src/workspace.ts";
+import type { Disk } from "@beep/web/workspace";
 import * as git from "isomorphic-git";
 import { InMemoryFs } from "just-bash/browser";
 
@@ -82,7 +82,7 @@ export async function runReaderTool(name: string, input: Record<string, unknown>
   }
   if (STUBS[name]) return { output: notInEval(name), isError: true };
   // Loaded on the first shell call only, so recall and estimates don't load the web chat's shell.
-  const { runTool } = await import("@beep/web/src/tools.ts");
+  const { runTool } = await import("@beep/web/tools");
   const run = await runTool(name, input, { history: [], profile: ctx.profile, disk: ctx.disk(), store: EMPTY_STORE, fetch: offline }).catch((e) => ({ output: String(e?.message ?? e), isError: true }));
   return { output: run.output, isError: run.isError };
 }

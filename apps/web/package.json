@@ -8,7 +8,8 @@
     "./permissions": "./src/permissions.ts",
     "./github": "./src/github.ts",
     "./embedder": "./src/embedder.ts",
-    "./workspace": "./src/workspace.ts"
+    "./workspace": "./src/workspace.ts",
+    "./tools": "./src/tools.ts"
   },
   "scripts": {
     "dev": "vite",

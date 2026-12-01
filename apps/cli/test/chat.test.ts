@@ -8,8 +8,9 @@ import { once } from "node:events";
 import { PassThrough } from "node:stream";
 import * as git from "isomorphic-git";
 import { test } from "node:test";
-import { PREFETCH_ID, type Session } from "@beep/core";
-import { dayLabel, SYSTEM } from "@beep/web/chat";
+import { toolDefs, type Session } from "@beep/core";
+import { dayLabel } from "@beep/web/chat";
+import { PINNED_SYSTEM } from "../../web/test/pinned.ts";
 import { chat, folderDisk, visible, type ChatIO } from "../src/chat.ts";
 import { guardedFetch, localAddress } from "../src/fetch.ts";
 
@@ -47,16 +48,16 @@ test("--once runs the web chat's turn, prints the packet line and answer, and sa
   const r = run(["--once", "Does Biscuit still hate the vacuum?"], { dir, fetch: api.fetch });
   assert.equal(await r.done, 0);
 
-  // What went out is the web chat's request: its system prompt, its tools, the packet, then the search as a tool call.
+  // What went out is the web chat's request: its system prompt, its tools, and the packet as the block (#49's default).
   const body = api.bodies[0]!;
   assert.equal(body.model, "claude-sonnet-5-5");
-  assert.ok(body.system[0]!.text.startsWith(SYSTEM));
-  assert.deepEqual(body.tools.map((t) => t.name), ["bash", "search_history", "find_code", "web_search", "web_fetch"]);
-  assert.match(String(body.messages[0]!.content), /^<packet>/);
-  assert.deepEqual(body.messages.at(-2)!.content, [{ type: "tool_use", id: PREFETCH_ID, name: "search_history", input: { query: "Does Biscuit still hate the vacuum?" } }]);
+  // The web chat's system prompt (#47's core systemPrompt), pinned in the web tests.
+  assert.ok(body.system[0]!.text.startsWith(PINNED_SYSTEM));
+  assert.deepEqual(body.tools.map((t) => t.name), toolDefs("claude-sonnet-5-5").map((t) => t.name));
+  assert.match(String(body.messages[0]!.content), /^<packet>[\s\S]*Biscuit hates the vacuum[\s\S]*<\/packet>$/);
+  assert.deepEqual(body.messages.at(-1), { role: "user", content: "Does Biscuit still hate the vacuum?" });
 
-  assert.match(r.text(), /packet · \d+ tokens · 1 tool call · no turns sent raw/);
-  assert.match(r.text(), /searched past chats for “Does Biscuit still hate the vacuum\?”/);
+  assert.match(r.text(), /packet · \d+ tokens · no turns sent raw/);
   assert.match(r.text(), /\nProbably, yes\.\n/);
   assert.doesNotMatch(r.text(), /Biscuit hates the vacuum/, "the packet's contents only show with --packet");
 
@@ -64,11 +65,11 @@ test("--once runs the web chat's turn, prints the packet line and answer, and sa
   assert.deepEqual(history.at(-1), { id: today, date: today, turns: [{ role: "user", content: "Does Biscuit still hate the vacuum?" }, { role: "assistant", content: "Probably, yes." }] });
   const packet = read(dir, "packets.json")[`${today}#0`];
   assert.equal(packet.model, "claude-sonnet-5-5");
-  assert.equal(packet.prefetch[0].tool, "search_history");
+  assert.match(packet.text, /Biscuit hates the vacuum/);
   const record = read(dir, "turns/2026-11-30/001.json");
   assert.equal(record.message, "Does Biscuit still hate the vacuum?");
   assert.equal(record.answer, "Probably, yes.");
-  assert.match(record.prefetch[0].output, /Biscuit hates the vacuum/);
+  assert.match(record.packet, /Biscuit hates the vacuum/);
   assert.match(fs.readFileSync(path.join(dir, "days/2026-11-30.md"), "utf8"), /\*\*Beep\*\*\n\nProbably, yes\./);
   assert.deepEqual(read(dir, "synced.json"), { "2026/11/20 (Fri)": 2, [today]: 2 });
   assert.equal(read(dir, "spend.json").length, 1);
@@ -80,7 +81,8 @@ test("--packet shows the whole packet and what its lookups returned", async () =
   const r = run(["--once", "Does Biscuit still hate the vacuum?", "--packet"], { dir, fetch: fakeApi(say("Yes.")).fetch });
   assert.equal(await r.done, 0);
   assert.match(r.text(), /Earlier chat history \(since 2026\/11\/20 \(Fri\)\) was left out/);
-  assert.match(r.text(), /searched past chats for “Does Biscuit still hate the vacuum\?”\n    ### 2026\/11\/20 \(Fri\)[^\n]*\n    user: My dog Biscuit hates the vacuum\./);
+  // The block (#49's default) holds the search's find.
+  assert.match(r.text(), /Retrieved history, oldest first:\n    ### 2026\/11\/20 \(Fri\)[^\n]*\n    user: My dog Biscuit hates the vacuum\./);
 });
 
 test("a bash call that overwrites a file asks first; with no terminal it's refused and the refusal is saved", async () => {

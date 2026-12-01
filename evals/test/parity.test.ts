@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { NO_FILES, PROFILES, toolDefs, type Session } from "@beep/core";
-import { dayLabel, sendTurn } from "@beep/web/src/chat.ts";
+import { dayLabel, sendTurn } from "@beep/web/chat";
 import { runArm } from "../src/arms.ts";
 import { embedderFor } from "../src/embedder.ts";
 import type { Question } from "../src/longmemeval.ts";
