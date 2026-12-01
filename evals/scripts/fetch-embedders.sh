@@ -10,7 +10,13 @@ sums="$root/scripts/embedders.sha256"
 while read -r sha file; do
   name="${file%%--*}"; f="${file#*--}"
   dir="$root/data/models/$name"; mkdir -p "$dir"
-  [ -f "$dir/$f" ] || curl -fL --retry 3 -o "$dir/$f" "$mirror/$file" \
-    || curl -fL --retry 3 -o "$dir/$f" "https://huggingface.co/minishlab/$name/resolve/main/$f"
-  echo "$sha  $dir/$f" | sha256sum -c -
+  ok() { echo "$sha  $dir/$f" | sha256sum -c --status - ; }
+  # A file left by an interrupted download fails the check: fetch it again instead of keeping it.
+  if [ -f "$dir/$f" ] && ! ok; then echo "$name/$f is damaged (wrong checksum); downloading it again."; rm -f "$dir/$f"; fi
+  if [ ! -f "$dir/$f" ]; then
+    { curl -fL --retry 3 -o "$dir/$f.part" "$mirror/$file" \
+      || curl -fL --retry 3 -o "$dir/$f.part" "https://huggingface.co/minishlab/$name/resolve/main/$f"; } && mv "$dir/$f.part" "$dir/$f"
+  fi
+  ok || { echo "$name/$f still doesn't match its checksum after downloading." >&2; exit 1; }
+  echo "$name/$f: OK"
 done < "$sums"

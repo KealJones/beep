@@ -1,10 +1,11 @@
 // The whole harness with a stand-in model: what each arm's reader actually gets to see decides its score.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { estimateTokens, PROFILES, type Session } from "@beep/core";
+import { estimateTokens, LOOKUP_TOOLS, PROFILES, turnLookups, type Session } from "@beep/core";
 import type { Question } from "../src/longmemeval.ts";
 import { AnthropicModel, BilledError, type ModelClient, type ModelRequest, type ModelResponse } from "../src/model.ts";
-import { MAX_OUTPUT } from "../src/arms.ts";
+import { MAX_OUTPUT, readerSystem } from "../src/arms.ts";
+import { READER_TOOLS } from "../src/tools.ts";
 import { bootstrap, pairedTable, runEval, summarize, writeSummary, type Answer } from "../src/run.ts";
 import { EstimatingModel } from "../src/estimate.ts";
 import { mkdtempSync, readFileSync } from "node:fs";
@@ -125,17 +126,20 @@ test("a failed call counts as a wrong answer and is kept, never dropped, with wh
   assert.ok(rows[1]!.totalCost > 0);
 });
 
-test("every arm but classic compaction gets the same tools, and once searches run out it can only answer", async () => {
+test("every arm but classic compaction gets the web chat's tools, and once searches run out it can only answer", async () => {
   const model = new StandIn();
   for (const arm of ["full", "compaction-search", "packet", "bare"] as const) {
     model.calls = [];
     await runEval([question], { ...opts(model), arms: [arm] });
     const readers = model.calls.filter((c) => c.purpose === "reader");
-    assert.ok(readers.every((c) => c.tools?.[0]?.name === "search_history"), `${arm} reads with the search tool`);
+    // runTurn (#37) hands over its own copy of the list, so the tools are compared by value.
+    assert.ok(readers.every((c) => JSON.stringify(c.tools) === JSON.stringify(READER_TOOLS) && c.system === readerSystem(question, READER_TOOLS, PROFILES.claude)), `${arm} reads with the web chat's tools and prompt`);
+    // core's lookup tools are in it (search_files too, though LongMemEval has no files).
+    assert.ok(readers.every((c) => LOOKUP_TOOLS.every((t) => c.tools!.some((r) => r.name === t.name))), `${arm} gets core's lookup tools`);
   }
   model.calls = [];
   await runEval([question], { ...opts(model), arms: ["compaction"] });
-  assert.ok(model.calls.filter((c) => c.purpose === "reader").every((c) => !c.tools), "classic compaction has only its summary");
+  assert.ok(model.calls.filter((c) => c.purpose === "reader").every((c) => !c.tools && c.system === readerSystem(question, [], PROFILES.claude)), "classic compaction has only its summary, and a prompt that names no tools");
 
   // A reader that never stops searching: the last round keeps the tool defined but allows no more calls.
   const greedy = new (class extends StandIn {
@@ -152,8 +156,34 @@ test("every arm but classic compaction gets the same tools, and once searches ru
   const last = greedy.calls.filter((c) => c.purpose === "reader").at(-1)!;
   assert.equal(answer!.toolCalls, 2, "it searched as many times as the profile allows");
   assert.equal(last.toolChoice, "none");
-  assert.equal(last.tools?.[0]?.name, "search_history");
+  assert.deepEqual(last.tools, READER_TOOLS);
   assert.equal(answer!.error, undefined);
+});
+
+test("a reader's read_registers and resolve_reference calls get core's text for the question", async () => {
+  for (const arm of ["packet", "bare"] as const) {
+    const results: unknown[] = [];
+    const reader = new (class extends StandIn {
+      async complete(req: ModelRequest): Promise<ModelResponse> {
+        if (req.purpose === "reader" && !req.messages.some((m) => JSON.stringify(m.content).includes('"r1"'))) {
+          this.calls.push(req);
+          const calls = [
+            { id: "r1", name: "read_registers", input: { kind: "rules" } },
+            { id: "r2", name: "resolve_reference", input: { message: "go" } },
+          ];
+          return { text: "", toolCalls: calls, content: calls.map((c) => ({ type: "tool_use" as const, ...c })), usage: { input: 100, output: 10 }, latencyMs: 1 };
+        }
+        if (req.purpose === "reader") results.push(req.messages.at(-1)!.content);
+        return super.complete(req);
+      }
+    })();
+    await runEval([question], { ...opts(reader), arms: [arm] });
+    const core = turnLookups({ history: question.sessions, message: question.question, profile: opts(reader).profile });
+    assert.deepEqual(results[0], [
+      { type: "tool_result", tool_use_id: "r1", content: core.registers("rules") },
+      { type: "tool_result", tool_use_id: "r2", content: core.resolve("go") },
+    ], arm);
+  }
 });
 
 test("without tools, an arm only knows what its context holds: bare can't answer, the packet can", async () => {
@@ -198,7 +228,7 @@ test("a cut-off reader answer is an error that keeps what the cut-off call cost"
   assert.ok(a!.error);
   const reader = a!.calls.filter((c) => c.purpose === "reader");
   assert.equal(reader.length, 1);
-  assert.equal(reader[0]!.output, MAX_OUTPUT, "the billed output of the failed call is counted");
+  assert.equal(reader[0]!.output, opts(new StandIn()).profile.answerTokens, "the billed output of the failed call is counted");
   assert.ok(reader[0]!.cost > 0);
 });
 
@@ -210,11 +240,16 @@ test("a judge failure keeps the reader's answer and everything already paid for"
   assert.deepEqual(a!.calls.map((c) => c.purpose), ["reader", "judge"]);
 });
 
-test("every call gets the same generous output cap, so no arm's answers are cut short by a smaller one", async () => {
-  const model = new StandIn();
-  await runEval([question], { ...opts(model), arms: [...opts(model).arms] });
-  assert.ok(model.calls.length > 10);
-  assert.ok(model.calls.every((c) => c.maxTokens === MAX_OUTPUT));
+test("every arm's reader gets the app's answer cap (the profile's), and the summarizer and judge the generous one", async () => {
+  for (const profile of [opts(new StandIn()).profile, { ...opts(new StandIn()).profile, answerTokens: 600 }]) {
+    const model = new StandIn();
+    await runEval([question], { ...opts(model), profile, arms: [...opts(model).arms] });
+    assert.ok(model.calls.length > 10);
+    const readers = model.calls.filter((c) => c.purpose === "reader");
+    assert.ok(readers.length >= opts(model).arms.length);
+    assert.ok(readers.every((c) => c.maxTokens === profile.answerTokens));
+    assert.ok(model.calls.filter((c) => c.purpose !== "reader").every((c) => c.maxTokens === MAX_OUTPUT));
+  }
 });
 
 test("both compaction arms read one shared summary, so they differ only in the search tool", async () => {
@@ -249,7 +284,7 @@ test("with no tools, no arm is told about a search tool it doesn't have", async 
   await runEval([question], { ...noTools, arms: [...opts(model).arms] });
   const readers = model.calls.filter((c) => c.purpose === "reader");
   assert.ok(readers.length >= 5);
-  for (const c of readers) assert.doesNotMatch(allText(c), /search_history|use the tools/);
+  for (const c of readers) assert.doesNotMatch(allText(c) + c.system, /search_history|use the tools|tools:|bash|web search/);
 });
 
 test("the API client turns a cut-off or refused answer into an error that carries the billed usage", async () => {

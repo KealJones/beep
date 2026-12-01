@@ -8,6 +8,8 @@
   },
   "dependencies": {
     "@beep/core": "0.0.0",
-    "@beep/evals": "0.0.0"
+    "@beep/evals": "0.0.0",
+    "@beep/web": "0.0.0",
+    "isomorphic-git": "1.44.5"
   }
 }

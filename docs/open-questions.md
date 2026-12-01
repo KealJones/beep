@@ -39,7 +39,7 @@ What counts as a pass for each canary and test. Written by a person, not by the 
 
 ## Model keys and providers
 
-Which sign-in and key paths ship first, and which free providers to offer. See [research/model-providers.md](research/model-providers.md).
+Pasted keys ship first, for Claude and any OpenAI-compatible provider. Still open: OpenRouter's one-click sign-in, a hosted keyless demo, and which free provider to point new people at first. See [research/model-providers.md](research/model-providers.md).
 
 ## Tagline
 

@@ -81,6 +81,11 @@ export interface Profile {
   gate: boolean;
   /** The fixed "this is a best guess" line. Tested on and off per model. */
   trustNote: boolean;
+  /**
+   * The history notice also says to call recall with everything missing before answering (RECALL_HINT). Off unless set:
+   * a nudge toward tools can multiply searches and tokens (the trust note did), so it waits for a dev-slice run.
+   */
+  recallHint?: boolean;
   /** The standing-rules register in the packet's head. On unless set false; the eval's packet-norules arm turns it off. */
   standingRules?: boolean;
   /** Searches the model may run per turn. 0 gives it no search tool. */
@@ -94,10 +99,32 @@ export interface Profile {
   packetAs?: "block" | "tools";
   /** Units one search returns. */
   searchResults: number;
+  /** Ceiling on one search_files result, definitions and matches together. */
+  fileSearchTokens: number;
+  /** Most ranked places one search_files call returns, past its exact definitions. */
+  fileResults: number;
+  /**
+   * The model manages its own small window (Squiggle's AI-managed mode, core's turn.ts): told up front that its window
+   * is small, a budget line each round and a low-room note in tool results, the checkpoint tool, plan and done, and big
+   * tool outputs saved to a file. Every profile chains to a fresh context when a round won't fit; this adds the rest.
+   */
+  managed?: boolean;
+  /** With `managed`: one tool output bigger than this share of the window is saved whole and the model gets its start and end. */
+  outputShare?: number;
   /** Room kept for the model's answer, thinking included. */
   answerTokens: number;
   /** The compaction baseline folds history into a summary once the transcript passes this. */
   compactAt: number;
+  /**
+   * The reply names each message's topics as `area / thread` on a hidden last line, and the packet lists the names in
+   * use (topics.ts). Off when absent.
+   */
+  topics?: boolean;
+  /**
+   * With topics on: each name on that line carries a one-line status of where its thread stands, and after a long gap
+   * the packet gets a welcome back naming the open threads (topics.ts). Off when absent.
+   */
+  statuses?: boolean;
 }
 
 export const PROFILES = {
@@ -152,10 +179,20 @@ export const PROFILES = {
     // Off, as in the web chat: one setup for every entry point.
     trustNote: false,
     maxToolRounds: 3,
-    packetAs: "tools",
+    // Back to the block (Dec 1, 2026): as tool calls, the prefetched search carried only the search tool's top results,
+    // and accuracy dropped on both readers (Haiku 80% to 70%, LFM3 1.7B 50% to 33% on the dev slice).
+    packetAs: "block",
     searchResults: 3,
+    // search_files: a handful of places with three snippet lines each, about what three history units cost. Not tuned.
+    fileSearchTokens: 1500,
+    fileResults: 6,
+    // Off: a 200K window rarely fills in one turn, and Claude works through several steps in one context fine. Plan
+    // steps would cost a round trip each and drop the working context. Chaining still catches a turn that fills it.
+    managed: false,
     answerTokens: 4000,
     compactAt: 30_000,
+    topics: true,
+    statuses: true,
   },
   // LFM3 1.7B in the browser, with about 6K tokens of context to spend.
   smallLocal: {
@@ -199,10 +236,19 @@ export const PROFILES = {
     gate: true,
     trustNote: true,
     maxToolRounds: 1,
-    packetAs: "tools",
+    // Back to the block (Dec 1, 2026): as tool calls, the prefetched search carried only the search tool's top results,
+    // and accuracy dropped on both readers (Haiku 80% to 70%, LFM3 1.7B 50% to 33% on the dev slice).
+    packetAs: "block",
     searchResults: 1,
+    // One good search beats several greps in a 6K window: a few places, kept short. Not tuned.
+    fileSearchTokens: 500,
+    fileResults: 3,
+    managed: true,
+    // A quarter of 6K: one `git show` of a big file can't take the window, and four results still fit beside the packet.
+    outputShare: 0.25,
     answerTokens: 600,
     compactAt: 2500,
+    // Topics and statuses off: a 1.7B model writing the hidden line is untested, and the list would spend its small budget.
   },
 } satisfies Record<string, Profile>;
 
