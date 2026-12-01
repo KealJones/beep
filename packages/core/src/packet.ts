@@ -283,7 +283,7 @@ export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(i
   // Embedding recall: BM25 scores shared words only, so "how many siblings do I have" never ranks "I bought my sister
   // a necklace". The user turns reading closest to the message by cosine come in too, up to embedRecall.k of them over its floor,
   // and only when the BM25 units found something (evals/loop/embed-recall.ts: on dev +8.5 all-evidence on claude for about 400 tokens).
-  // shortcut: embeds every user turn on every message; cache turn vectors if long histories get slow.
+  // Every user turn is embedded once: fileEmbedder caches per text, so later messages pay only the cosines.
   if (gateOpen && embed && profile.embedRecall && (chosen.length || pointed.length)) {
     const q = embed(resolution.query);
     const covered = (sid: string, t: number) => [...chosen, ...pointed].some((c) => c.segment.sessionId === sid && t >= c.segment.start && t <= c.segment.end);

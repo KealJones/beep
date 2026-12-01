@@ -2,7 +2,8 @@
 // cosine bring in evidence BM25 misses? "How many siblings do I have" shares no word with "I bought my sister a
 // necklace". The real builder with embedRecall off and on, all-evidence recall and packet size. Free, no model calls.
 //
-//   node --experimental-strip-types --no-warnings evals/loop/embed-recall.ts [--split held-out]
+//   node --max-old-space-size=8192 --experimental-strip-types --no-warnings evals/loop/embed-recall.ts [--split held-out]
+//   (the embedder caches every turn it has seen, so held-out needs the bigger heap)
 //
 // How the settings were picked, on dev only (47 answerable questions, top k user turns not already in the packet):
 // whole-turn cosine beat best-sentence cosine at every k on both profiles (sentence level brings in short off-topic
@@ -31,7 +32,8 @@ for (const profile of [PROFILES.claude, PROFILES.smallLocal] as Profile[]) {
   const embed = embedderFor(profile);
   const off: Profile = { ...profile, embedRecall: undefined };
   let a = 0, b = 0, gained = 0, lost = 0, multi = 0, ta = 0, tb = 0;
-  for (const q of questions) {
+  for (const [i, q] of questions.entries()) {
+    if (i % 25 === 0) console.error(`${profile.name} ${i}/${questions.length}`);
     const build = (p: Profile) => buildPacket({ history: q.sessions, message: q.question, profile: p, currentSessionId: q.current, embed });
     const [x, y] = [build(off), build(profile)];
     const [cx, cy] = [packetRecall(q, x, profile.segmentTokens).complete, packetRecall(q, y, profile.segmentTokens).complete];
