@@ -3,7 +3,7 @@
 // tool, so `compaction` stays the classic approach and `compaction-search` is the fair comparison.
 
 import type Anthropic from "@anthropic-ai/sdk";
-import { messagePrompt, runTurn, searchHistory, estimateTokens, HISTORY_NOTICE, SEARCH_TOOL as CORE_SEARCH_TOOL, type Msg, type Profile, type ReplyBlock, type Session, type ToolDef } from "@beep/core";
+import { messagePrompt, runTurn, searchHistory, estimateTokens, HISTORY_NOTICE, SEARCH_TOOL as CORE_SEARCH_TOOL, type Msg, type Profile, type Provider, type ReplyBlock, type Session, type ToolDef } from "@beep/core";
 import { embedderFor } from "./embedder.ts";
 import type { Question } from "./longmemeval.ts";
 import { BilledError, costOf, type ModelClient, type ModelRequest } from "./model.ts";
@@ -21,6 +21,11 @@ export const MAX_OUTPUT = 16_000;
 export interface ArmConfig {
   model: ModelClient;
   reader: string;
+  /**
+   * The reader as a core provider, called the way the web chat calls one (runModel): LFM3 on a local server through
+   * core's localProvider (`--backend local`). Left out, the reader is `model`. The summarizer and judge are always `model`.
+   */
+  provider?: Provider;
   profile: Profile;
   /** Which repeat this is. Real models vary run to run; the subagent backend keys answers by it. */
   seed?: number;
@@ -49,6 +54,8 @@ export interface ArmResult {
   /** Tokens of context the reader saw on its first call: the history, summary or packet. */
   contextTokens: number;
   toolCalls: number;
+  /** Fresh contexts the reader's turn started for room (core's runTurn). */
+  chains?: number;
 }
 
 export const SYSTEM =
@@ -70,7 +77,7 @@ export function firstMessages(
   arm: Exclude<ArmName, "compaction" | "compaction-search">,
   q: Question,
   profile: Profile,
-): { messages: Anthropic.MessageParam[]; contextTokens: number; search?: (query: string) => string } {
+): { messages: Anthropic.MessageParam[]; contextTokens: number; search?: (query: string) => string; prefetch?: number } {
   switch (arm) {
     case "full": {
       const context = renderChats(q.sessions);
@@ -80,7 +87,9 @@ export function firstMessages(
       // core's messagePrompt with the profile as is: exactly what the web chat sends, which builds a packet on every
       // message (no switchAt fallback to the whole chat) and makes its lookups real tool calls.
       const { tokens, prompt, search } = messagePrompt({ system: SYSTEM, history: q.sessions, message: q.question, sendAs: ask(q), profile, embed: embedderFor(profile) });
-      return { messages: [...prompt.messages, ...prompt.prefetch] as Anthropic.MessageParam[], contextTokens: tokens, search };
+      // `prefetch`: how many of the messages at the end are the prefetched calls, which runTurn gets apart, as in the app,
+      // so a fresh context can leave them out when they don't fit.
+      return { messages: [...prompt.messages, ...prompt.prefetch] as Anthropic.MessageParam[], contextTokens: tokens, search, prefetch: prompt.prefetch.length };
     }
     // Ablations: the same packet with one part of its head left out. The builder drops it, so the freed tokens go back to the budget.
     case "packet-notrust":
@@ -111,9 +120,9 @@ export async function runArm(arm: ArmName, q: Question, cfg: ArmConfig): Promise
       const note = SUMMARY_NOTE(reader.profile.maxToolRounds > 0);
       return await readerLoop(reader, calls, [{ role: "user", content: `${note}\n\n${context}\n\n${ask(q)}` }], estimateTokens(`${note}\n\n${context}`), q, undefined, false);
     }
-    const { messages, contextTokens, search } = firstMessages(arm, q, cfg.profile);
+    const { messages, contextTokens, search, prefetch } = firstMessages(arm, q, cfg.profile);
     // `full` is the goal post with the whole history, so it isn't held to the profile's window.
-    return await readerLoop(cfg, calls, messages, contextTokens, q, search, arm !== "full");
+    return await readerLoop(cfg, calls, messages, contextTokens, q, search, arm !== "full", prefetch);
   } catch (err) {
     // Calls made before the failure were still paid for, so they go with the error. A new error each time,
     // since a shared summary's failure reaches two arms.
@@ -151,20 +160,33 @@ function summarize(q: Question, cfg: ArmConfig): Promise<{ context: string; call
  * holds it to the profile's window, so a round that won't fit carries on in a fresh context as in the app; the
  * `full` and compaction arms aren't, since what they measure is a reader that has the whole history or the summary.
  */
-async function readerLoop(cfg: ArmConfig, calls: Call[], messages: Anthropic.MessageParam[], contextTokens: number, q: Question, search?: (query: string) => string, windowed = true): Promise<ArmResult> {
+async function readerLoop(cfg: ArmConfig, calls: Call[], messages: Anthropic.MessageParam[], contextTokens: number, q: Question, search?: (query: string) => string, windowed = true, prefetch = 0): Promise<ArmResult> {
   const { maxToolRounds } = cfg.profile;
   // Once searches run out the tool stays defined, since earlier turns use it, but the model can only answer.
   // A tool_use already in the messages (a prefetched lookup) needs the tool defined even with no searches left.
   const defined = maxToolRounds > 0 || messages.some((m) => typeof m.content !== "string" && m.content.some((b) => b.type === "tool_use"));
   const run = search ?? ((query: string) => searchHistory(q.sessions, query, cfg.profile, embedderFor(cfg.profile)));
+  const provider = cfg.provider;
   const out = await runTurn({
     profile: windowed ? cfg.profile : { ...cfg.profile, contextWindow: Infinity },
     system: SYSTEM,
-    messages: messages as Msg[],
+    messages: messages.slice(0, messages.length - prefetch) as Msg[],
+    prefetch: messages.slice(messages.length - prefetch) as Msg[],
     request: ask(q),
     tools: () => (defined ? [CORE_SEARCH_TOOL as ToolDef] : []),
     maxRounds: maxToolRounds,
+    // As the web chat's runModel passes them: the provider's own count and call.
+    ...(provider?.count ? { count: (req) => provider.count!({ model: cfg.reader, ...req }) } : {}),
     async call(req) {
+      if (provider) {
+        const started = Date.now();
+        const reply = await provider.call({ model: cfg.reader, system: req.system, maxTokens: req.maxTokens, messages: req.messages, ...(req.tools ? { tools: req.tools } : {}), ...(req.toolChoice ? { toolChoice: req.toolChoice } : {}) });
+        const usage = { input: Number(reply.usage?.input_tokens ?? 0), output: Number(reply.usage?.output_tokens ?? 0) };
+        // A local model costs nothing; a reply cut off at the answer cap is an error, as on the API.
+        calls.push({ purpose: "reader", model: cfg.reader, ...usage, cost: provider.metered ? costOf(cfg.reader, usage) : 0, latencyMs: Date.now() - started });
+        if (reply.stop_reason === "max_tokens") throw new BilledError(`${cfg.reader} ran out of output tokens (${req.maxTokens}) before answering`, usage, Date.now() - started);
+        return reply;
+      }
       const res = await call(cfg, calls, {
         model: cfg.reader,
         system: req.system,
@@ -178,7 +200,7 @@ async function readerLoop(cfg: ArmConfig, calls: Call[], messages: Anthropic.Mes
     },
     runTool: async (c) => (c.name === SEARCH_TOOL.name ? { output: run(String(c.input.query ?? "")) } : { output: `No tool named ${c.name}.`, isError: true }),
   });
-  return { answer: out.answer.trim(), calls, contextTokens, toolCalls: out.toolCalls };
+  return { answer: out.answer.trim(), calls, contextTokens, toolCalls: out.toolCalls, chains: out.chains };
 }
 
 async function call(cfg: ArmConfig, calls: Call[], req: ModelRequest) {

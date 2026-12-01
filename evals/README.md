@@ -32,13 +32,21 @@ End-to-end evals have to match the app, or they measure something nobody runs. T
 
 - **System prompt:** the reader gets `arms.ts`' `SYSTEM`, not the web chat's, which also describes its bash shell and web tools and asks for a texting tone.
 - **Tools:** the reader is offered `search_history` only. The web chat also offers `bash`, `find_code`, `web_search` and `web_fetch`. LongMemEval has no files, so the app wouldn't prefetch `find_code` here either.
-- **Model:** the reader defaults to Claude Haiku 5.5; the web chat lets you pick, Sonnet first.
+- **Model:** the reader defaults to Claude Haiku 5.5; the web chat lets you pick, Sonnet first. `--backend local` runs LFM3 1.7B, the on-device model (below).
 - **Rounds:** the reader and the web chat run the same loop, core's `runTurn` (retries, the forced last round with `LAST_ROUND_NOTE`, fresh contexts when a round won't fit, and on small-local the checkpoint, plan and done tools, the budget line and the up-front note). The one setting that differs: the reader gets the profile's `maxToolRounds` searches per context (3 on claude, 1 on small-local); the web chat has no round cap (only its hourly spending cap, the stop button and the cap of 4 fresh contexts a turn).
-- **Window:** `packet` and `bare` readers are held to the profile's window, so a round that won't fit carries on in a fresh context as in the app. `full` and the compaction arms aren't: they're the goal posts, a reader with the whole history or the summary. The reader's window is counted with core's estimate (about 3.5 characters a token); the web chat counts the on-device model's real tokens.
+- **Window:** `packet` and `bare` readers are held to the profile's window, so a round that won't fit carries on in a fresh context as in the app. `full` and the compaction arms aren't: they're the goal posts, a reader with the whole history or the summary. A Claude reader's window is counted with core's estimate (about 3.5 characters a token), as the web chat counts Claude's; the LFM3 reader counts the model's real tokens, as the web chat does on the device. The prefetched calls go to `runTurn` apart from the message, as in the app, so a fresh context can leave them out when they don't fit.
 - **Big outputs:** on small-local the app saves a tool output over a quarter of the window to `/tmp/out/<n>.txt` in its shell and gives the model the start, the end and the path. The reader has no shell, so the same cut leaves the middle out instead. A `search_history` result on small-local is one unit of at most 400 tokens, so it never reaches the cut.
 - **The last reply's calls:** the app sends the previous reply's call log as a `recent_calls` call. LongMemEval questions have no earlier tool calls, so the reader never gets one.
 - **Providers:** the reader is Claude through the Anthropic SDK. The web chat can also run any OpenAI-compatible provider (core's `providers.ts`), with web search and fetch off and a system prompt that says so. No eval runs that path yet; its request mapping is covered by unit tests only.
-- **On-device model:** the web chat can run LFM3 1.7B in the browser through Tilde (core's `localProvider`). The evals can't: Tilde needs WebGPU, Node has none, and headless Chrome's software WebGPU writes about one token every 80 seconds. What they could run is the same prompt text: core's `toLFM3` renders the request exactly as LFM3's chat template does, and `fromLFM3` reads the reply, so a reader that sends that text to llama.cpp's `/completion` with the same GGUF would see what the app's model sees, on llama.cpp's kernels instead of Tilde's (Tilde matches llama.cpp's top 5 and greedy tokens on its checks). Not built.
+- **On-device model (`--backend local`):** the web chat runs LFM3 1.7B in the browser through Tilde, which needs WebGPU (Node has none). The eval reader is the same core provider, `localProvider`: core's `toLFM3` renders the prompt, `fromLFM3` reads the calls, and the window check, the cut-off rule and the tools-off retry are core's. Only the token generator is swapped for a local server, sent core's prompt text with no server-side template, the app's GGUF (pinned revision, checked by sha256), the small-local profile and Tilde's sampling (the GGUF's temperature 0.1, top-k 50, repeat penalty 1.1 over the last 64 tokens, top-p 1, no min-p, in Tilde's order: penalty, top-k, temperature). What still differs:
+  - **Kernels:** llama.cpp's (CPU, or Metal on a Mac) instead of Tilde's WebGPU ones. Tilde matches llama.cpp's top 5 and greedy tokens on its checks, so the logits agree to rounding, not bit for bit.
+  - **Not greedy:** temperature 0.1, as the app samples, so two runs of a question can differ. Use `--repeats` for intervals that cover it.
+  - **Window:** core holds every call to 6,000 tokens, as the app loads Tilde. llama.cpp rounds its own slot up to 6,144, and Ollama and LM Studio load at 8,192 (below), but no call reaches past 6,000.
+  - **No snapshot:** Tilde's `snapshotAt` keeps the model's state at the end of each prompt so the next round reads only new tokens. The servers' prompt caches do the same job; it changes speed, not output.
+  - **llama.cpp:** the closest match. Counts with `/tokenize` (the model's tokenizer, special tokens parsed as Tilde parses them) and sends those token ids to `/completion`, so the count is the prompt. Sampling is set field by field, other samplers off.
+  - **Ollama:** no tokenize endpoint, so a prompt is counted by a one-token call's `prompt_eval_count` (the real call after it reuses the cache). That assumes the count covers the whole prompt, cached part included; a count too small to be the whole prompt stops the run with an error instead of passing a wrong window. Loaded at 8,192 so a too-long prompt is counted, not cut, before core rejects it. Ollama's own sampler runs top-k, temperature, top-p, min-p in its order, and its newer engine may ignore `repeat_penalty`. Checked only against a fake server here, not a real Ollama.
+  - **LM Studio:** `/v1/completions` applies no prompt template (LM Studio's docs). No tokenize endpoint either, so it counts with a one-token completion's `usage.prompt_tokens`. `min_p` isn't a documented field (it's sent as 0; if ignored, LM Studio's own default applies) and `repeat_last_n` can't be set (its default is 64). Checked only against a fake server here, not a real LM Studio.
+  - **Arms:** only `packet`, its variants and `bare` run locally. `full` and compaction are goal posts with more history than 6K holds.
 - **Code lookup:** `loop/code-pathline.ts --packet` runs `messagePrompt` like the app. Its default mode scores `lookupSymbols` alone at the block shape: a unit test of that piece, not what the app sends.
 
 ## Metrics
@@ -143,6 +151,51 @@ The loader sorts each question's chats by date before anything else sees them, s
 
 - **On a Claude plan (`--backend subagent`, the default):** each reader and judge prompt is written to `pending/` in the run's folder (default `evals/results/smoke/<profile>/`). A subagent answers each one from that file alone into `answers/` under the same name, and the same command run again picks the answers up: first the readers, then the judge, then the summary. Use it for iteration. It needs `--no-tools`, since a file can't run a search, and refuses to start without it. Its `pending/` prompts hold the gold answers, so git ignores them. Token counts are estimates of the prompt alone, and cost and latency don't compare with API runs.
 - **On the API (`--backend api`):** needs `ANTHROPIC_API_KEY` and refuses to start if the estimate passes `--max-cost` (default $5). During the run it stops starting new answers once real spending reaches the same cap; answers already running finish, so it can go over by a few, and the summary says so if it stopped early. Use it for headline numbers.
+
+### LFM3 1.7B as the reader (free, local)
+
+`--backend local` runs the on-device model as the reader on your machine: LFM3 1.7B, the app's exact file, through core's `localProvider` as in the app (see the differences list above for what still can't match). The reader is free. The judge is still Claude Opus on the API (about $0.002 a question), capped by `--max-cost`; `--judge-backend none` keeps the answers in `answers.jsonl` without judging, for free. One answer at a time, as on the device. On small-local, `--profile` defaults to small-local with this backend.
+
+Once, on a Mac (Node 22.6 or later):
+
+```
+npm ci
+evals/scripts/fetch-longmemeval.sh
+evals/scripts/fetch-embedders.sh
+evals/scripts/fetch-lfm3.sh                 # the app's GGUF, 1.05 GB, checked by size and sha256
+export ANTHROPIC_API_KEY=...                # for the judge only; or add --judge-backend none
+```
+
+**Ollama** (the Ollama app running):
+
+```
+evals/scripts/lfm3-ollama.sh                # imports the file as lfm3-beep: no library tag, no template, num_ctx 8192
+npm run cli -- eval run --backend local --local-api ollama --profile small-local --arms packet,packet-block --split dev --limit 50 --max-cost 0.50
+```
+
+**LM Studio:** import the file, load it at 8,192 tokens under the name the eval asks for, and start the server (or do the same in the app: My Models, then load with Context Length 8192 and the API identifier `lfm3-beep`, then Developer, Start Server).
+
+```
+lms import evals/data/lfm3/LFM3-1.7B-QAD-Q4_0.gguf
+lms ls                                      # the model's key
+lms load <that key> --context-length 8192 --identifier lfm3-beep
+lms server start
+npm run cli -- eval run --backend local --local-api lmstudio --profile small-local --arms packet,packet-block --split dev --limit 50 --max-cost 0.50
+```
+
+**llama.cpp,** the closest match to the app and what GitHub Actions runs:
+
+```
+brew install llama.cpp
+evals/scripts/lfm3-server.sh                # leave it running: Metal, 6,000-token window, one slot, port 8080
+npm run cli -- eval run --backend local --local-api llamacpp --profile small-local --arms packet,packet-block --split dev --limit 50 --max-cost 0.50
+```
+
+`--local-url` points at another host or port, and `--local-model` at another name. Ollama and LM Studio load at 8,192, not 6,000, because neither has a tokenize endpoint: the eval counts a prompt by reading it, and a server loaded at 6,000 would cut a long prompt before it was counted. Core still holds every call to 6,000. All three need a build that runs LFM3 (llama.cpp b12902 does); if loading fails on an unknown architecture, update the app.
+
+The summary adds each arm's reader time per answer and how many fresh contexts it started. On a 2-core Linux container (CPU only) an answer took about 27 seconds (prompts read at about 130 tokens a second, answers written at about 15), so 50 questions on two arms is about 45 minutes there; a Mac with Metal is faster.
+
+**In GitHub Actions:** the **Evals (LFM3, local)** workflow ([evals-lfm3.yml](../.github/workflows/evals-lfm3.yml)) builds llama.cpp on the runner's CPU (cached after the first run), fetches the same file and runs the same command with `--local-api llamacpp`. Inputs: arms (default `packet,packet-block`), question count (default 50), split, judge, judge backend and max cost (default $0.50). It uploads the same summary and answers as the paid workflow.
 
 ### The paid run in GitHub Actions
 

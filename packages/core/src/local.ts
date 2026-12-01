@@ -13,8 +13,8 @@ export interface LocalModel {
     prompt: string,
     o: { maxTokens: number; snapshotAt?: number; signal?: AbortSignal; onToken?: (text: string) => void },
   ): Promise<string>;
-  /** The prompt as the items the model reads (token ids). */
-  items(prompt: string): unknown[];
+  /** The prompt as the items the model reads (token ids). The eval reader's llama.cpp, Ollama and LM Studio stand-ins count over HTTP, so it may be async. */
+  items(prompt: string): unknown[] | Promise<unknown[]>;
   model: { ctx: number };
 }
 
@@ -155,7 +155,7 @@ export function localProvider(name: string, load: () => Promise<LocalModel>, { p
       return run;
     },
     async count(req) {
-      return (await load()).items(toLFM3(req)).length;
+      return (await (await load()).items(toLFM3(req))).length;
     },
   };
 }
@@ -176,7 +176,7 @@ async function answer(name: string, llm: LocalModel, req: ModelCall, profile?: s
 }
 
 async function generate(name: string, llm: LocalModel, req: ModelCall, prompt: string, profile?: string): Promise<ModelReply> {
-  const n = llm.items(prompt).length;
+  const n = (await llm.items(prompt)).length;
   const room = llm.model.ctx - n;
   // A ContextFullError, so core's turn loop carries on in a fresh context when its own count fell short.
   if (room < 16) throw new ContextFullError(tooBig(name, n, llm.model.ctx, req, profile), n, llm.model.ctx);
@@ -187,7 +187,8 @@ async function generate(name: string, llm: LocalModel, req: ModelCall, prompt: s
     // snapshotAt: the next round of this turn starts with this whole prompt, so the model picks up from here.
     text = await llm.generate(prompt, { maxTokens, snapshotAt: n - 1, signal: req.signal, onToken: () => void out++ });
   } catch (err) {
-    if ((err as Error)?.name === "AbortError") throw err;
+    // A model that only finds out while reading that the prompt is too big (a server's own window) says so, and the turn carries on fresh.
+    if ((err as Error)?.name === "AbortError" || err instanceof ContextFullError) throw err;
     throw new Error(`${name} stopped: ${err instanceof Error ? err.message : String(err)}`);
   }
   if (req.signal?.aborted) throw new DOMException("Aborted", "AbortError");
