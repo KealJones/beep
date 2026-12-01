@@ -5,7 +5,7 @@
 // "Wrap up" writes a short record of what was decided and done, which shows in the main chat and joins its packets.
 // Threads never wrapped up are listed in every main-chat packet as loose ends.
 
-import { messagePrompt, type Session, type Turn } from "@beep/core";
+import { messagePrompt, withToday, type Session, type Turn } from "@beep/core";
 import { attachedNote, dayLabel, PROFILE, runModel, SYSTEM, trimSteps, turnProfile, withAttachments, type TurnOptions, type Step } from "./chat.ts";
 import { codeIndex } from "./tools.ts";
 
@@ -64,11 +64,13 @@ function forkContext(t: Thread, history: Session[]): string {
 }
 
 const threadSystem = (t: Thread, today: string, history: Session[] = []) =>
-  `${SYSTEM}\n\nThis is a side thread the user branched off one message in the main chat, to talk about it on its own. ` +
-  forkContext(t, history) +
-  `That message (${t.parentRole === "user" ? "theirs" : "yours"}):\n"""\n${t.parentText}\n"""\n` +
-  "Stay on it. Use your tools here to act on what you two decide. When the user wraps up, a short record of this thread goes back to the main chat." +
-  `\n\nToday is ${today}.`;
+  withToday(
+    `${SYSTEM}\n\nThis is a side thread the user branched off one message in the main chat, to talk about it on its own. ` +
+      forkContext(t, history) +
+      `That message (${t.parentRole === "user" ? "theirs" : "yours"}):\n"""\n${t.parentText}\n"""\n` +
+      "Stay on it. Use your tools here to act on what you two decide. When the user wraps up, a short record of this thread goes back to the main chat.",
+    today,
+  );
 
 /** One turn in a thread. Like sendTurn, it only changes the thread once the answer is back. */
 export async function sendThreadTurn(thread: Thread, history: Session[], others: Thread[], message: string, opts: TurnOptions) {

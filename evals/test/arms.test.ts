@@ -74,7 +74,9 @@ test("packet: the packet's search is a real search_history call after the questi
   assert.equal(head!.content, `<packet>\n${packet.head}\n\n${PREFETCH_NOTE}\n</packet>`);
   assert.match(text(head!), /Standing rules/);
   assert.doesNotMatch(text(head!), /Retrieved history|Denver/);
-  assert.equal(asked!.content, `Current date: ${question.date}\n\n${question.question}`);
+  // The message goes as is, and the day sits at the end of the system prompt, as in the web chat.
+  assert.equal(asked!.content, question.question);
+  assert.match(firstMessages("packet", question, profile).system, /\n\nToday is 2023\/05\/30 \(Tue\)\.$/);
   assert.deepEqual(call!.content, [{ type: "tool_use", id: PREFETCH_ID, name: "search_history", input: { query: question.question } }]);
   const output = ((result!.content as Anthropic.ContentBlockParam[])[0] as Anthropic.ToolResultBlockParam).content;
   assert.match(String(output), /Denver/);
@@ -119,7 +121,7 @@ test("every packet reader request stays valid through search rounds; with no sea
     }
     if (maxToolRounds) assert.equal(readers.at(-1)!.toolChoice, "none");
     // The estimate's searches use the question, not the packet head.
-    if (maxToolRounds) assert.match(JSON.stringify(readers[1]!.messages), /"query":"Current date: [^"]*Where is my sister moving\?"/);
+    if (maxToolRounds) assert.match(JSON.stringify(readers[1]!.messages), /"query":"Where is my sister moving\?"/);
   }
 });
 

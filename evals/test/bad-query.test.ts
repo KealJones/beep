@@ -10,6 +10,7 @@ import { judgePrompt } from "../src/judge.ts";
 import { EstimatingModel } from "../src/estimate.ts";
 import type { Question } from "../src/longmemeval.ts";
 import { runEval } from "../src/run.ts";
+import { main } from "../src/cli.ts";
 
 const filler = (i: number): Session => ({
   id: `chat-${i + 1}`,
@@ -108,4 +109,16 @@ test("the committed set's cases name dev questions, have unique ids and a known 
     assert.ok(dev.has(c.question), `${c.id}: ${c.question} isn't a dev question`);
     assert.ok(["paraphrased", "wrong-entity", "vague"].includes(c.kind), c.id);
   }
+});
+
+test("the bad-query set refuses --no-tools, since a reader that can't search can't search again", async () => {
+  const errors: string[] = [];
+  const error = console.error;
+  console.error = (...a: unknown[]) => void errors.push(a.join(" "));
+  try {
+    assert.equal(await main(["estimate", "--set", "bad-query", "--no-tools"]), 1);
+  } finally {
+    console.error = error;
+  }
+  assert.match(errors.join("\n"), /can't run with --no-tools/);
 });

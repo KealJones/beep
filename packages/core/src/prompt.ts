@@ -52,10 +52,22 @@ export const SEARCH_TOOL = {
   input_schema: { type: "object" as const, properties: { query: { type: "string", description: "What to look for" } }, required: ["query"] },
 };
 
+const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+/** A day as every entry point names it, "2026/11/26 (Thu)": session ids, dates, and the system prompt's day line. Local time unless `utc`. */
+export function dayLabel(d: Date, utc = false): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const [y, m, day, w] = utc ? [d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), d.getUTCDay()] : [d.getFullYear(), d.getMonth(), d.getDate(), d.getDay()];
+  return `${y}/${pad(m + 1)}/${pad(day)} (${DAYS[w]})`;
+}
+
+/** The system prompt with today's day line at its end, the one way every entry point tells the model the date. */
+export const withToday = (system: string, today: string) => `${system}\n\nToday is ${today}.`;
+
 export interface MessagePromptInput extends BuildPacketInput {
   system: string;
-  /** The text the model gets for the message, when it isn't the message itself (the evals add the question's date). */
-  sendAs?: string;
+  /** Today's day label: when given, the system prompt ends with it (withToday). */
+  today?: string;
   /** A note added to the end of the packet, like the web chat's list of open side threads. */
   note?: string;
 }
@@ -118,7 +130,8 @@ export interface MessagePromptResult {
  * older, then the recent turns and the message. With profile.packetAs "tools", the packet's lookups are real tool
  * calls in `prompt.prefetch` (search_history, and find_code when the message names code) instead of sections of the block.
  */
-export function messagePrompt({ system, sendAs, note, ...input }: MessagePromptInput): MessagePromptResult {
+export function messagePrompt({ system: base, today, note, ...input }: MessagePromptInput): MessagePromptResult {
+  const system = today ? withToday(base, today) : base;
   const tools = input.profile.packetAs === "tools" && input.profile.maxToolRounds > 0;
   // In tools mode the code lookup is its own call, so the block gets no Code section.
   const packet = buildPacket(tools ? { ...input, code: undefined } : input);
@@ -127,7 +140,7 @@ export function messagePrompt({ system, sendAs, note, ...input }: MessagePromptI
   const search = (query: string) => searchHistory(input.history, query, input.profile, input.embed, skip);
   const index = input.code;
   const code = index && ((query: string) => findCode(index, query, input.profile).text || NO_CODE);
-  const message = sendAs ?? input.message;
+  const message = input.message;
 
   if (!tools) {
     const sent = [packetEmpty(packet.text) ? "" : packet.text, note ?? ""].filter(Boolean).join("\n\n");

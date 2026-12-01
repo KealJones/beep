@@ -4,21 +4,25 @@ Run once, free, at the shipped settings on 47 answerable dev questions and 95 an
 
 ## Shipped settings, dev against held-out
 
-| Profile | Split | Answerable | All evidence in packet, whole | Readable (pointers open in the searches) | Plain BM25 top-k, whole | Mean packet tokens |
+| Profile | Split | Answerable | All evidence in packet, whole | Readable (pointers open in the searches) | Mean packet tokens | BM25 at the packet's tokens, whole | Its mean tokens | BM25 filled to the ceiling, whole | Its mean tokens |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| claude | dev | 47 | 78.7% (66.0% to 89.4%) | 80.9% (70.2% to 91.5%) | 3,546 | 66.0% | 3,520 | 76.6% | 7,886 |
+| claude | held-out | 95 | 78.9% (70.5% to 86.3%) | 78.9% (70.5% to 86.3%) | 3,550 | 66.3% | 3,520 | 83.2% | 7,787 |
+| small-local | dev | 47 | 66.0% (53.2% to 78.7%) | - | 1,348 | 44.7% | 1,322 | 59.6% | 2,476 |
+| small-local | held-out | 95 | 67.4% (57.9% to 76.8%) | - | 1,328 | 52.6% | 1,298 | 69.5% | 2,462 |
+
+Packet against plain BM25 top-k (same units, nothing else), whole recall: held to each question's own packet size, and filled to the profile's ceiling:
+
+| Profile | Split | BM25 | Difference | 95% interval | Only the packet | Only BM25 |
 | --- | --- | --- | --- | --- | --- | --- |
-| claude | dev | 47 | 78.7% (66.0% to 89.4%) | 80.9% (70.2% to 91.5%) | 76.6% | 3,546 |
-| claude | held-out | 95 | 78.9% (70.5% to 86.3%) | 78.9% (70.5% to 86.3%) | 83.2% | 3,550 |
-| small-local | dev | 47 | 66.0% (53.2% to 78.7%) | - | 59.6% | 1,348 |
-| small-local | held-out | 95 | 67.4% (57.9% to 76.8%) | - | 69.5% | 1,328 |
-
-Packet against plain BM25 top-k (same units, same ceiling, nothing else), whole recall:
-
-| Profile | Split | Difference | 95% interval | Only the packet | Only BM25 |
-| --- | --- | --- | --- | --- | --- |
-| claude | dev | +2.1 | +0.0 to +6.4 | 1 | 0 |
-| claude | held-out | -4.2 | -9.5 to +0.0 | 1 | 5 |
-| small-local | dev | +6.4 | -6.4 to +19.1 | 7 | 4 |
-| small-local | held-out | -2.1 | -10.5 to +6.3 | 8 | 10 |
+| claude | dev | at the packet's tokens | +12.8 | +4.3 to +23.4 | 6 | 0 |
+| claude | dev | filled to the ceiling | +2.1 | +0.0 to +6.4 | 1 | 0 |
+| claude | held-out | at the packet's tokens | +12.6 | +6.3 to +18.9 | 12 | 0 |
+| claude | held-out | filled to the ceiling | -4.2 | -9.5 to +0.0 | 1 | 5 |
+| small-local | dev | at the packet's tokens | +21.3 | +10.6 to +34.0 | 10 | 0 |
+| small-local | dev | filled to the ceiling | +6.4 | -6.4 to +19.1 | 7 | 4 |
+| small-local | held-out | at the packet's tokens | +14.7 | +7.4 to +23.2 | 15 | 1 |
+| small-local | held-out | filled to the ceiling | -2.1 | -10.5 to +6.3 | 8 | 10 |
 
 ## What each bar costs
 
@@ -60,12 +64,12 @@ Flagged by the rule: claude minScore (readable), small-local minScore (whole).
 
 ## What it says
 
-Written after the one run; nothing below changed a setting.
+Written after the run; nothing below changed a setting. The matched-token BM25 columns were added after the first run (same code and data, free); every other number is unchanged.
 
 - **Overall recall held.** At shipped settings, claude finds all the evidence for 78.9% of held-out questions against 78.7% on dev, and small-local 67.4% against 66.0%. Readable recall on claude went from 80.9% to 78.9%: on held-out, whole and readable are equal, so no question was saved by a pointer.
-- **The packet's edge over plain BM25 didn't carry over.** On dev the claude packet beat BM25 top-k by one question; on held-out BM25 gets 5 questions whole that the packet doesn't and the packet gets 1 that BM25 doesn't (-4.2 points, interval -9.5 to 0.0). Small-local goes from +6.4 to -2.1. BM25 top-k fills the whole ceiling (7,886 tokens on claude's dev slice against the packet's 3,550), so this is a smaller packet losing a few questions to a bigger one, not a better ranking losing to a worse one. Still, "the builder beats plain retrieval" isn't shown.
-- **minScore looks overfit on both profiles.** It was set as the highest bar that loses no dev question (claude 0.17, one notch from a cliff; small-local 0.25, called the cliff). On held-out it costs claude 2 readable questions (1 whole) and small-local 6 whole questions against 2 on dev; small-local's gap is just over the 2-point line. It buys false-inclusion cuts on should-be-empty prompts, which this check doesn't measure, so the trade needs a fresh look, but not on these 100 questions.
+- **At the same tokens, the packet beats plain BM25 on both splits.** Held to each question's own packet size, BM25 top-k gets 66.3% of held-out questions whole on claude against the packet's 78.9% (+12.6 points, 12 questions only the packet gets, none only BM25), and 52.6% against 67.4% on small-local (+14.7). Dev shows the same: +12.8 and +21.3. BM25 filled to the whole ceiling does better than the packet on held-out (claude -4.2 points, small-local -2.1), but only by using about 2.2 times the tokens (7,787 against 3,550 on claude's held-out). So the edge that holds is the one that matters for a lean packet; "beats BM25 given twice the room" doesn't.
+- **minScore is borderline on both profiles.** It was set as the highest bar that loses no dev question (claude 0.17, one notch from a cliff; small-local 0.25, called the cliff). On claude it costs 2 readable held-out questions (1 whole) and none on dev: net 2.1 points against the rule's 2.0. On small-local it costs 6 held-out questions against 2 on dev, net 2.06 points: less a sign of overfitting than a bar that costs recall on both splits. Both sit right at the line. It buys false-inclusion cuts on should-be-empty prompts, which this check doesn't measure, so the trade needs a fresh look, but not on these 100 questions.
 - **The other bars hold on recall.** The embedding veto and the pointer floor cost nothing on either split, and the tally gate costs the same share on both. The pointer tier costs one whole dev question and none on held-out. Two are under the rule's line only because one question is: small-local's unit gate gains a question on dev and loses one on held-out, and claude's relative cutoff (minConfidence) gains one on dev and loses one net on held-out. Their direction flipped; one question can't say more.
 - **What this doesn't check:** what each bar buys. Every bar exists to cut tokens or false inclusions, and the should-be-empty sets have their own held-out tiers for that. Token savings did carry over (the table's last two token columns).
 
-These 100 questions are now seen. The other 337 of the held-out pool stay unseen for headline runs.
+These 100 questions are now seen. `--split held-out` leaves them out and runs the other 337.

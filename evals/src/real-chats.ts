@@ -8,7 +8,7 @@
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { estimateTokens, type Session } from "@beep/core";
+import { dayLabel as coreDayLabel, estimateTokens, type Session } from "@beep/core";
 import type { ExportTurn } from "./exports.ts";
 import type { Question } from "./longmemeval.ts";
 
@@ -61,10 +61,9 @@ const jsonl = <T>(path: string): T[] =>
 export const loadHandWritten = (dir: string) => jsonl<HandQuestion>(join(dir, "questions.jsonl"));
 export const loadCandidates = (dir: string) => jsonl<PainCandidate>(join(dir, "pain", "candidates.jsonl"));
 
-const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const pad = (n: number) => String(n).padStart(2, "0");
-/** The web chat's day label (chat.ts dayLabel), in UTC so a replay is the same on every machine. */
-export const dayLabel = (d: Date) => `${d.getUTCFullYear()}/${pad(d.getUTCMonth() + 1)}/${pad(d.getUTCDate())} (${DAYS[d.getUTCDay()]})`;
+/** core's day label, the web chat's, in UTC so a replay is the same on every machine. */
+export const dayLabel = (d: Date) => coreDayLabel(d, true);
 
 /** Each turn's time: its own, else the one before it, else the chat's start. */
 function times(chat: PickedChat): Date[] {

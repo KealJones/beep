@@ -7,8 +7,8 @@ One entry per idea tried by the hourly packet R&D loop. Newest run first. Number
 The milestone check the backlog kept deferring. Free recall on 100 held-out questions (slice and overfit rule committed before the run), at main's shipped settings, each bar turned off in turn. Held-out, run once; nothing retuned. [Results](../../evals/results/longmemeval-s-heldout100-check.md).
 
 - **Held:** whole recall, claude 78.7% dev / 78.9% held-out, small-local 66.0 / 67.4%. The embedding veto, pointer floor, unit gate and tally gate cost no more recall on held-out than on dev.
-- **Didn't hold:** the packet against plain BM25 top-k goes from +2.1 to -4.2 points on claude (5 questions only BM25 gets whole, 1 only the packet) and +6.4 to -2.1 on small-local, though BM25 fills the whole ceiling at about twice the tokens.
-- **Looks overfit:** `minScore` on both profiles (claude loses 2 readable held-out questions, 0 on dev; small-local 6 against 2). Its false-inclusion gain is real on dev; the trade needs a fresh look on a different slice, not these 100.
+- **Held at matched tokens:** against plain BM25 top-k held to each question's packet size, the packet is +12.6 points on claude held-out (+12.8 dev) and +14.7 on small-local (+21.3 dev). BM25 filled to the whole ceiling beats it on held-out (claude -4.2, small-local -2.1), but only with about 2.2 times the tokens.
+- **Borderline:** `minScore` on both profiles, right at the rule's 2-point line (claude loses 2 readable held-out questions, 0 on dev; small-local 6 against 2, so it costs recall on both splits). Its false-inclusion gain is real on dev; the trade needs a fresh look on a different slice, not these 100.
 
 ## Note: 2026-11-27, 2:30 PM Arizona: entry points must match
 

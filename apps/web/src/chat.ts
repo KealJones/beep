@@ -1,7 +1,7 @@
 // One chat turn: build the packet from history, send it to Claude, and add both turns to history.
 // No DOM here, so the test can run it in Node with a fake fetch.
 
-import { estimateTokens, LAST_ROUND_NOTE, messagePrompt, PROFILES, withNote, type CostCall, type Embed, type Profile, type Session } from "@beep/core";
+import { dayLabel as coreDayLabel, estimateTokens, LAST_ROUND_NOTE, messagePrompt, PROFILES, withNote, type CostCall, type Embed, type Profile, type Session } from "@beep/core";
 import { costOf, usageOf, decide, DEFAULT_PERMISSIONS, githubRule, offeredTools, siteOf, spentLastHour, type Permissions, type Spend, type Usage } from "./permissions.ts";
 import { codeIndex, runTool, toolDefs, type ToolContext } from "./tools.ts";
 
@@ -28,11 +28,7 @@ export const VOICE_NOTE =
 export const MODELS = ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"];
 
 /** One session per local day, so retrieved history carries a date. The format sorts as text, like core expects. */
-export function dayLabel(now: Date): string {
-  const pad = (n: number) => String(n).padStart(2, "0");
-  const weekday = now.toLocaleDateString("en-US", { weekday: "short" });
-  return `${now.getFullYear()}/${pad(now.getMonth() + 1)}/${pad(now.getDate())} (${weekday})`;
-}
+export const dayLabel = (now: Date): string => coreDayLabel(now);
 
 export interface TurnOptions {
   apiKey: string;
@@ -138,8 +134,8 @@ export async function sendTurn(history: Session[], message: string, opts: TurnOp
   const profile = turnProfile(opts, opts.rawTurns);
   const searchable = opts.extraSessions?.length ? [...history, ...opts.extraSessions] : history;
   // core's messagePrompt, the code the evals run: a packet that found nothing older isn't sent at all.
-  const system = `${SYSTEM}${opts.voice ? `\n\n${VOICE_NOTE}` : ""}\n\nToday is ${today}.`;
-  const { packet, block, prefetched, tokens, prompt, search, code } = messagePrompt({ system, history: searchable, message, profile, currentSessionId: today, embed: opts.embed, note: opts.note, mutedRules: opts.mutedRules, code: await codeIndex(opts.disk, opts.store) });
+  const system = `${SYSTEM}${opts.voice ? `\n\n${VOICE_NOTE}` : ""}`;
+  const { packet, block, prefetched, tokens, prompt, search, code } = messagePrompt({ system, today, history: searchable, message, profile, currentSessionId: today, embed: opts.embed, note: opts.note, mutedRules: opts.mutedRules, code: await codeIndex(opts.disk, opts.store) });
   const messages: unknown[] = [...prompt.messages];
   withAttachments(messages, opts.attachments);
   messages.push(...prompt.prefetch);

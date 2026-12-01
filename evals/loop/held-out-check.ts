@@ -81,11 +81,17 @@ function report(dev: Question[], heldOut: Question[]): string {
     const runs = Object.fromEntries(Object.entries(splits).map(([k, qs]) => [k, recallRuns(qs, profile)])) as Record<keyof typeof splits, RecallRun[]>;
     for (const [split, rs] of Object.entries(runs)) {
       const base = bm25Runs(splits[split as keyof typeof splits], profile);
+      // The same baseline held to each question's own packet size, so the two compare at matched tokens.
+      const matched = rs.map((r) => bm25Runs([r.q], { ...profile, packetTokens: Math.max(1, Math.round(r.tokens)) })[0]!);
       const cells = scores.map(([, s]) => `${pct(share(rs, s))} (${interval(rs, s)})`);
-      shipped.push(`| ${profile.name} | ${split} | ${rs.length} | ${cells[0]} | ${cells[1] ?? "-"} | ${pct(share(base, (r) => r.complete))} | ${fmt(mean(rs.map((r) => r.tokens)))} |`);
-      const diffs = new Map(rs.map((r, i) => [r.q.id, (r.complete ? 1 : 0) - (base[i]!.complete ? 1 : 0)]));
-      const [lo, hi] = bootstrap(diffs);
-      paired.push(`| ${profile.name} | ${split} | ${signed(share(rs, (r) => r.complete) - share(base, (r) => r.complete))} | ${signed(lo)} to ${signed(hi)} | ${[...diffs.values()].filter((d) => d > 0).length} | ${[...diffs.values()].filter((d) => d < 0).length} |`);
+      shipped.push(
+        `| ${profile.name} | ${split} | ${rs.length} | ${cells[0]} | ${cells[1] ?? "-"} | ${fmt(mean(rs.map((r) => r.tokens)))} | ${pct(share(matched, (r) => r.complete))} | ${fmt(mean(matched.map((r) => r.tokens)))} | ${pct(share(base, (r) => r.complete))} | ${fmt(mean(base.map((r) => r.tokens)))} |`,
+      );
+      for (const [label, other] of [["at the packet's tokens", matched], ["filled to the ceiling", base]] as const) {
+        const diffs = new Map(rs.map((r, i) => [r.q.id, (r.complete ? 1 : 0) - (other[i]!.complete ? 1 : 0)]));
+        const [lo, hi] = bootstrap(diffs);
+        paired.push(`| ${profile.name} | ${split} | ${label} | ${signed(share(rs, (r) => r.complete) - share(other, (r) => r.complete))} | ${signed(lo)} to ${signed(hi)} | ${[...diffs.values()].filter((d) => d > 0).length} | ${[...diffs.values()].filter((d) => d < 0).length} |`);
+      }
     }
     for (const bar of BARS.filter((b) => b.applies(profile))) {
       const off = bar.off(profile);
@@ -108,14 +114,14 @@ function report(dev: Question[], heldOut: Question[]): string {
     "",
     "## Shipped settings, dev against held-out",
     "",
-    "| Profile | Split | Answerable | All evidence in packet, whole | Readable (pointers open in the searches) | Plain BM25 top-k, whole | Mean packet tokens |",
-    "| --- | --- | --- | --- | --- | --- | --- |",
+    "| Profile | Split | Answerable | All evidence in packet, whole | Readable (pointers open in the searches) | Mean packet tokens | BM25 at the packet's tokens, whole | Its mean tokens | BM25 filled to the ceiling, whole | Its mean tokens |",
+    "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ...shipped,
     "",
-    "Packet against plain BM25 top-k (same units, same ceiling, nothing else), whole recall:",
+    "Packet against plain BM25 top-k (same units, nothing else), whole recall: held to each question's own packet size, and filled to the profile's ceiling:",
     "",
-    "| Profile | Split | Difference | 95% interval | Only the packet | Only BM25 |",
-    "| --- | --- | --- | --- | --- | --- |",
+    "| Profile | Split | BM25 | Difference | 95% interval | Only the packet | Only BM25 |",
+    "| --- | --- | --- | --- | --- | --- | --- |",
     ...paired,
     "",
     "## What each bar costs",

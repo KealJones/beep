@@ -1,16 +1,24 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { CODE_PREFETCH_ID, messagePrompt, PREFETCH_ID, PREFETCH_NOTE, PROFILES, searchHistory, SymbolIndex, type Session } from "../src/index.ts";
+import { CODE_PREFETCH_ID, dayLabel, messagePrompt, PREFETCH_ID, PREFETCH_NOTE, PROFILES, searchHistory, SymbolIndex, type Session } from "../src/index.ts";
 
 const history: Session[] = [{ id: "2026/01/02", date: "2026/01/02", turns: [{ role: "user", content: "My landlord Bob fixed the boiler." }, { role: "assistant", content: "Good to hear." }] }];
 // The block form (an ablation; the shipped profiles use tool calls) for the first two tests.
 const profile = { ...PROFILES.claude, embedSim: undefined, packetAs: "block" as const };
 
-test("messagePrompt sends the packet ahead of the message when it found something", () => {
-  const { sent, prompt } = messagePrompt({ system: "S", history, message: "Who fixed the boiler?", sendAs: "Today: x\n\nWho fixed the boiler?", profile });
+test("messagePrompt sends the packet ahead of the message when it found something, and the day at the end of the system prompt", () => {
+  const { sent, prompt } = messagePrompt({ system: "S", today: "2026/01/05 (Mon)", history, message: "Who fixed the boiler?", profile });
   assert.ok(sent.includes("Bob"));
   assert.equal(prompt.messages[0]!.content, `<packet>\n${sent}\n</packet>`);
-  assert.equal(prompt.messages.at(-1)!.content, "Today: x\n\nWho fixed the boiler?");
+  assert.equal(prompt.messages.at(-1)!.content, "Who fixed the boiler?");
+  assert.equal(prompt.system, "S\n\nToday is 2026/01/05 (Mon).");
+  assert.equal(messagePrompt({ system: "S", history, message: "x", profile }).prompt.system, "S");
+});
+
+test("dayLabel names a day the same way in local time and UTC", () => {
+  const d = new Date(Date.UTC(2026, 10, 26, 12));
+  assert.equal(dayLabel(d, true), "2026/11/26 (Thu)");
+  assert.equal(dayLabel(new Date(2026, 10, 26, 12)), "2026/11/26 (Thu)");
 });
 
 test("messagePrompt leaves out a packet that found nothing older", () => {

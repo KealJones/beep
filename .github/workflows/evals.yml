@@ -15,11 +15,11 @@ on:
         type: string
         default: packet,bare
       limit:
-        description: Questions, a stratified pick of the split (50 for all of dev, 437 for all of held-out; a blank field falls back to 12)
+        description: Questions, a stratified pick of the split (50 for all of dev, 337 for all of held-out; a blank field falls back to 12)
         type: string
         default: "12"
       split:
-        description: dev (50 tuning questions) or held-out (437 that share no evidence with dev, for headline numbers)
+        description: dev (50 tuning questions) or held-out (337 that share no evidence with dev and weren't seen by the held-out recall check, for headline numbers)
         type: choice
         options: [dev, held-out]
         default: dev

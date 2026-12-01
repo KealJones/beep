@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { estimateTokens, PROFILES, type Session } from "@beep/core";
 import { firstMessages, FULL_TOKENS, runArm } from "../src/arms.ts";
 import { EstimatingModel } from "../src/estimate.ts";
-import type { ModelRequest, ModelResponse } from "../src/model.ts";
+import { isOutage, type ModelRequest, type ModelResponse } from "../src/model.ts";
 import { clozeQuestions, draftQuestions, handQuestions, loadCandidates, loadHandWritten, loadPicked, padChat, replay } from "../src/real-chats.ts";
 import { runEval, summarize } from "../src/run.ts";
 
@@ -125,4 +125,10 @@ test("real-chat questions asked at the same point share one compaction summary",
   const single = new Count(false);
   await runEval(qs.slice(0, 1), { model: single, arms: ["compaction"], reader: "claude-haiku-5-5", judgeModel: "claude-opus-5-5", profile, concurrency: 1 });
   assert.equal(single.inputs.length, folds);
+});
+
+test("a prompt past the model's window is an outage, not a wrong answer; other 400s still count as wrong", () => {
+  const err = (status: number, message: string) => Object.assign(new Error(message), { status });
+  assert.ok(isOutage(err(400, "prompt is too long: 204123 tokens > 200000 maximum")));
+  assert.ok(!isOutage(err(400, "messages: roles must alternate")));
 });

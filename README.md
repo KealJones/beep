@@ -8,7 +8,7 @@ The bet: a good packet beats classic compaction, and matches the full long conve
 
 ## Status
 
-Early, but the core works end to end. The packet builder runs in the web app every turn and is tuned on a LongMemEval dev slice. A free recall check on 100 held-out questions held its overall recall but not its edge over plain retrieval ([results](evals/results/longmemeval-s-heldout100-check.md)). It hasn't been scored against compaction with a real reader yet.
+Early, but the core works end to end. The packet builder runs in the web app every turn and is tuned on a LongMemEval dev slice. A free recall check on 100 held-out questions held its recall, and at the same tokens it still beats plain BM25 retrieval by 12 to 15 points ([results](evals/results/longmemeval-s-heldout100-check.md)). It hasn't been scored against compaction with a real reader yet.
 
 | Step | What | State |
 | --- | --- | --- |

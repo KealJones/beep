@@ -3,7 +3,7 @@
 // tool, so `compaction` stays the classic approach and `compaction-search` is the fair comparison.
 
 import type Anthropic from "@anthropic-ai/sdk";
-import { LAST_ROUND_NOTE, messagePrompt, searchHistory, withNote, estimateTokens, HISTORY_NOTICE, SEARCH_TOOL as CORE_SEARCH_TOOL, type Profile, type Session } from "@beep/core";
+import { LAST_ROUND_NOTE, messagePrompt, withToday, searchHistory, withNote, estimateTokens, HISTORY_NOTICE, SEARCH_TOOL as CORE_SEARCH_TOOL, type Profile, type Session } from "@beep/core";
 import { embedderFor } from "./embedder.ts";
 import type { Question } from "./longmemeval.ts";
 import { BilledError, costOf, type ModelClient, type ModelRequest } from "./model.ts";
@@ -62,7 +62,11 @@ export const SEARCH_TOOL: Anthropic.Tool = CORE_SEARCH_TOOL;
 export const SUMMARY_NOTE = (canSearch: boolean) =>
   `Earlier chat history was summarized to fit, and the summary may leave details out.${canSearch ? " The search_history tool can reach all of it." : ""}`;
 
-const ask = (q: Question) => `Current date: ${q.date}\n\n${q.question}`;
+/** The question's day ("2023/05/30 (Tue)", its time dropped), as the web chat names today. */
+export const today = (q: Question) => q.date.replace(/ \d{1,2}:\d{2}$/, "");
+
+/** The reader's system prompt for a question: SYSTEM with the day line every entry point ends on (core's withToday). */
+export const systemFor = (q: Question) => withToday(SYSTEM, today(q));
 
 /**
  * The reader's first message for an arm, exactly as sent. Compaction needs the model, so it isn't here. `search` is the
@@ -72,18 +76,18 @@ export function firstMessages(
   arm: Exclude<ArmName, "compaction" | "compaction-search">,
   q: Question,
   profile: Profile,
-): { messages: Anthropic.MessageParam[]; contextTokens: number; search?: (query: string) => string } {
+): { system: string; messages: Anthropic.MessageParam[]; contextTokens: number; search?: (query: string) => string } {
   switch (arm) {
     case "full": {
       const { context, cut } = fitFull(q.sessions);
       const head = cut ? "Past chats (the oldest were left out to fit the context window):" : "Past chats:";
-      return { messages: [{ role: "user", content: `${head}\n\n${context}\n\n${ask(q)}` }], contextTokens: estimateTokens(context) };
+      return { system: systemFor(q), messages: [{ role: "user", content: `${head}\n\n${context}\n\n${q.question}` }], contextTokens: estimateTokens(context) };
     }
     case "packet": {
       // core's messagePrompt with the profile as is: exactly what the web chat sends, which builds a packet on every
       // message (no switchAt fallback to the whole chat) and makes its lookups real tool calls.
-      const { tokens, prompt, search } = messagePrompt({ system: SYSTEM, history: q.sessions, message: q.question, sendAs: ask(q), profile, currentSessionId: q.current, embed: embedderFor(profile) });
-      return { messages: [...prompt.messages, ...prompt.prefetch] as Anthropic.MessageParam[], contextTokens: tokens, search };
+      const { tokens, prompt, search } = messagePrompt({ system: SYSTEM, today: today(q), history: q.sessions, message: q.question, profile, currentSessionId: q.current, embed: embedderFor(profile) });
+      return { system: prompt.system, messages: [...prompt.messages, ...prompt.prefetch] as Anthropic.MessageParam[], contextTokens: tokens, search };
     }
     // Ablations: the same packet with one part of its head left out. The builder drops it, so the freed tokens go back to the budget.
     case "packet-notrust":
@@ -95,7 +99,7 @@ export function firstMessages(
       return firstMessages("packet", q, { ...profile, packetAs: "block" });
     case "bare": {
       const notice = HISTORY_NOTICE(q.sessions.map((s) => s.date ?? "").filter(Boolean).sort()[0] ?? "", profile.maxToolRounds > 0);
-      return { messages: [{ role: "user", content: `${notice}\n\n${ask(q)}` }], contextTokens: estimateTokens(notice) };
+      return { system: systemFor(q), messages: [{ role: "user", content: `${notice}\n\n${q.question}` }], contextTokens: estimateTokens(notice) };
     }
   }
 }
@@ -112,10 +116,10 @@ export async function runArm(arm: ArmName, q: Question, cfg: ArmConfig): Promise
       const reader = arm === "compaction" ? { ...cfg, profile: { ...cfg.profile, maxToolRounds: 0 } } : cfg;
       // Told what the packet and bare arms are told: history was cut, and the tool (when there is one) reaches all of it.
       const note = SUMMARY_NOTE(reader.profile.maxToolRounds > 0);
-      return await readerLoop(reader, calls, [{ role: "user", content: `${note}\n\n${context}\n\n${ask(q)}` }], estimateTokens(`${note}\n\n${context}`), q);
+      return await readerLoop(reader, calls, systemFor(q), [{ role: "user", content: `${note}\n\n${context}\n\n${q.question}` }], estimateTokens(`${note}\n\n${context}`), q);
     }
-    const { messages, contextTokens, search } = firstMessages(arm, q, cfg.profile);
-    return await readerLoop(cfg, calls, messages, contextTokens, q, search);
+    const { system, messages, contextTokens, search } = firstMessages(arm, q, cfg.profile);
+    return await readerLoop(cfg, calls, system, messages, contextTokens, q, search);
   } catch (err) {
     // Calls made before the failure were still paid for, so they go with the error. A new error each time,
     // since a shared summary's failure reaches two arms.
@@ -148,7 +152,7 @@ function summarize(q: Question, cfg: ArmConfig): Promise<{ context: string; call
   return made;
 }
 
-async function readerLoop(cfg: ArmConfig, calls: Call[], messages: Anthropic.MessageParam[], contextTokens: number, q: Question, search?: (query: string) => string): Promise<ArmResult> {
+async function readerLoop(cfg: ArmConfig, calls: Call[], system: string, messages: Anthropic.MessageParam[], contextTokens: number, q: Question, search?: (query: string) => string): Promise<ArmResult> {
   const { maxToolRounds } = cfg.profile;
   let toolCalls = 0;
   const queries: string[] = [];
@@ -161,7 +165,7 @@ async function readerLoop(cfg: ArmConfig, calls: Call[], messages: Anthropic.Mes
     const defined = maxToolRounds > 0 || messages.some((m) => typeof m.content !== "string" && m.content.some((b) => b.type === "tool_use"));
     const tools = defined ? { tools: [SEARCH_TOOL], toolChoice: canSearch ? ("auto" as const) : ("none" as const) } : {};
     const sent = defined && !canSearch ? withNote(messages, LAST_ROUND_NOTE) : messages;
-    const res = await call(cfg, calls, { model: cfg.reader, system: SYSTEM, messages: sent, maxTokens: MAX_OUTPUT, purpose: "reader", ...tools });
+    const res = await call(cfg, calls, { model: cfg.reader, system, messages: sent, maxTokens: MAX_OUTPUT, purpose: "reader", ...tools });
     if (!res.text.trim() && !res.toolCalls.length && defined && !retried) {
       retried = true;
       continue;
@@ -233,11 +237,13 @@ async function compact(sessions: Session[], cfg: ArmConfig, calls: Call[]): Prom
 
 
 /**
- * Most a full-history reader is sent, in estimated tokens: a 200K window less the answer's room and the prompt. No
+ * Most a full-history reader is sent, in estimated tokens (3.5 characters each): a 200K window less the answer's
+ * room, the prompt, and headroom for text that tokenizes denser than the estimate (code, other languages). No
  * LongMemEval_S history comes near it (the largest is about 149K); a real chat that passed the window does, and then
- * the oldest turns drop, as a chat app with no compaction would cut them.
+ * the oldest turns drop, as a chat app with no compaction would cut them. A prompt that still runs past the window
+ * comes back as an API error counted as an outage, not a wrong answer (model.ts isOutage).
  */
-export const FULL_TOKENS = 180_000;
+export const FULL_TOKENS = 160_000;
 
 function fitFull(sessions: Session[]): { context: string; cut: boolean } {
   // Newest turns first, until the next one wouldn't fit; a history that fits renders exactly as before.

@@ -3,7 +3,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { PROFILES } from "@beep/core";
-import type { RecallRun } from "../src/cli.ts";
+import { devSlice, headlineHeldOut, type RecallRun } from "../src/cli.ts";
+import type { Question } from "../src/longmemeval.ts";
 import { BARS, effect, verdict } from "../loop/held-out-check.ts";
 
 const ids = (name: string) => (JSON.parse(readFileSync(new URL(`../slices/${name}`, import.meta.url), "utf8")) as { ids: string[] }).ids;
@@ -39,4 +40,15 @@ test("each bar's off switch changes only that bar", () => {
       assert.deepEqual(changed, [bar.name], `${profile.name} ${bar.name}`);
     }
   }
+});
+
+test("a headline held-out run leaves out the 100 the check saw, as well as dev", () => {
+  const q = (id: string, n: number) =>
+    ({ id, type: "single-session-user", question: "q", date: "d", answer: "a", abstention: false, sessions: [{ id: "chat-1", turns: [{ role: "user", content: `fact number ${n} for ${id}` }] }], evidence: { sessions: ["chat-1"], turns: ["chat-1#0"] } }) as Question;
+  const devIds = ids("longmemeval-s-dev50.json").slice(0, 3);
+  const seenIds = ids("longmemeval-s-heldout100.json").slice(0, 3);
+  const all = [...devIds, ...seenIds, "fresh-1", "fresh-2"].map(q);
+  const { questions, seen } = headlineHeldOut(all, devSlice(all));
+  assert.deepEqual(questions.map((x) => x.id), ["fresh-1", "fresh-2"]);
+  assert.equal(seen, 3);
 });

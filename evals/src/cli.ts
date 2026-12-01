@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { Bm25, buildPacket, contentWords, estimateTokens, PROFILES, profileByName, searchHistory, splitIntoSegments, type Profile, type Segment } from "@beep/core";
-import { ARMS, DEFAULT_ARMS, firstMessages, SEARCH_TOOL, SYSTEM, type ArmName } from "./arms.ts";
+import { ARMS, DEFAULT_ARMS, firstMessages, SEARCH_TOOL, type ArmName } from "./arms.ts";
 import { recallChart, type Series } from "./chart.ts";
 import { EstimatingModel } from "./estimate.ts";
 import { heldOutSplit, loadLongMemEval, stratifiedSlice, type Question } from "./longmemeval.ts";
@@ -48,7 +48,7 @@ Options:
   --arms <list>        Arms for estimate/run (default ${DEFAULT_ARMS.join(",")}; also ${ARMS.filter((a) => !DEFAULT_ARMS.includes(a)).join(",")})
   --reader <model>     Reader model (default claude-haiku-5-5)
   --judge <model>      Judge model (default claude-opus-5-5)
-  --split <name>       dev (default, the 50 tuning questions) or held-out (the rest minus any that share evidence with dev: 437, for headline numbers)
+  --split <name>       dev (default, the 50 tuning questions) or held-out (the rest minus any that share evidence with dev and the 100 the held-out recall check saw: 337, for headline numbers)
   --limit <n>          A smaller stratified pick of the split
   --repeats <n>        Run every question n times; intervals then cover run-to-run noise (default 1)
   --backend <name>     subagent (default) or api
@@ -96,6 +96,10 @@ export async function main(argv: string[]): Promise<number> {
     console.error(`--split and --limit are for the longmemeval set; ${values.set} has its own questions.`);
     return 1;
   }
+  if (values.set === "bad-query" && values["no-tools"]) {
+    console.error("The bad-query set measures whether the reader searches again, so it can't run with --no-tools. Nothing was run.");
+    return 1;
+  }
   if (values.set === "real-chats") return realChats(command, values, picked);
   if (!existsSync(values.data)) {
     console.error(`No LongMemEval data at ${values.data}. Run evals/scripts/fetch-longmemeval.sh first.`);
@@ -116,9 +120,9 @@ export async function main(argv: string[]): Promise<number> {
   let dev = devSlice(all);
   if (values.split === "held-out") {
     // Held-out shares no evidence with dev (siblings and identical chats are grouped), so tuning on dev can't leak into it.
-    const { heldOut, excluded } = heldOutSplit(all, dev);
-    console.error(`Held-out: ${heldOut.length} questions; ${excluded} more share evidence with dev and are left out.`);
-    dev = heldOut;
+    const { questions, excluded, seen } = headlineHeldOut(all, dev);
+    console.error(`Held-out: ${questions.length} questions; ${excluded} more share evidence with dev and ${seen} were seen by the held-out recall check, all left out.`);
+    dev = questions;
   }
   // A stratified pick, so a short run isn't all one easy question type.
   if (values.limit) {
@@ -394,6 +398,13 @@ export function heldOutSlice(all: Question[], dev: Question[]): Question[] {
   return ids.map((id) => byId.get(id)!).filter(Boolean);
 }
 
+/** The held-out split for headline runs: no evidence shared with dev, and none of the 100 the held-out recall check (2026-11-30) saw. */
+export function headlineHeldOut(all: Question[], dev: Question[]): { questions: Question[]; excluded: number; seen: number } {
+  const { heldOut, excluded } = heldOutSplit(all, dev);
+  const seen = new Set(heldOutSlice(all, dev).map((q) => q.id));
+  return { questions: heldOut.filter((q) => !seen.has(q.id)), excluded, seen: seen.size };
+}
+
 export interface RecallRun {
   q: Question;
   tokens: number;
@@ -440,10 +451,10 @@ export function bm25Runs(questions: Question[], profile: Profile): RecallRun[] {
 
 /** The reader's real input: system prompt, tool definition, packet and question, plus one search if it runs one. */
 function readerInput(q: Question, profile: Profile): { first: number; withSearch: number } {
-  const { messages } = firstMessages("packet", q, profile);
+  const { system, messages } = firstMessages("packet", q, profile);
   const text = messages.map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content))).join("\n");
   const tool = profile.maxToolRounds > 0 ? JSON.stringify(SEARCH_TOOL) : "";
-  const first = estimateTokens(SYSTEM + tool + text);
+  const first = estimateTokens(system + tool + text);
   const search = profile.maxToolRounds > 0 ? estimateTokens(searchHistory(q.sessions, q.question, profile, embedderFor(profile))) + 50 : 0;
   return { first, withSearch: first + search };
 }

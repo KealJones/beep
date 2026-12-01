@@ -6,14 +6,14 @@ Reader claude-haiku-5-5, judge claude-opus-5-5. Token counts are estimates (abou
 
 | Arm | Reader input tokens | Summarizer input tokens | Packet or context tokens | Searches | Arm cost / question | Judge cost / question | Total cost, judge included |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| packet | 5,064 | 0 | 358 | 3.0 | $0.0011 | $0.0037 | $0.01 |
-| compaction | 567 | 0 | 475 | 0.0 | $0.0005 | $0.0037 | $0.01 |
-| full | 6,877 | 0 | 446 | 3.0 | $0.0012 | $0.0037 | $0.01 |
+| packet | 4,477 | 0 | 358 | 3.0 | $0.0010 | $0.0037 | $0.01 |
+| compaction | 564 | 0 | 475 | 0.0 | $0.0005 | $0.0037 | $0.01 |
+| full | 6,859 | 0 | 446 | 3.0 | $0.0012 | $0.0037 | $0.01 |
 
 ## Floor: no arm searches. Total **$0.04**
 
 | Arm | Reader input tokens | Summarizer input tokens | Packet or context tokens | Searches | Arm cost / question | Judge cost / question | Total cost, judge included |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| packet | 705 | 0 | 358 | 0.0 | $0.0005 | $0.0037 | $0.01 |
-| compaction | 567 | 0 | 475 | 0.0 | $0.0005 | $0.0037 | $0.01 |
-| full | 617 | 0 | 446 | 0.0 | $0.0005 | $0.0037 | $0.01 |
+| packet | 702 | 0 | 358 | 0.0 | $0.0005 | $0.0037 | $0.01 |
+| compaction | 564 | 0 | 475 | 0.0 | $0.0005 | $0.0037 | $0.01 |
+| full | 613 | 0 | 446 | 0.0 | $0.0005 | $0.0037 | $0.01 |
