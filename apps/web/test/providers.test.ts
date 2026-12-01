@@ -136,10 +136,12 @@ test("a turn on the on-device model sends the packet's search as an LFM3 tool ca
   const history = [day(18, "Thinking about repainting the kitchen green.", "Sage green works well with wood."), day(20, "My dog Biscuit hates the vacuum.", "Poor Biscuit.")];
   const profile = profileOf("auto", presetById("local").models[0]!);
   assert.equal(profile, PROFILES.smallLocal);
-  const result = await sendTurn(history, "Does Biscuit still hate the vacuum?", { apiKey: "", model: "lfm3-1.7b", provider: localProvider("LFM3 1.7B", async () => llm), profile, now, permissions: { ...DEFAULT_PERMISSIONS, capPerHour: Infinity } });
+  const result = await sendTurn(history, "Does Biscuit still hate the vacuum?", { apiKey: "", model: "lfm3-1.7b", provider: localProvider("LFM3 1.7B", async () => llm), profile, now, permissions: { ...DEFAULT_PERMISSIONS, capPerHour: Infinity }, packetAs: "tools" });
 
   assert.equal(prompts.length, 2);
-  assert.ok(prompts[0]!.startsWith(`<|startoftext|><|im_start|>system\n${SYSTEM_NO_WEB}`));
+  // #47's system prompt for the tools this provider gets, with #27's no-web note (block is the default since #49; this checks the call mapping).
+  assert.ok(prompts[0]!.startsWith("<|startoftext|><|im_start|>system\nYou are a helpful assistant"));
+  assert.ok(prompts[0]!.includes(NO_WEB_NOTE));
   assert.match(prompts[0]!, /<tools>\n\{"name": "bash"[\s\S]*\{"name": "search_history"[\s\S]*<\/tools>/);
   assert.ok(!prompts[0]!.includes("web_search"));
   // The packet's lookup as a real call and its response, right after the message.

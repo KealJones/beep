@@ -4,7 +4,7 @@
 // Rendered the way LFM3's chat_template.jinja renders it (LiquidAI/LFM3-1.7B on Hugging Face).
 
 import { PROFILES } from "./profiles.ts";
-import { CODE_PREFETCH_ID, PREFETCH_ID } from "./prompt.ts";
+import { FILES_PREFETCH_ID, PREFETCH_ID } from "./prompt.ts";
 import { toOpenAI, type ModelCall, type ModelReply, type Provider, type ReplyBlock } from "./providers.ts";
 
 /** The part of a loaded Tilde model this uses. Core never imports Tilde: the web app loads it and passes it in. */
@@ -194,7 +194,7 @@ async function generate(name: string, llm: LocalModel, req: ModelCall, prompt: s
 function tooBig(name: string, n: number, ctx: number, req: ModelCall, profile?: string): string {
   const last = req.messages.at(-1) as { content?: unknown } | undefined;
   const results = Array.isArray(last?.content) ? (last.content as { type?: string; tool_use_id?: string }[]).filter((b) => b.type === "tool_result") : [];
-  if (results.some((b) => b.tool_use_id !== PREFETCH_ID && b.tool_use_id !== CODE_PREFETCH_ID))
+  if (results.some((b) => b.tool_use_id !== PREFETCH_ID && b.tool_use_id !== FILES_PREFETCH_ID))
     return `A tool's output was too big for ${name}: the prompt came to ${n} tokens, over its ${ctx}-token window. Ask for less at a time, like part of a file.`;
   const small = !profile || profile === PROFILES.smallLocal.name;
   return `This message needs ${n} tokens, over ${name}'s ${ctx}-token window. Send a shorter message or fewer recent turns${small ? "" : ", or pick the Small profile in Settings, which is sized for this model"}.`;
