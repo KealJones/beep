@@ -2,6 +2,23 @@
 
 Newest first. Each entry says what was decided and, where it matters, what it replaced.
 
+## 2026-12-01
+
+- **search_history returns the packet builder's retrieval for every query.** When the packet became real tool calls (2026-11-30), the prefetched call started returning the search tool's top `searchResults` units (3 on claude, 1 on small-local) instead of what the builder retrieves within `packetTokens`, so the model got far less history. Two reader runs on the 50 dev questions caught it:
+  - Claude Haiku reader: `packet` fell from 80% as a block (about 4,300 packet tokens) to 70% as tools (about 920), below `bare`'s plain search at 74%.
+  - LFM3 1.7B reader through Ollama, small-local: `packet` (tools) 28% at 412 packet tokens, against `packet-block` 44% at 1,363.
+
+  The rule stays: a prefetched call and a real call with the same query return identical text. Instead of shrinking the packet to the tool's size, the tool grows to the packet's. One core function (`retrieveHistory`) runs the builder's ranking, gates, cutoffs, pointer tier and budget for any query. The prefetched call and every call the model makes go through it, within the turn's `packet.searchBudget` (`packetTokens` less the head and notes). On the dev slice the prefetched call carries exactly the block's units on every question, on both profiles, and block packets are unchanged byte for byte. `searchResults` and the low-confidence marks are gone: where the packet abstains, the tool says "No matches.". Tally mode is picked from the query instead of the message (the same thing unless the resolver rewrote the message).
+- **Free recall scores what's sent.** In tools mode, recall and tokens come from the head plus the prefetched call, not the block, which is why the regression didn't show there. Dev slice, all evidence in the packet and mean tokens sent:
+
+  | Profile | Tools, before | Tools, after | Block (unchanged) |
+  | --- | --- | --- | --- |
+  | claude | 53.2% at 927 | 78.7% at 3,637 | 78.7% at 3,546 |
+  | small-local | 17.0% at 415 | 66.0% at 1,438 | 66.0% at 1,348 |
+
+  Tools costs about 90 tokens more than the block: the prefetch note and the call's framing.
+- **Every search now costs about a packet.** One search of the reader's own for the dev question averages 3,346 tokens on claude (largest 7,996; was 834) and 1,247 on small-local (largest 2,457; was 298). On small-local's 6K window, the first call plus that one search averages 2,834 and peaks at 5,262, inside the 5,400 left after room to answer, but with little to spare. `eval estimate` now searches with the question alone, since the date line above it sank most of its queries under the absolute bar.
+
 ## 2026-11-30
 
 - **The app and the evals never differ.** End-to-end evals and tests run exactly what the app runs, same code, defaults and settings; only unit tests of one piece, or evals labeled as testing something not in the app yet, may differ. The evals README lists the gaps still open.
