@@ -39,16 +39,17 @@ const npmTest: Program = async (run, box, out) => {
 
 test("off: the shell's own node is untouched; programs it has no command for say how to get real Node, with CI as the fallback", async () => {
   const { run, box } = setup({}, { realNode: undefined });
-  // npx, not npm: the shell may have an npm of its own (the esm.sh one), which stays as it is.
-  const r = await run("cd /home && npx tsc -p .");
-  assert.match(r.output, /npx: real Node is off\. Ask the user to turn on Settings → Real Node \(WebContainer\) and reload the page\./);
+  // pnpm: #39 gives the shell its own node, npm, npx and tsc (from the CDN), which stay as they are when it's off.
+  const r = await run("cd /home && pnpm install");
+  assert.match(r.output, /pnpm: real Node is off\. Ask the user to turn on Settings → Real Node \(WebContainer\) and reload the page\./);
   assert.match(r.output, /gh run list --branch <branch> and gh run view <id>/);
   assert.match(r.output, /exit code 127/);
-  for (const p of ["pnpm install", "yarn test", "tsc", "vitest run"]) assert.match((await run(p)).output, /real Node is off/, p);
+  for (const p of ["pnpm install", "yarn test", "vitest run"]) assert.match((await run(p)).output, /real Node is off/, p);
+  for (const p of ["npx --help", "tsc --help"]) assert.doesNotMatch((await run(p)).output, /real Node is off/, p);
   // node is the shell's own: its sandbox Worker (none in Node, so it says that), and its own help.
   assert.match((await run('node -e "1+1"')).output, /node: no JavaScript (sandbox|Worker) here/);
   assert.equal((await run("node --help")).output, HELP.node!.trim() + "\n");
-  assert.equal((await run("npx --help")).output, HELP["real-node"]!.trim() + "\n");
+  assert.equal((await run("pnpm --help")).output, HELP["real-node"]!.trim() + "\n");
   assert.equal((await run("man real-node")).output, HELP["real-node"]!.trim() + "\n");
   assert.equal(box.runs.length, 0);
 });
@@ -56,7 +57,7 @@ test("off: the shell's own node is untouched; programs it has no command for say
 test("on in Settings but the page isn't isolated: it says to reload", async () => {
   const { run, store } = setup({}, { realNode: undefined });
   store.set(REAL_NODE_KEY, "on");
-  assert.match((await run("npx tsc")).output, /real Node is on in Settings, but this page isn't cross-origin isolated, so it can't start\. Ask the user to reload the page\./);
+  assert.match((await run("pnpm install")).output, /real Node is on in Settings, but this page isn't cross-origin isolated, so it can't start\. Ask the user to reload the page\./);
 });
 
 test("routing: the program runs in the container, in the folder you're in; cd, pipes and && stay in the shell", async () => {
