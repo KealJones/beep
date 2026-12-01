@@ -1,7 +1,7 @@
 /**
  * The pretend node/npm's module loading: bare imports come from esm.sh, Node's own modules from esm.sh's browser
  * versions of them (/node/<name>.mjs), and ./relative imports from the shell's files. Nothing is installed; `npm install`
- * only writes the version into package.json, and node reads it from there.
+ * only writes the exact version esm.sh serves into package.json, and node loads that version.
  */
 
 export const ESM = "https://esm.sh";
@@ -33,21 +33,140 @@ export function remoteUrl(spec: string, deps: Deps = {}): string | null {
   return `${ESM}/${name}${range && !/^(file|link|workspace|git|https?):/.test(range) ? "@" + range : ""}${rest}`;
 }
 
-// `from "x"`, `import "x"`, `import("x")`: the string is group 3. require("x") is group 5.
-const SPEC = /(\bfrom\s*|\bimport\s*\(?\s*)(["'])([^"'\n]+)\2|\brequire\s*\(\s*(["'])([^"'\n]+)\4\s*\)/g;
-const MODULE_SYNTAX = /(^|[\n;])\s*(import\s*[\w*{"'(]|export\s)|\brequire\s*\(\s*["']|\bimport\s*\(/;
+const WORD = /[\w$]/;
+// After one of these words (or punctuation other than ) ] }), a `/` starts a regex rather than a division.
+const BEFORE_REGEX = new Set("return typeof instanceof in of new delete void throw case do else yield await".split(" "));
 
-/** Whether code needs the module loader (it imports, exports or requires something). */
-export const usesModules = (code: string) => MODULE_SYNTAX.test(code);
+/** A string literal in the code: where it starts (its opening quote) and ends (after its closing quote), and its text. */
+export type Literal = { start: number; end: number; value: string };
+
+/**
+ * One pass over JavaScript that tells code from text. `masked` is the code with comments, string and template text and
+ * regex literals blanked to spaces (same length, line breaks kept, quotes kept), so a search over it only sees real code;
+ * `strings` has every '…' and "…" literal by the index of its opening quote.
+ */
+export function scan(code: string): { masked: string; strings: Map<number, Literal> } {
+  const out = code.split("");
+  const strings = new Map<number, Literal>();
+  const blank = (a: number, b: number) => {
+    for (let k = a; k < b; k++) if (out[k] !== "\n") out[k] = " ";
+  };
+  // One counter per open `${`: braces opened inside it, so its own `}` is found.
+  const holes: number[] = [];
+  let last = "";
+  let i = 0;
+  const n = code.length;
+  // Template text from `from` up to the closing backtick (returns after it) or a `${` (returns after it).
+  const template = (from: number) => {
+    let j = from;
+    while (j < n && code[j] !== "`" && !(code[j] === "$" && code[j + 1] === "{")) j += code[j] === "\\" ? 2 : 1;
+    blank(from, Math.min(j, n));
+    if (j >= n) return n;
+    if (code[j] === "`") {
+      last = "str";
+      return j + 1;
+    }
+    holes.push(0);
+    last = "{";
+    return j + 2;
+  };
+  while (i < n) {
+    const c = code[i]!;
+    const d = code[i + 1];
+    if (c === "/" && d === "/") {
+      const e = code.indexOf("\n", i);
+      blank(i, e < 0 ? n : e);
+      i = e < 0 ? n : e;
+    } else if (c === "/" && d === "*") {
+      const e = code.indexOf("*/", i + 2);
+      blank(i, e < 0 ? n : e + 2);
+      i = e < 0 ? n : e + 2;
+    } else if (c === '"' || c === "'") {
+      let j = i + 1;
+      while (j < n && code[j] !== c && code[j] !== "\n") j += code[j] === "\\" ? 2 : 1;
+      const end = Math.min(j + 1, n);
+      strings.set(i, { start: i, end, value: code.slice(i + 1, Math.min(j, n)) });
+      blank(i + 1, Math.min(j, n));
+      last = "str";
+      i = end;
+    } else if (c === "`") {
+      i = template(i + 1);
+    } else if (c === "}" && holes.length && holes[holes.length - 1] === 0) {
+      holes.pop();
+      i = template(i + 1);
+    } else if (c === "/" && (last === "" || BEFORE_REGEX.has(last) || (!WORD.test(last[0]!) && !")]}".includes(last) && last !== "str" && last !== "re"))) {
+      let j = i + 1;
+      let inClass = false;
+      while (j < n && code[j] !== "\n") {
+        if (code[j] === "\\") j++;
+        else if (code[j] === "[") inClass = true;
+        else if (code[j] === "]") inClass = false;
+        else if (code[j] === "/" && !inClass) break;
+        j++;
+      }
+      blank(i + 1, Math.min(j, n));
+      j++;
+      while (j < n && WORD.test(code[j]!)) j++;
+      last = "re";
+      i = j;
+    } else if (/\s/.test(c)) {
+      i++;
+    } else if (WORD.test(c)) {
+      let j = i + 1;
+      while (j < n && WORD.test(code[j]!)) j++;
+      last = code.slice(i, j);
+      i = j;
+    } else {
+      if (holes.length && c === "{") holes[holes.length - 1]!++;
+      else if (holes.length && c === "}") holes[holes.length - 1]!--;
+      last = c;
+      i++;
+    }
+  }
+  return { masked: out.join(""), strings };
+}
+
+/** A module specifier in the code: the string literal it's written in, and whether it's a require(). */
+export type Spec = Literal & { require: boolean };
+
+/**
+ * Every real import and require in `code`: `from "x"`, `import "x"`, `import("x")`, `require("x")`. Text in strings,
+ * comments and regexes is skipped, and so are calls with anything but a plain string (`import(name)`).
+ */
+export function specifiers(code: string): Spec[] {
+  const { masked, strings } = scan(code);
+  const out: Spec[] = [];
+  const at = (quote: number, call: boolean, require: boolean) => {
+    const lit = strings.get(quote);
+    if (!lit) return;
+    if (call && !/^\s*[),]/.test(masked.slice(lit.end, lit.end + 40))) return;
+    out.push({ ...lit, require });
+  };
+  for (const m of masked.matchAll(/(?<![.\w$])(?:from\s*|import\s*(\(\s*)?)(["'])/g)) at(m.index + m[0].length - 1, Boolean(m[1]), false);
+  for (const m of masked.matchAll(/(?<![.\w$])require\s*\(\s*(["'])/g)) at(m.index + m[0].length - 1, true, true);
+  return out.sort((a, b) => a.start - b.start);
+}
+
+const MODULE_SYNTAX = /(^|[\n;{}])\s*(import\s*[\w*{"'(]|export\s)|(?<![.\w$])require\s*\(\s*["']|(?<![.\w$])import\s*\(/;
+
+/** Whether code needs the module loader (it imports, exports or requires something, outside strings and comments). */
+export const usesModules = (code: string) => MODULE_SYNTAX.test(scan(code).masked);
 
 export type Loader = {
   /** The file's text, or null when it isn't there. */
   read(path: string): Promise<string | null>;
   /** Makes a URL a module can be imported from (a blob: URL in the page). */
   url(source: string): string;
+  /** The nearest package.json's versions. A run's own copy: packages pinned on the fly (see latest) are added to it. */
   deps: Deps;
   /** Modules served from here instead of esm.sh, by exact specifier (`fs`, `node:fs`, …): node's fs (nodefs.ts). */
   builtins?: Record<string, string>;
+  /**
+   * The version esm.sh serves as latest for a package that isn't in package.json, so the whole run loads that one
+   * version. Each one goes into `unpinned` (with "" when esm.sh didn't say), for node to say which version it got.
+   */
+  latest?: (name: string) => Promise<string | null>;
+  unpinned?: Map<string, string>;
 };
 
 const dirOf = (p: string) => p.slice(0, p.lastIndexOf("/")) || "/";
@@ -89,19 +208,35 @@ export async function link(code: string, path: string, loader: Loader, seen = ne
     local.set(spec, url);
     return url;
   };
+  // A package with no version in package.json gets one now (esm.sh's latest), so every import of it agrees.
+  const pin = async (spec: string) => {
+    if (!loader.latest || loader.builtins?.[spec] || /^(https?:|data:|blob:|node:|\.{0,2}\/)/.test(spec) || spec === "." || spec === "..") return;
+    const [name] = splitBare(spec);
+    if (BUILTINS.has(spec) || name in loader.deps) return;
+    const v = await loader.latest(name);
+    loader.deps[name] = v ?? "";
+    (loader.unpinned ??= new Map()).set(name, v ?? "");
+  };
   const remote = (spec: string) => loader.builtins?.[spec] ?? remoteUrl(spec, loader.deps);
-  const where = async (spec: string) => remote(spec) ?? (await resolveLocal(spec));
+  const where = async (spec: string) => {
+    await pin(spec);
+    return remote(spec) ?? (await resolveLocal(spec));
+  };
 
-  // Resolve first (async), then rewrite (sync).
-  for (const m of code.matchAll(SPEC)) {
-    const spec = m[3] ?? m[5]!;
-    const url = await where(spec);
-    if (m[5]) required.set(spec, url);
+  // Resolve first (async), then rewrite each specifier's string, last first so the earlier offsets hold.
+  const specs = specifiers(code);
+  const urls: string[] = [];
+  for (const s of specs) {
+    const url = await where(s.value);
+    urls.push(url);
+    if (s.require) required.set(s.value, url);
   }
-  let body = code.replace(SPEC, (all, kw, q, spec, _q, req) => {
-    if (req) return all; // require("x") stays; the shim below answers it
-    return `${kw}${q}${remote(spec) ?? local.get(spec)}${q}`;
-  });
+  let body = code;
+  for (let k = specs.length - 1; k >= 0; k--) {
+    const s = specs[k]!;
+    if (s.require) continue; // require("x") stays; the shim below answers it
+    body = body.slice(0, s.start) + JSON.stringify(urls[k]) + body.slice(s.end);
+  }
   // A leading #! line isn't JavaScript.
   body = body.replace(/^#!.*/, "");
   const head: string[] = [];
@@ -156,6 +291,12 @@ export async function findDeps(dir: string, read: (p: string) => Promise<string 
 export function splitSpec(s: string): [string, string] {
   const at = s.indexOf("@", 1);
   return at < 0 ? [s, ""] : [s.slice(0, at), s.slice(at + 1)];
+}
+
+/** Asks esm.sh which version of `name` it serves for `range` (latest when empty). Throws when esm.sh can't be reached. */
+export async function servedVersion(doFetch: typeof fetch, name: string, range = ""): Promise<{ status: number; version: string | null }> {
+  const res = await doFetch(`${ESM}/${name}${range ? "@" + range : ""}`);
+  return { status: res.status, version: res.ok ? pickedVersion(await res.text()) : null };
 }
 
 /** The version esm.sh picked, from the comment on the first line of its answer (`/* esm.sh - lodash@4.18.1 *\/`). */
