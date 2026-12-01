@@ -88,8 +88,9 @@ export function checkCases(questions: BadQueryQuestion[], profile: Profile): Cas
     return {
       id: q.id,
       kind: q.kind,
-      prefetchQuery: call ? String((call.input as { query?: string }).query ?? "") : "",
-      misses: Boolean(call) && missesEvidence(q, sent, profile.segmentTokens),
+      // In the block form (#49's default) the packet's search runs on the message itself, with no call to show it.
+      prefetchQuery: call ? String((call.input as { query?: string }).query ?? "") : q.question,
+      misses: missesEvidence(q, sent, profile.segmentTokens),
       findable: holdsEvidence(q, search!(q.judgeQuestion ?? q.question), profile.segmentTokens),
     };
   });

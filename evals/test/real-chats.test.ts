@@ -29,7 +29,8 @@ test("hand-written questions map their evidence turns to session keys, and the p
   assert.deepEqual(qs[1]!.evidence.turns, ["2026/03/05 (Thu)#4"]);
   // Without `at`, the question comes after the last turn.
   assert.equal(qs[2]!.sessions.flatMap((s) => s.turns).length, chat.turns.length);
-  const { messages } = firstMessages("packet", qs[0]!, profile);
+  // The prefetched search shows as a call in the packet-tools form (#49 made the block the default).
+  const { messages } = firstMessages("packet", qs[0]!, { ...profile, packetAs: "tools" });
   const sent = JSON.stringify(messages);
   // Today's turns ride along raw, as in the web chat, and the prefetched search finds the quote.
   assert.match(sent, /From now on, always give me measurements in both feet and meters/);

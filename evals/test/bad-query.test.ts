@@ -57,7 +57,8 @@ test("each case asks its message on the original's history and is judged on the 
 
 test("the prefetched query is the app's own for the message, and the check keeps only cases that miss but stay findable", () => {
   const qs = badQueryQuestions([original], cases);
-  const { messages } = firstMessages("packet", qs[0]!, profile);
+  // The query only shows as a call in the packet-tools form (#49 made the block the default).
+  const { messages } = firstMessages("packet", qs[0]!, { ...profile, packetAs: "tools" });
   assert.match(JSON.stringify(messages), /"input":\{"query":"what was the name of that show again\?"\}/);
   const [vague, notbad, control] = checkCases(qs, profile);
   assert.deepEqual([vague!.misses, vague!.findable], [true, true]);

@@ -11,8 +11,9 @@ test("messagePrompt sends the packet ahead of the message when it found somethin
   assert.ok(sent.includes("Bob"));
   assert.equal(prompt.messages[0]!.content, `<packet>\n${sent}\n</packet>`);
   assert.equal(prompt.messages.at(-1)!.content, "Who fixed the boiler?");
-  assert.equal(prompt.system, "S\n\nToday is 2026/01/05 (Mon).");
-  assert.equal(messagePrompt({ system: "S", history, message: "x", profile }).prompt.system, "S");
+  // #29's topics note follows the day line on the claude profile.
+  assert.ok(prompt.system.startsWith("S\n\nToday is 2026/01/05 (Mon).\n\n"), prompt.system);
+  assert.equal(messagePrompt({ system: "S", history, message: "x", profile: { ...profile, topics: false } }).prompt.system, "S");
 });
 
 test("dayLabel names a day the same way in local time and UTC", () => {
