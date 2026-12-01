@@ -43,7 +43,7 @@ test("on the small profile a big output is saved whole to /tmp/out, the model re
   assert.equal(r1.steps[0]!.output!.split("\n").length, 6001);
   assert.equal(lastResult(first.sent[2]!).split("\n\n[Context")[0], "5999\n6000\n", "the saved file is in the shell");
   assert.deepEqual(r1.log.map((l) => l.call), ["$ seq 1 6000", "$ sed -n '5999,6000p' /tmp/out/1.txt"]);
-  assert.match(r1.log[0]!.gist, /^1 \| 2 · 6,001 lines, ~[\d,]+ tokens · saved at \/tmp\/out\/1\.txt$/);
+  assert.match(r1.log[0]!.gist, /^1 \| 2 · 6,000 lines, ~[\d,]+ tokens · saved at \/tmp\/out\/1\.txt$/);
   // Told up front that the window is small, in the system prompt.
   assert.match(first.sent[0]!.system, /Your context window is small: 6,000 tokens/);
   // The app's tools on a provider without server tools (the shared list grew with #24, #23, #45, #22, #26 and #21), then #37's own.
@@ -56,7 +56,7 @@ test("on the small profile a big output is saved whole to /tmp/out, the model re
   const req = second.sent[0]!;
   const use = blocks(req).find((b) => b.type === "tool_use")!;
   assert.deepEqual([use.id, use.name, use.input], [RECENT_CALLS_ID, "recent_calls", {}]);
-  assert.match(lastResult(req), /- \$ seq 1 6000 → 1 \| 2 · 6,001 lines.*saved at \/tmp\/out\/1\.txt\n- \$ sed -n '5999,6000p' \/tmp\/out\/1\.txt → 5999 \| 6000/);
+  assert.match(lastResult(req), /- \$ seq 1 6000 → 1 \| 2 · 6,000 lines.*saved at \/tmp\/out\/1\.txt\n- \$ sed -n '5999,6000p' \/tmp\/out\/1\.txt → 5999 \| 6000/);
   assert.ok(!JSON.stringify(req.messages.filter((m) => typeof (m as { content: unknown }).content === "string")).includes("seq 1 6000"), "nothing in the user's own text");
   assert.equal(r2.prefetch[0]!.tool, "recent_calls");
 });
