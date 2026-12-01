@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { CODE_PREFETCH_ID, messagePrompt, PREFETCH_ID, PREFETCH_NOTE, PROFILES, searchHistory, SymbolIndex, type Session } from "../src/index.ts";
+import { CODE_PREFETCH_ID, LAST_ROUND_NOTE, messagePrompt, PREFETCH_ID, PREFETCH_NOTE, PROFILES, searchHistory, SymbolIndex, withNote, type Session } from "../src/index.ts";
 
 const history: Session[] = [{ id: "2026/01/02", date: "2026/01/02", turns: [{ role: "user", content: "My landlord Bob fixed the boiler." }, { role: "assistant", content: "Good to hear." }] }];
 // The block form (an ablation; the shipped profiles use tool calls) for the first two tests.
@@ -84,4 +84,15 @@ test("packetAs tools: no find_code call when the message names nothing defined, 
   const block = messagePrompt({ system: "S", history, message: "does scheduleRepair need changing?", profile, code });
   assert.match(block.sent, /boiler\.ts:1/);
   assert.deepEqual(block.prompt.prefetch, []);
+});
+
+test("the forced last round's note asks for the answer from what was found, not a status report, and goes at the end of the last user message", () => {
+  assert.match(LAST_ROUND_NOTE, /^No more tool calls this turn\. Answer the user's message now/);
+  assert.match(LAST_ROUND_NOTE, /If it isn't in what you found, say so plainly/);
+  // "What's left" only when the work was cut off, as one line; no "what you did, where it stands".
+  assert.match(LAST_ROUND_NOTE, /Only if the work was cut off partway, add one short line at the end on what's left\.$/);
+  assert.doesNotMatch(LAST_ROUND_NOTE, /what you did|where it stands/i);
+  const results = [{ type: "tool_result", tool_use_id: "t1", content: "2023/04/20: my sister is moving to Denver" }];
+  const sent = withNote([{ role: "user", content: "Where is my sister moving?" }, { role: "assistant", content: [] }, { role: "user", content: results }], LAST_ROUND_NOTE);
+  assert.deepEqual(sent.at(-1)!.content, [...results, { type: "text", text: LAST_ROUND_NOTE }]);
 });

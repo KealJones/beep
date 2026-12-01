@@ -2,6 +2,10 @@
 
 Newest first. Each entry says what was decided and, where it matters, what it replaced.
 
+## 2026-12-01
+
+- **The forced last round asks for the answer, not a status report.** Core's `LAST_ROUND_NOTE` was "Reply to the user now in plain text: what you did, where it stands, and what's left." It was written for a turn cut off mid-task, but it goes on every forced last round: the retry after an empty reply in the web chat and the evals, and the evals' round cap, which on small-local (one search) means every answer after a lookup. LFM3 1.7B read it literally: in a 50-question dev run on Ollama, 57 of 100 answers were "I searched… / What's left…" reports that hedged instead of answering, and 3 ran past the 600-token cap. Now it says to answer the user's message from what was found, lead with the answer, say plainly when it isn't there, and add one short line on what's left only if the work was cut off partway. Same note in the web chat and the evals.
+
 ## 2026-11-30
 
 - **The app and the evals never differ.** End-to-end evals and tests run exactly what the app runs, same code, defaults and settings; only unit tests of one piece, or evals labeled as testing something not in the app yet, may differ. The evals README lists the gaps still open.
