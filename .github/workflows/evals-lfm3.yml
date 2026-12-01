@@ -1,0 +1,125 @@
+# LongMemEval with LFM3 1.7B as the reader, on llama.cpp on the runner's CPU: the app's file, window and sampling,
+# through core's localProvider (evals/README.md, "LFM3 1.7B as the reader"). The reader is free; only the judge
+# spends, on the ANTHROPIC_API_KEY secret, capped by max_cost. Runs only when someone presses Run workflow.
+name: Evals (LFM3, local)
+
+on:
+  workflow_dispatch:
+    inputs:
+      arms:
+        description: Arms, comma separated (packet, packet-block, packet-notrust, packet-norules, bare)
+        type: string
+        default: packet,packet-block
+      limit:
+        description: Questions, a stratified pick of the split (50 for all of dev). An answer took about 27 s on 2 CPU cores, so 50 questions × 2 arms is under an hour on the runner.
+        type: string
+        default: "50"
+      split:
+        description: dev (50 tuning questions) or held-out (for headline numbers)
+        type: choice
+        options: [dev, held-out]
+        default: dev
+      judge_backend:
+        description: api (the judge on ANTHROPIC_API_KEY) or none (keep the answers, spend nothing)
+        type: choice
+        options: [api, none]
+        default: api
+      judge:
+        description: Judge model
+        type: string
+        default: claude-opus-5-5
+      max_cost:
+        description: Max dollars for the judge. The run stops before any call if its estimate is higher, and stops starting new answers once it has spent this much.
+        type: string
+        default: "0.50"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: evals-lfm3
+  cancel-in-progress: false
+
+env:
+  # The llama.cpp release the pipeline was checked on (LFM3 support, /tokenize, the samplers field).
+  LLAMA_CPP_TAG: b12902
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    # GitHub's limit for one job is 6 hours. 100 answers took about 45 minutes on 2 cores; 437 held-out questions on two arms
+    # would be about 6.5 hours at that pace, past the limit: run held-out one arm at a time (about 3.3 hours each).
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+
+      - name: Cache llama.cpp
+        id: llama
+        uses: actions/cache@v4
+        with:
+          path: llama.cpp/build/bin
+          key: llama-cpp-${{ env.LLAMA_CPP_TAG }}-${{ runner.os }}-${{ runner.arch }}-avx2
+      - name: Build llama-server (CPU)
+        if: steps.llama.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 --branch "$LLAMA_CPP_TAG" https://github.com/ggml-org/llama.cpp llama.cpp
+          # AVX2 and FMA, not -march=native, so a cached build runs on whichever runner CPU comes next (all have AVX2).
+          cmake -S llama.cpp -B llama.cpp/build -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=OFF -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON \
+            -DLLAMA_CURL=OFF -DLLAMA_OPENSSL=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF
+          cmake --build llama.cpp/build --target llama-server -j "$(nproc)"
+
+      - name: Cache LongMemEval_S, embedders and LFM3
+        uses: actions/cache@v4
+        with:
+          path: |
+            evals/data/longmemeval
+            evals/data/models
+            evals/data/lfm3
+          key: lfm3-data-d6f21ea9d60a0d56-43a7d09a0e9cba91-${{ hashFiles('evals/scripts/embedders.sha256') }}
+      - name: Fetch data and the model (each checked by sha256)
+        run: |
+          evals/scripts/fetch-longmemeval.sh
+          evals/scripts/fetch-embedders.sh
+          evals/scripts/fetch-lfm3.sh
+
+      - name: Start llama-server
+        run: |
+          LLAMA_SERVER="$PWD/llama.cpp/build/bin/llama-server" nohup evals/scripts/lfm3-server.sh > llama-server.log 2>&1 &
+          for i in $(seq 1 120); do curl -sf localhost:8080/health && exit 0; sleep 2; done
+          cat llama-server.log
+          exit 1
+
+      - name: Run
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          ARMS: ${{ inputs.arms }}
+          LIMIT: ${{ inputs.limit }}
+          SPLIT: ${{ inputs.split }}
+          JUDGE: ${{ inputs.judge }}
+          JUDGE_BACKEND: ${{ inputs.judge_backend }}
+          MAX_COST: ${{ inputs.max_cost }}
+        run: |
+          node --experimental-strip-types --no-warnings apps/cli/src/main.ts eval run \
+            --backend local --local-api llamacpp --out evals/runs/actions \
+            --profile small-local --arms "$ARMS" --split "$SPLIT" \
+            --judge "$JUDGE" --judge-backend "$JUDGE_BACKEND" --max-cost "$MAX_COST" \
+            ${LIMIT:+--limit "$LIMIT"}
+
+      - name: Job summary
+        if: always()
+        run: |
+          cat evals/runs/actions/summary.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null \
+            || echo "No summary, so the run stopped before answering. See the Run step's log." >> "$GITHUB_STEP_SUMMARY"
+          cp llama-server.log evals/runs/actions/ 2>/dev/null || true
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: evals-lfm3-${{ inputs.split }}-${{ github.run_number }}
+          path: evals/runs/actions
+          if-no-files-found: ignore

@@ -3,7 +3,7 @@
 // tools (core's lookups among them), so `compaction` stays the classic approach and `compaction-search` is the fair comparison.
 
 import type Anthropic from "@anthropic-ai/sdk";
-import { messagePrompt, RECALL_HINT, runTurn, sessionTime, splitTopics, systemPrompt, topicSystem, turnLookups, estimateTokens, HISTORY_NOTICE, type Msg, type Profile, type ReplyBlock, type Session, type ToolDef, type TurnLookups } from "@beep/core";
+import { messagePrompt, NO_WEB_NOTE, RECALL_HINT, runTurn, sessionTime, splitTopics, systemPrompt, topicSystem, turnLookups, estimateTokens, HISTORY_NOTICE, type Msg, type Profile, type Provider, type ReplyBlock, type Session, type ToolDef, type TurnLookups } from "@beep/core";
 import { embedderFor } from "./embedder.ts";
 import type { Question } from "./longmemeval.ts";
 import { BilledError, costOf, type ModelClient, type ModelRequest } from "./model.ts";
@@ -22,6 +22,11 @@ export const MAX_OUTPUT = 16_000;
 export interface ArmConfig {
   model: ModelClient;
   reader: string;
+  /**
+   * The reader as a core provider, called the way the web chat calls one (runModel): LFM3 on a local server through
+   * core's localProvider (`--backend local`). Left out, the reader is `model`. The summarizer and judge are always `model`.
+   */
+  provider?: Provider;
   profile: Profile;
   /** Which repeat this is. Real models vary run to run; the subagent backend keys answers by it. */
   seed?: number;
@@ -50,6 +55,8 @@ export interface ArmResult {
   /** Tokens of context the reader saw on its first call: the history, summary or packet. */
   contextTokens: number;
   toolCalls: number;
+  /** Fresh contexts the reader's turn started for room (core's runTurn). */
+  chains?: number;
 }
 
 /**
@@ -57,8 +64,8 @@ export interface ArmResult {
  * says nothing about tools) and the question's date where the web chat puts today's, with the topics note when the
  * profile names topics (messagePrompt adds it the same way in the app).
  */
-export const readerSystem = (q: Question, tools: readonly { name: string }[], profile: { topics?: boolean; statuses?: boolean }) =>
-  topicSystem(systemPrompt({ tools, today: q.date }), profile);
+export const readerSystem = (q: Question, tools: readonly { name: string }[], profile: { topics?: boolean; statuses?: boolean }, notes: string[] = []) =>
+  topicSystem(systemPrompt({ tools, today: q.date, notes }), profile);
 
 export const SUMMARY_NOTE = (canSearch: boolean, recallHint = false) =>
   `Earlier chat history was summarized to fit, and the summary may leave details out.${canSearch ? ` The search_history tool can reach all of it.${recallHint ? ` ${RECALL_HINT}` : ""}` : ""}`;
@@ -71,7 +78,7 @@ export function firstMessages(
   arm: Exclude<ArmName, "compaction" | "compaction-search">,
   q: Question,
   profile: Profile,
-): { messages: Anthropic.MessageParam[]; contextTokens: number; lookups?: TurnLookups } {
+): { messages: Anthropic.MessageParam[]; contextTokens: number; lookups?: TurnLookups; prefetch?: number } {
   switch (arm) {
     case "full": {
       const context = renderChats(q.sessions);
@@ -85,7 +92,9 @@ export function firstMessages(
       // back runs as in the app, timing the gap from the newest session's date (the app passes its last message's time).
       const lookups = messagePrompt({ system: "", history: q.sessions, message: q.question, profile, embed: embedderFor(profile), topics: { now: sessionTime({ id: q.date }), welcome: {} } });
       const { tokens, prompt } = lookups;
-      return { messages: [...prompt.messages, ...prompt.prefetch] as Anthropic.MessageParam[], contextTokens: tokens, lookups };
+      // `prefetch`: how many of the messages at the end are the prefetched calls, which runTurn gets apart, as in the app,
+      // so a fresh context can leave them out when they don't fit.
+      return { messages: [...prompt.messages, ...prompt.prefetch] as Anthropic.MessageParam[], contextTokens: tokens, lookups, prefetch: prompt.prefetch.length };
     }
     // Ablations: the same packet with one part of its head left out. The builder drops it, so the freed tokens go back to the budget.
     case "packet-notrust":
@@ -116,9 +125,9 @@ export async function runArm(arm: ArmName, q: Question, cfg: ArmConfig): Promise
       const note = SUMMARY_NOTE(reader.profile.maxToolRounds > 0, reader.profile.recallHint);
       return await readerLoop(reader, calls, [{ role: "user", content: `${note}\n\n${context}\n\n${q.question}` }], estimateTokens(`${note}\n\n${context}`), q, undefined, false);
     }
-    const { messages, contextTokens, lookups } = firstMessages(arm, q, cfg.profile);
+    const { messages, contextTokens, lookups, prefetch } = firstMessages(arm, q, cfg.profile);
     // `full` is the goal post with the whole history, so it isn't held to the profile's window.
-    return await readerLoop(cfg, calls, messages, contextTokens, q, lookups, arm !== "full");
+    return await readerLoop(cfg, calls, messages, contextTokens, q, lookups, arm !== "full", prefetch);
   } catch (err) {
     // Calls made before the failure were still paid for, so they go with the error. A new error each time,
     // since a shared summary's failure reaches two arms.
@@ -156,7 +165,7 @@ function summarize(q: Question, cfg: ArmConfig): Promise<{ context: string; call
  * `windowed` holds it to the profile's window, so a round that won't fit carries on in a fresh context as in the app;
  * the `full` and compaction arms aren't, since what they measure is a reader that has the whole history or the summary.
  */
-async function readerLoop(cfg: ArmConfig, calls: Call[], messages: Anthropic.MessageParam[], contextTokens: number, q: Question, lookups?: TurnLookups, windowed = true): Promise<ArmResult> {
+async function readerLoop(cfg: ArmConfig, calls: Call[], messages: Anthropic.MessageParam[], contextTokens: number, q: Question, lookups?: TurnLookups, windowed = true, prefetch = 0): Promise<ArmResult> {
   const { maxToolRounds } = cfg.profile;
   // Once searches run out the tools stay defined, since earlier turns use them, but the model can only answer.
   // A tool_use already in the messages (a prefetched lookup) needs the tool defined even with no searches left.
@@ -165,14 +174,31 @@ async function readerLoop(cfg: ArmConfig, calls: Call[], messages: Anthropic.Mes
   const found = () => (lookups ??= turnLookups({ history: q.sessions, message: q.question, profile: cfg.profile, embed: embedderFor(cfg.profile) }));
   // The question's own shell disk, made on its first bash call.
   let disk: ReturnType<typeof emptyDisk> | undefined;
+  const provider = cfg.provider;
+  // On a provider without Anthropic's server tools (the local LFM3 reader), the web chat offers no web tools and says
+  // so (#27); the reader does the same.
+  const web = !provider || provider.serverTools;
+  const tools = web ? READER_TOOLS : READER_TOOLS.filter((t) => t.name !== "web_search" && t.name !== "web_fetch");
   const out = await runTurn({
     profile: windowed ? cfg.profile : { ...cfg.profile, contextWindow: Infinity },
-    system: readerSystem(q, defined ? READER_TOOLS : [], cfg.profile),
-    messages: messages as Msg[],
+    system: readerSystem(q, defined ? tools : [], cfg.profile, web || !defined ? [] : [NO_WEB_NOTE]),
+    messages: messages.slice(0, messages.length - prefetch) as Msg[],
+    prefetch: messages.slice(messages.length - prefetch) as Msg[],
     request: q.question,
-    tools: () => (defined ? (READER_TOOLS as unknown as ToolDef[]) : []),
+    tools: () => (defined ? (tools as unknown as ToolDef[]) : []),
     maxRounds: maxToolRounds,
+    // As the web chat's runModel passes them: the provider's own count and call.
+    ...(provider?.count ? { count: (req) => provider.count!({ model: cfg.reader, ...req }) } : {}),
     async call(req) {
+      if (provider) {
+        const started = Date.now();
+        const reply = await provider.call({ model: cfg.reader, system: req.system, maxTokens: req.maxTokens, messages: req.messages, ...(req.tools ? { tools: req.tools } : {}), ...(req.toolChoice ? { toolChoice: req.toolChoice } : {}) });
+        const usage = { input: Number(reply.usage?.input_tokens ?? 0), output: Number(reply.usage?.output_tokens ?? 0) };
+        // A local model costs nothing; a reply cut off at the answer cap is an error, as on the API.
+        calls.push({ purpose: "reader", model: cfg.reader, ...usage, cost: provider.metered ? costOf(cfg.reader, usage) : 0, latencyMs: Date.now() - started });
+        if (reply.stop_reason === "max_tokens") throw new BilledError(`${cfg.reader} ran out of output tokens (${req.maxTokens}) before answering`, usage, Date.now() - started);
+        return reply;
+      }
       const res = await call(cfg, calls, {
         model: cfg.reader,
         system: req.system,
@@ -188,7 +214,7 @@ async function readerLoop(cfg: ArmConfig, calls: Call[], messages: Anthropic.Mes
     runTool: (c) => runReaderTool(c.name, c.input, { lookups: found, disk: () => (disk ??= emptyDisk()), profile: cfg.profile }),
   });
   // The hidden topics line (when the profile names topics) comes off the answer before it's judged, with the app's own splitTopics.
-  return { answer: splitTopics(out.answer).reply.trim(), calls, contextTokens, toolCalls: out.toolCalls };
+  return { answer: splitTopics(out.answer).reply.trim(), calls, contextTokens, toolCalls: out.toolCalls, chains: out.chains };
 }
 
 async function call(cfg: ArmConfig, calls: Call[], req: ModelRequest) {

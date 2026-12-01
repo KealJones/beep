@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { messagePrompt, PROFILES, RECENT_CALLS_ID, requestTokens, runTurn, MAX_CHAINS, ContextFullError, type LoopRequest, type ModelReply, type Msg, type TurnInput } from "../src/index.ts";
+import { LAST_ROUND_NOTE, messagePrompt, PROFILES, RECENT_CALLS_ID, requestTokens, runTurn, MAX_CHAINS, ContextFullError, type LoopRequest, type ModelReply, type Msg, type TurnInput } from "../src/index.ts";
 
 const profile = PROFILES.smallLocal;
 const BASH = { name: "bash", description: "Run bash", input_schema: { type: "object" as const, properties: { command: { type: "string" } }, required: ["command"] } };
@@ -106,9 +106,10 @@ test("one giant output is saved whole and the model gets its start, its end, the
 
 test("after four fresh contexts the turn stops and asks whether to go on, with where it stands", async () => {
   let n = 0;
+  const sent: LoopRequest[] = [];
   const out = await runTurn(
     turn({
-      call: async () => bash(`c${++n}`, `cat part${n}.txt`),
+      call: async (req) => (sent.push(req), bash(`c${++n}`, `cat part${n}.txt`)),
       runTool: async (c) => ({ output: file(String(c.input.command), 1300) }),
     }),
   );
@@ -117,6 +118,73 @@ test("after four fresh contexts the turn stops and asks whether to go on, with w
   assert.match(out.answer, /Want me to keep going\? Say "continue" and I'll pick up from here\.$/);
   assert.ok(n < 40, "no endless loop");
   assert.equal(out.log.length, out.toolCalls);
+  // Stopped mid-work: the turn's own note says where it stands. The model was never told to stop, so no request has the last-round note.
+  assert.ok(!sent.some((r) => allText(r).includes(LAST_ROUND_NOTE)));
+});
+
+/** The text the model gets after everything else in a request: where the last-round note goes. */
+const lastText = (req: LoopRequest) => {
+  const c = req.messages.at(-1)!.content;
+  return typeof c === "string" ? c : (c.filter((b) => b.type === "text").at(-1)?.text ?? "");
+};
+
+test("the forced last round asks for the answer from what was found, not a status report", () => {
+  assert.match(LAST_ROUND_NOTE, /^No more tool calls this turn\. Answer the user's message now/);
+  assert.match(LAST_ROUND_NOTE, /If it isn't in what you found, say so plainly/);
+  // "What's left" only when the work was cut off, as one line; no "what you did, where it stands".
+  assert.match(LAST_ROUND_NOTE, /Only if the work was cut off partway, add one short line at the end on what's left\.$/);
+  assert.doesNotMatch(LAST_ROUND_NOTE, /what you did|where it stands/i);
+});
+
+test("which note goes where: the round cap and an empty reply get the last-round note; earlier rounds and a plan's final reply don't", async () => {
+  // The round cap (small-local's one search): the round after it has tools off and the note at the end.
+  const capped: LoopRequest[] = [];
+  const out = await runTurn(
+    turn({
+      maxRounds: 1,
+      async call(req) {
+        capped.push(structuredClone(req));
+        return capped.length === 1 ? bash("c1", "grep -rn sister notes/") : say("Your sister is moving to Denver.");
+      },
+    }),
+  );
+  assert.equal(out.answer, "Your sister is moving to Denver.");
+  assert.equal(capped.length, 2);
+  assert.ok(!allText(capped[0]!).includes(LAST_ROUND_NOTE), "not while tools are on");
+  assert.equal(capped[1]!.toolChoice, "none");
+  assert.equal(lastText(capped[1]!), LAST_ROUND_NOTE);
+
+  // A reply with no text right after tool results: once more with tools off and the same note.
+  const empty: LoopRequest[] = [];
+  await runTurn(
+    turn({
+      async call(req) {
+        empty.push(structuredClone(req));
+        if (empty.length === 1) return bash("c1", "ls");
+        return empty.length === 2 ? { content: [], stop_reason: "end_turn" } : say("Two files.");
+      },
+    }),
+  );
+  assert.equal(empty.length, 3);
+  assert.ok(!allText(empty[1]!).includes(LAST_ROUND_NOTE));
+  assert.equal(empty[2]!.toolChoice, "none");
+  assert.equal(lastText(empty[2]!), LAST_ROUND_NOTE);
+
+  // A plan's final reply has its own prompt ("Write your reply to the user's message now"), so no note.
+  const planned: LoopRequest[] = [];
+  await runTurn(
+    turn({
+      async call(req) {
+        planned.push(structuredClone(req));
+        if (planned.length === 1) return call("p1", "plan", { goal: "Count files", steps: ["List them"] });
+        if (/Every step is done/.test(lastResult(req))) return say("Two files.");
+        return call("d1", "done", { result: "a.ts, b.ts" });
+      },
+    }),
+  );
+  const final = planned.at(-1)!;
+  assert.match(lastResult(final), /Every step is done/);
+  assert.ok(!planned.some((r) => allText(r).includes(LAST_ROUND_NOTE)));
 });
 
 test("a model's own checkpoint: its summary replaces the gists in the fresh context", async () => {

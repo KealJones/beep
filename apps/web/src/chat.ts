@@ -1,7 +1,7 @@
 // One chat turn: build the packet from history, send it to the model, and add both turns to history.
 // No DOM here, so the test can run it in Node with a fake fetch.
 
-import { anthropicProvider, estimateTokens, hooksIn, messagePrompt, parseHook, PROFILES, REMEMBER_TOOL, REVIEW_MODEL, reviewNote, reviewRequest, REVISE_NOTE, ruleSources, runTurn, splitTopics, systemPrompt, type CallGist, type CostCall, type Embed, type Hook, type Jobs, type LoopMarks, type Msg, type Note, type Profile, type Provider, type ReplyBlock, type Session, type Task, type TopicMark, type TopicSettings, type TurnError, type Welcome, type WelcomeOptions } from "@beep/core";
+import { anthropicProvider, estimateTokens, hooksIn, messagePrompt, NO_WEB_NOTE, parseHook, PROFILES, REMEMBER_TOOL, REVIEW_MODEL, reviewNote, reviewRequest, REVISE_NOTE, ruleSources, runTurn, splitTopics, systemPrompt, type CallGist, type CostCall, type Embed, type Hook, type Jobs, type LoopMarks, type Msg, type Note, type Profile, type Provider, type ReplyBlock, type Session, type Task, type TopicMark, type TopicSettings, type TurnError, type Welcome, type WelcomeOptions } from "@beep/core";
 import { bashRule, costOf, usageOf, decide, DEFAULT_PERMISSIONS, githubRule, offeredTools, siteOf, spentLastHour, type Permissions, type Spend, type Usage } from "./permissions.ts";
 import { fileIndex, filesLabel, gapList, runTool, saveOutput, toolDefs, type ToolContext } from "./tools.ts";
 
@@ -22,8 +22,8 @@ export function turnProfile(opts: Pick<TurnOptions, "permissions" | "packetAs" |
 
 /** The tools a turn defines on its provider: web search and fetch run on Anthropic's side, so other providers aren't offered them. */
 export const turnTools = (opts: Pick<TurnOptions, "model" | "provider">) => toolDefs(opts.model).filter((d) => !opts.provider || opts.provider.serverTools || !("type" in d));
-/** Said on a provider without Anthropic's server tools (#27), so the model knows it can't reach the web. */
-export const NO_WEB_NOTE = "You can't search the web or read web pages here.";
+// Said on a provider without Anthropic's server tools (#27); core's, so the eval reader on such a provider says it too.
+export { NO_WEB_NOTE } from "@beep/core";
 /** The system prompt's notes for the turn's provider. */
 export const providerNotes = (opts: Pick<TurnOptions, "provider">) => (opts.provider && !opts.provider.serverTools ? [NO_WEB_NOTE] : []);
 

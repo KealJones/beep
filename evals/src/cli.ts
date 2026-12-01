@@ -14,6 +14,7 @@ import { packetRecall, readableRecall } from "./recall.ts";
 import { embedderFor } from "./embedder.ts";
 import { bootstrap, runEval, summarize, summaryTable, writeSummary, type RunOptions } from "./run.ts";
 import { SubagentModel } from "./subagent.ts";
+import { DEFAULT_MODEL, DEFAULT_URL, LFM3_GGUF, LOCAL_APIS, localReader, type LocalApi } from "./local.ts";
 
 const ROOT = new URL("../..", import.meta.url).pathname;
 const DATA = join(ROOT, "evals/data/longmemeval/longmemeval_s_cleaned.json");
@@ -29,7 +30,9 @@ Commands:
   recall     Free check: is each question's evidence in the packet? No model calls.
   estimate   Dry run of the arms with a stand-in model, to price a real run.
   run        Answer and judge the dev slice. --backend subagent (default) runs on a Claude plan through
-             subagents; --backend api uses ANTHROPIC_API_KEY and stops if the estimate passes --max-cost.
+             subagents; --backend api uses ANTHROPIC_API_KEY and stops if the estimate passes --max-cost;
+             --backend local runs LFM3 1.7B on llama.cpp, Ollama or LM Studio as the reader (free; the judge is
+             the API unless --judge-backend none).
 
 Options:
   --profile <name>     Model profile: ${PROFILE_NAMES.join(", ")} (recall runs all of them by default; others default to claude)
@@ -40,7 +43,11 @@ Options:
   --split <name>       dev (default, the 50 tuning questions) or held-out (the rest minus any that share evidence with dev: 437, for headline numbers)
   --limit <n>          A smaller stratified pick of the split
   --repeats <n>        Run every question n times; intervals then cover run-to-run noise (default 1)
-  --backend <name>     subagent (default) or api
+  --backend <name>     subagent (default), api, or local
+  --local-api <name>   With --backend local: ${LOCAL_APIS.join(", ")} (default llamacpp)
+  --local-url <url>    The server (default ${Object.entries(DEFAULT_URL).map(([k, v]) => `${v} for ${k}`).join(", ")})
+  --local-model <name> The model's name in Ollama or LM Studio (default ${DEFAULT_MODEL}; llama.cpp ignores it)
+  --judge-backend <b>  api (default: the judge on ANTHROPIC_API_KEY) or none (keep the answers, judge nothing, spend nothing)
   --no-tools           No search tool for any arm (the subagent backend needs this)
   --out <dir>          Where a run writes its prompts, answers and summary
   --max-cost <usd>     Refuse an API run whose estimate is higher, and stop starting new answers once a run has spent it (default 5)`;
@@ -59,6 +66,10 @@ export async function main(argv: string[]): Promise<number> {
       limit: { type: "string" },
       repeats: { type: "string", default: "1" },
       backend: { type: "string", default: "subagent" },
+      "local-api": { type: "string", default: "llamacpp" },
+      "local-url": { type: "string" },
+      "local-model": { type: "string", default: DEFAULT_MODEL },
+      "judge-backend": { type: "string", default: "api" },
       "no-tools": { type: "boolean", default: false },
       out: { type: "string" },
       "max-cost": { type: "string", default: "5" },
@@ -119,7 +130,9 @@ export async function main(argv: string[]): Promise<number> {
     return 0;
   }
 
-  const chosen = picked ?? PROFILES.claude;
+  const local = values.backend === "local";
+  // The app runs LFM3 on the small-local profile (Auto picks it by the model's size).
+  const chosen = picked ?? (local ? PROFILES.smallLocal : PROFILES.claude);
   // Every arm gets the same tools, so turning them off turns them off for all.
   const profile: Profile = values["no-tools"] ? { ...chosen, maxToolRounds: 0 } : chosen;
   const tools = profile.maxToolRounds ? `up to ${profile.maxToolRounds} searches per arm` : "no tools for any arm";
@@ -127,7 +140,12 @@ export async function main(argv: string[]): Promise<number> {
   const repeats = Number(values.repeats);
   const unknown = arms.filter((a) => !ARMS.includes(a));
   // An unpriced model would make every estimate $0 and slip past --max-cost, so it stops here.
-  const unpriced = [values.reader, values.judge].filter((m) => !PRICES[m]);
+  const judged = values["judge-backend"] !== "none";
+  if (!["api", "none"].includes(values["judge-backend"])) {
+    console.error(`Unknown judge backend ${values["judge-backend"]}: use api or none.`);
+    return 1;
+  }
+  const unpriced = [...(local ? [] : [values.reader]), ...(judged ? [values.judge] : [])].filter((m) => !PRICES[m]);
   if (unpriced.length) {
     console.error(`No price for ${unpriced.join(" or ")}: add it to PRICES in evals/src/model.ts. Nothing was run.`);
     return 1;
@@ -136,8 +154,22 @@ export async function main(argv: string[]): Promise<number> {
     console.error(unknown.length ? `Unknown arm ${unknown.join(", ")}: use ${ARMS.join(", ")}.` : `--repeats must be a whole number of 1 or more.`);
     return 1;
   }
-  const base = { arms, reader: values.reader, judgeModel: values.judge, profile, concurrency: 4, repeats };
-  const estimate = summarize(await runEval(dev, { ...base, model: new EstimatingModel(true) }), arms);
+  if (local) {
+    // The arms that run the reader in the app's window. `full` and compaction are goal posts with more than 6K of
+    // history (and compaction would need LFM3 as its summarizer), so they stay on the API.
+    const off = arms.filter((a) => !a.startsWith("packet") && a !== "bare");
+    if (off.length) {
+      console.error(`--backend local runs packet, its variants and bare, not ${off.join(", ")}. Nothing was run.`);
+      return 1;
+    }
+    if (!LOCAL_APIS.includes(values["local-api"] as LocalApi)) {
+      console.error(`Unknown local API ${values["local-api"]}: use ${LOCAL_APIS.join(", ")}.`);
+      return 1;
+    }
+  }
+  const base = { arms, reader: local ? "lfm3-1.7b" : values.reader, judgeModel: values.judge, profile, concurrency: 4, repeats };
+  // A local reader costs nothing, so it's estimated as Haiku only to size the judge's prompts; only the judge's share counts.
+  const estimate = summarize(await runEval(dev, { ...base, ...(local ? { reader: "claude-haiku-5-5" } : {}), model: new EstimatingModel(true) }), arms);
   const estimatedTotal = estimate.reduce((a, r) => a + r.totalCost, 0);
   const estimateErrors = estimate.reduce((a, r) => a + r.errors, 0);
   if (estimateErrors) {
@@ -188,8 +220,9 @@ export async function main(argv: string[]): Promise<number> {
     console.log(summaryTable(rows));
     return 0;
   }
+  if (local) return runLocal(dev, base, { api: values["local-api"] as LocalApi, url: values["local-url"], model: values["local-model"], judged, maxCost: values["max-cost"], out: values.out, split: values.split, judgeEstimate: estimate.reduce((a, r) => a + r.judgeCostPerQuestion * r.questions, 0) });
   if (values.backend !== "api") {
-    console.error(`Unknown backend ${values.backend}: use subagent or api.`);
+    console.error(`Unknown backend ${values.backend}: use subagent, api or local.`);
     return 1;
   }
   if (!process.env.ANTHROPIC_API_KEY) {
@@ -220,6 +253,66 @@ export async function main(argv: string[]): Promise<number> {
     answers,
   );
   console.log(summaryTable(rows));
+  console.error(`Answers and summary in ${outDir}`);
+  return 0;
+}
+
+/**
+ * LFM3 1.7B as the reader on a local server, through core's localProvider as in the app; the judge on the API or none.
+ * One answer at a time, since the server runs one model, as Tilde does.
+ */
+async function runLocal(
+  dev: Question[],
+  base: Omit<RunOptions, "model">,
+  o: { api: LocalApi; url?: string; model: string; judged: boolean; maxCost: string; out?: string; split: string; judgeEstimate: number },
+): Promise<number> {
+  const maxCost = Number(o.maxCost);
+  if (o.judged) {
+    if (!process.env.ANTHROPIC_API_KEY) {
+      console.error("ANTHROPIC_API_KEY isn't set, so the judge can't run. Add --judge-backend none to keep the answers without judging.");
+      return 1;
+    }
+    if (!Number.isFinite(maxCost) || maxCost < 0) {
+      console.error(`--max-cost must be a number of dollars, like 0.5. Got "${o.maxCost}". Nothing was run.`);
+      return 1;
+    }
+    if (o.judgeEstimate > maxCost) {
+      console.error(`The judge is estimated at $${o.judgeEstimate.toFixed(2)}, over --max-cost $${maxCost}. Nothing was run.`);
+      return 1;
+    }
+  }
+  const url = o.url ?? DEFAULT_URL[o.api];
+  const outDir = o.out ?? join(ROOT, "evals/runs", `lfm3-${o.api}-${new Date().toISOString().replace(/[:.]/g, "-")}`);
+  console.error(`Reader: ${LFM3_GGUF.name} on ${o.api} at ${url}. Judge: ${o.judged ? base.judgeModel : "none"}. Writing to ${outDir}`);
+  const opts: RunOptions = {
+    ...base,
+    provider: localReader({ api: o.api, url, model: o.model }),
+    model: o.judged ? new AnthropicModel() : new EstimatingModel(false),
+    judged: o.judged,
+    concurrency: 1,
+    outDir,
+    ...(o.judged ? { maxCost } : {}),
+  };
+  const answers = await runEval(dev, opts);
+  const rows = summarize(answers, base.arms);
+  const seconds = base.arms.map((arm) => {
+    const mine = answers.filter((a) => a.arm === arm);
+    const s = mine.reduce((t, a) => t + a.calls.filter((c) => c.purpose === "reader").reduce((x, c) => x + c.latencyMs, 0), 0) / 1000 / (mine.length || 1);
+    const chains = mine.reduce((t, a) => t + (a.chains ?? 0), 0);
+    return `${arm} ${s.toFixed(1)} s an answer, ${chains} fresh ${chains === 1 ? "context" : "contexts"}`;
+  });
+  const planned = dev.length * base.arms.length * (base.repeats ?? 1);
+  const stopped = answers.length < planned ? ` **Stopped at the --max-cost cap after ${answers.length} of ${planned} answers; trust only the paired tables.**` : "";
+  writeSummary(
+    outDir,
+    rows,
+    `# LongMemEval_S ${o.split} run: ${dev.length} questions × ${base.repeats ?? 1} run(s), ${base.profile.name} profile, LFM3 1.7B reader
+
+Reader: ${LFM3_GGUF.name} (${LFM3_GGUF.file}, the app's file) through core's localProvider on ${o.api}, ${base.profile.maxToolRounds ? `up to ${base.profile.maxToolRounds} searches per context` : "no tools"}. Reader time: ${seconds.join("; ")}. ${o.judged ? `Judge ${base.judgeModel} reading LongMemEval's own judge prompts.` : "**Not judged** (--judge-backend none): the answers are in answers.jsonl."}${stopped}`,
+    o.judged,
+    answers,
+  );
+  console.log(summaryTable(rows, o.judged));
   console.error(`Answers and summary in ${outDir}`);
   return 0;
 }

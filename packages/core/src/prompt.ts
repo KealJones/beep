@@ -113,13 +113,17 @@ export interface MessagePromptInput extends Omit<BuildPacketInput, "code"> {
   lastCalls?: CallGist[];
 }
 
+/** A system prompt note on a provider without Anthropic's server tools (#27), so the model knows it can't reach the web. */
+export const NO_WEB_NOTE = "You can't search the web or read web pages here.";
+
 /** The output cap on a reply to the user: the profile's answerTokens. The web chat and the eval reader both use it. */
 export const replyTokens = (profile: Pick<Profile, "answerTokens">) => profile.answerTokens;
 
 /**
- * Said on a forced last round (tools off): the evals' round cap, or the retry after an empty reply in the web chat and
- * the evals. It asks for the answer, not a status report: LFM3 1.7B read the old "what you did, where it stands, and
- * what's left" literally and wrote reports that hedged instead of answering.
+ * Said on a forced last round (tools off): after the round cap, or when a reply came back empty. It asks for the
+ * answer, not a status report: LFM3 1.7B read the old "what you did, where it stands, and what's left" literally and
+ * wrote reports that hedged instead of answering. A turn stopped mid-work (runTurn's cap on fresh contexts) writes its
+ * own where-it-stands note instead.
  */
 export const LAST_ROUND_NOTE =
   "No more tool calls this turn. Answer the user's message now in plain text, from what you found: lead with the answer. If it isn't in what you found, say so plainly. Only if the work was cut off partway, add one short line at the end on what's left.";

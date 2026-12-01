@@ -82,7 +82,8 @@ export class AnthropicModel implements ModelClient {
  * model's answer, so it's left out of accuracy and reported apart instead of scored as wrong.
  */
 export function isOutage(err: unknown): boolean {
-  const { status, name } = (err ?? {}) as { status?: number; name?: string };
-  // 401-403: the key was refused or ran out of credit; 408 and 499: the request timed out or was dropped.
-  return [401, 402, 403, 408, 429, 499].includes(status ?? 0) || (status ?? 0) >= 500 || /^APIConnection/.test(name ?? "");
+  const { status, name, outage, cause } = (err ?? {}) as { status?: number; name?: string; outage?: boolean; cause?: unknown };
+  // 401-403: the key was refused or ran out of credit; 408 and 499: the request timed out or was dropped. `outage`: a
+  // local server (--backend local) that stayed down through its retries, maybe under core's "stopped" error as its cause.
+  return [401, 402, 403, 408, 429, 499].includes(status ?? 0) || (status ?? 0) >= 500 || /^APIConnection/.test(name ?? "") || outage === true || (cause !== undefined && cause !== err && isOutage(cause));
 }
