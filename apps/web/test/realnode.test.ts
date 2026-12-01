@@ -39,13 +39,14 @@ const npmTest: Program = async (run, box, out) => {
 
 test("off: the shell's own node is untouched; programs it has no command for say how to get real Node, with CI as the fallback", async () => {
   const { run, box } = setup({}, { realNode: undefined });
-  const r = await run("cd /home && npm test");
-  assert.match(r.output, /npm: real Node is off\. Ask the user to turn on Settings → Real Node \(WebContainer\) and reload the page\./);
+  // npx, not npm: the shell may have an npm of its own (the esm.sh one), which stays as it is.
+  const r = await run("cd /home && npx tsc -p .");
+  assert.match(r.output, /npx: real Node is off\. Ask the user to turn on Settings → Real Node \(WebContainer\) and reload the page\./);
   assert.match(r.output, /gh run list --branch <branch> and gh run view <id>/);
   assert.match(r.output, /exit code 127/);
-  for (const p of ["npx tsc -p .", "pnpm install", "yarn test", "tsc", "vitest run"]) assert.match((await run(p)).output, /real Node is off/, p);
+  for (const p of ["pnpm install", "yarn test", "tsc", "vitest run"]) assert.match((await run(p)).output, /real Node is off/, p);
   // node is the shell's own: its sandbox Worker (none in Node, so it says that), and its own help.
-  assert.match((await run('node -e "1+1"')).output, /node: no JavaScript sandbox here/);
+  assert.match((await run('node -e "1+1"')).output, /node: no JavaScript (sandbox|Worker) here/);
   assert.equal((await run("node --help")).output, HELP.node!.trim() + "\n");
   assert.equal((await run("npx --help")).output, HELP["real-node"]!.trim() + "\n");
   assert.equal((await run("man real-node")).output, HELP["real-node"]!.trim() + "\n");
@@ -55,7 +56,7 @@ test("off: the shell's own node is untouched; programs it has no command for say
 test("on in Settings but the page isn't isolated: it says to reload", async () => {
   const { run, store } = setup({}, { realNode: undefined });
   store.set(REAL_NODE_KEY, "on");
-  assert.match((await run("npm test")).output, /real Node is on in Settings, but this page isn't cross-origin isolated, so it can't start\. Ask the user to reload the page\./);
+  assert.match((await run("npx tsc")).output, /real Node is on in Settings, but this page isn't cross-origin isolated, so it can't start\. Ask the user to reload the page\./);
 });
 
 test("routing: the program runs in the container, in the folder you're in; cd, pipes and && stay in the shell", async () => {
@@ -257,7 +258,7 @@ test("a container that can't start says so, with the fallback; node runs on the 
   const r = await run("cd /home && npm test");
   assert.match(r.output, /npm: real Node couldn't start \(blocked by the browser\)\. Ask the user to reload the page\. Without it, push a branch/);
   const n = (await run('node -e "1"')).output;
-  assert.match(n, /node: no JavaScript sandbox here/);
+  assert.match(n, /node: no JavaScript (sandbox|Worker) here/);
   assert.match(n, /node: real Node couldn't start .* This ran on the shell's own node instead\./s);
 });
 
