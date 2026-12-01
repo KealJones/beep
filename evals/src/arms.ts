@@ -61,8 +61,8 @@ export const RECALL_TOOL: Anthropic.Tool = CORE_RECALL_TOOL;
 /** The reader's tools whenever it has any. */
 export const TOOLS: Anthropic.Tool[] = [SEARCH_TOOL, RECALL_TOOL];
 
-export const SUMMARY_NOTE = (canSearch: boolean) =>
-  `Earlier chat history was summarized to fit, and the summary may leave details out.${canSearch ? ` The search_history tool can reach all of it. ${RECALL_HINT}` : ""}`;
+export const SUMMARY_NOTE = (canSearch: boolean, recallHint = false) =>
+  `Earlier chat history was summarized to fit, and the summary may leave details out.${canSearch ? ` The search_history tool can reach all of it.${recallHint ? ` ${RECALL_HINT}` : ""}` : ""}`;
 
 const ask = (q: Question) => `Current date: ${q.date}\n\n${q.question}`;
 
@@ -74,7 +74,7 @@ export function firstMessages(
   arm: Exclude<ArmName, "compaction" | "compaction-search">,
   q: Question,
   profile: Profile,
-): { messages: Anthropic.MessageParam[]; contextTokens: number; search?: (query: string) => string } {
+): { messages: Anthropic.MessageParam[]; contextTokens: number; search?: (query: string, limit?: number) => string } {
   switch (arm) {
     case "full": {
       const context = renderChats(q.sessions);
@@ -95,7 +95,7 @@ export function firstMessages(
     case "packet-block":
       return firstMessages("packet", q, { ...profile, packetAs: "block" });
     case "bare": {
-      const notice = HISTORY_NOTICE(q.sessions.map((s) => s.date ?? "").filter(Boolean).sort()[0] ?? "", profile.maxToolRounds > 0);
+      const notice = HISTORY_NOTICE(q.sessions.map((s) => s.date ?? "").filter(Boolean).sort()[0] ?? "", profile.maxToolRounds > 0, profile.recallHint);
       return { messages: [{ role: "user", content: `${notice}\n\n${ask(q)}` }], contextTokens: estimateTokens(notice) };
     }
   }
@@ -112,7 +112,7 @@ export async function runArm(arm: ArmName, q: Question, cfg: ArmConfig): Promise
       calls.push(...paid);
       const reader = arm === "compaction" ? { ...cfg, profile: { ...cfg.profile, maxToolRounds: 0 } } : cfg;
       // Told what the packet and bare arms are told: history was cut, and the tool (when there is one) reaches all of it.
-      const note = SUMMARY_NOTE(reader.profile.maxToolRounds > 0);
+      const note = SUMMARY_NOTE(reader.profile.maxToolRounds > 0, reader.profile.recallHint);
       return await readerLoop(reader, calls, [{ role: "user", content: `${note}\n\n${context}\n\n${ask(q)}` }], estimateTokens(`${note}\n\n${context}`), q);
     }
     const { messages, contextTokens, search } = firstMessages(arm, q, cfg.profile);
@@ -149,7 +149,7 @@ function summarize(q: Question, cfg: ArmConfig): Promise<{ context: string; call
   return made;
 }
 
-async function readerLoop(cfg: ArmConfig, calls: Call[], messages: Anthropic.MessageParam[], contextTokens: number, q: Question, search?: (query: string) => string): Promise<ArmResult> {
+async function readerLoop(cfg: ArmConfig, calls: Call[], messages: Anthropic.MessageParam[], contextTokens: number, q: Question, search?: (query: string, limit?: number) => string): Promise<ArmResult> {
   const { maxToolRounds } = cfg.profile;
   let toolCalls = 0;
   let retried = false;
@@ -169,7 +169,7 @@ async function readerLoop(cfg: ArmConfig, calls: Call[], messages: Anthropic.Mes
     if (!res.toolCalls.length || !canSearch) return { answer: res.text, calls, contextTokens, toolCalls };
     toolCalls += res.toolCalls.length;
     // The same search function serves search_history and each of recall's gaps, as in the web chat.
-    const find = search ?? ((query: string) => searchHistory(q.sessions, query, cfg.profile, embedderFor(cfg.profile)));
+    const find = search ?? ((query: string, limit = cfg.profile.searchResults) => searchHistory(q.sessions, query, { ...cfg.profile, searchResults: limit }, embedderFor(cfg.profile)));
     messages = [
       ...messages,
       { role: "assistant", content: res.content },
@@ -178,7 +178,7 @@ async function readerLoop(cfg: ArmConfig, calls: Call[], messages: Anthropic.Mes
         content: res.toolCalls.map((tc) => ({
           type: "tool_result" as const,
           tool_use_id: tc.id,
-          content: tc.name === RECALL_TOOL.name ? recall(find, tc.input.gaps) : find(String(tc.input.query ?? "")),
+          content: tc.name === RECALL_TOOL.name ? recall(find, tc.input.gaps, cfg.profile.searchResults) : find(String(tc.input.query ?? "")),
         })),
       },
     ];

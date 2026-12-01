@@ -56,23 +56,27 @@ export const SEARCH_TOOL = {
 export const RECALL_TOOL = {
   name: "recall",
   description:
-    "Look up several things you're missing from past chats in one call. List each gap as a short description of what you need (a name, a date, what was decided, what the user asked for). Each gap is searched the way search_history searches, and the results come back grouped by gap.",
+    "Look up several things you're missing from past chats in one call. List each gap as a short description of what you need (a name, a date, what was decided, what the user asked for), most important first. Each gap is searched the way search_history searches, one search's worth of results split across the gaps, grouped by gap.",
   input_schema: {
     type: "object" as const,
-    properties: { gaps: { type: "array", items: { type: "string" }, description: "What you're missing, one short description per item" } },
+    properties: { gaps: { type: "array", items: { type: "string" }, description: "What you're missing, one short description per item, most important first" } },
     required: ["gaps"],
   },
 };
-/** Most gaps one recall call searches; the rest are named in the result so the model can ask again. */
-export const MAX_GAPS = 5;
 
-/** The recall tool: each gap through this turn's search_history function, results grouped by gap. */
-export function recall(search: (query: string) => string, gaps: unknown): string {
+/**
+ * The recall tool: each gap through this turn's search_history function, results grouped by gap. The whole result is one
+ * search's worth of units (`units`, the profile's searchResults) split across the gaps, so it fits wherever a search
+ * does: at most `units` gaps, the first ones taking any extra unit. Gaps past that are named so the model can ask again.
+ */
+export function recall(search: (query: string, limit: number) => string, gaps: unknown, units: number): string {
   const list = (Array.isArray(gaps) ? gaps : [gaps]).map((g) => (typeof g === "string" ? g.trim() : "")).filter(Boolean);
   if (!list.length) return "No gaps given: pass a list of what you're missing.";
-  const searched = list.slice(0, MAX_GAPS).map((gap) => `Gap: ${gap}\n${search(gap)}`);
-  const skipped = list.slice(MAX_GAPS);
-  if (skipped.length) searched.push(`Not searched (over ${MAX_GAPS} gaps a call): ${skipped.join("; ")}`);
+  const cap = Math.max(1, units);
+  const taken = list.slice(0, cap);
+  const searched = taken.map((gap, i) => `Gap: ${gap}\n${search(gap, Math.floor(cap / taken.length) + (i < cap % taken.length ? 1 : 0))}`);
+  const skipped = list.slice(cap);
+  if (skipped.length) searched.push(`Not searched (${cap} ${cap === 1 ? "gap" : "gaps"} a call): ${skipped.join("; ")}`);
   return searched.join("\n\n");
 }
 
@@ -129,8 +133,9 @@ export interface MessagePromptResult {
   /**
    * The search_history tool for this turn. The prefetched call came from it, so the model running the same query again
    * gets the same text. It leaves out the turns that ride along raw, since the model already has them word for word.
+   * `limit` (default the profile's searchResults) is for recall, which splits one search's units across its gaps.
    */
-  search: (query: string) => string;
+  search: (query: string, limit?: number) => string;
   /** The find_code tool for this turn, when there's a code index. */
   code?: (query: string) => string;
   /** Definitions the model was handed, in the block or through find_code. */
@@ -148,7 +153,7 @@ export function messagePrompt({ system, sendAs, note, ...input }: MessagePromptI
   const packet = buildPacket(tools ? { ...input, code: undefined } : input);
   const current = input.history.find((s) => s.id === input.currentSessionId);
   const skip: SearchSkip | undefined = current && { sessionId: current.id, from: current.turns.length - packet.recentTurns.length };
-  const search = (query: string) => searchHistory(input.history, query, input.profile, input.embed, skip);
+  const search = (query: string, limit = input.profile.searchResults) => searchHistory(input.history, query, { ...input.profile, searchResults: limit }, input.embed, skip);
   const index = input.code;
   const code = index && ((query: string) => findCode(index, query, input.profile).text || NO_CODE);
   const message = sendAs ?? input.message;

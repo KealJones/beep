@@ -104,7 +104,7 @@ export interface ToolContext {
   /** Asks the user before a push to a branch that isn't agent/, a PR merge or a GitHub API write. Absent: those are refused. */
   approve?: (ask: ops.Ask) => Promise<boolean>;
   /** This turn's search_history (core's messagePrompt), so a prefetched call and the model's own agree word for word. */
-  search?: (query: string) => string;
+  search?: (query: string, limit?: number) => string;
   /** This turn's find_code, the same way. */
   code?: (query: string) => string;
 }
@@ -138,8 +138,8 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
     return { output: ctx.search ? ctx.search(query) : searchHistory(ctx.history, query, ctx.profile, ctx.embed), isError: false, label: `searched past chats for “${query}”` };
   }
   if (name === "recall") {
-    const search = ctx.search ?? ((query: string) => searchHistory(ctx.history, query, ctx.profile, ctx.embed));
-    return { output: recall(search, input.gaps), isError: false, label: `recalled ${gapList(input.gaps)}` };
+    const search = ctx.search ?? ((query: string, limit: number) => searchHistory(ctx.history, query, { ...ctx.profile, searchResults: limit }, ctx.embed));
+    return { output: recall(search, input.gaps, ctx.profile.searchResults), isError: false, label: `recalled ${gapList(input.gaps)}` };
   }
   if (name === "find_code") {
     const query = String(input.query ?? "");

@@ -1,7 +1,7 @@
 // The whole harness with a stand-in model: what each arm's reader actually gets to see decides its score.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { estimateTokens, PROFILES, RECALL_HINT, type Session } from "@beep/core";
+import { estimateTokens, PROFILES, type Session } from "@beep/core";
 import type { Question } from "../src/longmemeval.ts";
 import { AnthropicModel, BilledError, type ModelClient, type ModelRequest, type ModelResponse } from "../src/model.ts";
 import { MAX_OUTPUT } from "../src/arms.ts";
@@ -226,8 +226,8 @@ test("both compaction arms read one shared summary, so they differ only in the s
   assert.equal(perArm[0], perArm[1], "and each arm reports its cost");
   const firstContext = (tools: boolean) => JSON.stringify(model.calls.find((c) => c.purpose === "reader" && !!c.tools === tools)!.messages[0]);
   // The searching arm is also told, as the packet and bare arms are, that the tool reaches the cut history.
-  assert.match(firstContext(true), /may leave details out\. The search_history tool can reach all of it\. If you need things from it that you don't have, call recall/);
-  assert.equal(firstContext(false), firstContext(true).replace(` The search_history tool can reach all of it. ${RECALL_HINT}`, ""));
+  assert.match(firstContext(true), /may leave details out\. The search_history tool can reach all of it\./);
+  assert.equal(firstContext(false), firstContext(true).replace(" The search_history tool can reach all of it.", ""));
   const rows = summarize(answers, ["compaction", "compaction-search"]);
   const summaryCost = answers[0]!.calls.filter((c) => c.purpose === "summarizer").reduce((t, c) => t + c.cost, 0);
   assert.ok(summaryCost > 0);

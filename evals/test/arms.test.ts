@@ -177,10 +177,11 @@ test("the eval reader gets core's recall tool beside search_history, and each ga
     assertValidRequest(readers[1]!.messages);
     const result = (readers[1]!.messages.at(-1)!.content as Anthropic.ToolResultBlockParam[])[0]!;
     assert.equal(result.tool_use_id, "toolu_recall");
-    const search = firstMessages(arm, question, profile).search ?? ((q: string) => searchHistory(question.sessions, q, profile, embedderFor(profile)));
-    assert.equal(result.content, recall(search, ["where the sister is moving", "distance units"]));
+    const search = firstMessages(arm, question, profile).search ?? ((q: string, n = profile.searchResults) => searchHistory(question.sessions, q, { ...profile, searchResults: n }, embedderFor(profile)));
+    assert.equal(result.content, recall(search, ["where the sister is moving", "distance units"], profile.searchResults));
     assert.match(String(result.content), /^Gap: where the sister is moving\n[\s\S]*Denver[\s\S]*\n\nGap: distance units\n[\s\S]*kilometers/);
-    // Told when to use it, in the same notice the web chat's packet carries.
-    assert.ok(JSON.stringify(readers[0]!.messages).includes(RECALL_HINT), arm);
+    // The hint to call it is behind recallHint, off in the shipped profiles as in the web chat, and the same notice either way.
+    assert.ok(!JSON.stringify(readers[0]!.messages).includes(RECALL_HINT), arm);
+    assert.ok(JSON.stringify(firstMessages(arm, question, { ...profile, recallHint: true }).messages).includes(RECALL_HINT), arm);
   }
 });

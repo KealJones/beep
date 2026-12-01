@@ -71,9 +71,9 @@ export interface Packet {
 }
 
 /** Mentions the search tool only when the model has one, so no arm is told about a tool it can't use. */
-export const HISTORY_NOTICE = (since: string, canSearch = true) =>
-  `Earlier chat history${since ? ` (since ${since})` : ""} was left out to fit.${canSearch ? ` The search_history tool can reach all of it. ${RECALL_HINT}` : ""}`;
-/** When to call the recall tool, said wherever the model is told history was cut and it has the tools. */
+export const HISTORY_NOTICE = (since: string, canSearch = true, recallHint = false) =>
+  `Earlier chat history${since ? ` (since ${since})` : ""} was left out to fit.${canSearch ? ` The search_history tool can reach all of it.${recallHint ? ` ${RECALL_HINT}` : ""}` : ""}`;
+/** When to call the recall tool, said in the history notice when the profile's recallHint is on. */
 export const RECALL_HINT = "If you need things from it that you don't have, call recall once with a list of everything you're missing, before you answer.";
 export const TRUST_NOTE = (canSearch = true) =>
   `This packet is a best guess at what's relevant. Don't rely on anything in it that looks wrong${canSearch ? "; use the tools instead" : ""}.`;
@@ -97,7 +97,7 @@ export function buildPacket({ history, message, profile, currentSessionId, code,
 
   const canSearch = profile.maxToolRounds > 0;
   const hasOlder = recentStart > 0 || history.some((s) => s.id !== current?.id && s.turns.length);
-  const head: string[] = [HISTORY_NOTICE(earliestDate(history), canSearch)];
+  const head: string[] = [HISTORY_NOTICE(earliestDate(history), canSearch, profile.recallHint)];
   if (profile.trustNote) head.push(TRUST_NOTE(canSearch));
   if (profile.standingRules !== false && registers.rules.length) {
     head.push("", "Standing rules from the user, word for word:");

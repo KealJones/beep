@@ -82,7 +82,8 @@ export async function sendThreadTurn(thread: Thread, history: Session[], others:
   withAttachments(messages, opts.attachments);
   messages.push(...prompt.prefetch);
   const toolCtx: ToolContext = { history: searchable, profile, store: opts.store, disk: opts.disk, fetch: opts.fetch, embed: opts.embed, search, code };
-  const { answer, steps } = await reviewTurn(await runModel(prompt.system, messages, opts, toolCtx), { rules: packet.rules, message, system: prompt.system, messages, opts, toolCtx });
+  const first = [...messages];
+  const { answer, steps } = await reviewTurn(await runModel(prompt.system, messages, opts, toolCtx), { rules: packet.rules, message, system: prompt.system, messages: first, opts, toolCtx });
   if (!thread.title) thread.title = clip(message.replace(/\s+/g, " "), 60);
   // Talking again in a wrapped thread reopens it; the next wrap-up writes a new record.
   delete thread.wrap;
