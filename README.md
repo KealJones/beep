@@ -51,7 +51,7 @@ ANTHROPIC_API_KEY=… npm run cli -- chat                 # chat in the terminal
 ANTHROPIC_API_KEY=… npm run cli -- chat --once "hi"     # one turn, then exit
 ```
 
-`beep chat` runs the web chat's own turn code (same profile, packet, prompt and tools) and keeps everything in `~/.beep` (or `--dir`): history and packets as the browser keeps them, each turn's whole record as the GitHub sync writes it, and the shell's `/home` and `/repos`. `--packet` shows each turn's whole packet; `--ask ask|risky|auto` sets when it asks before a tool call (risky by default, as in the web app).
+`beep chat` runs the web chat's own turn code (same profile, packet, prompt and tools) and keeps everything in `~/.beep` (or `--dir`): history and packets as the browser keeps them, each turn's whole record as the GitHub sync writes it, and the shell's `/home` and `/repos`. `--packet` shows each turn's whole packet; `--ask ask|risky|auto` sets when it asks before a tool call (risky by default, as in the web app). Its tools ask before reaching a local or private network address under every preset. One chat per folder at a time.
 
 ## License
 

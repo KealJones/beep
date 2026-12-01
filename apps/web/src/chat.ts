@@ -39,6 +39,8 @@ export interface TurnOptions {
   model: string;
   now?: Date;
   fetch?: typeof fetch;
+  /** What the tools (curl, wiki, git, gh) fetch with, when it isn't `fetch`: the terminal chat's refuses local addresses. */
+  toolFetch?: typeof fetch;
   /** localStorage when left out: the GitHub sign-in, and where /home used to be kept. */
   store?: ToolContext["store"];
   /** Where the shell keeps /home and /repos (the browser's LightningFS when left out). */
@@ -143,7 +145,7 @@ export async function sendTurn(history: Session[], message: string, opts: TurnOp
   const messages: unknown[] = [...prompt.messages];
   withAttachments(messages, opts.attachments);
   messages.push(...prompt.prefetch);
-  const { answer, steps, calls } = await runModel(prompt.system, messages, opts, { history: searchable, profile, store: opts.store, disk: opts.disk, fetch: opts.fetch, embed: opts.embed, search, code });
+  const { answer, steps, calls } = await runModel(prompt.system, messages, opts, { history: searchable, profile, store: opts.store, disk: opts.disk, fetch: opts.toolFetch ?? opts.fetch, embed: opts.embed, search, code });
   // What stood in for the history: the packet and the turns sent raw (the cost meter takes these out for a classic chat).
   const context = tokens + packet.recentTurns.reduce((n, t) => n + estimateTokens(t.content), 0);
 
@@ -152,6 +154,14 @@ export async function sendTurn(history: Session[], message: string, opts: TurnOp
   session.turns.push({ role: "user", content: message + attachedNote(opts.attachments) }, { role: "assistant", content: answer });
   return { answer, packet: block, prefetch: prefetchSteps(prefetched), packetTokens: tokens, rawTurns: packet.recentTurns.length, sessionId: today, turn: session.turns.length - 2, steps, calls, context };
 }
+
+/** What a turn saves beside its two history turns (one entry of github.ts' Packets): its packet, model and tool calls, outputs trimmed. */
+export const packetRecord = (r: TurnResult, model: string) => ({
+  text: r.packet, tokens: r.packetTokens, model, raw: r.rawTurns,
+  ...(r.prefetch.length ? { prefetch: trimSteps(r.prefetch) } : {}),
+  ...(r.steps.length ? { steps: trimSteps(r.steps) } : {}),
+  calls: r.calls, context: r.context,
+});
 
 /** The packet's prefetched calls as steps, labeled the way the same tools label the model's own calls. */
 export const prefetchSteps = (calls: { id: string; name: string; input: { query: string }; result: string }[]): Step[] =>

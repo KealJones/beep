@@ -4,7 +4,7 @@ Each app is a thin face on [`@beep/core`](../packages/core). No app holds logic 
 
 | App | State | Notes |
 | --- | --- | --- |
-| [`cli`](cli) | started | First, because phase 1 is evals. `beep chat` is a terminal chat that runs the web chat's own turn code (`@beep/web/chat`), so the two can't drift. Not there yet: side threads, attachments, voice and GitHub sign-in. |
+| [`cli`](cli) | started | First, because phase 1 is evals. `beep chat` is a terminal chat that runs the web chat's own turn code (`@beep/web/chat`): same prompt, packet, tools and permission rules. Its tools still behave differently in Node: `curl` returns raw HTML (no DOMParser), `node -e` has no sandbox, local and private network addresses ask first, and a clone's symlinks are plain files. Not there yet: side threads, attachments, voice and GitHub sign-in. |
 | [`web`](web) | started | The first real chat screen, live at [kealjones.com/beep](https://kealjones.com/beep/). A web app also covers the Mac and phones. |
 | `mac` | maybe | Only if the web app hits a wall. |
 

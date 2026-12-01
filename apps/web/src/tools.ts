@@ -63,6 +63,7 @@ For a web search use the web_search tool; for a page curl can't reach, the web_f
   Asks the user first: pr merge, deleting a branch, any gh api call that isn't a read.`,
   curl: `curl URL: fetch a web page and print it as readable text (not HTML). GET only.
   Many sites refuse requests from a browser page; use the web_fetch tool for those.
+  In the terminal chat, local, private and cloud-metadata addresses are refused unless the user allows that one call.
   curl https://example.com | grep -i -m5 word     find a line without reading the whole page`,
   wiki: `wiki NAME: the opening of the best-matching Wikipedia articles, with their links.   wiki "Emma Stone"`,
   node: `node -e "CODE" | node file.js | echo CODE | node: run JavaScript in a sandbox; prints console.log output
@@ -405,7 +406,9 @@ function commands(defineCommand: JustBash["defineCommand"], ctx: ToolContext, di
     let res: Response;
     try {
       res = await doFetch(url, { redirect: "follow" });
-    } catch {
+    } catch (e) {
+      // The terminal chat's fetch refuses local and private addresses with its own reason.
+      if ((e as { code?: string })?.code === "LOCAL_ADDRESS") return fail(`curl: ${(e as Error).message}`);
       return fail(`curl: ${new URL(url).host} doesn't allow requests from a browser page. Use the web_fetch tool for it.`);
     }
     const body = await res.text();

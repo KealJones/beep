@@ -1,7 +1,7 @@
 // The page: a texting-style chat, a settings dialog, and a sidebar for topics and your data.
 
 import { compareCost, MINUTE, priceOf, type CostTurn, type Session } from "@beep/core";
-import { attachedNote, dayLabel, MODELS, PROFILE, sendTurn, trimSteps, type Ask, type Attachment, type Step } from "./chat.ts";
+import { attachedNote, dayLabel, MODELS, packetRecord, PROFILE, sendTurn, type Ask, type Attachment, type Step } from "./chat.ts";
 import * as Files from "./files.ts";
 import * as P from "./permissions.ts";
 import * as T from "./threads.ts";
@@ -952,7 +952,7 @@ async function reply(message: string, files: Attachment[], voice: boolean, apiKe
     // Whole tool records go to IndexedDB (and from there to GitHub); this browser's packets keep trimmed copies.
     if (result.steps.length) await Files.saveSteps(keyOf(result.sessionId, result.turn), result.steps).catch(() => {});
     if (result.prefetch.length) await Files.saveSteps(`${keyOf(result.sessionId, result.turn)}:prefetch`, result.prefetch).catch(() => {});
-    packets[keyOf(result.sessionId, result.turn)] = { text: result.packet, tokens: result.packetTokens, model, raw: result.rawTurns, ...(result.prefetch.length ? { prefetch: trimSteps(result.prefetch) } : {}), ...(result.steps.length ? { steps: trimSteps(result.steps) } : {}), calls: result.calls, context: result.context };
+    packets[keyOf(result.sessionId, result.turn)] = packetRecord(result, model);
     saveChat();
     if (!voice) saveToGitHub(); // A call saves once the reply has been spoken.
     pending.remove();

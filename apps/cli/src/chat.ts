@@ -7,6 +7,7 @@
 //   home/, repos/                the shell's /home and /repos
 //   permissions.json, spend.json, muted-rules.json, store.json   the browser's beep:permissions, beep:spend, beep:muted-rules, the rest
 //   models/                      the search model, fetched once from Hugging Face and checked against core's pins
+//   lock                         held while a chat runs, so two can't overwrite each other's turns
 
 import fs from "node:fs";
 import os from "node:os";
@@ -16,11 +17,12 @@ import { parseArgs } from "node:util";
 import * as git from "isomorphic-git";
 import http from "isomorphic-git/http/node";
 import { EMBED_FILES, type Embed, type Session } from "@beep/core";
-import { MODELS, PROFILE, sendTurn, trimSteps, type Ask, type Step, type TurnResult } from "@beep/web/chat";
+import { MODELS, packetRecord, PROFILE, sendTurn, type Ask, type Step, type TurnResult } from "@beep/web/chat";
 import { DEFAULT_PERMISSIONS, PRESETS, remember, type Permissions, type Preset, type Spend } from "@beep/web/permissions";
 import { changedFiles, packetLabel, type Packets } from "@beep/web/github";
 import { loadEmbedder } from "@beep/web/embedder";
 import type { Disk } from "@beep/web/workspace";
+import { guardedFetch } from "./fetch.ts";
 
 export const USAGE = `Usage: beep chat [options]
 
@@ -35,11 +37,15 @@ Options:
                      GitHub writes the web app always asks about). Default: preset in permissions.json, else risky
   --packet           Show each turn's whole packet and its lookups, not just a summary line
 
-The key comes from ANTHROPIC_API_KEY. In the chat, /exit or Ctrl-D quits; Ctrl-C stops a turn.`;
+The key comes from ANTHROPIC_API_KEY. In the chat, /exit or Ctrl-D quits; Ctrl-C stops a turn.
+The tools (curl, wiki, git, gh) refuse loopback, private, link-local and cloud-metadata addresses unless you
+allow that one call, whatever the preset, since unlike a browser page a terminal could read them.`;
 
 export interface ChatIO {
-  /** The API (and everything else the tools reach); global fetch when left out. */
+  /** The Anthropic API and the search model's download; global fetch when left out. */
   fetch?: typeof fetch;
+  /** What the tools fetch with; global fetch behind the local-address check when left out. */
+  toolFetch?: typeof fetch;
   env?: Record<string, string | undefined>;
   input?: NodeJS.ReadableStream;
   output?: NodeJS.WritableStream & { isTTY?: boolean };
@@ -50,154 +56,178 @@ export interface ChatIO {
   now?: () => Date;
 }
 
+/**
+ * Control characters as visible escapes (\r, \x1b, ‮…), so nothing printed can move the cursor, restyle the
+ * terminal, set its title or clipboard, or reorder text to hide part of an ask. Newlines stay.
+ */
+export const visible = (s: string) =>
+  s.replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f؜‎‏‪-‮⁦-⁩]/g, (c) => {
+    const n = c.charCodeAt(0);
+    return c === "\t" ? "\\t" : c === "\r" ? "\\r" : n < 0x100 ? `\\x${n.toString(16).padStart(2, "0")}` : `\\u${n.toString(16).padStart(4, "0")}`;
+  });
+
 /** Runs `beep chat`; resolves to the exit code. */
 export async function chat(argv: string[], io: ChatIO = {}): Promise<number> {
   const out = io.output ?? process.stdout;
-  const write = (s: string) => void out.write(s + "\n");
   const tty = Boolean(out.isTTY);
-  const dim = (s: string) => (tty ? `\x1b[2m${s}\x1b[22m` : s);
-  const bold = (s: string) => (tty ? `\x1b[1m${s}\x1b[22m` : s);
+  /** Prints a line, with every control character in it made visible first; styling goes on after. */
+  const say = (text: string, style?: "dim" | "bold") => {
+    const s = visible(text);
+    void out.write((tty && style ? `\x1b[${style === "dim" ? 2 : 1}m${s}\x1b[22m` : s) + "\n");
+  };
 
   let args;
   try {
     args = parseArgs({ args: argv, options: { once: { type: "string" }, dir: { type: "string" }, model: { type: "string" }, ask: { type: "string" }, packet: { type: "boolean" }, help: { type: "boolean", short: "h" } } }).values;
   } catch (e) {
-    write(`${(e as Error).message}\n\n${USAGE}`);
+    say(`${(e as Error).message}\n\n${USAGE}`);
     return 1;
   }
-  if (args.help) return write(USAGE), 0;
-  if (args.ask && !(args.ask in PRESETS)) return write(`--ask takes ${Object.keys(PRESETS).join(", ")}.`), 1;
+  if (args.help) return say(USAGE), 0;
+  if (args.ask && !(args.ask in PRESETS)) return say(`--ask takes ${Object.keys(PRESETS).join(", ")}.`), 1;
   const apiKey = (io.env ?? process.env).ANTHROPIC_API_KEY;
-  if (!apiKey) return write("Set ANTHROPIC_API_KEY first."), 1;
+  if (!apiKey) return say("Set ANTHROPIC_API_KEY first."), 1;
 
   const dir = path.resolve(args.dir ?? path.join(os.homedir(), ".beep"));
   fs.mkdirSync(dir, { recursive: true });
-  const file = (name: string) => path.join(dir, name);
-  const history = readJson<Session[]>(file("history.json"), []);
-  const packets = readJson<Packets>(file("packets.json"), {});
-  const synced = readJson<Record<string, number>>(file("synced.json"), {});
-  const perms: Permissions = { ...DEFAULT_PERMISSIONS, ...readJson<Partial<Permissions>>(file("permissions.json"), {}) };
-  // --ask is for this run only; what gets saved is the "always allow" answers.
-  const savedPreset = perms.preset;
-  if (args.ask) perms.preset = args.ask as Preset;
-  const savePerms = () => writeJson(file("permissions.json"), { ...perms, preset: savedPreset });
-  const spendLog = readJson<Spend[]>(file("spend.json"), []).filter((s) => Date.now() - s.at < 3_600_000);
-  const spend = { log: spendLog, record: (s: Spend) => (spendLog.push(s), writeJson(file("spend.json"), spendLog)) };
-  const mutedRules = readJson<string[]>(file("muted-rules.json"), []);
-  const store = fileStore(file("store.json"));
-  const disk = folderDisk(dir);
-  const doFetch = io.fetch ?? fetch;
-  const model = args.model ?? MODELS[0]!;
-
-  // The search model loads now and a send waits for it, like the web chat; a failed load is retried next send.
-  let embedReady: Promise<Embed | undefined> | null = null;
-  const embedder = () =>
-    (embedReady ??= (io.loadEmbed ?? (() => cachedEmbedder(dir, doFetch, () => write(dim("Fetching the search model (first run only)…")))))().catch((err) => {
-      embedReady = null;
-      throw new Error(`Couldn't load the search model: ${err instanceof Error ? err.message : err}`);
-    }));
-
-  const input = io.input ?? process.stdin;
-  const interactive = io.interactive ?? Boolean((input as { isTTY?: boolean }).isTTY);
-  // A chat reads messages from the input (a terminal or a pipe); --once reads it only to answer asks.
-  const rl = interactive || args.once === undefined ? readline.createInterface({ input, output: out, terminal: interactive && tty }) : null;
-  // Lines typed (or piped) during a turn wait their turn as messages. An ask takes only a line typed after it shows,
-  // so a message typed ahead never answers it by accident.
-  const queued: string[] = [];
-  let waiting: ((line: string | null) => void) | null = null;
-  let ended = !rl;
-  rl?.on("line", (l) => (waiting ? (waiting(l), (waiting = null)) : queued.push(l)));
-  rl?.on("close", () => ((ended = true), waiting?.(null), (waiting = null)));
-  const question = (prompt: string, ask = false): Promise<string | null> => {
-    if (!ask && queued.length) return Promise.resolve(queued.shift()!);
-    if (ended) return Promise.resolve(null);
-    const line = new Promise<string | null>((r) => (waiting = r));
-    rl!.setPrompt(prompt);
-    rl!.prompt();
-    return line;
-  };
-  let running: AbortController | null = null;
-  // Ctrl-C stops a running turn (an open ask counts as "don't"), else quits.
-  rl?.on("SIGINT", () => {
-    if (!running) return rl.close();
-    running.abort();
-    waiting?.(null);
-    waiting = null;
-  });
-
-  /** An ask, answered at the prompt; refused when there's no one to ask. */
-  const approve = async (ask: Ask): Promise<boolean> => {
-    write(`  ${bold(ask.label)}${ask.detail ? `\n${ask.detail.split("\n").map((l) => `    ${l}`).join("\n")}` : ""}`);
-    if (!interactive) return write(dim("  Not allowed: nothing here can answer an ask (run in a terminal, or use --ask auto).")), false;
-    const answer = ((await question(`  [y] allow${ask.fresh ? "" : ask.site ? `  [a] always allow ${ask.site}` : "  [a] always allow"}  [n] don't › `, true)) ?? "").trim().toLowerCase();
-    if (answer === "a" && !ask.fresh) {
-      const what = remember(perms, ask);
-      savePerms();
-      write(dim(`  Allowed, and won't ask again for ${what}.`));
-      return true;
-    }
-    return answer === "y" || answer === "yes";
-  };
-
-  const turn = async (message: string): Promise<boolean> => {
-    running = new AbortController();
-    const shown = new Set<Step>();
-    const show = (s: Step) => void (shown.has(s) || (shown.add(s), write(dim(`  ${stepLine(s)}`))));
-    let result: TurnResult;
-    try {
-      const embed = await embedder();
-      result = await sendTurn(history, message, {
-        apiKey, model, now: io.now?.(), fetch: doFetch, store, disk, embed, permissions: perms, approve, spend, mutedRules, signal: running.signal,
-        // Each tool call shows once it's done, so long turns show their progress.
-        onStep: (steps) => steps.filter((s) => !s.running && s.output !== undefined).forEach(show),
-      });
-    } catch (err) {
-      write(running.signal.aborted ? "Stopped. Nothing was saved, so you can send it again." : `Error: ${err instanceof Error ? err.message : err}`);
-      return false;
-    } finally {
-      running = null;
-    }
-    result.steps.forEach(show);
-
-    // Saved the way the web chat saves a turn: trimmed copies in packets.json, whole records in turns/.
-    const key = `${result.sessionId}#${result.turn}`;
-    packets[key] = {
-      text: result.packet, tokens: result.packetTokens, model, raw: result.rawTurns,
-      ...(result.prefetch.length ? { prefetch: trimSteps(result.prefetch) } : {}),
-      ...(result.steps.length ? { steps: trimSteps(result.steps) } : {}),
-      calls: result.calls, context: result.context,
-    };
-    writeJson(file("history.json"), history);
-    writeJson(file("packets.json"), packets);
-    for (const [name, text] of Object.entries(changedFiles(history, packets, synced, { [key]: result.steps, [`${key}:prefetch`]: result.prefetch }))) {
-      fs.mkdirSync(path.dirname(file(name)), { recursive: true });
-      fs.writeFileSync(file(name), text);
-    }
-    for (const s of history) synced[s.id] = s.turns.length;
-    writeJson(file("synced.json"), synced);
-
-    write(dim(`  ${packetLabel(packets[key]!)}`));
-    if (args.packet) {
-      if (result.packet) write(dim(indent(result.packet)));
-      for (const p of result.prefetch) write(dim(`  ${stepLine(p)}\n${indent(p.output ?? "")}`));
-    } else for (const p of result.prefetch) write(dim(`    ${stepLine(p)}`));
-    write(`\n${result.answer}\n`);
-    return true;
-  };
-
+  const unlock = lock(dir);
+  if (typeof unlock === "string") return say(unlock), 1;
   try {
-    if (args.once !== undefined) return (await turn(args.once)) ? 0 : 1;
-    embedder().catch(() => {});
-    const turns = history.reduce((n, s) => n + s.turns.length, 0);
-    write(dim(`Beep · ${model} · ${turns} turns in ${dir} · tools: ${PRESETS[perms.preset].toLowerCase()} · /exit or Ctrl-D to quit`));
-    for (;;) {
-      const line = await question(tty ? "› " : "");
-      if (line === null || line.trim() === "/exit" || line.trim() === "/quit") break;
-      if (line.trim()) await turn(line.trim());
-    }
-    return 0;
+    return await run(dir, apiKey, args);
+  } catch (e) {
+    say((e as Error).message);
+    return 1;
   } finally {
-    rl?.close();
+    unlock();
+  }
+
+  async function run(dir: string, apiKey: string, args: { once?: string; model?: string; ask?: string; packet?: boolean }): Promise<number> {
+    const file = (name: string) => path.join(dir, name);
+    // A file that's there but can't be read stops everything here, before anything is written over it.
+    const history = readJson<Session[]>(file("history.json"), []);
+    const packets = readJson<Packets>(file("packets.json"), {});
+    const synced = readJson<Record<string, number>>(file("synced.json"), {});
+    // A deep copy: "always allow" adds to perms.tools, which a shallow copy would share with DEFAULT_PERMISSIONS.
+    const perms: Permissions = { ...structuredClone(DEFAULT_PERMISSIONS), ...readJson<Partial<Permissions>>(file("permissions.json"), {}) };
+    const spendLog = readJson<Spend[]>(file("spend.json"), []).filter((s) => Date.now() - s.at < 3_600_000);
+    const mutedRules = readJson<string[]>(file("muted-rules.json"), []);
+    const store = fileStore(file("store.json"));
+    // --ask is for this run only; what gets saved is the "always allow" answers.
+    const savedPreset = perms.preset;
+    if (args.ask) perms.preset = args.ask as Preset;
+    const savePerms = () => writeJson(file("permissions.json"), { ...perms, preset: savedPreset });
+    const spend = { log: spendLog, record: (s: Spend) => (spendLog.push(s), writeJson(file("spend.json"), spendLog)) };
+    const disk = folderDisk(dir);
+    const doFetch = io.fetch ?? fetch;
+    const model = args.model ?? MODELS[0]!;
+
+    // The search model loads now and a send waits for it, like the web chat; a failed load is retried next send.
+    let embedReady: Promise<Embed | undefined> | null = null;
+    const embedder = () =>
+      (embedReady ??= (io.loadEmbed ?? (() => cachedEmbedder(dir, doFetch, () => say("Fetching the search model (first run only)…", "dim"))))().catch((err) => {
+        embedReady = null;
+        throw new Error(`Couldn't load the search model: ${err instanceof Error ? err.message : err}`);
+      }));
+
+    const input = io.input ?? process.stdin;
+    const interactive = io.interactive ?? Boolean((input as { isTTY?: boolean }).isTTY);
+    // A chat reads messages from the input (a terminal or a pipe); --once reads it only to answer asks.
+    const rl = interactive || args.once === undefined ? readline.createInterface({ input, output: out, terminal: interactive && tty }) : null;
+    // Lines typed (or piped) during a turn wait their turn as messages. An ask takes only a line typed after it shows,
+    // so a message typed ahead never answers it by accident.
+    const queued: string[] = [];
+    let waiting: ((line: string | null) => void) | null = null;
+    let ended = !rl;
+    rl?.on("line", (l) => (waiting ? (waiting(l), (waiting = null)) : queued.push(l)));
+    rl?.on("close", () => ((ended = true), waiting?.(null), (waiting = null)));
+    const question = (prompt: string, ask = false): Promise<string | null> => {
+      if (!ask && queued.length) return Promise.resolve(queued.shift()!);
+      if (ended) return Promise.resolve(null);
+      const line = new Promise<string | null>((r) => (waiting = r));
+      rl!.setPrompt(visible(prompt));
+      rl!.prompt();
+      return line;
+    };
+    let running: AbortController | null = null;
+    // Ctrl-C stops a running turn (an open ask counts as "don't"), else quits.
+    rl?.on("SIGINT", () => {
+      if (!running) return rl.close();
+      running.abort();
+      waiting?.(null);
+      waiting = null;
+    });
+
+    /** An ask, answered at the prompt; refused when there's no one to ask. */
+    const approve = async (ask: Ask): Promise<boolean> => {
+      say(`  ${ask.label}`, "bold");
+      if (ask.detail) say(indent(ask.detail));
+      if (!interactive) return say("  Not allowed: nothing here can answer an ask (run in a terminal, or use --ask auto).", "dim"), false;
+      const answer = ((await question(`  [y] allow${ask.fresh ? "" : ask.site ? `  [a] always allow ${ask.site}` : "  [a] always allow"}  [n] don't › `, true)) ?? "").trim().toLowerCase();
+      if (answer === "a" && !ask.fresh) {
+        say(`  Allowed, and won't ask again for ${remember(perms, ask)}.`, "dim");
+        savePerms();
+        return true;
+      }
+      return answer === "y" || answer === "yes";
+    };
+    // Every preset asks before a tool reaches a local address, and "always" isn't offered.
+    const toolFetch = io.toolFetch ?? guardedFetch((url, address) => approve({ tool: "local_network", label: "Read a local or private network address?", detail: `${url} (${address})`, fresh: true }));
+
+    const turn = async (message: string): Promise<boolean> => {
+      running = new AbortController();
+      const shown = new Set<Step>();
+      const show = (s: Step) => void (shown.has(s) || (shown.add(s), say(`  ${stepLine(s)}`, "dim")));
+      let result: TurnResult;
+      try {
+        const embed = await embedder();
+        result = await sendTurn(history, message, {
+          apiKey, model, now: io.now?.(), fetch: doFetch, toolFetch, store, disk, embed, permissions: perms, approve, spend, mutedRules, signal: running.signal,
+          // Each tool call shows once it's done, so long turns show their progress.
+          onStep: (steps) => steps.filter((s) => !s.running && s.output !== undefined).forEach(show),
+        });
+      } catch (err) {
+        say(running.signal.aborted ? "Stopped. Nothing was saved, so you can send it again." : `Error: ${err instanceof Error ? err.message : err}`);
+        return false;
+      } finally {
+        running = null;
+      }
+      result.steps.forEach(show);
+
+      // Saved the way the web chat saves a turn: trimmed copies in packets.json, whole records in turns/.
+      const key = `${result.sessionId}#${result.turn}`;
+      packets[key] = packetRecord(result, model);
+      writeJson(file("history.json"), history);
+      writeJson(file("packets.json"), packets);
+      for (const [name, text] of Object.entries(changedFiles(history, packets, synced, { [key]: result.steps, [`${key}:prefetch`]: result.prefetch }))) {
+        fs.mkdirSync(path.dirname(file(name)), { recursive: true });
+        fs.writeFileSync(file(name), text);
+      }
+      for (const s of history) synced[s.id] = s.turns.length;
+      writeJson(file("synced.json"), synced);
+
+      say(`  ${packetLabel(packets[key]!)}`, "dim");
+      if (args.packet) {
+        if (result.packet) say(indent(result.packet), "dim");
+        for (const p of result.prefetch) say(`  ${stepLine(p)}\n${indent(p.output ?? "")}`, "dim");
+      } else for (const p of result.prefetch) say(`    ${stepLine(p)}`, "dim");
+      say(`\n${result.answer}\n`);
+      return true;
+    };
+
+    try {
+      if (args.once !== undefined) return (await turn(args.once)) ? 0 : 1;
+      embedder().catch(() => {});
+      const turns = history.reduce((n, s) => n + s.turns.length, 0);
+      say(`Beep · ${model} · ${turns} turns in ${dir} · tools: ${PRESETS[perms.preset].toLowerCase()} · /exit or Ctrl-D to quit`, "dim");
+      for (;;) {
+        const line = await question(tty ? "› " : "");
+        if (line === null || line.trim() === "/exit" || line.trim() === "/quit") break;
+        if (line.trim()) await turn(line.trim());
+      }
+      return 0;
+    } finally {
+      rl?.close();
+    }
   }
 }
 
@@ -205,18 +235,68 @@ export async function chat(argv: string[], io: ChatIO = {}): Promise<number> {
 const stepLine = (s: Step) => (s.tool === "bash" && typeof s.input?.command === "string" ? `$ ${s.input.command.replace(/\s+/g, " ")}` : s.label) + (s.isError ? "  [error]" : "");
 const indent = (text: string) => text.split("\n").map((l) => `    ${l}`).join("\n");
 
-function readJson<T>(file: string, fallback: T): T {
+/** The file's JSON; `fallback` only when there's no file. Anything else unreadable throws, so nothing gets written over it. */
+export function readJson<T>(file: string, fallback: T): T {
+  let text: string;
   try {
-    return JSON.parse(fs.readFileSync(file, "utf8")) ?? fallback;
-  } catch {
-    return fallback;
+    text = fs.readFileSync(file, "utf8");
+  } catch (e) {
+    if ((e as { code?: string }).code === "ENOENT") return fallback;
+    throw new Error(`Couldn't read ${file}: ${(e as Error).message}. Nothing was changed.`);
   }
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch (e) {
+    throw new Error(`Couldn't read ${file}: ${(e as Error).message}. Fix it or move it away; nothing was changed.`);
+  }
+  if (typeof value !== "object" || value === null || Array.isArray(value) !== Array.isArray(fallback))
+    throw new Error(`Couldn't read ${file}: expected ${Array.isArray(fallback) ? "a list" : "an object"}. Fix it or move it away; nothing was changed.`);
+  return value as T;
 }
 function writeJson(file: string, value: unknown) {
   // Written whole, then moved into place, so a crash mid-write can't leave half a file.
   fs.writeFileSync(`${file}.tmp`, JSON.stringify(value, null, 2) + "\n");
   fs.renameSync(`${file}.tmp`, file);
 }
+
+/**
+ * Takes <dir>/lock for this process, so a second chat on the same folder can't load the history, then save over the
+ * first one's turns. Returns the release, or why it couldn't. A lock left by a process that's gone is taken over.
+ */
+export function lock(dir: string): (() => void) | string {
+  const file = path.join(dir, "lock");
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      fs.writeFileSync(file, String(process.pid), { flag: "wx" });
+      const release = () => {
+        process.off("exit", release);
+        try {
+          if (fs.readFileSync(file, "utf8") === String(process.pid)) fs.unlinkSync(file);
+        } catch {
+          // Already gone.
+        }
+      };
+      process.on("exit", release);
+      return release;
+    } catch (e) {
+      if ((e as { code?: string }).code !== "EEXIST") throw e;
+    }
+    const pid = Number(fs.readFileSync(file, "utf8").trim());
+    // An empty file is one being written right now, so it counts as held.
+    if (!pid || alive(pid)) return `Another beep chat${pid ? ` (pid ${pid})` : ""} is using ${dir}. Close it first, or use another folder with --dir.`;
+    fs.rmSync(file, { force: true });
+  }
+  return `Couldn't lock ${dir}.`;
+}
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as { code?: string }).code === "EPERM";
+  }
+};
 
 /** The browser's localStorage for the rest of what the web chat keeps (like a GitHub sign-in), as one JSON file. */
 function fileStore(file: string) {
@@ -228,12 +308,24 @@ function fileStore(file: string) {
   };
 }
 
-/** The shell's disk: Node's fs rooted in `root`, so the shell's /home is <root>/home. Stands in for the browser's LightningFS. */
+/**
+ * The shell's disk: Node's fs rooted in `root`, so the shell's /home is <root>/home. Stands in for the browser's
+ * LightningFS. Every path stays inside `root`. A symlink (a clone's checkout makes them) is written as a plain file
+ * holding its target, like git's core.symlinks=false, so a cloned link can never point the shell at a file outside.
+ */
 export function folderDisk(root: string): Disk {
+  const inside = (p: string) => {
+    const full = path.join(root, p);
+    if (full !== root && !full.startsWith(root + path.sep)) throw Object.assign(new Error(`EACCES: permission denied, outside the folder '${p}'`), { code: "EACCES" });
+    return full;
+  };
+  const twoPaths = new Set(["rename", "link", "copyFile", "cp"]);
   const promises = new Proxy(fs.promises, {
     get: (t, k) => {
+      if (k === "symlink") return async (target: string, p: string) => t.writeFile(inside(p), String(target));
       const f = (t as unknown as Record<string | symbol, unknown>)[k];
-      return typeof f === "function" ? (p: unknown, ...rest: unknown[]) => f.call(t, typeof p === "string" ? path.join(root, p) : p, ...rest) : f;
+      if (typeof f !== "function") return f;
+      return async (...args: unknown[]) => f.apply(t, args.map((a, i) => (typeof a === "string" && (i === 0 || (i === 1 && twoPaths.has(String(k)))) ? inside(a) : a)));
     },
   });
   return { fs: { promises } as unknown as Disk["fs"], git, http };

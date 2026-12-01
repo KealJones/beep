@@ -2,11 +2,16 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import { once } from "node:events";
 import { PassThrough } from "node:stream";
+import * as git from "isomorphic-git";
 import { test } from "node:test";
 import { PREFETCH_ID, type Session } from "@beep/core";
 import { dayLabel, SYSTEM } from "@beep/web/chat";
-import { chat, type ChatIO } from "../src/chat.ts";
+import { chat, folderDisk, visible, type ChatIO } from "../src/chat.ts";
+import { guardedFetch, localAddress } from "../src/fetch.ts";
 
 const now = new Date(2026, 10, 30, 12);
 const today = dayLabel(now);
@@ -29,7 +34,7 @@ function run(argv: string[], io: Partial<ChatIO> & { dir?: string } = {}) {
   const output = new PassThrough();
   let text = "";
   output.on("data", (d) => (text += d));
-  const done = chat([...argv, "--dir", dir], { env: { ANTHROPIC_API_KEY: "k" }, output, interactive: false, loadEmbed: async () => undefined, now: () => now, ...io });
+  const done = chat([...argv, "--dir", dir], { env: { ANTHROPIC_API_KEY: "k" }, output, interactive: false, loadEmbed: async () => undefined, now: () => now, toolFetch: io.fetch, ...io });
   return { dir, done, text: () => text, output };
 }
 const read = (dir: string, name: string) => JSON.parse(fs.readFileSync(path.join(dir, name), "utf8"));
@@ -149,4 +154,126 @@ test("the search model is fetched from Hugging Face into the folder; a copy that
   assert.match(r.text(), /Couldn't load the search model: .*checksum doesn't match/);
   assert.ok(urls.every((u) => u.startsWith("https://huggingface.co/minishlab/")), "no API call without the search model");
   assert.deepEqual(fs.readdirSync(path.join(r.dir, "models")), []);
+});
+
+// ── Fixes from the review ──
+
+test("an ask shows control characters as escapes, so a \\r can't hide the real command", async () => {
+  const input = new PassThrough();
+  const command = "rm -rf /home/notes.md ; #\r    ls /home                    ";
+  const api = fakeApi(bash(command), say("ok \x1b]0;pwned\x07 \x1b]52;c;ZXZpbA==\x07"));
+  const r = run(["--once", "tidy up"], { fetch: api.fetch, input, interactive: true });
+  fs.mkdirSync(path.join(r.dir, "home"), { recursive: true });
+  fs.writeFileSync(path.join(r.dir, "home/notes.md"), "keep me");
+  r.output.on("data", (d) => String(d).includes("[a] always allow") && input.write("n\n"));
+  assert.equal(await r.done, 0);
+  assert.doesNotMatch(r.text(), /[\r\x1b\x07]/);
+  assert.ok(r.text().includes("    rm -rf /home/notes.md ; #\\r    ls /home"));
+  assert.ok(r.text().includes("ok \\x1b]0;pwned\\x07 \\x1b]52;c;ZXZpbA==\\x07"));
+  assert.equal(fs.readFileSync(path.join(r.dir, "home/notes.md"), "utf8"), "keep me");
+});
+
+test("visible escapes C0, DEL, C1 and bidi controls but keeps newlines and ordinary text", () => {
+  assert.equal(visible("a\tb\r\n\x1b[2Jc\x7f\x9b‮dé ✓"), "a\\tb\\r\n\\x1b[2Jc\\x7f\\x9b\\u202edé ✓");
+});
+
+test("a history.json or permissions.json that won't parse stops the chat and is left as it was", async () => {
+  for (const [name, text] of [["history.json", '[{"id":"x","date":"x","turns":[]},]'], ["permissions.json", '{"tools":{"bash":"deny"},}'], ["packets.json", "[]"]]) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "beep-cli-"));
+    fs.writeFileSync(path.join(dir, name!), text!);
+    const api = fakeApi(say("x"));
+    const r = run(["--once", "hi"], { dir, fetch: api.fetch });
+    assert.equal(await r.done, 1, name);
+    assert.match(r.text(), new RegExp(`Couldn't read .*${name!.replace(".", "\\.")}.*nothing was changed`));
+    assert.equal(api.bodies.length, 0);
+    assert.equal(fs.readFileSync(path.join(dir, name!), "utf8"), text);
+    assert.deepEqual(fs.readdirSync(dir), [name], "nothing else written, lock released");
+  }
+});
+
+test("a clone's symlink is written as a plain file holding its target, and no path leaves the folder", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "beep-cli-"));
+  const disk = folderDisk(root);
+  const fsx = disk.fs as never as Parameters<typeof git.init>[0]["fs"];
+  const dir = "/repos/x";
+  await git.init({ fs: fsx, dir, defaultBranch: "main" });
+  const blob = await git.writeBlob({ fs: fsx, dir, blob: new TextEncoder().encode("../../../../etc/passwd") });
+  const file = await git.writeBlob({ fs: fsx, dir, blob: new TextEncoder().encode("hello\n") });
+  const tree = await git.writeTree({ fs: fsx, dir, tree: [{ mode: "120000", path: "link", oid: blob, type: "blob" }, { mode: "100644", path: "README", oid: file, type: "blob" }] });
+  const who = { name: "t", email: "t@x", timestamp: 0, timezoneOffset: 0 };
+  const commit = await git.writeCommit({ fs: fsx, dir, commit: { tree, parent: [], author: who, committer: who, message: "m" } });
+  await git.writeRef({ fs: fsx, dir, ref: "refs/heads/main", value: commit, force: true });
+  await git.checkout({ fs: fsx, dir, ref: "main", force: true });
+  const link = path.join(root, "repos/x/link");
+  assert.equal(fs.lstatSync(link).isSymbolicLink(), false);
+  assert.equal(fs.readFileSync(link, "utf8"), "../../../../etc/passwd");
+  assert.equal(fs.readFileSync(path.join(root, "repos/x/README"), "utf8"), "hello\n");
+  await assert.rejects(disk.fs.promises.readFile("/home/../../outside", "utf8"), { code: "EACCES" });
+  await assert.rejects((disk.fs.promises as never as typeof fs.promises).rename("/home/a", "/../../b"), { code: "EACCES" });
+});
+
+test("curl to a local address asks under every preset; refused, the server is never reached", async () => {
+  const hits: string[] = [];
+  const server = http.createServer((req, res) => (hits.push(req.url!), res.end("secret token"))).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/secret`;
+  try {
+    const api = fakeApi(bash(`curl ${url}`), say("done"));
+    const r = run(["--once", "go", "--ask", "auto"], { fetch: api.fetch, toolFetch: undefined });
+    assert.equal(await r.done, 0);
+    assert.match(r.text(), /Read a local or private network address\?/);
+    assert.deepEqual(hits, []);
+    assert.match(JSON.stringify(api.bodies[1]!.messages.at(-1)), /127\.0\.0\.1:\d+ is a local or private network address \(127\.0\.0\.1\), and the user didn't allow this call/);
+
+    // Allowed once in a terminal, it reads; a redirect to another local address asks again.
+    const input = new PassThrough();
+    const answers = ["y", "n"];
+    const api2 = fakeApi(bash(`curl ${url}`), say("done"));
+    const r2 = run(["--once", "go"], { fetch: api2.fetch, toolFetch: undefined, input, interactive: true });
+    r2.output.on("data", (d) => String(d).includes("[y] allow") && input.write(answers.shift() + "\n"));
+    assert.equal(await r2.done, 0);
+    assert.match(JSON.stringify(api2.bodies[1]!.messages.at(-1)), /secret token/);
+    assert.deepEqual(hits, ["/secret"]);
+  } finally {
+    server.close();
+  }
+});
+
+test("redirects are checked hop by hop", async () => {
+  const hits: string[] = [];
+  const target = http.createServer((req, res) => (hits.push(req.url!), res.end("inner"))).listen(0, "127.0.0.1");
+  await once(target, "listening");
+  const front = http.createServer((_req, res) => res.writeHead(302, { location: `http://localhost:${(target.address() as AddressInfo).port}/meta` }).end()).listen(0, "127.0.0.1");
+  await once(front, "listening");
+  try {
+    const asked: string[] = [];
+    const f = guardedFetch(async (u) => (asked.push(u), asked.length === 1));
+    await assert.rejects(f(`http://127.0.0.1:${(front.address() as AddressInfo).port}/`), { code: "LOCAL_ADDRESS" });
+    assert.equal(asked.length, 2);
+    assert.match(asked[1]!, /localhost:\d+\/meta/);
+    assert.deepEqual(hits, []);
+  } finally {
+    front.close();
+    target.close();
+  }
+});
+
+test("localAddress covers loopback, private, link-local, metadata, mapped and NAT64 forms, and lets public ones through", () => {
+  for (const ip of ["127.0.0.1", "10.1.2.3", "172.16.0.1", "192.168.1.1", "169.254.169.254", "100.100.100.200", "0.0.0.0", "::1", "::", "fe80::1", "fd00:ec2::254", "::ffff:127.0.0.1", "::ffff:7f00:1", "64:ff9b::a9fe:a9fe"])
+    assert.equal(localAddress(ip), true, ip);
+  for (const ip of ["8.8.8.8", "140.82.112.3", "2606:4700::6810:84e5", "64:ff9b::808:808"]) assert.equal(localAddress(ip), false, ip);
+});
+
+test("a second chat on the same folder exits with a clear message; a lock left by a gone process is taken over", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "beep-cli-"));
+  fs.writeFileSync(path.join(dir, "lock"), String(process.pid));
+  const api = fakeApi(say("x"));
+  const r = run(["--once", "hi"], { dir, fetch: api.fetch });
+  assert.equal(await r.done, 1);
+  assert.match(r.text(), new RegExp(`Another beep chat \\(pid ${process.pid}\\) is using`));
+  assert.equal(api.bodies.length, 0);
+
+  fs.writeFileSync(path.join(dir, "lock"), "999999999");
+  assert.equal(await run(["--once", "hi"], { dir, fetch: api.fetch }).done, 0);
+  assert.equal(fs.existsSync(path.join(dir, "lock")), false);
 });
