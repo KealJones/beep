@@ -119,7 +119,8 @@ test("messagePrompt hands back this turn's lookups, and a rerun in the same turn
   assert.equal(runLookup("resolve_reference", { message: "double it" }, turn), turn.resolve("double it"));
   assert.equal(runLookup("search_history", { query: "party" }, turn), turn.search("party"));
   assert.equal(runLookup("bash", { command: "ls" }, turn), undefined);
-  assert.deepEqual(LOOKUP_TOOLS.map((t) => t.name), ["search_history", "read_registers", "resolve_reference"]);
+  assert.equal(runLookup("recall", { gaps: ["party"] }, turn), turn.recall(["party"]));
+  assert.deepEqual(LOOKUP_TOOLS.map((t) => t.name), ["search_history", "recall", "read_registers", "resolve_reference"]);
 });
 
 // Review of PR #24, finding 1: Monday's unanswered offer was listed as open next to today's, so a model reading the
