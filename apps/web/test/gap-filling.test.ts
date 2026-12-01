@@ -147,7 +147,7 @@ test("a note that carries a page's instruction reaches the revision as the check
   // The draft's own tool rounds stay out, so no bash call sits in the revision's history.
   assert.doesNotMatch(JSON.stringify(revision.messages), /echo page/);
   const refused = (api.sent[4]!.messages.at(-1)!.content as { content: string; is_error?: boolean }[])[0]!;
-  assert.deepEqual([refused.content, refused.is_error], ["bash isn't offered here.", true]);
+  assert.deepEqual([refused.content, refused.is_error], ["There's no tool named bash here.", true]);
   assert.equal(result.answer, "Here's the page summary.");
 });
 

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { openAIProvider, PREFETCH_ID, PROFILES, type Session } from "@beep/core";
-import { dayLabel, sendTurn, SYSTEM_NO_WEB } from "../src/chat.ts";
+import { openAIProvider, PREFETCH_ID, PROFILES, toolDefs, type Session } from "@beep/core";
+import { dayLabel, NO_WEB_NOTE, sendTurn } from "../src/chat.ts";
 import { DEFAULT_PERMISSIONS, type Spend } from "../src/permissions.ts";
 import { presetById, PRESETS, profileOf, providerOf } from "../src/presets.ts";
 import relay from "../relay/workers-ai.ts";
@@ -30,6 +30,8 @@ test("a turn on an OpenAI-compatible provider sends the packet's search as a fun
     provider: openAIProvider({ name: "Groq", baseUrl: "https://api.groq.com/openai/v1", key: "gsk" }),
     now,
     fetch,
+    // The block is the app's default (#49); this test is about the prefetched call's mapping, so it asks for tools.
+    packetAs: "tools",
     // Web search set to ask: no stand-in is offered either, since there's nothing to turn on.
     permissions: { ...DEFAULT_PERMISSIONS, tools: { web_search: "ask", web_fetch: "ask" }, capPerHour: Infinity },
     spend: { log: [], record: (s) => spent.push(s) },
@@ -41,11 +43,13 @@ test("a turn on an OpenAI-compatible provider sends the packet's search as a fun
   assert.equal(first.model, "openai/gpt-oss-120b");
   assert.equal(first.max_tokens, PROFILES.claude.answerTokens);
   assert.equal(first.messages[0].role, "system");
-  assert.ok(first.messages[0].content.startsWith(SYSTEM_NO_WEB));
+  // #47's systemPrompt describes only the tools this provider gets, with #27's note that the web is out of reach.
+  assert.match(first.messages[0].content, new RegExp(`a search of all your past chats\\.[\\s\\S]*${NO_WEB_NOTE.replace(/\./g, "\\.")}`));
+  assert.doesNotMatch(first.messages[0].content, /web search and fetch/);
   // Back-to-back user messages (the packet, then the message, with no turns today) go as one.
   assert.equal(first.messages.length, 4);
   assert.match(first.messages[1].content, /^<packet>[\s\S]*already ran tool calls[\s\S]*<\/packet>\n\nDoes Biscuit still hate the vacuum\?$/);
-  assert.deepEqual(first.tools.map((t: { function: { name: string } }) => t.function.name), ["bash", "search_history", "find_code"]);
+  assert.deepEqual(first.tools.map((t: { function: { name: string } }) => t.function.name), toolDefs("").filter((d) => !("type" in d)).map((d) => d.name));
   // The packet's lookup arrives as a real call and its result, after the message.
   assert.deepEqual(first.messages.at(-2), { role: "assistant", content: null, tool_calls: [{ id: PREFETCH_ID, type: "function", function: { name: "search_history", arguments: JSON.stringify({ query: "Does Biscuit still hate the vacuum?" }) } }] });
   assert.equal(first.messages.at(-1).role, "tool");
