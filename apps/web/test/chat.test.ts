@@ -20,16 +20,18 @@ function fakeApi(answer: string, status = 200) {
 
 const now = new Date(2026, 10, 26, 12);
 
-test("a turn sends system, packet, the message, then the packet's search as a search_history call, and saves both turns", async () => {
-  const day = (d: number, user: string, assistant: string): Session => {
-    const id = dayLabel(new Date(2026, 10, d, 12));
-    return { id, date: id, turns: [{ role: "user", content: user }, { role: "assistant", content: assistant }] };
-  };
-  const history = [
-    day(18, "Thinking about repainting the kitchen green.", "Sage green works well with wood."),
-    day(19, "Work was rough, the build broke twice.", "Sounds exhausting."),
-    day(20, "My dog Biscuit hates the vacuum.", "Poor Biscuit."),
-  ];
+const day = (d: number, user: string, assistant: string): Session => {
+  const id = dayLabel(new Date(2026, 10, d, 12));
+  return { id, date: id, turns: [{ role: "user", content: user }, { role: "assistant", content: assistant }] };
+};
+const threeDays = () => [
+  day(18, "Thinking about repainting the kitchen green.", "Sage green works well with wood."),
+  day(19, "Work was rough, the build broke twice.", "Sounds exhausting."),
+  day(20, "My dog Biscuit hates the vacuum.", "Poor Biscuit."),
+];
+
+test("a turn sends system, the packet with its search inside, then the message, and saves both turns", async () => {
+  const history = threeDays();
   const api = fakeApi("Probably, yes.");
   const result = await sendTurn(history, "Does Biscuit still hate the vacuum?", { apiKey: "k", model: "claude-sonnet-5-5", now, fetch: api.fetch });
 
@@ -42,16 +44,14 @@ test("a turn sends system, packet, the message, then the packet's search as a se
   const body = JSON.parse(String(init.body));
   assert.equal(body.model, "claude-sonnet-5-5");
   assert.match(body.system[0].text, /Today is 2026\/11\/26 \(Thu\)/);
-  assert.match(body.messages[0].content, /^<packet>[\s\S]*already ran tool calls[\s\S]*<\/packet>$/);
+  // The block is the default: the packet's search sits inside it, and no call is made for the model.
+  assert.match(body.messages[0].content, /^<packet>[\s\S]*Biscuit hates the vacuum[\s\S]*<\/packet>$/);
+  assert.doesNotMatch(body.messages[0].content, /already ran tool calls/);
+  assert.ok(!JSON.stringify(body.messages).includes("tool_use"));
   assert.deepEqual(body.tools.map((t: { name: string }) => t.name), ["bash", "search_history", "find_code", "web_search", "web_fetch"]);
-  assert.deepEqual(body.messages.at(-3), { role: "user", content: "Does Biscuit still hate the vacuum?" });
-  assert.deepEqual(body.messages.at(-2), { role: "assistant", content: [{ type: "tool_use", id: PREFETCH_ID, name: "search_history", input: { query: "Does Biscuit still hate the vacuum?" } }] });
-  const found = body.messages.at(-1).content[0];
-  assert.equal(found.tool_use_id, PREFETCH_ID);
-  assert.match(found.content, /Biscuit hates the vacuum/);
-  // The turn keeps the block and the calls apart, each call with the parameters it was made with and its result.
-  assert.doesNotMatch(result.packet, /Biscuit hates the vacuum/);
-  assert.deepEqual(result.prefetch, [{ tool: "search_history", id: PREFETCH_ID, input: { query: "Does Biscuit still hate the vacuum?" }, label: "searched past chats for “Does Biscuit still hate the vacuum?”", output: found.content }]);
+  assert.deepEqual(body.messages.at(-1), { role: "user", content: "Does Biscuit still hate the vacuum?" });
+  assert.match(result.packet, /Biscuit hates the vacuum/);
+  assert.deepEqual(result.prefetch, []);
 
   assert.equal(result.answer, "Probably, yes.");
   assert.equal(result.sessionId, "2026/11/26 (Thu)");
@@ -63,6 +63,21 @@ test("a turn sends system, packet, the message, then the packet's search as a se
     { role: "user", content: "Does Biscuit still hate the vacuum?" },
     { role: "assistant", content: "Probably, yes." },
   ]);
+});
+
+test("packetAs tools: the packet's search goes after the message as a search_history call", async () => {
+  const api = fakeApi("Probably, yes.");
+  const result = await sendTurn(threeDays(), "Does Biscuit still hate the vacuum?", { apiKey: "k", model: "claude-sonnet-5-5", now, fetch: api.fetch, packetAs: "tools" });
+  const body = JSON.parse(String(api.calls[0]!.init.body));
+  assert.match(body.messages[0].content, /^<packet>[\s\S]*already ran tool calls[\s\S]*<\/packet>$/);
+  assert.deepEqual(body.messages.at(-3), { role: "user", content: "Does Biscuit still hate the vacuum?" });
+  assert.deepEqual(body.messages.at(-2), { role: "assistant", content: [{ type: "tool_use", id: PREFETCH_ID, name: "search_history", input: { query: "Does Biscuit still hate the vacuum?" } }] });
+  const found = body.messages.at(-1).content[0];
+  assert.equal(found.tool_use_id, PREFETCH_ID);
+  assert.match(found.content, /Biscuit hates the vacuum/);
+  // The turn keeps the block and the calls apart, each call with the parameters it was made with and its result.
+  assert.doesNotMatch(result.packet, /Biscuit hates the vacuum/);
+  assert.deepEqual(result.prefetch, [{ tool: "search_history", id: PREFETCH_ID, input: { query: "Does Biscuit still hate the vacuum?" }, label: "searched past chats for “Does Biscuit still hate the vacuum?”", output: found.content }]);
 });
 
 test("with nothing older to find, no packet is sent, only today's turns raw", async () => {
@@ -123,7 +138,7 @@ test("tool calls run and go back until the model answers", async () => {
   assert.deepEqual(history[0]!.turns.map((t) => t.content), ["what's 6 times 7?", "It's 42."]);
 });
 
-test("the model running the prefetched query again gets the same text, and today's raw turns aren't in it", async () => {
+test("packetAs tools: the model running the prefetched query again gets the same text, and today's raw turns aren't in it", async () => {
   const history: Session[] = [{ id: "2026/11/20 (Fri)", date: "2026/11/20 (Fri)", turns: [{ role: "user", content: "My dog Biscuit hates the vacuum." }, { role: "assistant", content: "Poor Biscuit." }] }];
   await sendTurn(history, "Biscuit chewed the vacuum cord today.", { apiKey: "k", model: "m", now, fetch: fakeApi("Oh no, Biscuit!").fetch });
   const query = "Does Biscuit still hate the vacuum?";
@@ -136,7 +151,7 @@ test("the model running the prefetched query again gets the same text, and today
     sent.push(JSON.parse(String(init.body)));
     return new Response(JSON.stringify(replies[sent.length - 1]), { status: 200 });
   }) as unknown as typeof globalThis.fetch;
-  await sendTurn(history, query, { apiKey: "k", model: "m", now, fetch });
+  await sendTurn(history, query, { apiKey: "k", model: "m", now, fetch, packetAs: "tools" });
   const prefetched = sent[0]!.messages.at(-1)!.content[0]!.content;
   const again = sent[1]!.messages.at(-1)!.content[0]!.content;
   assert.equal(again, prefetched);
@@ -144,11 +159,11 @@ test("the model running the prefetched query again gets the same text, and today
   assert.doesNotMatch(prefetched, /cord/, "today's turns ride along raw, so the search leaves them out");
 });
 
-test("when the user's settings block search_history, the search stays in the packet block", async () => {
+test("packetAs tools: when the user's settings block search_history, the search stays in the packet block", async () => {
   const history: Session[] = [{ id: "2026/11/20 (Fri)", date: "2026/11/20 (Fri)", turns: [{ role: "user", content: "My dog Biscuit hates the vacuum." }, { role: "assistant", content: "Poor Biscuit." }] }];
   const api = fakeApi("Probably.");
   const permissions = { ...DEFAULT_PERMISSIONS, tools: { search_history: "deny" as const } };
-  await sendTurn(history, "Does Biscuit still hate the vacuum?", { apiKey: "k", model: "m", now, fetch: api.fetch, permissions });
+  await sendTurn(history, "Does Biscuit still hate the vacuum?", { apiKey: "k", model: "m", now, fetch: api.fetch, permissions, packetAs: "tools" });
   const body = JSON.parse(String(api.calls[0]!.init.body));
   assert.match(body.messages[0].content, /^<packet>[\s\S]*Biscuit hates the vacuum[\s\S]*<\/packet>$/);
   assert.ok(!JSON.stringify(body.messages).includes("tool_use"));
@@ -161,12 +176,13 @@ test("with 0 raw turns, today's earlier turns come back through the packet's sea
   const api = fakeApi("Yes.");
   const result = await sendTurn(history, "What does Mochi love?", { apiKey: "k", model: "m", now, rawTurns: 0, fetch: api.fetch });
   const { messages } = JSON.parse(String(api.calls[0]!.init.body));
-  assert.equal(messages.length, 4);
-  assert.match(messages.at(-1).content[0].content, /cardboard boxes/);
+  assert.equal(messages.length, 2);
+  assert.match(messages[0].content, /^<packet>[\s\S]*cardboard boxes[\s\S]*<\/packet>$/);
+  assert.deepEqual(messages[1], { role: "user", content: "What does Mochi love?" });
   assert.equal(result.rawTurns, 0);
 });
 
-test("code saved in /home comes back as a find_code call, and the model's own find_code agrees", async () => {
+test("packetAs tools: code saved in /home comes back as a find_code call, and the model's own find_code agrees", async () => {
   const disk = tempDisk();
   fs.mkdirSync(path.join(disk.root, "home"), { recursive: true });
   fs.writeFileSync(path.join(disk.root, "home/boiler.ts"), "export function scheduleRepair(day: string): boolean {\n  return day === \"Friday\";\n}\n");
@@ -179,11 +195,23 @@ test("code saved in /home comes back as a find_code call, and the model's own fi
     sent.push(JSON.parse(String(init.body)));
     return new Response(JSON.stringify(replies[sent.length - 1]), { status: 200 });
   }) as unknown as typeof globalThis.fetch;
-  await sendTurn([], "Should scheduleRepair take a Date?", { apiKey: "k", model: "m", now, fetch, disk });
+  await sendTurn([], "Should scheduleRepair take a Date?", { apiKey: "k", model: "m", now, fetch, disk, packetAs: "tools" });
   const [call, result] = sent[0]!.messages.slice(-2);
   assert.deepEqual(call!.content.map((b) => b.name), ["find_code"]);
   assert.match(result!.content[0]!.content!, /\/home\/boiler\.ts:1/);
   assert.equal(sent[1]!.messages.at(-1)!.content[0]!.content, result!.content[0]!.content);
+});
+
+test("code saved in /home lands in the packet block's Code section by default", async () => {
+  const disk = tempDisk();
+  fs.mkdirSync(path.join(disk.root, "home"), { recursive: true });
+  fs.writeFileSync(path.join(disk.root, "home/boiler.ts"), "export function scheduleRepair(day: string): boolean {\n  return day === \"Friday\";\n}\n");
+  const api = fakeApi("Probably.");
+  const result = await sendTurn([], "Should scheduleRepair take a Date?", { apiKey: "k", model: "m", now, fetch: api.fetch, disk });
+  const { messages } = JSON.parse(String(api.calls[0]!.init.body));
+  assert.match(messages[0].content, /^<packet>[\s\S]*\/home\/boiler\.ts:1[\s\S]*<\/packet>$/);
+  assert.ok(!JSON.stringify(messages).includes("tool_use"));
+  assert.deepEqual(result.prefetch, []);
 });
 
 test("a tool that throws keeps its command and is marked an error; server tools keep their input and result", async () => {

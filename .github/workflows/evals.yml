@@ -11,7 +11,7 @@ on:
         options: [claude, small-local]
         default: claude
       arms:
-        description: Arms, comma separated (full, compaction, compaction-search, packet, bare; ablations packet-block, packet-notrust, packet-norules)
+        description: Arms, comma separated (full, compaction, compaction-search, packet, bare; ablations packet-tools, packet-notrust, packet-norules)
         type: string
         default: packet,bare
       limit:

@@ -12,7 +12,7 @@ The benchmark is **Beep versus compaction**, not versus a huge context window. A
 
 | Arm | What the model sees each turn |
 | --- | --- |
-| `packet` | Exactly what the web chat sends (core's `messagePrompt` with the shipped profile): a `<packet>` block with the notice, rules and registers, the question, then the packet's lookups as real tool calls the model appears to have made: `search_history` with the resolved query, and `find_code` when the message names code. Each result is exactly what that tool returns for that query (the reader running it again gets the same text). Built on every question, like the app; there's no `switchAt` fallback to the whole chat |
+| `packet` | Exactly what the web chat sends (core's `messagePrompt` with the shipped profile): a `<packet>` block with the notice, rules and registers and the history the packet's search found (plus a Code section when the message names code), then the question. The reader can run `search_history` itself on top. Built on every question, like the app; there's no `switchAt` fallback to the whole chat |
 | `compaction` | The running transcript, summarized whenever it passes a budget (the classic approach), with no tools |
 | `compaction-search` | The same summary plus the search tool |
 | `full` | The plain full long conversation, as long as it fits |
@@ -22,7 +22,7 @@ Three packet variants run only when `--arms` names them. Each changes one thing,
 
 | Arm | What changes from `packet` |
 | --- | --- |
-| `packet-block` | Ablation, not what the app runs: the same packet with its lookups as sections of the `<packet>` block (`packetAs: "block"`) instead of tool calls |
+| `packet-tools` | Ablation, not what the app runs: the same packet with its lookups as real tool calls after the message (`packetAs: "tools"`) instead of sections of the `<packet>` block. For now the prefetched `search_history` call holds only the search tool's top `searchResults` units (3 on claude, 1 on small-local), not the packet's budgeted retrieval, so it also cuts how much history the reader gets |
 | `packet-notrust` | No "best guess" trust note (`trustNote: false`). The claude profile has it off since 2026-11-27, matching the web chat, so on claude this is the same as `packet` |
 | `packet-norules` | No standing-rules register (`standingRules: false`). On the dev slice, 21 of 50 packets carry one on both profiles |
 
@@ -31,10 +31,10 @@ Three packet variants run only when `--arms` names them. Each changes one thing,
 End-to-end evals have to match the app, or they measure something nobody runs. These are the known gaps, each one explicit until it's closed:
 
 - **System prompt:** the reader gets `arms.ts`' `SYSTEM`, not the web chat's, which also describes its bash shell and web tools and asks for a texting tone.
-- **Tools:** the reader is offered `search_history` only. The web chat also offers `bash`, `find_code`, `web_search` and `web_fetch`. LongMemEval has no files, so the app wouldn't prefetch `find_code` here either.
+- **Tools:** the reader is offered `search_history` only. The web chat also offers `bash`, `find_code`, `web_search` and `web_fetch`. LongMemEval has no files, so the app's packet would have no Code section here either.
 - **Model:** the reader defaults to Claude Haiku 5.5; the web chat lets you pick, Sonnet first.
 - **Rounds:** the reader gets the profile's `maxToolRounds` searches (3 on claude); the web chat has no round cap (only its hourly spending cap and the stop button). Both retry an empty answer once with tools off and end a forced last round with core's `LAST_ROUND_NOTE`.
-- **Code lookup:** `loop/code-pathline.ts --packet` runs `messagePrompt` like the app. Its default mode scores `lookupSymbols` alone at the block shape: a unit test of that piece, not what the app sends.
+- **Code lookup:** `loop/code-pathline.ts --packet` runs `messagePrompt` like the app. Its default mode scores `lookupSymbols` alone: a unit test of that piece, not the whole packet the app sends.
 
 ## Metrics
 

@@ -8,11 +8,11 @@ import { embedderFor } from "./embedder.ts";
 import type { Question } from "./longmemeval.ts";
 import { BilledError, costOf, type ModelClient, type ModelRequest } from "./model.ts";
 
-export type ArmName = "full" | "compaction" | "compaction-search" | "packet" | "packet-block" | "packet-notrust" | "packet-norules" | "bare";
+export type ArmName = "full" | "compaction" | "compaction-search" | "packet" | "packet-tools" | "packet-notrust" | "packet-norules" | "bare";
 /** The five main arms, run when --arms isn't given. */
 export const DEFAULT_ARMS: ArmName[] = ["full", "compaction", "compaction-search", "packet", "bare"];
 /** Every arm: the main five plus packet variants that each change one thing. The variants are ablations, not what the app runs. */
-export const ARMS: ArmName[] = [...DEFAULT_ARMS, "packet-block", "packet-notrust", "packet-norules"];
+export const ARMS: ArmName[] = [...DEFAULT_ARMS, "packet-tools", "packet-notrust", "packet-norules"];
 
 /** Output cap per call. Generous, since a cut-off answer is a measurement error; profile.answerTokens only budgets the window. */
 export const MAX_OUTPUT = 16_000;
@@ -78,7 +78,7 @@ export function firstMessages(
     }
     case "packet": {
       // core's messagePrompt with the profile as is: exactly what the web chat sends, which builds a packet on every
-      // message (no switchAt fallback to the whole chat) and makes its lookups real tool calls.
+      // message (no switchAt fallback to the whole chat) with its lookups inside the <packet> block.
       const { tokens, prompt, search } = messagePrompt({ system: SYSTEM, history: q.sessions, message: q.question, sendAs: ask(q), profile, embed: embedderFor(profile) });
       return { messages: [...prompt.messages, ...prompt.prefetch] as Anthropic.MessageParam[], contextTokens: tokens, search };
     }
@@ -87,9 +87,9 @@ export function firstMessages(
       return firstMessages("packet", q, { ...profile, trustNote: false });
     case "packet-norules":
       return firstMessages("packet", q, { ...profile, standingRules: false });
-    // Ablation, not what the app runs: the lookups inside the <packet> block instead of as tool calls.
-    case "packet-block":
-      return firstMessages("packet", q, { ...profile, packetAs: "block" });
+    // Ablation, not what the app runs: the packet's lookups as real tool calls after the message instead of in the block.
+    case "packet-tools":
+      return firstMessages("packet", q, { ...profile, packetAs: "tools" });
     case "bare": {
       const notice = HISTORY_NOTICE(q.sessions.map((s) => s.date ?? "").filter(Boolean).sort()[0] ?? "", profile.maxToolRounds > 0);
       return { messages: [{ role: "user", content: `${notice}\n\n${ask(q)}` }], contextTokens: estimateTokens(notice) };

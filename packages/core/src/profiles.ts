@@ -152,7 +152,9 @@ export const PROFILES = {
     // Off, as in the web chat: one setup for every entry point.
     trustNote: false,
     maxToolRounds: 3,
-    packetAs: "tools",
+    // Back to the block (Dec 1, 2026): as tool calls, the prefetched search carried only the search tool's top results,
+    // and accuracy dropped on both readers (Haiku 80% to 70%, LFM3 1.7B 50% to 33% on the dev slice).
+    packetAs: "block",
     searchResults: 3,
     answerTokens: 4000,
     compactAt: 30_000,
@@ -199,7 +201,9 @@ export const PROFILES = {
     gate: true,
     trustNote: true,
     maxToolRounds: 1,
-    packetAs: "tools",
+    // Back to the block (Dec 1, 2026): as tool calls, the prefetched search carried only the search tool's top results,
+    // and accuracy dropped on both readers (Haiku 80% to 70%, LFM3 1.7B 50% to 33% on the dev slice).
+    packetAs: "block",
     searchResults: 1,
     answerTokens: 600,
     compactAt: 2500,

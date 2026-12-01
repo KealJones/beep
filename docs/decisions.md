@@ -2,6 +2,10 @@
 
 Newest first. Each entry says what was decided and, where it matters, what it replaced.
 
+## 2026-12-01
+
+- **The packet goes back to the block by default** (`packetAs: "block"` on both profiles); tool calls become the `packet-tools` ablation. As tool calls, the prefetched `search_history` result was the search tool's top `searchResults` units (3 on claude, 1 on small-local), not the packet's budgeted retrieval, so the model got far less history. Measured on the 50 dev questions: Claude Haiku 5.5 reader, packet 80% (block, ~4,300 packet tokens) vs 70% (tools, ~920); LFM3 1.7B on Ollama, small-local, block 50% vs tools 33% leaving out the questions lost to an Ollama server outage (44% vs 28% raw; 1,363 vs 412 packet tokens). Whether the tool-call form itself helps or hurts with the same content is still untested: that A/B waits on a prefetch that carries the full budget.
+
 ## 2026-11-30
 
 - **The app and the evals never differ.** End-to-end evals and tests run exactly what the app runs, same code, defaults and settings; only unit tests of one piece, or evals labeled as testing something not in the app yet, may differ. The evals README lists the gaps still open.

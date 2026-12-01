@@ -1,5 +1,5 @@
-// The packet arm is the web chat's prompt (lookups as real tool calls) and a valid Messages API request, and each
-// ablation differs from `packet` only in the part it leaves out.
+// The packet arm is the web chat's prompt (lookups inside the <packet> block) and a valid Messages API request, and each
+// ablation differs from `packet` only in the part it changes or leaves out.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type Anthropic from "@anthropic-ai/sdk";
@@ -64,9 +64,24 @@ function assertValidRequest(sent: Anthropic.MessageParam[]) {
   });
 }
 
-test("packet: the packet's search is a real search_history call after the question, and running it again gives the same text", () => {
-  const packet = buildPacket({ history: question.sessions, message: question.question, profile });
-  const { messages, contextTokens, search } = firstMessages("packet", question, profile);
+test("packet: the packet's search sits in the <packet> block ahead of the question, with no call", () => {
+  const packet = buildPacket({ history: question.sessions, message: question.question, profile, embed: embedderFor(profile) });
+  const { messages, contextTokens } = firstMessages("packet", question, profile);
+  assertValidRequest(messages);
+  assert.deepEqual(messages.map((m) => m.role), ["user", "user"]);
+  const [head, asked] = messages;
+  assert.equal(head!.content, `<packet>\n${packet.text}\n</packet>`);
+  assert.match(text(head!), /Standing rules[\s\S]*Retrieved history[\s\S]*Denver/);
+  assert.doesNotMatch(text(head!), new RegExp(PREFETCH_NOTE.slice(0, 30)));
+  assert.equal(asked!.content, `Current date: ${question.date}\n\n${question.question}`);
+  assert.ok(!JSON.stringify(messages).includes("tool_use"));
+  assert.ok(contextTokens > 0);
+});
+
+test("packet-tools: the packet's search is a real search_history call after the question, and running it again gives the same text", () => {
+  const tools = { ...profile, packetAs: "tools" as const };
+  const packet = buildPacket({ history: question.sessions, message: question.question, profile: tools });
+  const { messages, contextTokens, search } = firstMessages("packet-tools", question, profile);
   assertValidRequest(messages);
   assert.deepEqual(messages.map((m) => m.role), ["user", "user", "assistant", "user"]);
   const [head, asked, call, result] = messages;
@@ -80,14 +95,14 @@ test("packet: the packet's search is a real search_history call after the questi
   assert.match(String(output), /Denver/);
   // The reader's own call with the same query gets the same text, from the same search the plain tool runs.
   assert.equal(search!(question.question), output);
-  assert.equal(searchHistory(question.sessions, question.question, profile, embedderFor(profile)), output);
+  assert.equal(searchHistory(question.sessions, question.question, tools, embedderFor(tools)), output);
   assert.ok(contextTokens > 0);
 });
 
-test("packet: a closed gate makes no call, and a search that finds nothing shows the tool's own empty result", () => {
-  const thanks = firstMessages("packet", { ...question, question: "thanks!!" }, profile).messages;
+test("packet-tools: a closed gate makes no call, and a search that finds nothing shows the tool's own empty result", () => {
+  const thanks = firstMessages("packet-tools", { ...question, question: "thanks!!" }, profile).messages;
   assert.ok(!JSON.stringify(thanks).includes("tool_use"));
-  const nothing = firstMessages("packet", { ...question, question: "zyxwv qwertyuiop?" }, profile).messages;
+  const nothing = firstMessages("packet-tools", { ...question, question: "zyxwv qwertyuiop?" }, profile).messages;
   assertValidRequest(nothing);
   assert.equal(((nothing.at(-1)!.content as Anthropic.ContentBlockParam[])[0] as Anthropic.ToolResultBlockParam).content, "No matches.");
 });
@@ -103,23 +118,25 @@ class Capture extends EstimatingModel {
   }
 }
 
-test("every packet reader request stays valid through search rounds; with no searches it falls back to the block", async () => {
-  for (const maxToolRounds of [2, 0]) {
-    const model = new Capture(true);
-    const [answer] = await runEval([question], { model, arms: ["packet"], reader: "claude-haiku-5-5", judgeModel: "claude-opus-5-5", profile: { ...profile, maxToolRounds }, concurrency: 1 });
-    assert.ok(!answer!.error, answer!.error);
-    const readers = model.reqs.filter((r) => r.purpose === "reader");
-    assert.equal(readers.length, maxToolRounds + 1);
-    for (const r of readers) {
-      assertValidRequest(r.messages);
-      // A tool_use in the history needs the tool defined, even when the reader may only answer. With no searches at
-      // all the model has no tool, so the search stays in the block and there's no call to define it for.
-      if (maxToolRounds) assert.equal(r.tools?.[0]?.name, "search_history");
-      else assert.ok(!r.tools && !JSON.stringify(r.messages).includes("tool_use"));
+test("every packet reader request stays valid through search rounds, block or tools; with no searches it falls back to the block", async () => {
+  for (const arm of ["packet", "packet-tools"] as const) {
+    for (const maxToolRounds of [2, 0]) {
+      const model = new Capture(true);
+      const [answer] = await runEval([question], { model, arms: [arm], reader: "claude-haiku-5-5", judgeModel: "claude-opus-5-5", profile: { ...profile, maxToolRounds }, concurrency: 1 });
+      assert.ok(!answer!.error, answer!.error);
+      const readers = model.reqs.filter((r) => r.purpose === "reader");
+      assert.equal(readers.length, maxToolRounds + 1);
+      for (const r of readers) {
+        assertValidRequest(r.messages);
+        // A tool_use in the history needs the tool defined, even when the reader may only answer. With no searches at
+        // all the model has no tool, so the search stays in the block and there's no call to define it for.
+        if (maxToolRounds) assert.equal(r.tools?.[0]?.name, "search_history");
+        else assert.ok(!r.tools && !JSON.stringify(r.messages).includes("tool_use"));
+      }
+      if (maxToolRounds) assert.equal(readers.at(-1)!.toolChoice, "none");
+      // The estimate's searches use the question, not the packet head.
+      if (maxToolRounds) assert.match(JSON.stringify(readers[1]!.messages), /"query":"Current date: [^"]*Where is my sister moving\?"/);
     }
-    if (maxToolRounds) assert.equal(readers.at(-1)!.toolChoice, "none");
-    // The estimate's searches use the question, not the packet head.
-    if (maxToolRounds) assert.match(JSON.stringify(readers[1]!.messages), /"query":"Current date: [^"]*Where is my sister moving\?"/);
   }
 });
 
