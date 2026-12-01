@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { openAIProvider, PREFETCH_ID, PROFILES, toolDefs, type Session } from "@beep/core";
+import { localProvider, NO_ANSWER, openAIProvider, PREFETCH_ID, PROFILES, toolDefs, type LocalModel, type Session } from "@beep/core";
 import { dayLabel, NO_WEB_NOTE, sendTurn } from "../src/chat.ts";
 import { DEFAULT_PERMISSIONS, type Spend } from "../src/permissions.ts";
 import { presetById, PRESETS, profileOf, providerOf } from "../src/presets.ts";
 import relay from "../relay/workers-ai.ts";
+import { downloadLocal, LOCAL_MODELS, localStatus, type TildeLib } from "../src/local.ts";
+import { TILDE } from "../src/tilde.ts";
 
 const now = new Date(2026, 10, 26, 12);
 const day = (d: number, user: string, assistant: string): Session => {
@@ -125,6 +127,46 @@ test("the profile in the turn options sets the packet and the answer length", as
   assert.equal(result.rawTurns, PROFILES.smallLocal.rawTurns);
 });
 
+test("a turn on the on-device model sends the packet's search as an LFM3 tool call and runs the model's own", async () => {
+  const replies = ["<tool_call>\n<function=search_history>\n<parameter=query>\nkitchen paint\n</parameter>\n</function>\n</tool_call>", "Still does, and the kitchen's going sage."];
+  const prompts: string[] = [];
+  const maxTokens: number[] = [];
+  // A fake Tilde: no model, no GPU.
+  const llm: LocalModel = { model: { ctx: 6000 }, items: (p) => p.split(/\s+/), generate: async (p, o) => (prompts.push(p), maxTokens.push(o.maxTokens), replies.shift() ?? "") };
+  const history = [day(18, "Thinking about repainting the kitchen green.", "Sage green works well with wood."), day(20, "My dog Biscuit hates the vacuum.", "Poor Biscuit.")];
+  const profile = profileOf("auto", presetById("local").models[0]!);
+  assert.equal(profile, PROFILES.smallLocal);
+  const result = await sendTurn(history, "Does Biscuit still hate the vacuum?", { apiKey: "", model: "lfm3-1.7b", provider: localProvider("LFM3 1.7B", async () => llm), profile, now, permissions: { ...DEFAULT_PERMISSIONS, capPerHour: Infinity } });
+
+  assert.equal(prompts.length, 2);
+  assert.ok(prompts[0]!.startsWith(`<|startoftext|><|im_start|>system\n${SYSTEM_NO_WEB}`));
+  assert.match(prompts[0]!, /<tools>\n\{"name": "bash"[\s\S]*\{"name": "search_history"[\s\S]*<\/tools>/);
+  assert.ok(!prompts[0]!.includes("web_search"));
+  // The packet's lookup as a real call and its response, right after the message.
+  assert.match(prompts[0]!, /Does Biscuit still hate the vacuum\?<\|im_end\|>\n<\|im_start\|>assistant\n<think><\/think><tool_call>\n<function=search_history>\n<parameter=query>\n[^\n]+\n<\/parameter>\n<\/function>\n<\/tool_call><\|im_end\|>\n<\|im_start\|>tool\n<tool_response>\n[\s\S]*Biscuit hates the vacuum[\s\S]*<\/tool_response><\|im_end\|>\n<\|im_start\|>assistant\n<think><\/think>$/);
+  // The second round starts with the first's whole prompt, so Tilde reads only what's new.
+  assert.ok(prompts[1]!.startsWith(prompts[0]!));
+  assert.match(prompts[1]!, /<tool_response>\n[\s\S]*Sage green[\s\S]*<\/tool_response><\|im_end\|>\n<\|im_start\|>assistant\n<think><\/think>$/);
+  assert.deepEqual(maxTokens, [PROFILES.smallLocal.answerTokens, PROFILES.smallLocal.answerTokens]);
+  assert.deepEqual(result.steps.map((s) => [s.tool, s.input]), [["search_history", { query: "kitchen paint" }]]);
+  assert.equal(result.answer, "Still does, and the kitchen's going sage.");
+  assert.equal(result.rawTurns, 0);
+  assert.deepEqual(result.calls, []);
+});
+
+test("an on-device turn whose forced last round only calls a tool ends with a plain answer, not an error", async () => {
+  const call = "<tool_call>\n<function=search_history>\n<parameter=query>\nmore\n</parameter>\n</function>\n</tool_call>";
+  // Empty after the packet's results, then tools off: a call, and a call again without the <tools> block.
+  const replies = ["", call, call];
+  const prompts: string[] = [];
+  const llm: LocalModel = { model: { ctx: 6000 }, items: (p) => p.split(/\s+/), generate: async (p) => (prompts.push(p), replies.shift() ?? "") };
+  const history = [day(18, "Thinking about repainting the kitchen green.", "Sage green works well with wood.")];
+  const result = await sendTurn(history, "What color was the kitchen going to be?", { apiKey: "", model: "lfm3-1.7b", provider: localProvider("LFM3 1.7B", async () => llm), profile: PROFILES.smallLocal, now, permissions: { ...DEFAULT_PERMISSIONS, capPerHour: Infinity } });
+  assert.equal(prompts.length, 3);
+  assert.match(prompts[1]!, /No more tool calls this turn/);
+  assert.equal(result.answer, NO_ANSWER("LFM3 1.7B"));
+});
+
 test("presets: Claude stays the default, keys go to each preset's own URL, and Auto picks the profile by model", () => {
   assert.equal(presetById(null).id, "anthropic");
   assert.equal(presetById("nope").id, "anthropic");
@@ -133,6 +175,18 @@ test("presets: Claude stays the default, keys go to each preset's own URL, and A
   const groq = providerOf(presetById("groq"), "k", presetById("groq").baseUrl);
   assert.equal(groq.name, "Groq");
   assert.equal(groq.serverTools, false);
+  const local = presetById("local");
+  assert.equal(local.kind, "local");
+  assert.equal(local.name, "On this device (LFM3)");
+  assert.equal(profileOf("auto", local.models[0]!), PROFILES.smallLocal);
+  // Making the provider loads nothing; only a call does.
+  const lfm = providerOf(local, "", "", local.models[0]!);
+  assert.equal(lfm.name, "LFM3 1.7B");
+  assert.equal(lfm.serverTools, false);
+  assert.equal(lfm.metered, false);
+  // The model file is pinned to a revision, so a re-upload can't mix two files under one cache key.
+  assert.match(LOCAL_MODELS[0]!.url, /^https:\/\/huggingface\.co\/LiquidAI\/LFM3-1\.7B-GGUF\/resolve\/[0-9a-f]{40}\/LFM3-1\.7B-QAD-Q4_0\.gguf$/);
+  assert.match(TILDE, /\/tilde@[0-9a-f]{40}\//);
   assert.equal(profileOf("auto", "liquid/lfm-3-1.7b:free"), PROFILES.smallLocal);
   assert.equal(profileOf("auto", "claude-opus-5-5"), PROFILES.claude);
   assert.equal(profileOf("claude", "liquid/lfm-3-1.7b:free"), PROFILES.claude);
@@ -158,4 +212,53 @@ test("the Workers AI relay passes chat completions through with CORS, and nothin
   const other = await relay.fetch(new Request("https://r.example/client/v4/user/tokens/verify", { method: "POST" }), undefined, undefined, doFetch);
   assert.equal(other.status, 404);
   assert.equal(seen.length, 1);
+});
+
+test("without WebGPU the on-device model says so, and nothing loads", async () => {
+  const lfm = providerOf(presetById("local"), "", "", "lfm3-1.7b");
+  await assert.rejects(lfm.call({ model: "lfm3-1.7b", system: "s", messages: [{ role: "user", content: "hi" }], maxTokens: 600 }), /no WebGPU, so the model can't run here/);
+});
+
+/** A fake of Tilde's cache functions over one in-memory file: `serverSize` is what the server says, `writes` what lands. */
+function fakeCache(serverSize: number, writes = serverSize) {
+  const cache = { stored: 0, size: 0 };
+  const removed: string[] = [];
+  const t = {
+    httpSource: () => ({ size: 0, async read() { this.size = serverSize; return new Uint8Array(1); } }),
+    cacheFile: async (_url: string, o: { size: number; onProgress: (d: number, t: number) => void }) => {
+      cache.stored = writes;
+      cache.size = o.size;
+      o.onProgress(writes, o.size);
+    },
+    cachedFileInfo: async (_k: string, _c: string, o?: { size?: number }) => {
+      const size = cache.size || o?.size || 0;
+      return { size, stored: cache.stored, complete: !!size && cache.stored === size };
+    },
+    removeCachedFile: async (k: string) => (removed.push(k), (cache.stored = cache.size = 0)),
+  } as unknown as TildeLib;
+  return { t, removed };
+}
+
+test("the download checks the file's size before and after, and deletes a file that came out wrong", async () => {
+  const g = globalThis as { navigator?: unknown };
+  const had = Object.getOwnPropertyDescriptor(g, "navigator");
+  Object.defineProperty(g, "navigator", { value: { gpu: {} }, configurable: true });
+  try {
+    const m = LOCAL_MODELS[0]!;
+    const ok = fakeCache(m.bytes);
+    await downloadLocal(m, () => {}, undefined, ok.t);
+    assert.deepEqual(await localStatus(m, ok.t), { stored: m.bytes, complete: true });
+    // The server says another size: nothing downloads.
+    const moved = fakeCache(m.bytes + 1);
+    await assert.rejects(downloadLocal(m, () => {}, undefined, moved.t), /server's copy of LFM3 1\.7B is 1049615681 bytes, not the 1049615680 expected/);
+    assert.deepEqual(await localStatus(m, moved.t), { stored: 0, complete: false });
+    // It finished short: deleted, and not counted as downloaded.
+    const short = fakeCache(m.bytes, m.bytes - 16);
+    await assert.rejects(downloadLocal(m, () => {}, undefined, short.t), /didn't come out at 1049615680 bytes, so it was deleted/);
+    assert.deepEqual(short.removed, [m.url]);
+    assert.equal((await localStatus(m, short.t)).complete, false);
+  } finally {
+    if (had) Object.defineProperty(g, "navigator", had);
+    else delete g.navigator;
+  }
 });

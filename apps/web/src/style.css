@@ -103,7 +103,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .days li button.go { flex: 1; text-align: left; border: 0; background: none; padding: 0; }
 .days li small { color: var(--muted); }
 .data-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
-.data-actions button, .data-actions .button, .dialog-actions button, .key-row button, .gh-actions button, .gh-actions .button, .gh-repos button {
+.data-actions button, .data-actions .button, .dialog-actions button, .key-row button, .local-row button, .gh-actions button, .gh-actions .button, .gh-repos button {
   border: 1px solid var(--line); background: var(--bg); border-radius: 9px; padding: 7px 12px; font-size: 0.9rem; font-weight: 500;
 }
 .danger { color: var(--danger); }
@@ -244,6 +244,8 @@ dialog a { color: var(--accent); }
 .gh-option:hover, .gh-option[aria-selected="true"] { background: color-mix(in srgb, var(--accent) 15%, var(--bg)); border-color: var(--accent); }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .key-row { display: flex; gap: 6px; align-items: end; }
+.local-row progress:not([hidden]) { display: block; width: 100%; margin-top: 6px; }
+.local-row button { margin-top: 8px; }
 .key-row input { flex: 1; }
 .dialog-actions { display: flex; justify-content: flex-end; margin-top: 18px; }
 .dialog-actions .primary { background: var(--me); color: #fff; border-color: transparent; }
