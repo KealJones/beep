@@ -470,7 +470,8 @@ test("the system prompt is byte for byte what the web chat sent before it moved 
       const api = fakeApi("ok");
       await sendTurn([], "hi", { apiKey: "k", model, now, fetch: api.fetch, voice });
       const sent = JSON.parse(String(api.calls[0]!.init.body)).system[0].text;
-      assert.equal(sent, `${PINNED_SYSTEM}${voice ? `\n\n${VOICE_NOTE}` : ""}\n\nToday is 2026/11/26 (Thu).`);
+      // #28/#29 add the topics and status notes after it (core's topicSystem, in messagePrompt).
+      assert.equal(sent, `${PINNED_SYSTEM}${voice ? `\n\n${VOICE_NOTE}` : ""}\n\nToday is 2026/11/26 (Thu).\n\n${TOPICS_NOTE} ${STATUS_NOTE}`);
     }
   }
 });

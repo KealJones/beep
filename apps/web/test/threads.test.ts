@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Jobs, JOBS_PREFETCH_ID, type Session } from "@beep/core";
+import { Jobs, JOBS_PREFETCH_ID, STATUS_NOTE, TOPICS_NOTE, type Session } from "@beep/core";
 import { sendTurn } from "../src/chat.ts";
 import { newThread, sendThreadTurn, threadSessions, threadsNote, turnText, wrapUp } from "../src/threads.ts";
 import { PINNED_SYSTEM } from "./pinned.ts";
@@ -33,7 +33,7 @@ test("a thread hangs off its message, keeps its own turns, and searches the main
       `Just before it in the main chat:\nuser: Should I repaint the garage?\n` +
       `That message (yours):\n"""\nSure, sage green would suit it.\n"""\n` +
       "Stay on it. Use your tools here to act on what you two decide. When the user wraps up, a short record of this thread goes back to the main chat." +
-      `\n\nToday is ${day}.`,
+      `\n\nToday is ${day}.\n\n${TOPICS_NOTE} ${STATUS_NOTE}`,
   );
   // The packet's search finds the main chat, inside the packet block ahead of the message.
   assert.match(first.messages[0].content, /^<packet>[\s\S]*garage door code is 4417[\s\S]*<\/packet>$/);
