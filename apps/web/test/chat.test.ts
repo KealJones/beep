@@ -49,7 +49,7 @@ test("a turn sends system, the packet with its search inside, then the message, 
   assert.match(body.messages[0].content, /^<packet>[\s\S]*Biscuit hates the vacuum[\s\S]*<\/packet>$/);
   assert.doesNotMatch(body.messages[0].content, /already ran tool calls/);
   assert.ok(!JSON.stringify(body.messages).includes("tool_use"));
-  assert.deepEqual(body.tools.map((t: { name: string }) => t.name), ["bash", "search_history", "find_code", "web_search", "web_fetch"]);
+  assert.deepEqual(body.tools.map((t: { name: string }) => t.name), ["bash", "search_history", "search_files", "web_search", "web_fetch"]);
   assert.deepEqual(body.messages.at(-1), { role: "user", content: "Does Biscuit still hate the vacuum?" });
   assert.match(result.packet, /Biscuit hates the vacuum/);
   assert.deepEqual(result.prefetch, []);
@@ -183,12 +183,12 @@ test("with 0 raw turns, today's earlier turns come back through the packet's sea
   assert.equal(result.rawTurns, 0);
 });
 
-test("packetAs tools: code saved in /home comes back as a find_code call, and the model's own find_code agrees", async () => {
+test("packetAs tools: code saved in /home comes back as a search_files call, and the model's own search_files agrees", async () => {
   const disk = tempDisk();
   fs.mkdirSync(path.join(disk.root, "home"), { recursive: true });
   fs.writeFileSync(path.join(disk.root, "home/boiler.ts"), "export function scheduleRepair(day: string): boolean {\n  return day === \"Friday\";\n}\n");
   const replies = [
-    { content: [{ type: "tool_use", id: "t1", name: "find_code", input: { query: "Should scheduleRepair take a Date?" } }], stop_reason: "tool_use" },
+    { content: [{ type: "tool_use", id: "t1", name: "search_files", input: { query: "Should scheduleRepair take a Date?" } }], stop_reason: "tool_use" },
     { content: [{ type: "text", text: "Probably." }], stop_reason: "end_turn" },
   ];
   const sent: { messages: { role: string; content: { type: string; name?: string; content?: string }[] }[] }[] = [];
@@ -198,7 +198,7 @@ test("packetAs tools: code saved in /home comes back as a find_code call, and th
   }) as unknown as typeof globalThis.fetch;
   await sendTurn([], "Should scheduleRepair take a Date?", { apiKey: "k", model: "m", now, fetch, disk, packetAs: "tools" });
   const [call, result] = sent[0]!.messages.slice(-2);
-  assert.deepEqual(call!.content.map((b) => b.name), ["find_code"]);
+  assert.deepEqual(call!.content.map((b) => b.name), ["search_files"]);
   assert.match(result!.content[0]!.content!, /\/home\/boiler\.ts:1/);
   assert.equal(sent[1]!.messages.at(-1)!.content[0]!.content, result!.content[0]!.content);
 });

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { CODE_PREFETCH_ID, LAST_ROUND_NOTE, messagePrompt, PREFETCH_ID, PREFETCH_NOTE, PROFILES, searchHistory, SymbolIndex, withNote, type Session } from "../src/index.ts";
+import { FileIndex, FILES_PREFETCH_ID, LAST_ROUND_NOTE, messagePrompt, NO_FILES, PREFETCH_ID, PREFETCH_NOTE, PROFILES, searchFiles, searchHistory, withNote, type Session } from "../src/index.ts";
 
 const history: Session[] = [{ id: "2026/01/02", date: "2026/01/02", turns: [{ role: "user", content: "My landlord Bob fixed the boiler." }, { role: "assistant", content: "Good to hear." }] }];
 // The block form (an ablation; the shipped profiles use tool calls) for the first two tests.
@@ -62,26 +62,33 @@ test("this turn's search leaves out the turns riding along raw, the same for the
   assert.equal(search("Who fixed the boiler?"), output);
 });
 
-const code = new SymbolIndex([{ path: "/home/boiler.ts", text: "export function scheduleRepair(day: string): boolean {\n  return day === \"Friday\";\n}\n" }]);
+const files = new FileIndex([{ path: "/home/boiler.ts", text: "export function scheduleRepair(day: string): boolean {\n  return day === \"Friday\";\n}\n" }]);
 
-test("packetAs tools: a message naming code gets a find_code call next to the search, and running it again gives the same text", () => {
-  const { prompt, code: find, codeItems, sent } = messagePrompt({ system: "S", history, message: "Who fixed the boiler, and does scheduleRepair need changing?", profile: tools, code });
+test("packetAs tools: a message naming code gets a search_files call next to the search, and running it again gives the same text", () => {
+  const message = "Who fixed the boiler, and does scheduleRepair need changing?";
+  const { prompt, files: find, codeItems, sent } = messagePrompt({ system: "S", history, message, profile: tools, files });
   const [call, result] = prompt.prefetch;
   const uses = call!.content as unknown as { id: string; name: string; input: { query: string } }[];
-  assert.deepEqual(uses.map((u) => u.name), ["search_history", "find_code"]);
+  assert.deepEqual(uses.map((u) => u.name), ["search_history", "search_files"]);
   const outputs = result!.content as { tool_use_id: string; content: string }[];
-  assert.deepEqual(outputs.map((o) => o.tool_use_id), [PREFETCH_ID, CODE_PREFETCH_ID]);
+  assert.deepEqual(outputs.map((o) => o.tool_use_id), [PREFETCH_ID, FILES_PREFETCH_ID]);
   assert.match(outputs[1]!.content, /\/home\/boiler\.ts:1[\s\S]*scheduleRepair\(day: string\)/);
-  assert.equal(find!(uses[1]!.input.query), outputs[1]!.content);
+  // The model's own call with the same query, this turn or from the plain tool, gets the same text.
+  assert.equal(find(uses[1]!.input), outputs[1]!.content);
+  assert.equal(searchFiles(files, { query: message }, tools), outputs[1]!.content);
   assert.equal(codeItems.length, 1);
   // The block has no Code section in this form: the call is the only place it comes from.
   assert.doesNotMatch(String(prompt.messages[0]!.content), /boiler\.ts/);
   assert.ok(sent.includes(outputs[1]!.content));
 });
 
-test("packetAs tools: no find_code call when the message names nothing defined, and the block form keeps its Code section", () => {
-  assert.ok(!JSON.stringify(messagePrompt({ system: "S", history, message: "Who fixed the boiler?", profile: tools, code }).prompt.prefetch).includes("find_code"));
-  const block = messagePrompt({ system: "S", history, message: "does scheduleRepair need changing?", profile, code });
+test("packetAs tools: no search_files call when the message names nothing defined, and the block form keeps its Code section", () => {
+  const plain = messagePrompt({ system: "S", history, message: "Who fixed the boiler?", profile: tools, files });
+  assert.ok(!JSON.stringify(plain.prompt.prefetch).includes("search_files"));
+  // The tool is still there for the model; with no files it says so.
+  assert.match(plain.files({ query: "boiler" }), /boiler\.ts/);
+  assert.equal(messagePrompt({ system: "S", history, message: "Who fixed the boiler?", profile: tools }).files({ query: "boiler" }), NO_FILES);
+  const block = messagePrompt({ system: "S", history, message: "does scheduleRepair need changing?", profile, files });
   assert.match(block.sent, /boiler\.ts:1/);
   assert.deepEqual(block.prompt.prefetch, []);
 });

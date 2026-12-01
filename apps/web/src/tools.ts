@@ -1,11 +1,12 @@
 // The model's tools, after Squiggle's (github.com/KealJones/squiggle, app/src/tools/bash.js): one `bash` tool on
 // just-bash (a bash interpreter in TypeScript), with custom commands for what a shell in a browser can't do on its
-// own. Plus search_history (core's search, the one the packet uses) and Anthropic's own web search and fetch.
+// own. Plus search_history (core's search, the one the packet uses), search_files (core's file search over /home and
+// /repos) and Anthropic's own web search and fetch.
 //
 // Files (workspace.ts): /home and /repos (git clones) are kept in this browser (IndexedDB) between chats; /tmp and
 // the rest live for the page. git and gh are Squiggle's (gitcli.js, ghcli.js) on isomorphic-git and Beep's GitHub sign-in.
 
-import { findCode, languageOf, NO_CODE, searchHistory, SymbolIndex, type Embed, type Profile, type Session } from "@beep/core";
+import { FileIndexCache, searchFiles, searchHistory, type FileIndex, type FileSearchInput, type Embed, type Profile, type Session } from "@beep/core";
 import { calculate } from "./calc.ts";
 import * as GH from "./github.ts";
 import { runGit } from "./gitcli.js";
@@ -29,6 +30,8 @@ export const HELP: Record<string, string> = {
   bc       echo "5*5/129" | bc -l: maths with decimals and %
 Everything else is ordinary bash: cat, ls, grep, sed, awk, find, head, tail, wc, sort, jq, pipes, loops.
 Files: /home (kept in this browser between chats), /repos/<name> (git clones, kept too), /tmp (this page only).
+To find where something is handled, use the search_files tool first: one ranked call finds code by what it does or
+its name. Use grep -rn when you need every line with some exact text, or output to pipe into another command.
 For a web search use the web_search tool; for a page curl can't reach, the web_fetch tool.`,
   git: `git: real git on clones in /repos/<name> (cd there first, or git -C /repos/<name> …).
   git clone owner/name (or a github.com URL) clones into /repos/<name>. Public repos clone signed out;
@@ -83,23 +86,40 @@ export interface ToolContext {
   approve?: (ask: ops.Ask) => Promise<boolean>;
   /** This turn's search_history (core's messagePrompt), so a prefetched call and the model's own agree word for word. */
   search?: (query: string) => string;
-  /** This turn's find_code, the same way. */
-  code?: (query: string) => string;
 }
 
+/** One index cache per disk, so a turn only rereads the files that changed since the last one. */
+const fileCaches = new WeakMap<Disk, FileIndexCache>();
+
 /**
- * The symbol index over the code files in /home, read from the shell's disk; none when there's no code, or no disk
- * (Node without a test disk).
+ * The search index over /home and /repos, read from the shell's disk (core skips .git, node_modules, build output,
+ * binaries and .gitignored files); none when there's no disk (Node without a test disk) or it can't be read.
  */
-export async function codeIndex(disk?: Disk, store?: ToolContext["store"]): Promise<SymbolIndex | undefined> {
+export async function fileIndex(disk?: Disk, store?: ToolContext["store"]): Promise<FileIndex | undefined> {
   try {
     if (!disk && typeof indexedDB === "undefined") return undefined;
-    const home = await homeFiles(disk, store);
-    const files = Object.entries(home).filter(([path]) => languageOf(path)).map(([path, text]) => ({ path, text }));
-    return files.length ? new SymbolIndex(files) : undefined;
+    disk ??= await openDisk();
+    await migrate(disk, store ?? globalThis.localStorage);
+    let cache = fileCaches.get(disk);
+    if (!cache) fileCaches.set(disk, (cache = new FileIndexCache()));
+    return await cache.load(disk.fs.promises);
   } catch {
     return undefined;
   }
+}
+
+/** The tool's input as the model sent it: a query, and a path and glob when given. */
+export function filesInput(input: Record<string, unknown>): FileSearchInput {
+  const out: FileSearchInput = { query: String(input.query ?? "") };
+  if (typeof input.path === "string" && input.path.trim()) out.path = input.path;
+  if (typeof input.glob === "string" && input.glob.trim()) out.glob = input.glob;
+  return out;
+}
+
+/** "searched files for “x” in /repos/a (*.ts)", for the chat. */
+export function filesLabel(input: FileSearchInput): string {
+  const where = [input.path && ` in ${input.path}`, input.glob && ` (${input.glob})`].filter(Boolean).join("");
+  return `searched files for “${input.query.replace(/\s+/g, " ").slice(0, 60)}”${where}`;
 }
 
 export interface ToolRun {
@@ -115,11 +135,12 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
     const query = String(input.query ?? "");
     return { output: ctx.search ? ctx.search(query) : searchHistory(ctx.history, query, ctx.profile, ctx.embed), isError: false, label: `searched past chats for “${query}”` };
   }
-  if (name === "find_code") {
-    const query = String(input.query ?? "");
-    const index = ctx.code ? undefined : await codeIndex(ctx.disk, ctx.store);
-    const output = ctx.code ? ctx.code(query) : index ? findCode(index, query, ctx.profile).text || NO_CODE : NO_CODE;
-    return { output, isError: false, label: `looked up code for “${query.replace(/\s+/g, " ").slice(0, 60)}”` };
+  if (name === "search_files") {
+    const args = filesInput(input);
+    // The index as the files are now, not as the turn began: a clone or edit earlier in the turn is searchable. With
+    // nothing changed it's the same index the prefetched call used, so the same query gets the same text.
+    const output = searchFiles(await fileIndex(ctx.disk, ctx.store), args, ctx.profile);
+    return { output, isError: false, label: filesLabel(args) };
   }
   if (name === "bash") return bash(String(input.command ?? "").trim(), ctx);
   return { output: `No tool named ${name}.`, isError: true, label: name };

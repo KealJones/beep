@@ -4,7 +4,8 @@
 import type { Turn } from "./chat.ts";
 import { buildPacket, searchHistory, type BuildPacketInput, type Packet, type SearchSkip } from "./packet.ts";
 import type { Profile } from "./profiles.ts";
-import { lookupSymbols, type SymbolIndex, type SymbolItem, type SymbolLookup } from "./symbols.ts";
+import { fileSearch, FILES_TOOL, searchFiles, type FileIndex, type FileSearchInput } from "./filesearch.ts";
+import type { SymbolItem } from "./symbols.ts";
 import { estimateTokens } from "./text.ts";
 
 export interface PromptParts {
@@ -52,8 +53,10 @@ export const SEARCH_TOOL = {
   input_schema: { type: "object" as const, properties: { query: { type: "string", description: "What to look for" } }, required: ["query"] },
 };
 
-export interface MessagePromptInput extends BuildPacketInput {
+export interface MessagePromptInput extends Omit<BuildPacketInput, "code"> {
   system: string;
+  /** The user's files (/home and /repos), for search_files and the block form's Code section. */
+  files?: FileIndex;
   /** The text the model gets for the message, when it isn't the message itself. */
   sendAs?: string;
   /** A note added to the end of the packet, like the web chat's list of open side threads. */
@@ -77,23 +80,15 @@ export function withNote<T extends { role: string; content: unknown }>(messages:
 }
 
 export const PREFETCH_ID = "toolu_beep_prefetch";
-export const CODE_PREFETCH_ID = "toolu_beep_prefetch_code";
+export const FILES_PREFETCH_ID = "toolu_beep_prefetch_files";
 export const PREFETCH_NOTE =
   "Beep already ran tool calls for this message; they come right after it. Each result is exactly what that tool returns for that query, and it may not be what's needed: if a query looks off, run the tool again with a better one.";
-
-/** The code lookup tool's definition, the same in every entry point; findCode runs it. */
-export const CODE_TOOL = {
-  name: "find_code",
-  description:
-    "Find where the functions, classes, types and constants named in the query are defined in the user's files. One definition comes back as path:line with its signature; two or three as a list of places; more than that, or none, as nothing.",
-  input_schema: { type: "object" as const, properties: { query: { type: "string", description: "Text naming the identifiers, like `buildPacket` or the user's message" } }, required: ["query"] },
-};
-export const NO_CODE = "No definitions found.";
 
 /** The shell tool's description. The web chat runs the shell (apps/web tools.ts); the evals run the same code on an empty disk. */
 export const BASH_DESCRIPTION =
   "Run bash: pipes, cat, ls, grep, sed, awk, find, jq, the usual tools. Files: /home (kept in this browser), /repos (git clones), /tmp. " +
-  "Custom commands: git, gh, curl, wiki, node, bc (`man` lists them, `<command> --help` explains one).";
+  "Custom commands: git, gh, curl, wiki, node, bc (`man` lists them, `<command> --help` explains one). " +
+  "To find where something is in the files, search_files first; grep is for every match of exact text, or output to pipe.";
 
 /** The tools every entry point offers, in this order. Web search and fetch are Anthropic's server tools; Haiku takes the older versions. */
 export function toolDefs(model: string) {
@@ -109,7 +104,7 @@ export function toolDefs(model: string) {
       },
     },
     SEARCH_TOOL,
-    CODE_TOOL,
+    FILES_TOOL,
     { type: basic ? "web_search_20250305" : "web_search_20260209", name: "web_search", max_uses: 5 },
     { type: basic ? "web_fetch_20250910" : "web_fetch_20260209", name: "web_fetch", max_uses: 5 },
   ];
@@ -150,11 +145,6 @@ export function systemPrompt({ tools, today, notes = [] }: SystemPromptInput): s
   return [sentences.filter(Boolean).join(" "), ...notes, `Today is ${today}.`].join("\n\n");
 }
 
-/** The find_code tool: core's symbol lookup at the shape and budget the packet's Code section used. */
-export function findCode(index: SymbolIndex, query: string, profile: Profile): SymbolLookup {
-  return lookupSymbols(query, index, { blockTokens: 0, packetTokens: profile.packetTokens, shape: "signature" });
-}
-
 export interface MessagePromptResult {
   packet: Packet;
   /** Everything the model was handed in place of the history, as text ("" for nothing), for showing and saving. */
@@ -171,33 +161,32 @@ export interface MessagePromptResult {
    * gets the same text. It leaves out the turns that ride along raw, since the model already has them word for word.
    */
   search: (query: string) => string;
-  /** The find_code tool for this turn, when there's a code index. */
-  code?: (query: string) => string;
-  /** Definitions the model was handed, in the block or through find_code. */
+  /** The search_files tool for this turn (with no files, it says so). */
+  files: (input: FileSearchInput) => string;
+  /** Definitions the model was handed, in the block or through search_files. */
   codeItems: SymbolItem[];
 }
 
 /**
  * One message's prompt, the same code for every entry point: build the packet, leave it out when it found nothing
  * older, then the recent turns and the message. With profile.packetAs "tools", the packet's lookups are real tool
- * calls in `prompt.prefetch` (search_history, and find_code when the message names code) instead of sections of the block.
+ * calls in `prompt.prefetch` (search_history, and search_files when the message names code) instead of sections of the block.
  */
-export function messagePrompt({ system, sendAs, note, ...input }: MessagePromptInput): MessagePromptResult {
+export function messagePrompt({ system, sendAs, note, files: index, ...input }: MessagePromptInput): MessagePromptResult {
   const tools = input.profile.packetAs === "tools" && input.profile.maxToolRounds > 0;
   // In tools mode the code lookup is its own call, so the block gets no Code section.
-  const packet = buildPacket(tools ? { ...input, code: undefined } : input);
+  const packet = buildPacket(tools ? input : { ...input, code: index?.symbols });
   const current = input.history.find((s) => s.id === input.currentSessionId);
   const skip: SearchSkip | undefined = current && { sessionId: current.id, from: current.turns.length - packet.recentTurns.length };
   const search = (query: string) => searchHistory(input.history, query, input.profile, input.embed, skip);
-  const index = input.code;
-  const code = index && ((query: string) => findCode(index, query, input.profile).text || NO_CODE);
+  const files = (query: FileSearchInput) => searchFiles(index, query, input.profile);
   const message = sendAs ?? input.message;
 
   if (!tools) {
     const sent = [packetEmpty(packet.text) ? "" : packet.text, note ?? ""].filter(Boolean).join("\n\n");
     const prompt = assemblePrompt({ system, packet: sent, recentTurns: packet.recentTurns, message });
     if (!sent) prompt.messages.shift();
-    return { packet, sent, tokens: sent ? packet.tokens : 0, block: sent, prefetched: [], prompt, search, code, codeItems: packet.code };
+    return { packet, sent, tokens: sent ? packet.tokens : 0, block: sent, prefetched: [], prompt, search, files, codeItems: packet.code };
   }
 
   const calls: { id: string; name: string; query: string; result: string }[] = [];
@@ -205,9 +194,10 @@ export function messagePrompt({ system, sendAs, note, ...input }: MessagePromptI
   // tool's own "No matches.", which tells the model as much as the block's not-found line did.
   const older = (skip?.from ?? 0) > 0 || input.history.some((s) => s.id !== current?.id && s.turns.length);
   if (packet.retrieved && older) calls.push({ id: PREFETCH_ID, name: SEARCH_TOOL.name, query: packet.resolution.query, result: search(packet.resolution.query) });
-  // Code, like the block's Code section, sits behind no history bar, and only comes along when the message names something defined.
-  const lookup = index ? findCode(index, input.message, input.profile) : undefined;
-  if (lookup?.items.length) calls.push({ id: CODE_PREFETCH_ID, name: CODE_TOOL.name, query: input.message, result: lookup.text });
+  // Files, like the block's Code section, sit behind no history bar, and the search only comes along when the message
+  // names something defined. It's the tool's own search on the message, so running it again gives the same text.
+  const lookup = index ? fileSearch(index, { query: input.message }, input.profile) : undefined;
+  if (lookup?.items.length) calls.push({ id: FILES_PREFETCH_ID, name: FILES_TOOL.name, query: input.message, result: lookup.text });
 
   const head = calls.length ? `${packet.head}\n\n${PREFETCH_NOTE}` : packetEmpty(packet.head) ? "" : packet.head;
   const block = [head, note ?? ""].filter(Boolean).join("\n\n");
@@ -220,5 +210,5 @@ export function messagePrompt({ system, sendAs, note, ...input }: MessagePromptI
     ];
   const sent = [block, ...calls.map((c) => `${c.name} "${c.query}" returned:\n${c.result}`)].filter(Boolean).join("\n\n");
   const prefetched = calls.map((c) => ({ id: c.id, name: c.name, input: { query: c.query }, result: c.result }));
-  return { packet, sent, tokens: estimateTokens(sent), block, prefetched, prompt, search, code, codeItems: lookup?.items ?? [] };
+  return { packet, sent, tokens: estimateTokens(sent), block, prefetched, prompt, search, files, codeItems: lookup?.items ?? [] };
 }
