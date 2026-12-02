@@ -421,10 +421,11 @@ export function turnLoops(ledger: Ledger, history: readonly Session[], currentSe
   const session = ledger.walk.session + (current && current.id === ledger.seen?.session ? 0 : 1);
   const open = ledger.offers.flatMap((o) => {
     const s = o.events.reduce(apply, blank());
-    return s.status === "open" && !(starts && stale(s, ledger.walk.since[o.id], session)) ? [{ o, s }] : [];
+    return s.status === "open" && !(starts && stale(s, ledger.walk.since[o.id], session)) ? [{ o, l: stateOf(o, s, at) }] : [];
   });
   const newest = open.at(-1)?.o.turn;
-  const bound = open.filter((x) => x.o.turn === newest).map((x) => stateOf(x.o, x.s, at));
+  // The same objects as in `open`, so a caller can leave them out of it.
+  const bound = open.filter((x) => x.o.turn === newest).map((x) => x.l);
   const span: TurnRef[] = [];
   if (newest)
     for (let s = main.length - 1, found = false; s >= 0 && !found; s--)
@@ -432,7 +433,7 @@ export function turnLoops(ledger: Ledger, history: readonly Session[], currentSe
         span.push({ sessionId: main[s]!.id, turn: i });
         found = keyIn(main[s]!, i) === newest;
       }
-  return { bound, span: newest ? span.reverse() : [], open: open.reverse().map((x) => stateOf(x.o, x.s, at)) };
+  return { bound, span: newest ? span.reverse() : [], open: open.reverse().map((x) => x.l) };
 }
 
 /**

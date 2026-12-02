@@ -153,6 +153,7 @@ test("every turn's packet lists the latest reply's open offers, what was said si
   assert.match(lines[1]!, /^From your reply of /);
   assert.equal(lines[2], `- [${replies[6]}/0] "Add a retry to the upload"`);
   assert.equal(lines[3], "Other open offers, newest first:");
+  assert.equal(lines.filter((l) => l.startsWith(`- [${replies[6]}/0]`)).length, 1, "the latest reply's offers aren't listed twice");
   assert.ok(lines.some((l) => l.startsWith(`- [${replies[4]}/0] "Draft the landlord email with the clause and the cold nights"`)));
   assert.ok(lines.some((l) => l.startsWith(`- [${replies[0]}/0] "Write a script that splits the files under 64 MB" (partly done: no checksums yet)`)));
   assert.equal(p.offers[0]!.key, `${replies[6]}/0`);
