@@ -4,7 +4,6 @@ import assert from "node:assert/strict";
 import type { Session } from "@beep/core";
 import type { Question } from "../src/longmemeval.ts";
 import { messagePrompt, PROFILES } from "@beep/core";
-import { SYSTEM } from "../src/arms.ts";
 import { packetRecall, readableRecall, sentRecall } from "../src/recall.ts";
 
 const chat = (id: string, contents: string[]): Session => ({ id, turns: contents.map((content, i) => ({ role: i % 2 ? ("assistant" as const) : ("user" as const), content })) });
@@ -84,14 +83,14 @@ const wq = {
 } as unknown as Question;
 
 test("recall in tools mode scores what's sent: the head plus the prefetched search_history call, and its tokens", () => {
-  const profile = PROFILES.smallLocal;
-  assert.equal(profile.packetAs, "tools");
-  const sent = messagePrompt({ system: SYSTEM, history: wq.sessions, message: wq.question, profile });
+  // Tools mode is an ablation now (the shipped profiles send the block), so turn it on.
+  const profile = { ...PROFILES.smallLocal, packetAs: "tools" as const };
+  const sent = messagePrompt({ system: "", history: wq.sessions, message: wq.question, profile });
   const r = sentRecall(wq, profile);
   assert.equal(r.tokens, sent.tokens, "tokens of what's sent, not of the block");
   assert.equal(r.complete, true, "every evidence turn came back in the prefetched call");
   for (const fact of ["Sonoma", "October 14", "blue dress"]) assert.match(sent.prefetched[0]!.result, new RegExp(fact));
   const block = { ...profile, packetAs: "block" as const };
-  assert.equal(sentRecall(wq, block).tokens, messagePrompt({ system: SYSTEM, history: wq.sessions, message: wq.question, profile: block }).tokens);
+  assert.equal(sentRecall(wq, block).tokens, messagePrompt({ system: "", history: wq.sessions, message: wq.question, profile: block }).tokens);
   assert.equal(sentRecall(wq, block).complete, true);
 });

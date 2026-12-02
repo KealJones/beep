@@ -1,7 +1,6 @@
 // Packet recall: is the evidence for a question inside the packet? No model, no judge, free.
 
 import { messagePrompt, splitTurn, type Embed, type Packet, type PacketPointer, type Profile, type Retrieval } from "@beep/core";
-import { SYSTEM } from "./arms.ts";
 import type { Question } from "./longmemeval.ts";
 
 export interface RecallResult {
@@ -89,7 +88,8 @@ export interface SentRecall extends RecallResult {
  * head plus the prefetched search_history call; in block mode, the block. Units count only where their text was sent.
  */
 export function sentRecall(question: Question, profile: Profile, embed?: Embed): SentRecall {
-  const r = messagePrompt({ system: SYSTEM, history: question.sessions, message: question.question, profile, embed });
+  // Without the topic list (profile.topics): it's a note sent with or without a packet, not retrieval.
+  const r = messagePrompt({ system: "", history: question.sessions, message: question.question, profile: { ...profile, topics: false }, currentSessionId: question.current, embed });
   const tools = profile.packetAs === "tools" && profile.maxToolRounds > 0;
   const units = tools ? { segments: r.searched?.segments ?? [], pointers: r.searched?.pointers ?? [] } : { segments: r.packet.segments, pointers: r.packet.pointers };
   const sent = { ...units, text: r.sent };

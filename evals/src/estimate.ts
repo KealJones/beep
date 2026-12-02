@@ -16,7 +16,7 @@ export class EstimatingModel implements ModelClient {
   async complete(req: ModelRequest): Promise<ModelResponse> {
     const input = estimateTokens(req.system + JSON.stringify(req.messages) + (req.tools ? JSON.stringify(req.tools) : ""));
     if (this.searches && req.tools && req.toolChoice !== "none") {
-      const tool = { id: "estimate", name: req.tools[0]!.name, input: { query: lastUserText(req) } };
+      const tool = { id: "estimate", name: "search_history", input: { query: lastUserText(req) } };
       return { text: "", toolCalls: [tool], content: [{ type: "tool_use", ...tool }], usage: { input, output: 100 }, latencyMs: 0 };
     }
     // A summary of realistic length, so later summarizer calls are sized right.

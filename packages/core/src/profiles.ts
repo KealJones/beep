@@ -78,12 +78,19 @@ export interface Profile {
   embedSim?: "segment" | "maxsim";
   /** Embedding veto: a unit the gate kept stays out when its cosine to the message is under this. 0 or absent: off. */
   embedFloor?: number;
+  /** About-you lines (about.ts): user sentences the intent classifier reads as facts, preferences, events, ongoing things or corrections, matched to the message (needs `embed`). Absent: off. */
+  about?: { tokens: number; minP: number; minCover?: number; expand?: { floor: number; k: number } };
   /** How many of the model's own latest answers in this chat go in the registers. */
   recentAnswers: number;
   /** Whether a per-turn gate can skip retrieval for messages that need none, like "thanks". */
   gate: boolean;
   /** The fixed "this is a best guess" line. Tested on and off per model. */
   trustNote: boolean;
+  /**
+   * The history notice also says to call recall with everything missing before answering (RECALL_HINT). Off unless set:
+   * a nudge toward tools can multiply searches and tokens (the trust note did), so it waits for a dev-slice run.
+   */
+  recallHint?: boolean;
   /** The standing-rules register in the packet's head. On unless set false; the eval's packet-norules arm turns it off. */
   standingRules?: boolean;
   /** Searches the model may run per turn. 0 gives it no search tool. */
@@ -92,15 +99,42 @@ export interface Profile {
    * How the packet's search reaches the model. "block" (default): retrieved units sit in the <packet> block. "tools": the
    * same search runs as a real search_history call placed after the message, as if the model had made it, and its result
    * is exactly what that tool returns for that query this turn, so the model can judge the query and search again.
-   * Needs maxToolRounds > 0. Both shipped profiles use "tools", the way the web chat runs; "block" is the eval ablation.
+   * Needs maxToolRounds > 0. Both shipped profiles use "block" (back from "tools" on Dec 1, 2026).
    * Either way every search_history call returns the builder's retrieval within packetTokens, so one search costs up
    * to a packet.
    */
   packetAs?: "block" | "tools";
+  /**
+   * Most gaps one recall call searches (splitting the turn's search budget), and how many units the plain ranked search
+   * (searchResults, dig mode) returns. search_history itself returns the builder's retrieval, not a fixed count.
+   */
+  searchResults: number;
+  /** Ceiling on one search_files result, definitions and matches together. */
+  fileSearchTokens: number;
+  /** Most ranked places one search_files call returns, past its exact definitions. */
+  fileResults: number;
+  /**
+   * The model manages its own small window (Squiggle's AI-managed mode, core's turn.ts): told up front that its window
+   * is small, a budget line each round and a low-room note in tool results, the checkpoint tool, plan and done, and big
+   * tool outputs saved to a file. Every profile chains to a fresh context when a round won't fit; this adds the rest.
+   */
+  managed?: boolean;
+  /** With `managed`: one tool output bigger than this share of the window is saved whole and the model gets its start and end. */
+  outputShare?: number;
   /** Room kept for the model's answer, thinking included. */
   answerTokens: number;
   /** The compaction baseline folds history into a summary once the transcript passes this. */
   compactAt: number;
+  /**
+   * The reply names each message's topics as `area / thread` on a hidden last line, and the packet lists the names in
+   * use (topics.ts). Off when absent.
+   */
+  topics?: boolean;
+  /**
+   * With topics on: each name on that line carries a one-line status of where its thread stands, and after a long gap
+   * the packet gets a welcome back naming the open threads (topics.ts). Off when absent.
+   */
+  statuses?: boolean;
 }
 
 export const PROFILES = {
@@ -142,6 +176,9 @@ export const PROFILES = {
     embedModel: "potion-base-8M",
     embedSim: "maxsim",
     embedFloor: 0.2,
+    // evals/loop/about.ts on dev: about-you lines reached 38 of 47 questions' evidence (37 without), temporal 11 of 13
+    // (10 without), for about 260 tokens.
+    about: { tokens: 600, minP: 0.5, minCover: 0.08, expand: { floor: 0.6, k: 5 } },
     rawTurns: 6,
     // Small units beat whole exchanges at every budget on the dev slice (evals/results). 400 keeps a short
     // question and answer together; smaller still scored a little higher on a benchmark whose facts sit in user turns.
@@ -155,9 +192,20 @@ export const PROFILES = {
     // Off, as in the web chat: one setup for every entry point.
     trustNote: false,
     maxToolRounds: 3,
-    packetAs: "tools",
+    // Back to the block (Dec 1, 2026): as tool calls, the prefetched search carried only the search tool's top results,
+    // and accuracy dropped on both readers (Haiku 80% to 70%, LFM3 1.7B 50% to 33% on the dev slice).
+    packetAs: "block",
+    searchResults: 3,
+    // search_files: a handful of places with three snippet lines each, about what three history units cost. Not tuned.
+    fileSearchTokens: 1500,
+    fileResults: 6,
+    // Off: a 200K window rarely fills in one turn, and Claude works through several steps in one context fine. Plan
+    // steps would cost a round trip each and drop the working context. Chaining still catches a turn that fills it.
+    managed: false,
     answerTokens: 4000,
     compactAt: 30_000,
+    topics: true,
+    statuses: true,
   },
   // LFM3 1.7B in the browser, with about 6K tokens of context to spend.
   smallLocal: {
@@ -190,6 +238,8 @@ export const PROFILES = {
     embedModel: "potion-base-8M",
     embedSim: "maxsim",
     embedFloor: 0.25,
+    // About-you lines are off here: on dev they cost a whole unit's worth of the 2,500 budget and reached nothing new
+    // (evals/loop/about.ts, small-local: all-evidence 31 → 30 of 47, evidence reached 31 → 31).
     rawTurns: 2,
     segmentTokens: 400,
     // Ungated, every cap that kept its recall gain added wrong pieces (P06). Behind the tally gate it holds recall with
@@ -201,9 +251,19 @@ export const PROFILES = {
     gate: true,
     trustNote: true,
     maxToolRounds: 1,
-    packetAs: "tools",
+    // Back to the block (Dec 1, 2026): as tool calls, the prefetched search carried only the search tool's top results,
+    // and accuracy dropped on both readers (Haiku 80% to 70%, LFM3 1.7B 50% to 33% on the dev slice).
+    packetAs: "block",
+    searchResults: 1,
+    // One good search beats several greps in a 6K window: a few places, kept short. Not tuned.
+    fileSearchTokens: 500,
+    fileResults: 3,
+    managed: true,
+    // A quarter of 6K: one `git show` of a big file can't take the window, and four results still fit beside the packet.
+    outputShare: 0.25,
     answerTokens: 600,
     compactAt: 2500,
+    // Topics and statuses off: a 1.7B model writing the hidden line is untested, and the list would spend its small budget.
   },
 } satisfies Record<string, Profile>;
 

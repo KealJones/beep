@@ -13,7 +13,7 @@
 import { writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-import { buildPacket, PROFILES, profileByName, unitProbability, unitSimilarity, type Embed, type Profile } from "@beep/core";
+import { buildPacket, PROFILES, retrieveHistory, profileByName, unitProbability, unitSimilarity, type Embed, type Profile } from "@beep/core";
 import { loadEmbedder } from "../src/embedder.ts";
 import { loadLongMemEval, type Question } from "../src/longmemeval.ts";
 import { packetRecall, readableRecall } from "../src/recall.ts";
@@ -163,7 +163,7 @@ function run(argv: string[]) {
         const packet = buildPacket({ history: pr.history, message: pr.message, profile: profileFor(pr), embed });
         if (pr.tier === "answerable") {
           const q = dev.find((d) => d.id === pr.id)!;
-          recall.push({ q, r: packetRecall(q, packet, base.segmentTokens), readable: base.pointerGate > 0 ? readableRecall(q, packet, profileFor(pr)) : packetRecall(q, packet, base.segmentTokens).complete });
+          recall.push({ q, r: packetRecall(q, packet, base.segmentTokens), readable: base.pointerGate > 0 ? readableRecall(q, packet, profileFor(pr), (query) => retrieveHistory(pr.history, query, profileFor(pr), embed, { budget: packet.searchBudget })) : packetRecall(q, packet, base.segmentTokens).complete });
         }
         return packet;
       }),

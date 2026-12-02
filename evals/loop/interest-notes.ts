@@ -4,9 +4,15 @@
 //   node --experimental-strip-types evals/loop/interest-notes.ts                 # note recall + timing, both profiles
 //   node --experimental-strip-types evals/loop/interest-notes.ts --dump 10       # every note on the first 10 dev histories, as JSON
 //   node --experimental-strip-types evals/loop/interest-notes.ts --precision     # precision on the hand-labeled sample
+//   node --experimental-strip-types evals/loop/interest-notes.ts --asks          # explicit "remember that…" asks, the remember tool's trigger
 //
 // Note recall: for knowledge-update and single-session-preference dev questions, is a note whose source turn is an
 // evidence turn in the packet. A one-line note is not the turn, so the standard recall scorer never credits it.
+//
+// The remember tool (the model's path) can't be scored here: whether it fires, and the topic and value it saves, are
+// the model's choices, so that takes a reader run. --asks counts how often its trigger, an explicit ask to remember
+// something about the user, even occurs in the dev histories. The packet side of a saved note is unit-tested in
+// packages/core/test/notes.test.ts.
 
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -22,7 +28,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "../..");
 export const SAMPLE = join(ROOT, "evals/sets/interest-notes/sample.json");
 const TYPES = ["knowledge-update", "single-session-preference"];
 
-const { values } = parseArgs({ options: { dump: { type: "string" }, sample: { type: "boolean", default: false }, precision: { type: "boolean", default: false } } });
+const { values } = parseArgs({ options: { dump: { type: "string" }, sample: { type: "boolean", default: false }, precision: { type: "boolean", default: false }, asks: { type: "boolean", default: false } } });
 
 if (values.precision) {
   const sample = JSON.parse(readFileSync(SAMPLE, "utf8")).notes as { real: boolean }[];
@@ -33,6 +39,28 @@ if (values.precision) {
 }
 
 const dev = devQuestions(loadLongMemEval(DATA));
+
+// An ask addressed to the assistant about the user ("remember that I…", "don't forget, my…"), not "I remember…" or
+// "Remember to…". Loose on purpose: every hit is printed, so a false one shows.
+const ASK = /(?:^|[.!?,;]\s*|\b(?:please|pls|also|and|so|just|oh)\s+)(?:remember|don'?t forget|keep in mind|make a note|take note|note)(?: of)?(?: that| this)?[:,]?\s+(?:I\b|I'm|I've|my\b|me\b|we\b|our\b)/i;
+
+if (values.asks) {
+  let turns = 0;
+  const hits: string[] = [];
+  for (const q of distinctHistories(dev))
+    for (const s of q.sessions)
+      s.turns.forEach((t, i) => {
+        if (t.role !== "user") return;
+        turns++;
+        const m = ASK.exec(t.content);
+        if (m) hits.push(`${q.id} ${s.id}#${i}: …${t.content.slice(Math.max(0, m.index - 40), m.index + 120).replace(/\s+/g, " ")}…`);
+      });
+  const qs = dev.filter((q) => TYPES.includes(q.type) && !q.abstention);
+  const evidence = qs.flatMap((q) => q.evidence.turns.map((k) => q.sessions.find((s) => s.id === k.slice(0, k.lastIndexOf("#")))?.turns[Number(k.slice(k.lastIndexOf("#") + 1))]?.content ?? ""));
+  console.log(hits.join("\n"));
+  console.log(`\nExplicit asks: ${hits.length} of ${turns} user turns in ${distinctHistories(dev).length} dev histories; ${evidence.filter((c) => ASK.test(c)).length} of ${evidence.length} evidence turns of the ${qs.length} ${TYPES.join(" and ")} questions.`);
+  process.exit(0);
+}
 
 if (values.dump) {
   const notes = distinctHistories(dev)

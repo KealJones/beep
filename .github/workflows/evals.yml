@@ -11,15 +11,15 @@ on:
         options: [claude, small-local]
         default: claude
       arms:
-        description: Arms, comma separated (full, compaction, compaction-search, packet, bare; ablations packet-block, packet-notrust, packet-norules)
+        description: Arms, comma separated (full, compaction, compaction-search, packet, bare; ablations packet-tools, packet-notrust, packet-norules, packet-noabout, packet-notools)
         type: string
         default: packet,bare
       limit:
-        description: Questions, a stratified pick of the split (50 for all of dev, 437 for all of held-out; a blank field falls back to 12)
+        description: Questions, a stratified pick of the split (50 for all of dev, 337 for all of held-out; a blank field falls back to 12)
         type: string
         default: "12"
       split:
-        description: dev (50 tuning questions) or held-out (437 that share no evidence with dev, for headline numbers)
+        description: dev (50 tuning questions) or held-out (337 that share no evidence with dev and weren't seen by the held-out recall check, for headline numbers)
         type: choice
         options: [dev, held-out]
         default: dev
@@ -39,6 +39,15 @@ on:
         description: Judge model
         type: string
         default: claude-opus-5-5
+      set:
+        description: Question set. longmemeval (split and limit apply), locomo (LoCoMo conv-26, 152 questions, as in the MemoryTax paper) locomo-all (all ten conversations as one ~244K-token history; limit picks a fixed spread) or locomo-pi (the conv-26 questions answered by the Pi coding agent, evals/pi; reader, judge and max_cost apply)
+        type: choice
+        options: [longmemeval, locomo, locomo-all, locomo-pi]
+        default: longmemeval
+      no_tools:
+        description: No search tool for any arm (full context as the MemoryTax paper ran it)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -66,8 +75,41 @@ jobs:
           key: longmemeval-s-d6f21ea9d60a0d56
       - name: Fetch LongMemEval_S (checked by sha256)
         run: evals/scripts/fetch-longmemeval.sh
+      # The app loads its profile's embedder for the packet, so the eval must too, or it measures a packet the app never builds.
+      - name: Cache embedders
+        uses: actions/cache@v4
+        with:
+          path: evals/data/models
+          key: embedders-${{ hashFiles('evals/scripts/embedders.sha256') }}
+      - name: Fetch embedders (checked by sha256)
+        run: evals/scripts/fetch-embedders.sh
+      - name: Fetch LoCoMo (checked by sha256)
+        if: inputs.set != 'longmemeval'
+        run: evals/scripts/fetch-locomo.sh
+
+      # locomo-pi: Pi 1.1.0, the version the MemoryTax paper ran, on the same 152 questions (evals/pi/run.mjs).
+      - name: Install Pi
+        if: inputs.set == 'locomo-pi'
+        run: npm install -g "@earendil-works/pi-coding-agent@1.1.0" && pi --version
+      - name: Check the Pi harness (free)
+        if: inputs.set == 'locomo-pi'
+        run: node --test evals/pi/test/run.test.mjs
+      - name: Run Pi
+        if: inputs.set == 'locomo-pi'
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          MAX_COST: ${{ inputs.max_cost }}
+          READER: ${{ inputs.reader }}
+        run: node evals/pi/run.mjs --limit 152 --concurrency 4 --max-cost "$MAX_COST" --model "$READER" --out evals/runs/actions
+      - name: Judge Pi
+        if: inputs.set == 'locomo-pi' && !cancelled()
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          JUDGE: ${{ inputs.judge }}
+        run: node --experimental-strip-types --no-warnings evals/pi/judge.ts --judge "$JUDGE" --out evals/runs/actions
 
       - name: Run
+        if: inputs.set != 'locomo-pi'
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           PROFILE: ${{ inputs.profile }}
@@ -78,12 +120,14 @@ jobs:
           MAX_COST: ${{ inputs.max_cost }}
           READER: ${{ inputs.reader }}
           JUDGE: ${{ inputs.judge }}
+          SET: ${{ inputs.set }}
+          NO_TOOLS: ${{ inputs.no_tools }}
         run: |
           node --experimental-strip-types --no-warnings apps/cli/src/main.ts eval run \
             --backend api --out evals/runs/actions \
-            --profile "$PROFILE" --arms "$ARMS" --split "$SPLIT" --repeats "$REPEATS" \
-            --reader "$READER" --judge "$JUDGE" --max-cost "$MAX_COST" \
-            ${LIMIT:+--limit "$LIMIT"}
+            --profile "$PROFILE" --arms "$ARMS" --repeats "$REPEATS" \
+            --reader "$READER" --judge "$JUDGE" --max-cost "$MAX_COST" --set "$SET" $([ "$NO_TOOLS" = true ] && echo --no-tools) \
+            $([ "$SET" = longmemeval ] && echo --split "$SPLIT" ${LIMIT:+--limit "$LIMIT"}) $([ "$SET" = locomo-all ] && echo ${LIMIT:+--limit "$LIMIT"})
 
       - name: Job summary
         if: always()
@@ -94,6 +138,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: evals-${{ inputs.profile }}-${{ inputs.split }}-${{ github.run_number }}
+          name: evals-${{ inputs.profile }}-${{ inputs.set == 'locomo' && 'locomo' || inputs.split }}-${{ github.run_number }}
           path: evals/runs/actions
           if-no-files-found: ignore
