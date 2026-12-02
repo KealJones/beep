@@ -44,6 +44,10 @@ on:
         type: choice
         options: [longmemeval, locomo]
         default: longmemeval
+      no_tools:
+        description: No search tool for any arm (full context as the MemoryTax paper ran it)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -95,11 +99,12 @@ jobs:
           READER: ${{ inputs.reader }}
           JUDGE: ${{ inputs.judge }}
           SET: ${{ inputs.set }}
+          NO_TOOLS: ${{ inputs.no_tools }}
         run: |
           node --experimental-strip-types --no-warnings apps/cli/src/main.ts eval run \
             --backend api --out evals/runs/actions \
             --profile "$PROFILE" --arms "$ARMS" --repeats "$REPEATS" \
-            --reader "$READER" --judge "$JUDGE" --max-cost "$MAX_COST" --set "$SET" \
+            --reader "$READER" --judge "$JUDGE" --max-cost "$MAX_COST" --set "$SET" $([ "$NO_TOOLS" = true ] && echo --no-tools) \
             $([ "$SET" = longmemeval ] && echo --split "$SPLIT" ${LIMIT:+--limit "$LIMIT"})
 
       - name: Job summary

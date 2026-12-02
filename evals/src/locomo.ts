@@ -1,7 +1,8 @@
 // LoCoMo conv-26 as the MemoryTax paper ran it (Peng, arXiv 2610.29823): one conversation of 419 turns over 19 sessions
 // between two people, Caroline and Melanie, and its 152 non-adversarial questions (single-hop 70, multi-hop 32,
-// temporal 37, open-domain 13; the adversarial category is left out, as Mem0's evaluation does). Turn text only, no
-// photo captions, as the paper gave its memory methods (full context, BM25, Mem0, Zep).
+// temporal 37, open-domain 13; the adversarial category is left out, as Mem0's evaluation does). Photo turns keep their
+// caption, as the paper's agents (Pi, Codex, Claude Code) had it in the file they read, so every method here sees the
+// same conversation. (The paper's memory methods got text only; 64 of the 152 questions have evidence in a photo turn.)
 //
 // Both people are the user here: Beep's memory is about the person it talks to, and in LoCoMo the questions are about
 // both, so each turn is a user turn that opens with the speaker's name. Every question starts a fresh chat after the
@@ -15,6 +16,7 @@ interface RawTurn {
   speaker: string;
   dia_id: string;
   text: string;
+  blip_caption?: string;
 }
 interface RawQa {
   question: string;
@@ -61,7 +63,7 @@ export function loadLocomo(path: string, sampleId = "conv-26"): Question[] {
     const id = `${sampleId}-s${n}`;
     const turns = (conv[`session_${n}`] as RawTurn[]).map((t, i) => {
       turnOf.set(t.dia_id, `${id}#${i}`);
-      return { role: "user" as const, content: `${t.speaker}: ${t.text}` };
+      return { role: "user" as const, content: `${t.speaker}: ${t.text}${t.blip_caption ? ` [shares ${t.blip_caption}]` : ""}` };
     });
     return { id, date: locomoDate(conv[`session_${n}_date_time`] as string), turns };
   });
