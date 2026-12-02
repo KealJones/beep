@@ -39,6 +39,11 @@ on:
         description: Judge model
         type: string
         default: claude-opus-5-5
+      set:
+        description: Question set. longmemeval (split and limit apply) or locomo (LoCoMo conv-26, 152 questions, as in the MemoryTax paper)
+        type: choice
+        options: [longmemeval, locomo]
+        default: longmemeval
 
 permissions:
   contents: read
@@ -66,6 +71,17 @@ jobs:
           key: longmemeval-s-d6f21ea9d60a0d56
       - name: Fetch LongMemEval_S (checked by sha256)
         run: evals/scripts/fetch-longmemeval.sh
+      # The app loads its profile's embedder for the packet, so the eval must too, or it measures a packet the app never builds.
+      - name: Cache embedders
+        uses: actions/cache@v4
+        with:
+          path: evals/data/models
+          key: embedders-${{ hashFiles('evals/scripts/embedders.sha256') }}
+      - name: Fetch embedders (checked by sha256)
+        run: evals/scripts/fetch-embedders.sh
+      - name: Fetch LoCoMo (checked by sha256)
+        if: inputs.set == 'locomo'
+        run: evals/scripts/fetch-locomo.sh
 
       - name: Run
         env:
@@ -78,12 +94,13 @@ jobs:
           MAX_COST: ${{ inputs.max_cost }}
           READER: ${{ inputs.reader }}
           JUDGE: ${{ inputs.judge }}
+          SET: ${{ inputs.set }}
         run: |
           node --experimental-strip-types --no-warnings apps/cli/src/main.ts eval run \
             --backend api --out evals/runs/actions \
-            --profile "$PROFILE" --arms "$ARMS" --split "$SPLIT" --repeats "$REPEATS" \
-            --reader "$READER" --judge "$JUDGE" --max-cost "$MAX_COST" \
-            ${LIMIT:+--limit "$LIMIT"}
+            --profile "$PROFILE" --arms "$ARMS" --repeats "$REPEATS" \
+            --reader "$READER" --judge "$JUDGE" --max-cost "$MAX_COST" --set "$SET" \
+            $([ "$SET" = longmemeval ] && echo --split "$SPLIT" ${LIMIT:+--limit "$LIMIT"})
 
       - name: Job summary
         if: always()
@@ -94,6 +111,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: evals-${{ inputs.profile }}-${{ inputs.split }}-${{ github.run_number }}
+          name: evals-${{ inputs.profile }}-${{ inputs.set == 'locomo' && 'locomo' || inputs.split }}-${{ github.run_number }}
           path: evals/runs/actions
           if-no-files-found: ignore

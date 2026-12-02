@@ -41,7 +41,7 @@ for (const base of [PROFILES.claude, PROFILES.smallLocal] as Profile[]) {
   const embed = embedderFor(base);
   const on: Profile = { ...base, about: about ?? base.about ?? { tokens: base.packetTokens >= 8000 ? 600 : 250, minP: 0.5, expand: { floor: 0.6, k: 5 } } };
   for (const [arm, profile] of [["off", { ...base, about: undefined }], ["on", on]] as [string, Profile][]) {
-    const rows = questions.map((q) => ({ q, ...reach(q, profile, embed) }));
+    const rows = questions.map((q, i) => (i % 25 === 0 && console.error(`${base.name} ${arm} ${i}/${questions.length} ${new Date().toISOString().slice(11, 19)}`), { q, ...reach(q, profile, embed) }));
     const share = (f: (r: (typeof rows)[number]) => boolean, sub = rows) => `${sub.filter(f).length}/${sub.length}`;
     const multi = rows.filter((r) => r.q.type === "multi-session");
     const temporal = rows.filter((r) => r.q.type === "temporal-reasoning");

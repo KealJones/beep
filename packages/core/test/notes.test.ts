@@ -113,3 +113,11 @@ test("remember doesn't save a note the user already has", () => {
   assert.equal(rememberResult({ topic: "coffee order", value: "black, no sugar" }, known).isError, false);
   assert.equal(rememberResult({ topic: "dog", value: "Biscuit" }).isError, false);
 });
+
+test("a long unbroken token (pasted base64) doesn't hang the interest notes", () => {
+  const blob = "Y2JVSG81V2sxcmNHRlpWM1J5VFVaU1ZscEhSbE5XYlRrMldWVmtSMVl4U25KV2FrNVhVbXhh".repeat(25);
+  const t = performance.now();
+  notesFromTurn(`eq(feed.f_bookmark, "${blob}") is my favorite query`, { sessionId: "a", turn: 0 });
+  assert.ok(performance.now() - t < 500);
+  assert.equal(notesFromTurn("Sweet Baby Ray's is my favorite BBQ sauce", { sessionId: "a", turn: 0 })[0]?.value, "Sweet Baby Ray's");
+});

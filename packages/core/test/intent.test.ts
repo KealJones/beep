@@ -12,7 +12,7 @@ test("the shipped intent weights fit the embedder and the labels", () => {
 });
 
 test("readWith picks the label with the highest probability", () => {
-  const model = { embedModel: "t", labels: INTENTS, w: INTENTS.map((_, i) => [i === 5 ? 3 : 0]), b: INTENTS.map(() => 0) };
+  const model = { embedModel: "t", labels: INTENTS, w: INTENTS.map((l) => [l === "fact" ? 3 : 0]), b: INTENTS.map(() => 0) };
   const r = readWith(model, [1]);
   assert.equal(r.label, "fact");
   assert.ok(Math.abs(Object.values(r.probs).reduce((a, p) => a + p, 0) - 1) < 1e-9);

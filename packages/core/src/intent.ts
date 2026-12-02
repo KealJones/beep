@@ -1,13 +1,13 @@
 // What a user sentence is doing, read by meaning instead of by grammar: a standing rule, an ask to remember, a
-// correction, a dated event, a preference, a lasting fact about the user, or none of those. The profile's static
-// embedder (embed.ts) turns the sentence into a vector; a softmax layer trained on labeled sentences (evals/intent/,
-// weights in intent-weights.ts) reads it, with four cheap cues the vector is blind to: who the sentence is about,
-// whether it asks, whether it negates, and how long it is. Same code and weights in the app and the evals.
+// correction, something ongoing (a project, plan or goal), a dated event, a preference, a lasting fact about the user,
+// or none of those. The profile's static embedder (embed.ts) turns the sentence into a vector; a softmax layer trained
+// on labeled sentences (evals/intent/, weights in intent-weights.ts) reads it, with cheap cues the vector is blind to:
+// who the sentence is about, whether it asks, whether it negates, and how long it is. Same code and weights in the app and the evals.
 
 import type { Embed } from "./embed.ts";
 import { INTENT_WEIGHTS } from "./intent-weights.ts";
 
-export const INTENTS = ["remember", "rule", "update", "event", "preference", "fact", "other"] as const;
+export const INTENTS = ["remember", "rule", "update", "ongoing", "event", "preference", "fact", "other"] as const;
 export type Intent = (typeof INTENTS)[number];
 
 export interface IntentModel {

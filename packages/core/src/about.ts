@@ -33,7 +33,7 @@ export interface AboutOptions {
   skip?: (ref: TurnRef) => boolean;
 }
 
-export const ABOUT_KINDS: readonly Intent[] = ["fact", "preference", "event", "update"];
+export const ABOUT_KINDS: readonly Intent[] = ["fact", "preference", "event", "ongoing", "update"];
 /** One line stays one line: a sentence longer than this is cut, keeping its opening. */
 const MAX_WORDS = 40;
 

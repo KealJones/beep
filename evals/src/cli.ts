@@ -9,6 +9,7 @@ import { READER_TOOLS } from "./tools.ts";
 import { recallChart, type Series } from "./chart.ts";
 import { EstimatingModel } from "./estimate.ts";
 import { heldOutSplit, loadLongMemEval, stratifiedSlice, type Question } from "./longmemeval.ts";
+import { loadLocomo } from "./locomo.ts";
 import { AnthropicModel, PRICES } from "./model.ts";
 import { packetRecall, readableRecall } from "./recall.ts";
 import { embedderFor } from "./embedder.ts";
@@ -23,8 +24,9 @@ const DATA = join(ROOT, "evals/data/longmemeval/longmemeval_s_cleaned.json");
 const SLICE = join(ROOT, "evals/slices/longmemeval-s-dev50.json");
 const HELD_OUT_SLICE = join(ROOT, "evals/slices/longmemeval-s-heldout100.json");
 const BAD_QUERY = join(ROOT, "evals/sets/bad-query/cases.json");
-const SETS = ["longmemeval", "bad-query", "real-chats"];
+const SETS = ["longmemeval", "bad-query", "real-chats", "locomo"];
 const RESULTS = join(ROOT, "evals/results");
+const LOCOMO = join(ROOT, "evals/data/locomo/locomo10.json");
 const PROFILE_NAMES = Object.values(PROFILES).map((p) => p.name);
 const COST_CAVEATS = "Cost caveats: Haiku 5.5 bills prompts over 100K tokens at 5x, which every full-history call crosses; prompt caching isn't modeled, though in a long chat a cached history costs about a tenth; each question pays for its own compaction summaries, which a real chat spreads over many turns.";
 const SWEEP = [1000, 1500, 2000, 2500, 3000, 4000, 6000, 8000];
@@ -42,7 +44,8 @@ Commands:
 
 Options:
   --set <name>         longmemeval (default), bad-query (dev questions reworded so the packet's prefetched search
-                       misses; api backend only) or real-chats (needs --chats)
+                       misses; api backend only), real-chats (needs --chats) or locomo (LoCoMo conv-26's 152
+                       questions as the MemoryTax paper ran them; evals/scripts/fetch-locomo.sh)
   --chats <dir>        real-chats: the unzipped private chats (picked/*.json, pain/candidates.jsonl, questions.jsonl)
   --questions <kind>   real-chats: hand (questions.jsonl, the default when it exists) or cloze (built from the chats)
   --draft              real-chats: write questions.draft.jsonl, stubs from the pain-mined moments to hand-write
@@ -113,6 +116,18 @@ export async function main(argv: string[]): Promise<number> {
     return 1;
   }
   if (values.set === "real-chats") return realChats(command, values, picked);
+  if (values.set === "locomo") {
+    if (!existsSync(LOCOMO)) {
+      console.error(`No LoCoMo data at ${LOCOMO}. Run evals/scripts/fetch-locomo.sh first.`);
+      return 1;
+    }
+    if (command === "recall") {
+      console.error("Recall is a LongMemEval tuning check; run eval run or estimate on locomo.");
+      return 1;
+    }
+    // Scored once, never tuned on: the settings are whatever the profile ships.
+    return armsCommand(command, values, picked, loadLocomo(LOCOMO), { name: "LoCoMo conv-26 (152 questions, as in MemoryTax)", arms: ["packet", "full"], estimateFile: () => undefined, subagentOut: (p) => join(RESULTS, "smoke", p) });
+  }
   if (!existsSync(values.data)) {
     console.error(`No LongMemEval data at ${values.data}. Run evals/scripts/fetch-longmemeval.sh first.`);
     return 1;

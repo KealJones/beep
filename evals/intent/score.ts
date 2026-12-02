@@ -1,7 +1,7 @@
 // Scores the intent classifier on the locked test set (evals/intent/data/test.jsonl, written separately from the
 // training set and never used to pick anything) against the grammar rules it could replace: extractRules for rules,
 // the update cue for corrections, the interest-note patterns for preferences. Optional extra checks: PersonaChat
-// persona lines (every one is about the speaker, so should read as fact, preference or event), and any other labeled
+// persona lines (every one is about the speaker, so should read as fact, preference, event or ongoing), and any other labeled
 // JSONL passed with --also.
 //
 //   node --experimental-strip-types --no-warnings evals/intent/score.ts [--also path.jsonl] [--persona path.json]
@@ -65,7 +65,7 @@ if (values.persona && existsSync(values.persona)) {
   // PersonaChat persona lines: all about the speaker, written as profile facts.
   const lines = [...new Set((JSON.parse(readFileSync(values.persona, "utf8")) as { personality: string[] }[]).flatMap((d) => d.personality))];
   const reads = lines.map((t) => readIntent(t, embed)!);
-  const personal = reads.filter((r) => ["fact", "preference", "event"].includes(r.label)).length;
+  const personal = reads.filter((r) => ["fact", "preference", "event", "ongoing"].includes(r.label)).length;
   const by = Object.fromEntries(INTENTS.map((l) => [l, reads.filter((r) => r.label === l).length]));
-  console.log(`\n## PersonaChat persona lines: ${lines.length}, read as fact, preference or event: ${pct(personal / lines.length)}\n${JSON.stringify(by)}`);
+  console.log(`\n## PersonaChat persona lines: ${lines.length}, read as fact, preference, event or ongoing: ${pct(personal / lines.length)}\n${JSON.stringify(by)}`);
 }

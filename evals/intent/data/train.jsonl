@@ -177,7 +177,7 @@
 {"text": "just wondering, do you know any good puns about cheese", "label": "other"}
 {"text": "I've stopped going to that gym, canceled the membership", "label": "update"}
 {"text": "the cat's name is Mochi now, we renamed her", "label": "update"}
-{"text": "we're redoing the backyard this spring", "label": "event"}
+{"text": "we're redoing the backyard this spring", "label": "ongoing"}
 {"text": "I'm getting surgery on my knee in two weeks", "label": "event"}
 {"text": "never ever push to main without asking me first", "label": "rule"}
 {"text": "i'm so over true crime podcasts", "label": "preference"}
@@ -337,7 +337,7 @@
 {"text": "holy shit that worked", "label": "other"}
 {"text": "dont apologize so much its annoying", "label": "rule"}
 {"text": "in all future chats please assume i have kids under 5", "label": "rule"}
-{"text": "i started learning piano a couple weeks ago", "label": "event"}
+{"text": "i started learning piano a couple weeks ago", "label": "ongoing"}
 {"text": "i'm an army brat, moved like 9 times as a kid", "label": "fact"}
 {"text": "i'd like you to always respond like a pirate going forward", "label": "rule"}
 {"text": "I'm really into fermentation, kimchi, kombucha, all that", "label": "preference"}
@@ -1536,7 +1536,7 @@
 {"text": "i have a peanut allergy", "label": "fact"}
 {"text": "Keep in mind I'm training for a half marathon so factor that into meal ideas.", "label": "remember"}
 {"text": "in this case skip the examples", "label": "other"}
-{"text": "i'm learning Japanese on duolingo", "label": "fact"}
+{"text": "i'm learning Japanese on duolingo", "label": "ongoing"}
 {"text": "what breed of dog is good for apartments", "label": "other"}
 {"text": "we might go to Hawaii, haven't decided", "label": "other"}
 {"text": "I'm really into Korean dramas these days", "label": "preference"}
@@ -2098,3 +2098,383 @@
 {"text": "going forward write the tests first, then the code", "label": "rule"}
 {"text": "any time you see a secret in the code, flag it right away", "label": "rule"}
 {"text": "from now on if CI fails because of lint, fix it and push without asking", "label": "rule"}
+{"text": "I've been building a budgeting app in Flutter on the weekends", "label": "ongoing"}
+{"text": "working on a little discord bot for my friend group, it's like half done", "label": "ongoing"}
+{"text": "I'm writing a novel, currently about 40k words in", "label": "ongoing"}
+{"text": "been restoring a 1972 Bronco in my garage for like two years now", "label": "ongoing"}
+{"text": "I am currently developing a plugin for Obsidian that syncs with my calendar.", "label": "ongoing"}
+{"text": "still chipping away at my portfolio site, the projects page is a mess", "label": "ongoing"}
+{"text": "im making a board game with my brother, we're on version 3 of the rules", "label": "ongoing"}
+{"text": "been slowly digitizing all my grandma's old photos", "label": "ongoing"}
+{"text": "I'm porting our old jQuery app to React, piece by piece", "label": "ongoing"}
+{"text": "working on a podcast with my cousin, we've recorded four episodes but haven't released any", "label": "ongoing"}
+{"text": "so the thing is i've been building this home automation setup with home assistant and it's eating all my weekends lol", "label": "ongoing"}
+{"text": "I'm knitting a blanket for my niece, it's taking forever", "label": "ongoing"}
+{"text": "been writing a compiler for a toy language as a side thing", "label": "ongoing"}
+{"text": "I'm putting together a family cookbook with all my mom's recipes", "label": "ongoing"}
+{"text": "building raised garden beds in the backyard, two of six done", "label": "ongoing"}
+{"text": "I've been teaching myself to make a game in Godot", "label": "ongoing"}
+{"text": "Currently drafting my dissertation, chapter three is the hard one.", "label": "ongoing"}
+{"text": "we're making a documentary about our town's old theater, still filming", "label": "ongoing"}
+{"text": "i keep tinkering on my mechanical keyboard build, waiting on switches", "label": "ongoing"}
+{"text": "been fine tuning a small model to understand slang, it's still kinda dumb", "label": "ongoing"}
+{"text": "working on a youtube channel about woodworking, slowly getting subscribers", "label": "ongoing"}
+{"text": "I'm migrating all my notes from Evernote to Notion and it's taking weeks", "label": "ongoing"}
+{"text": "my buddy and i are building a tiny house on a trailer", "label": "ongoing"}
+{"text": "I'm writing a children's book and doing the illustrations myself", "label": "ongoing"}
+{"text": "been hacking on a CLI tool for managing dotfiles, almost usable", "label": "ongoing"}
+{"text": "we're in the middle of a kitchen remodel and we've been washing dishes in the bathtub", "label": "ongoing"}
+{"text": "we've been redoing the bathroom ourselves, tile is next", "label": "ongoing"}
+{"text": "our contractor is still finishing the addition, it's been four months", "label": "ongoing"}
+{"text": "slowly repainting every room in the house, three down", "label": "ongoing"}
+{"text": "we're gutting the basement to turn it into a rental", "label": "ongoing"}
+{"text": "ugh the roof replacement is still dragging on because of permits", "label": "ongoing"}
+{"text": "we're converting the garage into an office, drywall goes up next week", "label": "ongoing"}
+{"text": "been refinishing the hardwood floors room by room", "label": "ongoing"}
+{"text": "We are currently renovating our 1950s ranch house.", "label": "ongoing"}
+{"text": "still fighting with the HOA about the fence we're building", "label": "ongoing"}
+{"text": "we've been landscaping the front yard bit by bit since spring", "label": "ongoing"}
+{"text": "i'm replacing all the old windows one at a time as money allows", "label": "ongoing"}
+{"text": "the bathroom remodel is like 80 percent done but the vanity is backordered", "label": "ongoing"}
+{"text": "we're adding a second story and living with my in-laws while it's built", "label": "ongoing"}
+{"text": "been fixing up the old farmhouse we bought, it's a money pit", "label": "ongoing"}
+{"text": "I'm saving up for a down payment, hoping to have 40k by next year", "label": "ongoing"}
+{"text": "putting away 200 a month for a trip to Japan", "label": "ongoing"}
+{"text": "we're trying to build up a six month emergency fund", "label": "ongoing"}
+{"text": "saving for a new car since mine is on its last legs", "label": "ongoing"}
+{"text": "I'm paying down my credit cards, two left to go", "label": "ongoing"}
+{"text": "we've been putting money aside every month for our son's college fund", "label": "ongoing"}
+{"text": "im saving every penny for a gaming pc lol", "label": "ongoing"}
+{"text": "trying to pay off my car loan early", "label": "ongoing"}
+{"text": "We're saving for IVF, it's slow going.", "label": "ongoing"}
+{"text": "I'm chipping away at 30k in student loans", "label": "ongoing"}
+{"text": "saving up to go back to school full time", "label": "ongoing"}
+{"text": "been stacking cash for an engagement ring, don't tell anyone", "label": "ongoing"}
+{"text": "I've been job hunting for about three months now", "label": "ongoing"}
+{"text": "I'm quietly looking for a new job while still at my current one", "label": "ongoing"}
+{"text": "still applying to like 10 jobs a week and hearing nothing", "label": "ongoing"}
+{"text": "been interviewing with a few startups, nothing solid yet", "label": "ongoing"}
+{"text": "I am actively seeking a position in data analytics.", "label": "ongoing"}
+{"text": "trying to switch from teaching into UX, doing a bootcamp at night", "label": "ongoing"}
+{"text": "been in the final rounds at two companies for weeks, waiting on both", "label": "ongoing"}
+{"text": "im trying to get into a union apprenticeship, still waiting on the list", "label": "ongoing"}
+{"text": "looking for remote work so we can move closer to family", "label": "ongoing"}
+{"text": "been networking like crazy trying to break into product management", "label": "ongoing"}
+{"text": "i'm trying to land a nursing job at the children's hospital", "label": "ongoing"}
+{"text": "still looking for a summer internship and it's already march", "label": "ongoing"}
+{"text": "fuck job hunting, I've sent like 200 applications and gotten two calls", "label": "ongoing"}
+{"text": "we've been house hunting in Chandler for months", "label": "ongoing"}
+{"text": "I'm looking for an apartment closer to work", "label": "ongoing"}
+{"text": "still trying to find a pediatrician who takes our insurance", "label": "ongoing"}
+{"text": "we're searching for a daycare that has openings before fall", "label": "ongoing"}
+{"text": "been shopping around for a used minivan", "label": "ongoing"}
+{"text": "I'm on the hunt for a new therapist since mine retired", "label": "ongoing"}
+{"text": "we're looking for a rescue dog that's good with cats", "label": "ongoing"}
+{"text": "trying to find a wedding venue that isn't 30 grand", "label": "ongoing"}
+{"text": "we've been looking at preschools for our youngest", "label": "ongoing"}
+{"text": "still searching for a roommate to take the second bedroom", "label": "ongoing"}
+{"text": "i'm looking for a band to play with, been answering craigslist ads", "label": "ongoing"}
+{"text": "we're trying to find a good assisted living place for my grandpa", "label": "ongoing"}
+{"text": "looking for a new dentist since we moved", "label": "ongoing"}
+{"text": "ok so basically we've been touring houses every weekend trying to find something with a yard under 400k", "label": "ongoing"}
+{"text": "I've been searching for my birth mother through one of those DNA sites", "label": "ongoing"}
+{"text": "I'm recovering from ACL surgery, still on crutches", "label": "ongoing"}
+{"text": "my dad's going through chemo and it's been rough", "label": "ongoing"}
+{"text": "I've been dealing with this weird rash for weeks and they still don't know what it is", "label": "ongoing"}
+{"text": "still doing PT for my shoulder", "label": "ongoing"}
+{"text": "my wife is going through IVF right now", "label": "ongoing"}
+{"text": "i'm tapering off my antidepressants with my doctor", "label": "ongoing"}
+{"text": "been trying to get my blood pressure down, we're adjusting meds", "label": "ongoing"}
+{"text": "my mom is still in the hospital after her stroke", "label": "ongoing"}
+{"text": "I'm working through some stuff in therapy right now", "label": "ongoing"}
+{"text": "my son's being evaluated for dyslexia, we're halfway through the testing", "label": "ongoing"}
+{"text": "I am currently undergoing radiation treatment.", "label": "ongoing"}
+{"text": "we're doing sleep training with the baby and it's brutal", "label": "ongoing"}
+{"text": "my back has been messed up for a month and I'm doing chiropractor visits", "label": "ongoing"}
+{"text": "i'm getting allergy shots every week for the next year", "label": "ongoing"}
+{"text": "still waiting on biopsy results", "label": "ongoing"}
+{"text": "my husband's been in rehab for six weeks now", "label": "ongoing"}
+{"text": "been trying to figure out what's causing my headaches, they ordered an MRI", "label": "ongoing"}
+{"text": "my grandma's dementia is getting worse and we're figuring out next steps", "label": "ongoing"}
+{"text": "I'm in the middle of a long covid recovery", "label": "ongoing"}
+{"text": "i'm on a second round of antibiotics for this sinus thing that won't go away", "label": "ongoing"}
+{"text": "I'm learning Rust in my spare time", "label": "ongoing"}
+{"text": "teaching myself spanish so i can talk to my suegra", "label": "ongoing"}
+{"text": "I've been taking guitar lessons since January", "label": "ongoing"}
+{"text": "learning to code through freeCodeCamp, I'm on the javascript section", "label": "ongoing"}
+{"text": "studying for the CPA exam", "label": "ongoing"}
+{"text": "I'm working toward my pilot's license", "label": "ongoing"}
+{"text": "been learning sign language with my daughter", "label": "ongoing"}
+{"text": "trying to learn to cook beyond pasta lol", "label": "ongoing"}
+{"text": "I'm studying for the AWS solutions architect cert", "label": "ongoing"}
+{"text": "learning to draw on my ipad, been doing a sketch a day", "label": "ongoing"}
+{"text": "i'm doing a masters part time while working", "label": "ongoing"}
+{"text": "been working through the fast.ai course", "label": "ongoing"}
+{"text": "I'm learning to swim as an adult, it's humbling", "label": "ongoing"}
+{"text": "studying for the LSAT, test is in a few months", "label": "ongoing"}
+{"text": "I'm learning Japanese so I can read manga without translations", "label": "ongoing"}
+{"text": "working through a calculus textbook on my own, finally", "label": "ongoing"}
+{"text": "trying to get better at chess, playing a few games a day", "label": "ongoing"}
+{"text": "I'm taking an online course on machine learning", "label": "ongoing"}
+{"text": "i'm getting my CDL, halfway through the training", "label": "ongoing"}
+{"text": "learning to bake sourdough, my starter is two weeks old", "label": "ongoing"}
+{"text": "I'm training for a marathon in October", "label": "ongoing"}
+{"text": "trying to lose 30 pounds before my wedding", "label": "ongoing"}
+{"text": "doing couch to 5k, I'm on week 4", "label": "ongoing"}
+{"text": "been working on my first pull up for months", "label": "ongoing"}
+{"text": "trying to cut back on drinking", "label": "ongoing"}
+{"text": "I'm trying to quit smoking, day 12", "label": "ongoing"}
+{"text": "working toward a 300 pound squat", "label": "ongoing"}
+{"text": "trying to hit 10k steps a day", "label": "ongoing"}
+{"text": "I'm training for the Ironman next year", "label": "ongoing"}
+{"text": "trying to eat less sugar, it's going badly", "label": "ongoing"}
+{"text": "working on getting my mile under 7 minutes", "label": "ongoing"}
+{"text": "been doing a 75 hard challenge, day 40", "label": "ongoing"}
+{"text": "trying to get my sleep schedule back on track", "label": "ongoing"}
+{"text": "I'm working on getting flexible enough to do the splits", "label": "ongoing"}
+{"text": "trying to read 50 books this year, I'm at 31", "label": "ongoing"}
+{"text": "doing dry january and its kicking my ass", "label": "ongoing"}
+{"text": "trying to drink more water and less soda", "label": "ongoing"}
+{"text": "been cutting back on screen time before bed", "label": "ongoing"}
+{"text": "training my dog for agility competitions", "label": "ongoing"}
+{"text": "potty training our toddler and it's chaos", "label": "ongoing"}
+{"text": "I've been taking care of my dad since his stroke", "label": "ongoing"}
+{"text": "we're fostering two kids right now", "label": "ongoing"}
+{"text": "helping my mom move into assisted living, it's a whole process", "label": "ongoing"}
+{"text": "been driving my grandma to dialysis three times a week", "label": "ongoing"}
+{"text": "i'm looking after my sister's kids while she's deployed", "label": "ongoing"}
+{"text": "my husband and I are caring for his mom while she recovers from hip surgery", "label": "ongoing"}
+{"text": "been helping my best friend through a divorce", "label": "ongoing"}
+{"text": "we're nursing a stray cat back to health", "label": "ongoing"}
+{"text": "I'm handling my dad's estate and it's dragging on", "label": "ongoing"}
+{"text": "bottle feeding a litter of foster kittens every few hours", "label": "ongoing"}
+{"text": "still waiting to hear back about my green card", "label": "ongoing"}
+{"text": "we're in the middle of a custody case", "label": "ongoing"}
+{"text": "my H1B transfer is still pending", "label": "ongoing"}
+{"text": "going through a divorce right now", "label": "ongoing"}
+{"text": "i've been fighting the insurance company over a denied claim for months", "label": "ongoing"}
+{"text": "my citizenship application is still processing", "label": "ongoing"}
+{"text": "we're in the middle of adopting a baby, the home study is next", "label": "ongoing"}
+{"text": "been trying to get my name changed on everything after the wedding", "label": "ongoing"}
+{"text": "I'm suing my old landlord in small claims, hearing isn't scheduled yet", "label": "ongoing"}
+{"text": "still dealing with probate on my grandpa's house", "label": "ongoing"}
+{"text": "we're appealing the property tax assessment", "label": "ongoing"}
+{"text": "waiting on my work permit renewal and kinda stressing", "label": "ongoing"}
+{"text": "i'm disputing a charge with my bank and it's dragging on", "label": "ongoing"}
+{"text": "trying to get disability approved for my brother", "label": "ongoing"}
+{"text": "our visa interview got pushed and we're still waiting on a new date", "label": "ongoing"}
+{"text": "the lawsuit with our contractor is still going", "label": "ongoing"}
+{"text": "we're planning our wedding for next fall", "label": "ongoing"}
+{"text": "planning a big family reunion for the summer", "label": "ongoing"}
+{"text": "trying to move to Portland by the end of the year", "label": "ongoing"}
+{"text": "we're trying to get pregnant", "label": "ongoing"}
+{"text": "I'm working on getting promoted to senior this cycle", "label": "ongoing"}
+{"text": "planning a cross country road trip for next summer, still mapping the route", "label": "ongoing"}
+{"text": "we're trying to downsize and sell half our stuff", "label": "ongoing"}
+{"text": "I'm working on decluttering the whole house, one room a week", "label": "ongoing"}
+{"text": "we're slowly getting the house ready to sell", "label": "ongoing"}
+{"text": "trying to start a small business selling candles", "label": "ongoing"}
+{"text": "we're planning my parents' 40th anniversary party", "label": "ongoing"}
+{"text": "I'm working on getting my credit score above 700", "label": "ongoing"}
+{"text": "trying to get my book published, querying agents now", "label": "ongoing"}
+{"text": "we're in the process of buying a house, inspection was last week", "label": "ongoing"}
+{"text": "trying to get my kid into a better school district", "label": "ongoing"}
+{"text": "we're planning to move to Spain eventually and starting the paperwork", "label": "ongoing"}
+{"text": "trying to be more consistent with journaling", "label": "ongoing"}
+{"text": "I'm working on being less of a people pleaser", "label": "ongoing"}
+{"text": "trying to make more friends since we moved here", "label": "ongoing"}
+{"text": "we're working on our marriage, doing counseling", "label": "ongoing"}
+{"text": "getting my finances in order this year, one account at a time", "label": "ongoing"}
+{"text": "trying to go paperless at the office, slowly", "label": "ongoing"}
+{"text": "we're trying to get the band booked for more shows", "label": "ongoing"}
+{"text": "working toward opening my own salon", "label": "ongoing"}
+{"text": "we're rewriting the whole backend in Go, it's a six month project", "label": "ongoing"}
+{"text": "I'm leading a migration from AWS to GCP at work", "label": "ongoing"}
+{"text": "our team is building a new design system from scratch", "label": "ongoing"}
+{"text": "been on this data warehouse project forever", "label": "ongoing"}
+{"text": "we're halfway through a big rebrand at work", "label": "ongoing"}
+{"text": "i'm still onboarding at the new job, lots to learn", "label": "ongoing"}
+{"text": "we're launching a new product line in Q3 and I'm running the rollout", "label": "ongoing"}
+{"text": "working on a grant application that's due in a month", "label": "ongoing"}
+{"text": "I'm putting together a training program for our new hires", "label": "ongoing"}
+{"text": "our startup is fundraising right now", "label": "ongoing"}
+{"text": "we're in the middle of a SOC 2 audit", "label": "ongoing"}
+{"text": "been building out our company's internal wiki", "label": "ongoing"}
+{"text": "I'm coaching a junior dev through her first big project", "label": "ongoing"}
+{"text": "we're slowly paying down tech debt in the payments service", "label": "ongoing"}
+{"text": "I'm writing a textbook chapter for a colleague's book", "label": "ongoing"}
+{"text": "so yeah anyway my sister called and we talked for like an hour about her kids and stuff and somewhere in there i mentioned i've been looking for a new place since our lease is up in the spring and she said to check out her area", "label": "ongoing"}
+{"text": "ok so random but you know how i hate mornings right well i'm trying to wake up at 5 every day now and it's sort of working and also what's a good quick breakfast", "label": "ongoing"}
+{"text": "so the thing is we went to my in laws last weekend which was fine whatever but my father in law kept asking about the adoption which is still going and honestly we're just waiting on the agency at this point", "label": "ongoing"}
+{"text": "like i don't know man work is work and the kids are fine but i've been trying to finish this shed in the backyard for three months and it's just sitting there half built mocking me", "label": "ongoing"}
+{"text": "yeah so um basically we had a long day and on the way home I was telling my wife how I've been studying for the real estate exam at night and she was like when do you even sleep", "label": "ongoing"}
+{"text": "anyway the dog threw up again and the car's making that noise but the good news is i'm down 15 pounds since i started this whole diet thing in august", "label": "ongoing"}
+{"text": "ok so my boss pulled me aside today about nothing really just the usual stuff and then mentioned the promotion thing i've been working toward is still on track so that's cool i guess", "label": "ongoing"}
+{"text": "honestly the weekend was a blur we had soccer and a birthday party and my mom's still recovering from her knee replacement so we've been going over there every day to help out", "label": "ongoing"}
+{"text": "so me and my roommate were talking last night about rent and whatever and i told her i'm saving up to get my own place by summer and she kinda got weird about it", "label": "ongoing"}
+{"text": "I was at the store and ran into an old friend and we got to talking and turns out we're both training for the same half marathon so now we're running together on saturdays", "label": "ongoing"}
+{"text": "so basically the plumber came out and said the pipes are fine but while he was here i asked about the bathroom we've been remodeling forever and he said he could help with the shower", "label": "ongoing"}
+{"text": "you know what's funny i was just telling my coworker about how i've been learning to play the drums on an electronic kit so the neighbors don't kill me and she plays too", "label": "ongoing"}
+{"text": "alright so long story short the car's fixed, the kid's fine, and my visa renewal is still stuck somewhere in the system so i'm just refreshing the status page every day", "label": "ongoing"}
+{"text": "umm yeah so today was kinda nothing but i did get another couple chapters written on the fantasy novel i've been working on since like last year", "label": "ongoing"}
+{"text": "ok so we had family over and my tío was asking a million questions about my job search which is still going nowhere and i just wanted to eat my tamales in peace", "label": "ongoing"}
+{"text": "so yeah the meeting ran long and then traffic was bad and i'm tired but i'm still trying to finish the online course for my project management cert so that's tonight's plan", "label": "ongoing"}
+{"text": "anyway my wife and i were up late talking about everything and we're both trying to get out of debt this year so we cut cable and are doing the envelope thing", "label": "ongoing"}
+{"text": "so my neighbor's tree fell on the fence and while we're dealing with insurance on that we're also still finishing the patio we started in july so the backyard is basically a war zone", "label": "ongoing"}
+{"text": "like i told my sister the other day, i've been going to therapy every week since the breakup and it's slowly helping, anyway what was i saying", "label": "ongoing"}
+{"text": "so this morning i was making coffee and listening to a podcast about habits and it made me think about how i'm trying to meditate every day and keep failing", "label": "ongoing"}
+{"text": "lol ok so my kid spilled juice on my laptop which is fine it's fine but all my notes for the screenplay i've been writing were on there and i've been at it for two years", "label": "ongoing"}
+{"text": "ok so i went to costco and then we went to my mom's and then my brother came over and we started talking about how we're both still trying to get dad to move into a smaller place", "label": "ongoing"}
+{"text": "um so like I'm cooking dinner and voice texting this so sorry but I've been weaning the baby off the bottle all week and it's going terribly, anyway any dinner ideas", "label": "ongoing"}
+{"text": "so basically it's been a week, the AC broke, the dog got out, and i'm still in the middle of switching careers into nursing with prereqs at the community college", "label": "ongoing"}
+{"text": "ok so yeah the HOA meeting was dumb as always but i'm still working on getting the neighborhood to put in a crosswalk near the school and we might actually get it", "label": "ongoing"}
+{"text": "im tryng to learn piano but my hands dont listen", "label": "ongoing"}
+{"text": "been lookin for a new job for like 2 monts", "label": "ongoing"}
+{"text": "were saving up for a hosue in the burbs", "label": "ongoing"}
+{"text": "trainning for my first half marathon, its in may", "label": "ongoing"}
+{"text": "still waitng on the immigration lawyer to file our paperwork", "label": "ongoing"}
+{"text": "im tryin to quit vaping its hard af", "label": "ongoing"}
+{"text": "been renovatin the kitchen myself, cabinets r next", "label": "ongoing"}
+{"text": "workin on my masters thesis rn and its killing me", "label": "ongoing"}
+{"text": "my moms recovring from surgery so im staying w her for a few weeks", "label": "ongoing"}
+{"text": "im writting a fantasy book its like 200 pages so far", "label": "ongoing"}
+{"text": "we r house huntin in tempe still no luck", "label": "ongoing"}
+{"text": "tring to save 10k by december", "label": "ongoing"}
+{"text": "im learnign python for work", "label": "ongoing"}
+{"text": "still doin physical therpy for my ankle", "label": "ongoing"}
+{"text": "been bilding a shed in the back yard", "label": "ongoing"}
+{"text": "fuck me this kitchen remodel is never gonna end", "label": "ongoing"}
+{"text": "been trying to lose this damn baby weight for a year", "label": "ongoing"}
+{"text": "still fighting with the goddamn insurance about my surgery bill", "label": "ongoing"}
+{"text": "this shit-ass job search is wearing me down", "label": "ongoing"}
+{"text": "i've been teaching myself to weld and holy shit it's hard", "label": "ongoing"}
+{"text": "we're still waiting on the fucking permits for the deck", "label": "ongoing"}
+{"text": "been grinding leetcode every night for interviews, it's hell", "label": "ongoing"}
+{"text": "trying to get sober and it's a fucking battle every day", "label": "ongoing"}
+{"text": "still building this damn app and the backend keeps breaking", "label": "ongoing"}
+{"text": "my divorce is still dragging on and the lawyer fees are bullshit", "label": "ongoing"}
+{"text": "I am currently pursuing a graduate certificate in cybersecurity.", "label": "ongoing"}
+{"text": "We are in the process of relocating our family to Denver.", "label": "ongoing"}
+{"text": "I have been undergoing fertility treatment for the past year.", "label": "ongoing"}
+{"text": "My partner and I are currently working with an architect on plans for an addition.", "label": "ongoing"}
+{"text": "I am preparing for the Series 7 examination.", "label": "ongoing"}
+{"text": "I am presently caring for my elderly father, whose Parkinson's has been progressing.", "label": "ongoing"}
+{"text": "Our organization is undertaking a multi-year digital transformation initiative, and I am leading it.", "label": "ongoing"}
+{"text": "I am in the process of applying for permanent residency in Canada.", "label": "ongoing"}
+{"text": "I have been gradually reducing my caffeine intake over the past month.", "label": "ongoing"}
+{"text": "I am working toward a certification in project management.", "label": "ongoing"}
+{"text": "estoy aprendiendo inglés en las noches", "label": "ongoing"}
+{"text": "estamos ahorrando para comprar una casa", "label": "ongoing"}
+{"text": "sigo buscando trabajo, nada todavía", "label": "ongoing"}
+{"text": "estoy entrenando para un maratón en marzo", "label": "ongoing"}
+{"text": "mi mamá sigue en tratamiento para el cáncer", "label": "ongoing"}
+{"text": "estamos remodelando la cocina y es un desastre", "label": "ongoing"}
+{"text": "todavía estamos esperando la cita para la visa", "label": "ongoing"}
+{"text": "estoy tratando de bajar de peso antes de la boda de mi hermana", "label": "ongoing"}
+{"text": "estoy escribiendo una novela, voy como en el capítulo diez", "label": "ongoing"}
+{"text": "estamos buscando departamento cerca de la escuela de los niños", "label": "ongoing"}
+{"text": "sigo haciendo terapia física para la rodilla", "label": "ongoing"}
+{"text": "mi esposo está sacando su licencia de manejo, ya casi", "label": "ongoing"}
+{"text": "estamos tramitando la residencia de mi suegra", "label": "ongoing"}
+{"text": "I'm still waiting on mis papeles de la green card, it's taking forever", "label": "ongoing"}
+{"text": "been saving para el viaje a Guadalajara en diciembre", "label": "ongoing"}
+{"text": "estoy cuidando a mi abuelita desde que se cayó", "label": "ongoing"}
+{"text": "we're building a casita in the back for my suegros, ya va la mitad", "label": "ongoing"}
+{"text": "ando buscando chamba nueva, this one is killing me", "label": "ongoing"}
+{"text": "estoy estudiando para el examen de ciudadanía", "label": "ongoing"}
+{"text": "trying to learn to make mole como mi abuela, still not right", "label": "ongoing"}
+{"text": "estoy dejando el azúcar poco a poco", "label": "ongoing"}
+{"text": "mi hijo está en terapia de lenguaje y va mejorando", "label": "ongoing"}
+{"text": "estamos pintando toda la casa cuarto por cuarto", "label": "ongoing"}
+{"text": "sigo con el proyecto del garaje, ya casi termino", "label": "ongoing"}
+{"text": "we're doing the paperwork para adoptar, it's so much", "label": "ongoing"}
+{"text": "I'm in the middle of moving, boxes everywhere", "label": "ongoing"}
+{"text": "we're slowly weaning the baby", "label": "ongoing"}
+{"text": "been trying to get my kid to sleep in his own bed", "label": "ongoing"}
+{"text": "i'm growing my hair out, it's at the awkward stage", "label": "ongoing"}
+{"text": "I'm halfway through a year-long no-buy challenge", "label": "ongoing"}
+{"text": "we're still unpacking from the move three months later", "label": "ongoing"}
+{"text": "i'm trying to read the whole bible this year", "label": "ongoing"}
+{"text": "I'm working on a quilt for my daughter's graduation", "label": "ongoing"}
+{"text": "we've been trying to sell our house for six months", "label": "ongoing"}
+{"text": "still trying to get a refund from the airline after they canceled our flight", "label": "ongoing"}
+{"text": "I ran a half marathon on Sunday", "label": "event"}
+{"text": "finally finished the kitchen remodel last week", "label": "event"}
+{"text": "got my green card in the mail today", "label": "event"}
+{"text": "I'm flying to Bogotá on the 3rd", "label": "event"}
+{"text": "my interview with Amazon is thursday at 10", "label": "event"}
+{"text": "just finished the last coat of paint on the deck", "label": "event"}
+{"text": "I passed the CPA exam!!", "label": "event"}
+{"text": "we moved into the new house on saturday", "label": "event"}
+{"text": "just got hired at the children's hospital", "label": "event"}
+{"text": "signed the divorce papers today", "label": "event"}
+{"text": "my dad finished radiation yesterday", "label": "event"}
+{"text": "I submitted my visa application this morning", "label": "event"}
+{"text": "got my cast off today", "label": "event"}
+{"text": "we paid off the car this morning", "label": "event"}
+{"text": "I'm getting my stitches out on friday", "label": "event"}
+{"text": "launched the app on the app store today", "label": "event"}
+{"text": "we closed on our first house this morning", "label": "event"}
+{"text": "just published my first blog post", "label": "event"}
+{"text": "the contractor finished the roof today", "label": "event"}
+{"text": "just ran my first 5k without stopping", "label": "event"}
+{"text": "I have my naturalization interview on march 4th", "label": "event"}
+{"text": "we're driving to Tucson tomorrow for the game", "label": "event"}
+{"text": "ayer terminé de pintar la cocina", "label": "event"}
+{"text": "el jueves tengo cita con el abogado de inmigración", "label": "event"}
+{"text": "just got the call, I got the job", "label": "event"}
+{"text": "my mom got discharged from the hospital today", "label": "event"}
+{"text": "we picked up the new car yesterday", "label": "event"}
+{"text": "just sold my old guitar on marketplace", "label": "event"}
+{"text": "I've been a nurse for twelve years", "label": "fact"}
+{"text": "I run every morning before work", "label": "fact"}
+{"text": "I'm fluent in French", "label": "fact"}
+{"text": "my mom has Parkinson's", "label": "fact"}
+{"text": "I have type 1 diabetes", "label": "fact"}
+{"text": "I'm a project manager at a construction firm", "label": "fact"}
+{"text": "we have a mortgage on the house", "label": "fact"}
+{"text": "I own a 3D printer", "label": "fact"}
+{"text": "I have a degree in mechanical engineering", "label": "fact"}
+{"text": "I'm a licensed pilot", "label": "fact"}
+{"text": "I've played piano since I was six", "label": "fact"}
+{"text": "I always do a long run on sundays", "label": "fact"}
+{"text": "I'm a certified personal trainer", "label": "fact"}
+{"text": "I speak three languages", "label": "fact"}
+{"text": "our house was built in 1962", "label": "fact"}
+{"text": "I'm a self taught programmer", "label": "fact"}
+{"text": "tengo diabetes desde hace años", "label": "fact"}
+{"text": "I have a PhD in chemistry", "label": "fact"}
+{"text": "my wife is a general contractor", "label": "fact"}
+{"text": "we have a decent emergency fund", "label": "fact"}
+{"text": "I might start running", "label": "other"}
+{"text": "thinking about maybe learning guitar someday", "label": "other"}
+{"text": "I might look for a new job next year, idk", "label": "other"}
+{"text": "maybe we'll redo the kitchen eventually", "label": "other"}
+{"text": "how do I start saving for a house", "label": "other"}
+{"text": "can you make me a generic 5k training plan", "label": "other"}
+{"text": "what's the best way to learn Rust", "label": "other"}
+{"text": "if I ever write a novel it'll be about pirates", "label": "other"}
+{"text": "someday I want to restore an old car", "label": "other"}
+{"text": "should I get a home equity loan for a remodel", "label": "other"}
+{"text": "how long does a green card usually take to process", "label": "other"}
+{"text": "write me a cover letter for this job posting", "label": "other"}
+{"text": "find me apartments under 1500 in Tempe", "label": "other"}
+{"text": "what's a good app for learning Japanese", "label": "other"}
+{"text": "I'd love to learn to surf one day", "label": "other"}
+{"text": "we might try for another baby, not sure", "label": "other"}
+{"text": "kinda tempted to try a juice cleanse but probably won't", "label": "other"}
+{"text": "give me a monthly budget template", "label": "other"}
+{"text": "how do I get a contractor's license in Arizona", "label": "other"}
+{"text": "what's the average time it takes to sell a house", "label": "other"}
+{"text": "if we had the money we'd add a pool", "label": "other"}
+{"text": "maybe I'll start a podcast lol", "label": "other"}
+{"text": "is it worth hiring an immigration lawyer", "label": "other"}
+{"text": "puede que me cambie de trabajo, no sé", "label": "other"}
+{"text": "a lo mejor empiezo a correr el año que viene", "label": "other"}
+{"text": "can you help me write a query letter for literary agents", "label": "other"}
+{"text": "marathon runners lose toenails all the time apparently", "label": "other"}
+{"text": "I love the feeling of finishing a big project", "label": "preference"}
+{"text": "I hate dealing with paperwork of any kind", "label": "preference"}
+{"text": "I'm really into home improvement shows lately", "label": "preference"}
+{"text": "I'd rather pay off debt than invest", "label": "preference"}
+{"text": "running in the heat is the worst, I'm a winter runner", "label": "preference"}

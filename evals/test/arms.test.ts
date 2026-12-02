@@ -305,3 +305,10 @@ test("packet-noabout and packet-notools are labeled ablations of packet", () => 
   assert.ok(ARMS.includes("packet-noabout") && ARMS.includes("packet-notools"));
   assert.ok(!DEFAULT_ARMS.includes("packet-noabout") && !DEFAULT_ARMS.includes("packet-notools"));
 });
+
+test("LoCoMo dates read into the LongMemEval shape", async () => {
+  const { locomoDate } = await import("../src/locomo.ts");
+  assert.equal(locomoDate("1:56 pm on 8 May, 2023"), "2023/05/08 (Mon) 13:56");
+  assert.equal(locomoDate("12:05 am on 1 January, 2024"), "2024/01/01 (Mon) 00:05");
+  assert.throws(() => locomoDate("sometime in May"));
+});
