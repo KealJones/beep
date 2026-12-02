@@ -35,11 +35,18 @@ export class Bm25<T> {
     return [...new Set(query)].reduce((sum, t) => sum + this.idf(t) * (this.k1 + 1), 0);
   }
 
-  search(query: string[], limit = Infinity): Hit<T>[] {
+  /** Every word in the index. */
+  vocab(): IterableIterator<string> {
+    return this.df.keys();
+  }
+
+  /** extra: more words to score, each counted at its weight (a word close in meaning to one in the query). */
+  search(query: string[], limit = Infinity, extra?: ReadonlyMap<string, number>): Hit<T>[] {
     const n = this.docs.length;
     if (n === 0) return [];
     const avg = this.totalLength / n || 1;
-    const terms = [...new Set(query)];
+    const terms = [...new Set([...query, ...(extra?.keys() ?? [])])];
+    const weight = (t: string) => (query.includes(t) ? 1 : (extra?.get(t) ?? 1));
     const hits: Hit<T>[] = [];
     for (const doc of this.docs) {
       let score = 0;
@@ -47,7 +54,7 @@ export class Bm25<T> {
       for (const t of terms) {
         const f = doc.tf.get(t);
         if (!f) continue;
-        score += (this.idf(t) * f * (this.k1 + 1)) / (f + this.k1 * (1 - this.b + (this.b * doc.length) / avg));
+        score += (weight(t) * this.idf(t) * f * (this.k1 + 1)) / (f + this.k1 * (1 - this.b + (this.b * doc.length) / avg));
         matched.push(t);
       }
       if (score > 0) hits.push({ item: doc.item, score, matched });

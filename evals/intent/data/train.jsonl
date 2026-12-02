@@ -1,0 +1,2100 @@
+{"text": "we drive a minivan", "label": "fact"}
+{"text": "my father passed away when I was 19", "label": "fact"}
+{"text": "not sure if this matters but my husband is the one who usually drives since i don't have a license", "label": "fact"}
+{"text": "is it cheaper to fly on tuesdays", "label": "other"}
+{"text": "I start my new job on Monday", "label": "event"}
+{"text": "just booked tickets to see Japanese Breakfast in april", "label": "event"}
+{"text": "how does a 401k match work", "label": "other"}
+{"text": "our house has a basement", "label": "fact"}
+{"text": "nunca me digas que consulte a un profesional, ya sé", "label": "rule"}
+{"text": "went to a cooking class last night and made ravioli", "label": "event"}
+{"text": "my favorite aunt lives in Austin", "label": "fact"}
+{"text": "I'm a vegetarian", "label": "fact"}
+{"text": "my laptop died in the middle of a presentation today", "label": "event"}
+{"text": "honestly i'm so done with mexican food from chain places, give me the real stuff from la tiendita", "label": "preference"}
+{"text": "I'm kind of torn between two colleges", "label": "other"}
+{"text": "any email you draft for me should be signed Best, Mo", "label": "rule"}
+{"text": "our cat is 18 years old", "label": "fact"}
+{"text": "hit a new deadlift PR this morning, 405", "label": "event"}
+{"text": "i hate driving at night", "label": "preference"}
+{"text": "I'm a landscape architect", "label": "fact"}
+{"text": "how long should a first date be", "label": "other"}
+{"text": "i'm a stay at home mom", "label": "fact"}
+{"text": "how much memory do you have", "label": "other"}
+{"text": "I'm not into video games anymore", "label": "preference"}
+{"text": "i always eat oatmeal for breakfast", "label": "fact"}
+{"text": "my sister in law is a doctor", "label": "fact"}
+{"text": "i'm getting my real id at the dmv on monday", "label": "event"}
+{"text": "when did the berlin wall fall", "label": "other"}
+{"text": "had to put the dog down this morning", "label": "event"}
+{"text": "my wife and I are going on our first date night in months tomorrow", "label": "event"}
+{"text": "dime un chiste de papás", "label": "other"}
+{"text": "I'm having lunch with my old boss tomorrow", "label": "event"}
+{"text": "my favorite band is Radiohead", "label": "preference"}
+{"text": "dont ever summarize my code back to me", "label": "rule"}
+{"text": "should I upgrade to the iphone 16", "label": "other"}
+{"text": "our team uses GitHub Actions for CI", "label": "fact"}
+{"text": "me puedes ayudar con una receta de pozole", "label": "other"}
+{"text": "my professor kept saying correlation isn't causation, can you explain", "label": "other"}
+{"text": "can you keep a note that my car's oil change is due at 98000 miles", "label": "remember"}
+{"text": "I really prefer async communication over meetings", "label": "preference"}
+{"text": "wow", "label": "other"}
+{"text": "remember my boss is named Priya and she hates long emails", "label": "remember"}
+{"text": "my daughter is in third grade", "label": "fact"}
+{"text": "real quick, what's the date today", "label": "other"}
+{"text": "I usually cook dinner around 6", "label": "fact"}
+{"text": "i got a new phone, it's an iphone now not android", "label": "update"}
+{"text": "is it ok to leave a dog alone for 8 hours", "label": "other"}
+{"text": "I'm tired of my job's endless meetings", "label": "preference"}
+{"text": "always check the tests pass before you tell me something works", "label": "rule"}
+{"text": "pretty much any kind of cheese is my weakness", "label": "preference"}
+{"text": "just got back from the dermatologist, the mole is fine", "label": "event"}
+{"text": "what's 17 times 23", "label": "other"}
+{"text": "I was just curious how airplanes stay up", "label": "other"}
+{"text": "i like big dogs, not little yappy ones", "label": "preference"}
+{"text": "i'm starting physical therapy on monday", "label": "event"}
+{"text": "ya no me hagas preguntas al final de cada respuesta", "label": "rule"}
+{"text": "how do I knit a scarf", "label": "other"}
+{"text": "oye remember that my abuela's birthday is el 12 de mayo", "label": "remember"}
+{"text": "I've never been on a plane", "label": "fact"}
+{"text": "just shipped the release to prod", "label": "event"}
+{"text": "my kid takes the bus to school", "label": "fact"}
+{"text": "always use my pronouns they/them", "label": "rule"}
+{"text": "my kids' dad lives in Mesa", "label": "fact"}
+{"text": "i'd prefer a stick shift", "label": "preference"}
+{"text": "what model are you", "label": "other"}
+{"text": "i'm 5'10 not 5'11 my bad", "label": "update"}
+{"text": "I'd probably name the repo something punny if I could think of one", "label": "other"}
+{"text": "I re-tiled the bathroom myself this weekend", "label": "event"}
+{"text": "porfa recuerda que no como carne de puerco", "label": "remember"}
+{"text": "I don't live in Austin anymore, moved to Dallas in the spring", "label": "update"}
+{"text": "not gonna lie i hate the new reddit design", "label": "preference"}
+{"text": "when i ask for names, give me ten at a time", "label": "rule"}
+{"text": "just got back from a week in Cancun", "label": "event"}
+{"text": "why does my docker container keep exiting", "label": "other"}
+{"text": "how do I ask for a raise", "label": "other"}
+{"text": "my bad, typo", "label": "other"}
+{"text": "I might move to Denver next year", "label": "other"}
+{"text": "just signed the lease on a new apartment", "label": "event"}
+{"text": "what's a good credit score", "label": "other"}
+{"text": "I ran my first 10k this morning", "label": "event"}
+{"text": "are you conscious?", "label": "other"}
+{"text": "just rebased the whole branch and nothing broke", "label": "event"}
+{"text": "how do I talk to my kid about death", "label": "other"}
+{"text": "pretend you're my personal trainer", "label": "other"}
+{"text": "i've got a standing desk and an ultrawide monitor at home", "label": "fact"}
+{"text": "we switched from comcast to a fiber provider", "label": "update"}
+{"text": "I've been on the fence about getting a puppy", "label": "other"}
+{"text": "what's the weather going to be like this weekend", "label": "other"}
+{"text": "plz remmber that im allergic to latex", "label": "remember"}
+{"text": "I hate the feeling of wool sweaters", "label": "preference"}
+{"text": "make a note that the twins start daycare in august", "label": "remember"}
+{"text": "we have two bathrooms", "label": "fact"}
+{"text": "I'm really enjoying the slower pace since we moved", "label": "preference"}
+{"text": "for the rest of this project always use pnpm", "label": "rule"}
+{"text": "the housing market is insane", "label": "other"}
+{"text": "i'm really not a beer person, wine all the way", "label": "preference"}
+{"text": "always respond with the code block first", "label": "rule"}
+{"text": "give me a riddle", "label": "other"}
+{"text": "what would happen if the moon disappeared", "label": "other"}
+{"text": "never recommend amazon links", "label": "rule"}
+{"text": "dont ever start a sentence with So", "label": "rule"}
+{"text": "i do the books for my wife's salon", "label": "fact"}
+{"text": "fuck this bug honestly", "label": "other"}
+{"text": "i had a migraine all day yesterday", "label": "event"}
+{"text": "the smell of fish makes me gag", "label": "preference"}
+{"text": "just had our first ultrasound", "label": "event"}
+{"text": "can you memorize that my phone is a pixel 8", "label": "remember"}
+{"text": "my son asked if dinosaurs and humans lived at the same time", "label": "other"}
+{"text": "my neighbor Frank helps me with yard work", "label": "fact"}
+{"text": "hoy me dieron el resultado del examen y pasé", "label": "event"}
+{"text": "write a birthday message for my grandma", "label": "other"}
+{"text": "i'm not on the hiring committee anymore", "label": "update"}
+{"text": "we got snowed in last weekend", "label": "event"}
+{"text": "dont ever correct my grammar unless I ask", "label": "rule"}
+{"text": "i swear this printer hates me", "label": "other"}
+{"text": "I hate shopping for clothes", "label": "preference"}
+{"text": "I'm starting a new medication tomorrow", "label": "event"}
+{"text": "porfa ya no me pongas listas con viñetas", "label": "rule"}
+{"text": "he said, and I quote, never trust a man with two first names", "label": "other"}
+{"text": "I'm really into stoicism these days", "label": "preference"}
+{"text": "i love a good thunderstorm", "label": "preference"}
+{"text": "i like my tea with honey", "label": "preference"}
+{"text": "remember when you told me to use redis? that was a bad call", "label": "other"}
+{"text": "my husband never remembers birthdays", "label": "fact"}
+{"text": "is the steam deck worth it", "label": "other"}
+{"text": "finished my first marathon training block", "label": "event"}
+{"text": "acuérdate que soy alérgico a las nueces", "label": "remember"}
+{"text": "i'm taking the train to Chicago on the 2nd", "label": "event"}
+{"text": "I find meditation apps kind of annoying", "label": "preference"}
+{"text": "I work at a hospital in the billing department", "label": "fact"}
+{"text": "i hate small talk", "label": "preference"}
+{"text": "i'm the treasurer of my HOA", "label": "fact"}
+{"text": "can you explain how mortgages work", "label": "other"}
+{"text": "I'm a single dad", "label": "fact"}
+{"text": "help me respond to this angry email from a client", "label": "other"}
+{"text": "what are good books for a 10 year old who likes dragons", "label": "other"}
+{"text": "my kids are 4 and 7", "label": "fact"}
+{"text": "okay remember this, i'm pre-diabetic so watch the sugar in recipes", "label": "remember"}
+{"text": "find me cheap flights to Denver in March", "label": "other"}
+{"text": "my husband always takes the kids to school", "label": "fact"}
+{"text": "I had a really good session with my trainer", "label": "event"}
+{"text": "my uncle owns a taco truck", "label": "fact"}
+{"text": "not a fan of horror movies", "label": "preference"}
+{"text": "it's supposed to rain all week", "label": "other"}
+{"text": "my sister is a lawyer in Chicago", "label": "fact"}
+{"text": "whenever i ask about the weather assume phoenix", "label": "rule"}
+{"text": "we switched pediatricians to Dr. Patel", "label": "update"}
+{"text": "what's a roth ira", "label": "other"}
+{"text": "remember that my brother in law is a contractor in case i need one", "label": "remember"}
+{"text": "this might be dumb but how do I boil water at high altitude", "label": "other"}
+{"text": "I'm flying to Denver on the 3rd", "label": "event"}
+{"text": "me encanta el mole de mi abuela", "label": "preference"}
+{"text": "how do I get to the airport from downtown", "label": "other"}
+{"text": "My husband is from Vietnam.", "label": "fact"}
+{"text": "we moved, ya no estamos en el apartamento, we're in a house now", "label": "update"}
+{"text": "y si me mudo a Texas, qué tal está el clima?", "label": "other"}
+{"text": "I'm on the city council", "label": "fact"}
+{"text": "garlic is life", "label": "preference"}
+{"text": "a lady at work has like nine cats", "label": "other"}
+{"text": "how many cups in a gallon", "label": "other"}
+{"text": "just so you remember later, my car is a 2014 outback", "label": "remember"}
+{"text": "what's the best way to learn spanish", "label": "other"}
+{"text": "my brother in law does drywall for a living", "label": "fact"}
+{"text": "what color should I paint my living room", "label": "other"}
+{"text": "i have a 401k through work", "label": "fact"}
+{"text": "i'm a nurse practitioner", "label": "fact"}
+{"text": "please always double check math before giving me numbers", "label": "rule"}
+{"text": "i'm 42", "label": "fact"}
+{"text": "shorten it to one tweet", "label": "other"}
+{"text": "I have three brothers and no sisters", "label": "fact"}
+{"text": "my son has ADHD", "label": "fact"}
+{"text": "I've never broken a bone", "label": "fact"}
+{"text": "how long is the flight from LA to Tokyo", "label": "other"}
+{"text": "remember that my garage code is 8832", "label": "remember"}
+{"text": "i take Lexapro every morning", "label": "fact"}
+{"text": "nunca uses emojis conmigo", "label": "rule"}
+{"text": "just wondering, do you know any good puns about cheese", "label": "other"}
+{"text": "I've stopped going to that gym, canceled the membership", "label": "update"}
+{"text": "the cat's name is Mochi now, we renamed her", "label": "update"}
+{"text": "we're redoing the backyard this spring", "label": "event"}
+{"text": "I'm getting surgery on my knee in two weeks", "label": "event"}
+{"text": "never ever push to main without asking me first", "label": "rule"}
+{"text": "i'm so over true crime podcasts", "label": "preference"}
+{"text": "never put my real name in anything you draft", "label": "rule"}
+{"text": "lol my kid is obsessed with dinosaurs, like he knows every species", "label": "fact"}
+{"text": "what's a good beginner yoga flow", "label": "other"}
+{"text": "remember my nephew's name is Theo he's 5", "label": "remember"}
+{"text": "perfect thanks", "label": "other"}
+{"text": "going forward push back when you think I'm wrong", "label": "rule"}
+{"text": "ok so like i know everyone loves the beach but honestly sand everywhere and sunburn and crowds, it's just not for me", "label": "preference"}
+{"text": "never write a summary at the end of your replies", "label": "rule"}
+{"text": "i dropped my phone in the pool at my nephew's party", "label": "event"}
+{"text": "we have a nanny three days a week", "label": "fact"}
+{"text": "i'd rather walk than drive when i can", "label": "preference"}
+{"text": "our basement flooded last week", "label": "event"}
+{"text": "please don't forget I'm vegetarian", "label": "remember"}
+{"text": "we're picking up our new puppy saturday", "label": "event"}
+{"text": "my landlord finally fixed the AC today", "label": "event"}
+{"text": "I'm loving the new Zelda game", "label": "preference"}
+{"text": "just finished the migration script", "label": "event"}
+{"text": "how much house can I afford on 90k", "label": "other"}
+{"text": "went skiing in Tahoe for the first time over new years", "label": "event"}
+{"text": "my partner and I got married, so she's my wife now", "label": "update"}
+{"text": "correction to earlier: the party starts at 7, not 6", "label": "update"}
+{"text": "honestly social media is ruining everyone's attention span", "label": "other"}
+{"text": "how many grams of protein should I eat", "label": "other"}
+{"text": "I took my son to his first baseball game yesterday", "label": "event"}
+{"text": "i changed my username to driftwood88", "label": "update"}
+{"text": "we just got back from my brother's graduation", "label": "event"}
+{"text": "remember that i rent, i dont own, so no renovation ideas", "label": "remember"}
+{"text": "what's a good stretch for lower back pain", "label": "other"}
+{"text": "remember that the dog's name is Pickle and she's a beagle", "label": "remember"}
+{"text": "I finished reading Dune last night", "label": "event"}
+{"text": "ya no tomamos leche de vaca, ahora es de almendra", "label": "update"}
+{"text": "we got engaged over the weekend!!", "label": "event"}
+{"text": "just upgraded the whole repo to react 19", "label": "event"}
+{"text": "prefiero los tacos de la calle que los de restaurante", "label": "preference"}
+{"text": "we went to the farmers market and got way too many peaches", "label": "event"}
+{"text": "I'm deaf in one ear", "label": "fact"}
+{"text": "remember that we use yarn not npm in this repo", "label": "remember"}
+{"text": "for future reference my zip code is 85016", "label": "remember"}
+{"text": "my mother in law lives with us", "label": "fact"}
+{"text": "ok so remember how i said the move was off, well its back on, we're moving in march", "label": "update"}
+{"text": "I sold my first painting at the art fair", "label": "event"}
+{"text": "from today on, tell me the time zone whenever you give a time", "label": "rule"}
+{"text": "parsley tastes like grass clippings to me", "label": "preference"}
+{"text": "bruh", "label": "other"}
+{"text": "had my performance review today, went well", "label": "event"}
+{"text": "what do you know about me?", "label": "other"}
+{"text": "guarda esto: el código de la puerta es 1919", "label": "remember"}
+{"text": "our dog is deaf", "label": "fact"}
+{"text": "i prefer typescript over plain js", "label": "preference"}
+{"text": "please keep all code examples in Rust from now on", "label": "rule"}
+{"text": "i'm a postdoc in neuroscience", "label": "fact"}
+{"text": "dont evr give me a recipe with nuts", "label": "rule"}
+{"text": "explain closures in javascript", "label": "other"}
+{"text": "i'm getting a colonoscopy in the morning so fasting today", "label": "event"}
+{"text": "how do I explain a gap in my resume", "label": "other"}
+{"text": "I don't think that's right", "label": "other"}
+{"text": "soy maestra de primaria", "label": "fact"}
+{"text": "use British spelling in everything you write for me", "label": "rule"}
+{"text": "is it normal for brothers to fight this much", "label": "other"}
+{"text": "I love musicals, Hamilton is my favorite", "label": "preference"}
+{"text": "i just adopted a senior dog from the shelter", "label": "event"}
+{"text": "i'm not into crypto at all", "label": "preference"}
+{"text": "Vim keybindings or nothing for me", "label": "preference"}
+{"text": "please store that my grandma's address is 41 Elm Street", "label": "remember"}
+{"text": "which is better for a beginner, python or javascript", "label": "other"}
+{"text": "from now on, no more than one exclamation point per message", "label": "rule"}
+{"text": "remember i'm on a gluten free diet for my celiac", "label": "remember"}
+{"text": "quit saying great question", "label": "rule"}
+{"text": "I love the mountains more than the ocean", "label": "preference"}
+{"text": "qué es lo más rico de comer en Oaxaca", "label": "other"}
+{"text": "cuántos hermanos tiene Shakira?", "label": "other"}
+{"text": "cada vez que te diga listo, guarda los cambios", "label": "rule"}
+{"text": "I'm on call every fourth week", "label": "fact"}
+{"text": "when writing tests always use vitest", "label": "rule"}
+{"text": "recommend some songs like Bon Iver", "label": "other"}
+{"text": "part of me wants to go back to school", "label": "other"}
+{"text": "if I had more time I'd learn Haskell", "label": "other"}
+{"text": "politicians are all the same", "label": "other"}
+{"text": "my horoscope says Libras are stubborn this week haha", "label": "other"}
+{"text": "there's a chance I'll be in Seattle next month, not sure yet", "label": "other"}
+{"text": "you misunderstood me", "label": "other"}
+{"text": "de aquí en adelante usa kilos no libras", "label": "rule"}
+{"text": "ok long story but basically this morning before work i locked my keys in the car with the engine running", "label": "event"}
+{"text": "my daughter is autistic", "label": "fact"}
+{"text": "write me a haiku about tacos", "label": "other"}
+{"text": "I really can't handle horror games", "label": "preference"}
+{"text": "Gordon Ramsay hates cilantro I think", "label": "other"}
+{"text": "my car is a Model 3", "label": "fact"}
+{"text": "I'm on a bowling league with my coworkers", "label": "fact"}
+{"text": "we have a guest room that's basically storage", "label": "fact"}
+{"text": "remember when we were talking about solar panels?", "label": "other"}
+{"text": "what temp should I cook pork to", "label": "other"}
+{"text": "Elon Musk bought twitter in 2022", "label": "other"}
+{"text": "i'm a bigger fan of the books than the movies", "label": "preference"}
+{"text": "stop calling me buddy", "label": "rule"}
+{"text": "we've got three cats and a very confused dog", "label": "fact"}
+{"text": "we visited the Grand Canyon over the long weekend", "label": "event"}
+{"text": "always prefer functional components in React", "label": "rule"}
+{"text": "mi hermano vive en Houston", "label": "fact"}
+{"text": "bombed my interview today lol", "label": "event"}
+{"text": "we're doing a family photo shoot on sunday", "label": "event"}
+{"text": "draft a text to my wife saying I'll be late", "label": "other"}
+{"text": "i walk the dog twice a day", "label": "fact"}
+{"text": "why did you say that", "label": "other"}
+{"text": "I'm presenting to the board on Thursday", "label": "event"}
+{"text": "keep in mind my team does code review on tuesdays", "label": "remember"}
+{"text": "my brother lives in tacoma", "label": "fact"}
+{"text": "i'm not much of a sweets person", "label": "preference"}
+{"text": "the kids are 9 and 12 now, not 8 and 11", "label": "update"}
+{"text": "that was actually pretty good", "label": "other"}
+{"text": "I'm the primary caregiver for my mom.", "label": "fact"}
+{"text": "note this down: my locker at work is B12", "label": "remember"}
+{"text": "somos cinco en la familia", "label": "fact"}
+{"text": "never auto translate my messages", "label": "rule"}
+{"text": "save the following: staging url is staging.myapp.dev", "label": "remember"}
+{"text": "Taylor Swift's dad was a stockbroker apparently", "label": "other"}
+{"text": "si tuviera un gato le pondría Michi", "label": "other"}
+{"text": "I'm not a fan of group chats", "label": "preference"}
+{"text": "i'm self employed", "label": "fact"}
+{"text": "We keep a small vegetable garden.", "label": "fact"}
+{"text": "change of plans, we're driving instead of flying", "label": "update"}
+{"text": "we have solar panels on the house", "label": "fact"}
+{"text": "i'm all about the outdoors", "label": "preference"}
+{"text": "i'm a manager now, not an IC anymore", "label": "update"}
+{"text": "oye remember cuando hicimos ese script de python? lo necesito otra vez", "label": "other"}
+{"text": "how do I keep guacamole from turning brown", "label": "other"}
+{"text": "no wait, the party is at my brother's place, not mine", "label": "update"}
+{"text": "how often should I bathe a dog", "label": "other"}
+{"text": "i had a call with the recruiter from Google this morning", "label": "event"}
+{"text": "been really into rock climbing at the gym lately", "label": "preference"}
+{"text": "how do I keep squirrels out of my garden", "label": "other"}
+{"text": "I work in HR", "label": "fact"}
+{"text": "for this one just give me the number", "label": "other"}
+{"text": "i had a panic attack at work earlier", "label": "event"}
+{"text": "can you help me pick a paint color for a nursery", "label": "other"}
+{"text": "i'm going to the Lakers game tonight", "label": "event"}
+{"text": "when is the next full moon", "label": "other"}
+{"text": "i deployed the new auth service this afternoon", "label": "event"}
+{"text": "I have a stammer", "label": "fact"}
+{"text": "Please note that my son's pediatrician is Dr. Alvarez.", "label": "remember"}
+{"text": "guárdame esto porfa: la contraseña del wifi de mi mamá es girasol22", "label": "remember"}
+{"text": "I'm a fan of brutalist architecture", "label": "preference"}
+{"text": "I'm debating whether to buy a house or keep renting", "label": "other"}
+{"text": "la verdad prefiero el café de olla", "label": "preference"}
+{"text": "I really dislike the taste of licorice", "label": "preference"}
+{"text": "my daughter scored her first goal today", "label": "event"}
+{"text": "how do I get gum out of carpet", "label": "other"}
+{"text": "I'm a big guy, 6'5 and 260", "label": "fact"}
+{"text": "always tell me the downside too", "label": "rule"}
+{"text": "I'm getting my eyes checked next tuesday", "label": "event"}
+{"text": "try again", "label": "other"}
+{"text": "always assume two servings unless I say", "label": "rule"}
+{"text": "i got two kids and a step kid, all boys lol", "label": "fact"}
+{"text": "holy shit that worked", "label": "other"}
+{"text": "dont apologize so much its annoying", "label": "rule"}
+{"text": "in all future chats please assume i have kids under 5", "label": "rule"}
+{"text": "i started learning piano a couple weeks ago", "label": "event"}
+{"text": "i'm an army brat, moved like 9 times as a kid", "label": "fact"}
+{"text": "i'd like you to always respond like a pirate going forward", "label": "rule"}
+{"text": "I'm really into fermentation, kimchi, kombucha, all that", "label": "preference"}
+{"text": "just pulled an all nighter finishing the grant proposal", "label": "event"}
+{"text": "háblame en inglés aunque yo te escriba en español", "label": "rule"}
+{"text": "mental note for you: our HOA meeting is the first tuesday of the month", "label": "remember"}
+{"text": "do you remember what we talked about yesterday?", "label": "other"}
+{"text": "best way to get rid of fruit flies?", "label": "other"}
+{"text": "just accepted the offer!!", "label": "event"}
+{"text": "my husband is a firefighter", "label": "fact"}
+{"text": "my grandma is 94", "label": "fact"}
+{"text": "we planted tomatoes this afternoon", "label": "event"}
+{"text": "apenas regresé del hospital con mi papá", "label": "event"}
+{"text": "I own a small bakery", "label": "fact"}
+{"text": "my mom and I made tamales all day yesterday, estoy muerta", "label": "event"}
+{"text": "just put an offer in on a house", "label": "event"}
+{"text": "i suffer from migraines", "label": "fact"}
+{"text": "ok so last night my neighbor, the one with the loud truck, finally came over and apologized", "label": "event"}
+{"text": "I've never learned to swim", "label": "fact"}
+{"text": "my dad lives in a nursing home", "label": "fact"}
+{"text": "remember my wife's ring size is 6", "label": "remember"}
+{"text": "i'm volunteering at the food bank on saturday", "label": "event"}
+{"text": "give me a window seat over an aisle any day", "label": "preference"}
+{"text": "i'm going to a wedding in Savannah in may", "label": "event"}
+{"text": "no that's not it", "label": "other"}
+{"text": "note to self via you: the spare key is under the blue pot", "label": "remember"}
+{"text": "how do I set up a monorepo with turborepo", "label": "other"}
+{"text": "keep in mind for later that the kids go to their dad's every other weekend", "label": "remember"}
+{"text": "I wonder if I should go back to school", "label": "other"}
+{"text": "what's healthier, brown or white rice", "label": "other"}
+{"text": "how do I deploy to vercel", "label": "other"}
+{"text": "we rent a house in the suburbs", "label": "fact"}
+{"text": "I've got a bad lower back", "label": "fact"}
+{"text": "I'm a big brother to three little sisters", "label": "fact"}
+{"text": "i'm a coffee snob tbh", "label": "preference"}
+{"text": "I've had asthma since I was a kid", "label": "fact"}
+{"text": "I'd rather have a small wedding than a big one", "label": "preference"}
+{"text": "huh, I didn't know that", "label": "other"}
+{"text": "finally fixed that memory leak", "label": "event"}
+{"text": "i actually prefer tea now, i know i said coffee before", "label": "update"}
+{"text": "I'm not a fan of slack huddles", "label": "preference"}
+{"text": "I hate the taste of artificial sweeteners", "label": "preference"}
+{"text": "just for this answer, skip the code comments", "label": "other"}
+{"text": "how do I childproof the kitchen", "label": "other"}
+{"text": "my wife always makes pancakes on saturdays", "label": "fact"}
+{"text": "so ok yesterday i was driving home from work right and this guy cuts me off and i swerve and hit the curb and now i need a new tire", "label": "event"}
+{"text": "i'm a substitute teacher", "label": "fact"}
+{"text": "what's a good hotel near the Seattle airport", "label": "other"}
+{"text": "my husband's not unemployed anymore, he started at the hospital", "label": "update"}
+{"text": "i'm a huge nerd for space stuff", "label": "preference"}
+{"text": "I've never owned a car", "label": "fact"}
+{"text": "should I use postgres or mongo for this", "label": "other"}
+{"text": "is graphql worth it for a small app", "label": "other"}
+{"text": "I love a really strong IPA", "label": "preference"}
+{"text": "just got my first paycheck from the new job", "label": "event"}
+{"text": "lol you're funny", "label": "other"}
+{"text": "we're celebrating our 10 year anniversary in Napa next month", "label": "event"}
+{"text": "mayo is the worst condiment", "label": "preference"}
+{"text": "who's the best guitarist of all time", "label": "other"}
+{"text": "ok perfecto gracias", "label": "other"}
+{"text": "my roommate works from home too", "label": "fact"}
+{"text": "we live about an hour from the coast", "label": "fact"}
+{"text": "translate this to French please", "label": "other"}
+{"text": "my brother and I don't talk", "label": "fact"}
+{"text": "just had a really rough call with my dad", "label": "event"}
+{"text": "if my kid were older I'd let him walk to school", "label": "other"}
+{"text": "I love a good spreadsheet budget", "label": "preference"}
+{"text": "the band broke up so i'm not playing gigs anymore", "label": "update"}
+{"text": "tell me a fun fact", "label": "other"}
+{"text": "not sure if I should take the job offer or not", "label": "other"}
+{"text": "we got rid of the minivan", "label": "update"}
+{"text": "tengo tres hijos", "label": "fact"}
+{"text": "we have a pool in the backyard", "label": "fact"}
+{"text": "from now on talk to me in spanglish", "label": "rule"}
+{"text": "read this back to me", "label": "other"}
+{"text": "i'm in recovery", "label": "fact"}
+{"text": "I really dig synthwave", "label": "preference"}
+{"text": "the new couch got delivered today", "label": "event"}
+{"text": "i'm Jewish", "label": "fact"}
+{"text": "my brother is a pilot for Southwest", "label": "fact"}
+{"text": "I am currently a sophomore studying biology.", "label": "fact"}
+{"text": "My father-in-law is a retired dentist.", "label": "fact"}
+{"text": "I'm taking a sabbatical starting in January", "label": "event"}
+{"text": "I'm crazy about pickleball right now", "label": "preference"}
+{"text": "what do you think", "label": "other"}
+{"text": "my wife's name is Ana with one n, not Anna", "label": "update"}
+{"text": "i have a scar on my chin from a bike crash", "label": "fact"}
+{"text": "i hate when apps send me notifications", "label": "preference"}
+{"text": "ok cool", "label": "other"}
+{"text": "how do I get rid of ants", "label": "other"}
+{"text": "dont use the word delve ever again", "label": "rule"}
+{"text": "can I freeze cooked rice", "label": "other"}
+{"text": "i really enjoy debugging weird bugs, it's like a puzzle", "label": "preference"}
+{"text": "went to urgent care with the baby, ear infection again", "label": "event"}
+{"text": "no unsolicited advice please, ever", "label": "rule"}
+{"text": "I've been a vegan for ten years", "label": "fact"}
+{"text": "can you remember my sister's birthday is april 9th", "label": "remember"}
+{"text": "I'm in my second year of law school", "label": "fact"}
+{"text": "honestly so done with winter", "label": "preference"}
+{"text": "I was wondering if you could help me plan a birthday party", "label": "other"}
+{"text": "I hate it when movies are over two hours", "label": "preference"}
+{"text": "remember that i'm left handed it matters for the guitar stuff", "label": "remember"}
+{"text": "my therapist is great", "label": "fact"}
+{"text": "I like documentaries more than fiction", "label": "preference"}
+{"text": "my favorite season is fall", "label": "preference"}
+{"text": "we live in a two bedroom apartment", "label": "fact"}
+{"text": "my car got towed last night ugh", "label": "event"}
+{"text": "just finished paying off my student loans!!!", "label": "event"}
+{"text": "the vet said Pickle is a beagle mix not purebred", "label": "update"}
+{"text": "we renamed the project from Atlas to Compass", "label": "update"}
+{"text": "I cut my hair really short yesterday", "label": "event"}
+{"text": "ok i'm gonna tell you something and i need you to actually remember it, my ex's name is Kyle and i never want him mentioned in drafts", "label": "remember"}
+{"text": "the economy is a mess right now", "label": "other"}
+{"text": "i prefer cats honestly, dogs are too needy", "label": "preference"}
+{"text": "what should I pack for a week in Costa Rica", "label": "other"}
+{"text": "I'm a huge Formula 1 fan", "label": "preference"}
+{"text": "quick question, how many tablespoons in a cup", "label": "other"}
+{"text": "always write in english even if I write in spanish, mi español no es tan bueno", "label": "rule"}
+{"text": "just got home from a 12 hour shift", "label": "event"}
+{"text": "is 98.9 a fever?", "label": "other"}
+{"text": "i'm 6 months pregnant", "label": "fact"}
+{"text": "just bought a used Tacoma off craigslist", "label": "event"}
+{"text": "going forward, flag anything that might cost me money", "label": "rule"}
+{"text": "went to a Diamondbacks game with my dad last night", "label": "event"}
+{"text": "remember i drive stick", "label": "remember"}
+{"text": "basically my whole family is in Texas and i'm the only one out here in California", "label": "fact"}
+{"text": "dont give me sports scores unless i ask for them specifically", "label": "rule"}
+{"text": "can you proofread this", "label": "other"}
+{"text": "how often should I water a cactus", "label": "other"}
+{"text": "for now just give me the outline", "label": "other"}
+{"text": "me encantan las telenovelas viejitas lol", "label": "preference"}
+{"text": "i'm a type A personality for sure", "label": "fact"}
+{"text": "is there a library for parsing dates in rust", "label": "other"}
+{"text": "can u remember that my kid's school lets out at 2:15 on wednesdays", "label": "remember"}
+{"text": "I'm doing a juice cleanse starting tomorrow", "label": "event"}
+{"text": "i keep kosher", "label": "fact"}
+{"text": "write a bash script that renames all jpgs in a folder", "label": "other"}
+{"text": "I'm not into sports at all", "label": "preference"}
+{"text": "i have three step kids", "label": "fact"}
+{"text": "not sure if I want to go to the party", "label": "other"}
+{"text": "tabs over spaces, always have been", "label": "preference"}
+{"text": "why does my cat throw up so much", "label": "other"}
+{"text": "we finally put up the christmas lights", "label": "event"}
+{"text": "went to my first AA meeting last night", "label": "event"}
+{"text": "I love early mornings when the house is quiet", "label": "preference"}
+{"text": "finally finished the deck", "label": "event"}
+{"text": "i'm taking my dad to his chemo appointment tomorrow", "label": "event"}
+{"text": "my best friend lives in London", "label": "fact"}
+{"text": "is it bad to drink coffee on an empty stomach", "label": "other"}
+{"text": "i don't take the metformin anymore, doctor took me off it", "label": "update"}
+{"text": "one more time but funnier", "label": "other"}
+{"text": "i have a fake tooth in front", "label": "fact"}
+{"text": "every answer about my health should include when to see a doctor", "label": "rule"}
+{"text": "I think remote work is here to stay", "label": "other"}
+{"text": "anyway", "label": "other"}
+{"text": "i love bluegrass", "label": "preference"}
+{"text": "help me write a cover letter for a UX job", "label": "other"}
+{"text": "i love going to the swap meet on sundays, it's my thing", "label": "preference"}
+{"text": "got called for jury duty next month", "label": "event"}
+{"text": "I was wondering whether you can read pdfs", "label": "other"}
+{"text": "add a header to that", "label": "other"}
+{"text": "my boss quit today out of nowhere", "label": "event"}
+{"text": "you're kinda dumb today", "label": "other"}
+{"text": "can you remember the name of the wine we liked, it was a 2018 malbec from Catena", "label": "remember"}
+{"text": "Please retain this for later: my W-2 employer ID is on the second page.", "label": "remember"}
+{"text": "cambio de planes, la fiesta es el domingo", "label": "update"}
+{"text": "should I pay off debt or invest", "label": "other"}
+{"text": "what does this error mean: undefined is not a function", "label": "other"}
+{"text": "please always use semantic versioning in changelogs", "label": "rule"}
+{"text": "i stopped drinking coffee a few months ago", "label": "update"}
+{"text": "what's the best guitar for a beginner", "label": "other"}
+{"text": "just got my second tattoo", "label": "event"}
+{"text": "i really prefer texting over phone calls", "label": "preference"}
+{"text": "my wife always does the taxes", "label": "fact"}
+{"text": "can you file away that my blood type is O negative", "label": "remember"}
+{"text": "how do I back up my phone", "label": "other"}
+{"text": "i'm a Catholic", "label": "fact"}
+{"text": "I want every commit message to start with the ticket number from now on", "label": "rule"}
+{"text": "i'm not crazy about IKEA furniture", "label": "preference"}
+{"text": "i'm going to my 20 year high school reunion in october", "label": "event"}
+{"text": "I'm a big fan of 90s hip hop", "label": "preference"}
+{"text": "every time i say tldr give me a one line summary", "label": "rule"}
+{"text": "what did I say earlier about the deadline?", "label": "other"}
+{"text": "always ask before deleting files", "label": "rule"}
+{"text": "I'm a teacher at a middle school", "label": "fact"}
+{"text": "my rent went up to 1850", "label": "update"}
+{"text": "oops i meant my wife's birthday is the 14th, not the 4th", "label": "update"}
+{"text": "i'm not doing the keto thing anymore", "label": "update"}
+{"text": "never use emojis when you talk to me", "label": "rule"}
+{"text": "just finished assembling the ikea bookshelf after three hours", "label": "event"}
+{"text": "dude remember my fantasy team is called the Dumpster Fires", "label": "remember"}
+{"text": "i'm a union electrician", "label": "fact"}
+{"text": "log this for later, the sprinklers run at 5am", "label": "remember"}
+{"text": "i spent like four hours debugging a typo today", "label": "event"}
+{"text": "working out at night is way better for me than mornings", "label": "preference"}
+{"text": "how do I renew my passport", "label": "other"}
+{"text": "how do I revert the last commit", "label": "other"}
+{"text": "what's a good movie for my parents' anniversary night", "label": "other"}
+{"text": "never use the phrase as an AI", "label": "rule"}
+{"text": "my grandpa was a coal miner", "label": "fact"}
+{"text": "forget it", "label": "other"}
+{"text": "please remember that my daughter's teacher is Ms. Kowalski", "label": "remember"}
+{"text": "how do I get a mortgage pre approval", "label": "other"}
+{"text": "the baby is a girl, not a boy like we thought", "label": "update"}
+{"text": "dont explain basic stuff to me, assume im a senior engineer", "label": "rule"}
+{"text": "my kid's teacher changed, it's Mr. Ruiz now", "label": "update"}
+{"text": "i am a manager of eight people", "label": "fact"}
+{"text": "my cousin and I are super close", "label": "fact"}
+{"text": "how do I stop snoring", "label": "other"}
+{"text": "we've been in this house for 20 years", "label": "fact"}
+{"text": "why is my check engine light on", "label": "other"}
+{"text": "best christmas movies of all time?", "label": "other"}
+{"text": "whenever you're about to guess, tell me it's a guess", "label": "rule"}
+{"text": "we keep chickens in the backyard", "label": "fact"}
+{"text": "I own a duplex and rent out the other half", "label": "fact"}
+{"text": "hey save that my passport expires in 2029", "label": "remember"}
+{"text": "always add alt text to images in my blog posts", "label": "rule"}
+{"text": "write a regex that matches email addresses", "label": "other"}
+{"text": "can you help me name this variable", "label": "other"}
+{"text": "please remember i've got a bad knee so no running workouts", "label": "remember"}
+{"text": "what's a good chore chart for kids", "label": "other"}
+{"text": "de ahora en adelante contéstame en español", "label": "rule"}
+{"text": "never assume my gender", "label": "rule"}
+{"text": "compare these two laptops for me", "label": "other"}
+{"text": "i'm into watercolor painting lately", "label": "preference"}
+{"text": "we got our flu shots at walgreens", "label": "event"}
+{"text": "my grandparents raised me", "label": "fact"}
+{"text": "React hooks are my jam", "label": "preference"}
+{"text": "my grandma always makes tamales at christmas", "label": "fact"}
+{"text": "when does daylight savings end", "label": "other"}
+{"text": "never touch the lockfile unless I tell you to", "label": "rule"}
+{"text": "ok so random but my mom, who's like 70 and still works full time, does all the gardening at our place", "label": "fact"}
+{"text": "if I were you I'd just quit", "label": "other"}
+{"text": "just remember my shoe size is 9 ok", "label": "remember"}
+{"text": "I have a severe shellfish allergy", "label": "fact"}
+{"text": "my brother's coming to stay with us for a month starting friday", "label": "event"}
+{"text": "my wife started her residency this week", "label": "event"}
+{"text": "i got stung by a scorpion in the garage lol", "label": "event"}
+{"text": "cómo se dice dumpling en español", "label": "other"}
+{"text": "what's wrong with this sql query", "label": "other"}
+{"text": "whenever you draft a text to my wife, keep it sweet but short", "label": "rule"}
+{"text": "I'm thinking about maybe getting a cat, idk", "label": "other"}
+{"text": "what would you do if you were me", "label": "other"}
+{"text": "hey remember that list of baby names you made? can I see it again", "label": "other"}
+{"text": "i play the cello", "label": "fact"}
+{"text": "roleplay as a job interviewer", "label": "other"}
+{"text": "my best friend is my coworker", "label": "fact"}
+{"text": "the president's dog bit someone again lol", "label": "other"}
+{"text": "i'm a dual citizen, US and Ireland", "label": "fact"}
+{"text": "save this in memory: the cabin wifi password is lakelife2024", "label": "remember"}
+{"text": "you keep getting this wrong", "label": "other"}
+{"text": "el mes que viene vamos a Puerto Vallarta", "label": "event"}
+{"text": "good morning!", "label": "other"}
+{"text": "this weather is wild", "label": "other"}
+{"text": "LeBron has four kids I think", "label": "other"}
+{"text": "ya no vivo en Phoenix, me mudé a Tucson", "label": "update"}
+{"text": "are you sure", "label": "other"}
+{"text": "default to celsius please", "label": "rule"}
+{"text": "i hate wearing ties", "label": "preference"}
+{"text": "my dad always texts me the weather in the morning", "label": "fact"}
+{"text": "appreciate it", "label": "other"}
+{"text": "make this function more readable", "label": "other"}
+{"text": "keep it PG with me, no swearing in your replies", "label": "rule"}
+{"text": "how do I beat the final boss in hollow knight", "label": "other"}
+{"text": "no me gusta nada el frío", "label": "preference"}
+{"text": "can you remember that the AC filter is 20x25x1", "label": "remember"}
+{"text": "im flying out to see my mom in Ohio on the 22nd", "label": "event"}
+{"text": "we're touring colleges with my oldest next week", "label": "event"}
+{"text": "i took a pregnancy test this morning", "label": "event"}
+{"text": "the new manager is Tom, Lisa left", "label": "update"}
+{"text": "i'm taking the kids to disneyland next month", "label": "event"}
+{"text": "stop recommending therapy every time i vent", "label": "rule"}
+{"text": "we ended up going with the gray couch instead of the green one", "label": "update"}
+{"text": "the oscars are tonight right?", "label": "other"}
+{"text": "can you stop using em dashes in everything", "label": "rule"}
+{"text": "I have a pet tarantula named Gerald", "label": "fact"}
+{"text": "when you're unsure, say so up front from now on", "label": "rule"}
+{"text": "scratch that, the meeting got moved to thursday", "label": "update"}
+{"text": "I was wondering if it's too late to plant tomatoes", "label": "other"}
+{"text": "just cleaned out my inbox to zero for the first time in years", "label": "event"}
+{"text": "i'm getting my teeth cleaned on the 9th", "label": "event"}
+{"text": "save that i prefer window seats on flights", "label": "remember"}
+{"text": "my email changed, it's the gmail one now", "label": "update"}
+{"text": "from now on assume I'm on a Mac", "label": "rule"}
+{"text": "I can't get enough of mango", "label": "preference"}
+{"text": "how do I learn to read sheet music", "label": "other"}
+{"text": "stop asking me if I want more detail", "label": "rule"}
+{"text": "no se te olvide que mi suegra llega el viernes, apúntalo", "label": "remember"}
+{"text": "did you see the news about the earthquake in japan", "label": "other"}
+{"text": "i'd rather stay home on new year's than go out", "label": "preference"}
+{"text": "i'm into journaling lately, it helps", "label": "preference"}
+{"text": "wat time does costco close", "label": "other"}
+{"text": "I have celiac", "label": "fact"}
+{"text": "why is my wifi so slow", "label": "other"}
+{"text": "the guy who founded Patagonia gave the company away", "label": "other"}
+{"text": "remember i told you my mom's name is Carol, use that", "label": "remember"}
+{"text": "save this for next time: I wear a size 10.5 in running shoes", "label": "remember"}
+{"text": "please only use free tools when you suggest software", "label": "rule"}
+{"text": "la semana pasada nos mudamos a la casa nueva", "label": "event"}
+{"text": "how do I squash commits", "label": "other"}
+{"text": "i'm interviewing a nanny tomorrow", "label": "event"}
+{"text": "I'm an elementary school librarian", "label": "fact"}
+{"text": "wait no, i told you the wrong address, it's 1420 not 1240", "label": "update"}
+{"text": "format that as json please", "label": "other"}
+{"text": "how much should I tip on a 80 dollar dinner", "label": "other"}
+{"text": "corrección, mi hija tiene 8 años no 7", "label": "update"}
+{"text": "I wrecked my bike at the skatepark this weekend", "label": "event"}
+{"text": "mom's surgery got moved up to monday", "label": "update"}
+{"text": "remember that i already told you my budget is like 400 bucks max", "label": "remember"}
+{"text": "help me write a eulogy", "label": "other"}
+{"text": "remember this pls, mi esposo trabaja de noche", "label": "remember"}
+{"text": "just recorded my first podcast episode", "label": "event"}
+{"text": "I don't eat meat anymore, went pescatarian", "label": "update"}
+{"text": "I live with my parents", "label": "fact"}
+{"text": "dont use any for types ever in my ts code", "label": "rule"}
+{"text": "my ex has the kids on weekends now, not weekdays", "label": "update"}
+{"text": "the repo got renamed to web-client", "label": "update"}
+{"text": "mi esposo es de Guatemala", "label": "fact"}
+{"text": "recuerda que mi hermana se llama Lucía", "label": "remember"}
+{"text": "soy muy fan del fútbol, sobre todo del América", "label": "preference"}
+{"text": "just found out my sister is pregnant", "label": "event"}
+{"text": "I'm not into reggaeton, sorry", "label": "preference"}
+{"text": "remember my coffee order, oat milk cortado", "label": "remember"}
+{"text": "I think AI art is kinda soulless", "label": "other"}
+{"text": "can you make that sound less needy", "label": "other"}
+{"text": "do you have feelings", "label": "other"}
+{"text": "loud bars aren't my thing", "label": "preference"}
+{"text": "el lunes empiezo mi nuevo trabajo", "label": "event"}
+{"text": "mi papá es mecánico", "label": "fact"}
+{"text": "i'm a big fan of tabletop rpgs", "label": "preference"}
+{"text": "my mom used to say never go to bed angry, do you agree", "label": "other"}
+{"text": "whenever I say recap, list what we decided", "label": "rule"}
+{"text": "hey for real stop using the word honestly in every reply", "label": "rule"}
+{"text": "remember that time we spent an hour on the css grid thing lol", "label": "other"}
+{"text": "from now on just say no if you dont know instead of guessing", "label": "rule"}
+{"text": "treat everything I say in caps as urgent from now on", "label": "rule"}
+{"text": "always suggest the cheapest option first", "label": "rule"}
+{"text": "my wife said, and I quote, you never listen, which is rude but fair", "label": "other"}
+{"text": "give me a recipe that uses up spinach", "label": "other"}
+{"text": "always answer in metric units from now on", "label": "rule"}
+{"text": "scratch the part about the budget, we got the bonus", "label": "update"}
+{"text": "we're repainting the kitchen this weekend", "label": "event"}
+{"text": "fresh tortillas are the best thing on earth", "label": "preference"}
+{"text": "I work night shifts at the warehouse", "label": "fact"}
+{"text": "why are you so polite", "label": "other"}
+{"text": "I prefer hardwood floors to carpet", "label": "preference"}
+{"text": "what's a good down payment", "label": "other"}
+{"text": "my wife always falls asleep during movies", "label": "fact"}
+{"text": "you're being way too wordy", "label": "other"}
+{"text": "for this email, keep it formal", "label": "other"}
+{"text": "inflation is killing everyone", "label": "other"}
+{"text": "how do I get a real ID", "label": "other"}
+{"text": "i no longer work remotely, back in the office 4 days", "label": "update"}
+{"text": "I have tinnitus", "label": "fact"}
+{"text": "had a huge fight with my roommate this morning", "label": "event"}
+{"text": "Bill Gates' kids don't get his fortune I heard", "label": "other"}
+{"text": "just migrated the database, holding my breath", "label": "event"}
+{"text": "remember i'm 6'2 when you suggest bikes", "label": "remember"}
+{"text": "what questions should I ask at the end of an interview", "label": "other"}
+{"text": "i have a heart murmur", "label": "fact"}
+{"text": "me gusta mucho la música de banda", "label": "preference"}
+{"text": "I'm babysitting my nieces all day saturday", "label": "event"}
+{"text": "can you double check that", "label": "other"}
+{"text": "I got my citizenship last year", "label": "event"}
+{"text": "whatever works", "label": "other"}
+{"text": "remember my partner is allergic to shellfish", "label": "remember"}
+{"text": "I've never left the country", "label": "fact"}
+{"text": "is that a good idea", "label": "other"}
+{"text": "i got bit by the neighbor's dog yesterday", "label": "event"}
+{"text": "we're going to see the eclipse in Texas", "label": "event"}
+{"text": "the beach is overrated to me", "label": "preference"}
+{"text": "escribe un correo a la escuela de mi hija diciendo que va a faltar", "label": "other"}
+{"text": "finally got the crib assembled", "label": "event"}
+{"text": "i'm into woodworking", "label": "preference"}
+{"text": "I hate the sound of leaf blowers", "label": "preference"}
+{"text": "I'm the only woman on my engineering team", "label": "fact"}
+{"text": "I wear glasses", "label": "fact"}
+{"text": "are you better than gemini", "label": "other"}
+{"text": "no me hables de usted, háblame de tú siempre", "label": "rule"}
+{"text": "how many days until christmas", "label": "other"}
+{"text": "Messi moved to Miami didn't he", "label": "other"}
+{"text": "I'm a pharmacist", "label": "fact"}
+{"text": "my kids go to a bilingual school", "label": "fact"}
+{"text": "everyone at my company is burned out, is that normal?", "label": "other"}
+{"text": "what have I told you about my family?", "label": "other"}
+{"text": "save that my favorite pizza place is Sal's on 5th", "label": "remember"}
+{"text": "I might take a pottery class at some point", "label": "other"}
+{"text": "we broke up so you can forget the stuff about my girlfriend", "label": "update"}
+{"text": "how do I train a puppy not to bite", "label": "other"}
+{"text": "my family is Filipino", "label": "fact"}
+{"text": "we closed on the house yesterday!!", "label": "event"}
+{"text": "Could you make a note that my landlord's name is Gary?", "label": "remember"}
+{"text": "my wife is a pilot", "label": "fact"}
+{"text": "whenever I paste an error just give me the fix, no explanation", "label": "rule"}
+{"text": "I enjoy long hikes more than beach days", "label": "preference"}
+{"text": "I never eat breakfast", "label": "fact"}
+{"text": "I serve on the board of a local nonprofit.", "label": "fact"}
+{"text": "I love Taylor Swift, no shame", "label": "preference"}
+{"text": "the kids start school on august 7", "label": "event"}
+{"text": "so yeah", "label": "other"}
+{"text": "my number changed, new one ends in 4471", "label": "update"}
+{"text": "I gave a eulogy at my uncle's funeral yesterday", "label": "event"}
+{"text": "how do people usually split rent with roommates", "label": "other"}
+{"text": "i do the dishes every night, it's my job in the house", "label": "fact"}
+{"text": "we had the neighbors over for carne asada last night", "label": "event"}
+{"text": "yo remember my gym locker combo is 12 34 06", "label": "remember"}
+{"text": "I like to keep my desk super clean", "label": "preference"}
+{"text": "can you hold onto this for me, the router admin password is on a sticker under the router", "label": "remember"}
+{"text": "I've got sleep apnea", "label": "fact"}
+{"text": "we adopted a kitten on saturday", "label": "event"}
+{"text": "my suegra lives with us and she only speaks Spanish", "label": "fact"}
+{"text": "the move is happening in july now not june", "label": "update"}
+{"text": "how do you get a toddler to sleep through the night", "label": "other"}
+{"text": "remember that the leaky faucet is the upstairs one", "label": "remember"}
+{"text": "can you browse the internet", "label": "other"}
+{"text": "i love thrift shopping", "label": "preference"}
+{"text": "the dog passed away last week, so we don't have a dog anymore", "label": "update"}
+{"text": "what's a good switch game for kids", "label": "other"}
+{"text": "can u explian recursion like im 5", "label": "other"}
+{"text": "never send me more than five options", "label": "rule"}
+{"text": "stop with the disclaimers, i know you're not a doctor", "label": "rule"}
+{"text": "nevermind", "label": "other"}
+{"text": "sorry earlier i said gluten free but it's dairy free i need", "label": "update"}
+{"text": "the kids and i went to the quince de mi sobrina last night, it was a lot", "label": "event"}
+{"text": "I've worked at the same company for 15 years", "label": "fact"}
+{"text": "i'm doing my first triathlon in august", "label": "event"}
+{"text": "i have a 3 year old golden named Biscuit", "label": "fact"}
+{"text": "from now on lowercase everything you send me lol", "label": "rule"}
+{"text": "wait what", "label": "other"}
+{"text": "we finally switched the kids to one nap a day", "label": "event"}
+{"text": "can you fix this regex for me", "label": "other"}
+{"text": "i'm doing a code freeze on friday before the launch", "label": "event"}
+{"text": "best plants for low light", "label": "other"}
+{"text": "the trip got cut to four days", "label": "update"}
+{"text": "My son was born premature.", "label": "fact"}
+{"text": "my sister came out to the family last night", "label": "event"}
+{"text": "what's the score of the dodgers game", "label": "other"}
+{"text": "source?", "label": "other"}
+{"text": "remember how we set up the docker thing last time? I need to do it again", "label": "other"}
+{"text": "why is my python script so slow", "label": "other"}
+{"text": "write a slack message telling my team the release is delayed", "label": "other"}
+{"text": "our dog has hip dysplasia", "label": "fact"}
+{"text": "dont @ anyone in github comments you write for me", "label": "rule"}
+{"text": "use a dark color scheme for any html you make me from now on", "label": "rule"}
+{"text": "toma nota, mi doctor se llama Dr. Medina", "label": "remember"}
+{"text": "yes", "label": "other"}
+{"text": "just got my first rejection letter from a literary agent", "label": "event"}
+{"text": "remember that im usually only free after 6", "label": "remember"}
+{"text": "escríbeme un mensaje para mi jefe", "label": "other"}
+{"text": "my boss is super micromanagey", "label": "fact"}
+{"text": "i'm kinda obsessed with mechanical keyboards", "label": "preference"}
+{"text": "we toured three daycares this week", "label": "event"}
+{"text": "quit with the cheerleading, just tell me if its good or bad", "label": "rule"}
+{"text": "remember the poem you wrote me about my cat? write another one like it", "label": "other"}
+{"text": "the kids and i built a fort in the living room today", "label": "event"}
+{"text": "I re-did the whole CI pipeline today", "label": "event"}
+{"text": "the house sale fell through", "label": "update"}
+{"text": "we're driving up to Flagstaff this weekend", "label": "event"}
+{"text": "find me a dentist that takes delta dental", "label": "other"}
+{"text": "how did the suns do last night", "label": "other"}
+{"text": "can you look up urgent care hours near me", "label": "other"}
+{"text": "we went to my cousin's quinceañera on saturday", "label": "event"}
+{"text": "my therapist says I should journal more, what do you think?", "label": "other"}
+{"text": "someone on reddit said I should always use a VPN, is that true", "label": "other"}
+{"text": "i only have one kidney", "label": "fact"}
+{"text": "i'm big into hot sauce collecting", "label": "preference"}
+{"text": "damn", "label": "other"}
+{"text": "we lost power for like six hours last night", "label": "event"}
+{"text": "how do I add dark mode to my site", "label": "other"}
+{"text": "how do I center a div", "label": "other"}
+{"text": "dont let me forget that the car registration is due in march, remember it for me", "label": "remember"}
+{"text": "let's play 20 questions", "label": "other"}
+{"text": "can you plan a 3 day trip to Chicago", "label": "other"}
+{"text": "whenever you suggest workouts keep them under 30 min", "label": "rule"}
+{"text": "I'm into gardening, especially succulents", "label": "preference"}
+{"text": "Ryan Reynolds is from Vancouver", "label": "other"}
+{"text": "my son plays travel baseball", "label": "fact"}
+{"text": "spell necessary", "label": "other"}
+{"text": "what's the difference between a condo and a townhouse", "label": "other"}
+{"text": "Me and the kids are heading to the lake tomorrow.", "label": "event"}
+{"text": "just merged my first open source PR", "label": "event"}
+{"text": "ok so before i forget can you remember that the electrician said the breaker on the left is the kitchen one", "label": "remember"}
+{"text": "what supplies do I need to start painting", "label": "other"}
+{"text": "i'm not training for the marathon anymore, hurt my hip", "label": "update"}
+{"text": "always run the linter before committing", "label": "rule"}
+{"text": "I can't stand country music", "label": "preference"}
+{"text": "i'm partial to sci fi over fantasy", "label": "preference"}
+{"text": "the twins are in separate classes now", "label": "update"}
+{"text": "I'm getting married on June 14th", "label": "event"}
+{"text": "remember that my mom only speaks spanish so drafts to her need to be in spanish", "label": "remember"}
+{"text": "I love the smell of rain", "label": "preference"}
+{"text": "i love pan dulce but conchas are the best", "label": "preference"}
+{"text": "odio el tráfico de la ciudad", "label": "preference"}
+{"text": "fui al doctor ayer y todo salió bien", "label": "event"}
+{"text": "my best friend Marco is my son's godfather", "label": "fact"}
+{"text": "remember this: the good coffee is in the left cabinet", "label": "remember"}
+{"text": "I'm an only child", "label": "fact"}
+{"text": "is it weird to text your ex happy birthday", "label": "other"}
+{"text": "give me three more options", "label": "other"}
+{"text": "I'm in a long distance relationship", "label": "fact"}
+{"text": "remember that when i say the house i mean the cabin in flagstaff not my actual house", "label": "remember"}
+{"text": "can you bold the important parts this time", "label": "other"}
+{"text": "I tutor kids in math on weekends", "label": "fact"}
+{"text": "my son had his first sleepover last night", "label": "event"}
+{"text": "Remember for later that the project deadline is the 30th.", "label": "remember"}
+{"text": "just this once, write it in all caps", "label": "other"}
+{"text": "i got my braces off so i can eat whatever now", "label": "update"}
+{"text": "oye can you help me with the tarea de mi hija", "label": "other"}
+{"text": "I might get bangs, thoughts?", "label": "other"}
+{"text": "how do I get a refund from amazon", "label": "other"}
+{"text": "i'm allergic to bees", "label": "fact"}
+{"text": "I prefer neutral colors in my house", "label": "preference"}
+{"text": "sure go ahead", "label": "other"}
+{"text": "I have a masters in statistics", "label": "fact"}
+{"text": "la neta no soporto el reggaeton", "label": "preference"}
+{"text": "mañana me voy a Monterrey a ver a mi familia", "label": "event"}
+{"text": "the average person moves 11 times in their life apparently", "label": "other"}
+{"text": "I have lived in Seattle for eight years.", "label": "fact"}
+{"text": "how many ounces in a pound", "label": "other"}
+{"text": "oh and the reunion isn't in may anymore, it's august", "label": "update"}
+{"text": "my son is allergic to eggs", "label": "fact"}
+{"text": "anyway so we were at my sister's place in tacoma yesterday and the dog got out and ran like three blocks before we caught him", "label": "event"}
+{"text": "coconut water tastes like sweaty socks to me", "label": "preference"}
+{"text": "make it a habit to show your reasoning before the final answer with me", "label": "rule"}
+{"text": "draft an email to my landlord about the leak", "label": "other"}
+{"text": "the new iOS update is buggy as hell", "label": "other"}
+{"text": "my office is in the garage", "label": "fact"}
+{"text": "my doctor said I should cut back on salt, how do I do that", "label": "other"}
+{"text": "I fainted at the gym this morning", "label": "event"}
+{"text": "when i say lol in a question, keep it jokey", "label": "rule"}
+{"text": "my son's not doing soccer anymore, he switched to swim", "label": "update"}
+{"text": "stop useing so many big words with me ok", "label": "rule"}
+{"text": "please remember that I don't drink alcohol", "label": "remember"}
+{"text": "me encanta caminar en las mañanas cuando está fresco", "label": "preference"}
+{"text": "spreadsheets make me happy lol", "label": "preference"}
+{"text": "update: i got the promotion so my title is senior engineer now", "label": "update"}
+{"text": "ok so like going forward whenever i ask you anything about my code can you please just read the whole file first before you start guessing at stuff", "label": "rule"}
+{"text": "oh my god finally", "label": "other"}
+{"text": "I submitted my thesis an hour ago", "label": "event"}
+{"text": "my favorite youtuber just said he's quitting, wild", "label": "other"}
+{"text": "i broke up with my boyfriend last night", "label": "event"}
+{"text": "I'm really into making cocktails at home", "label": "preference"}
+{"text": "sushi is my favorite food", "label": "preference"}
+{"text": "please don't use exclamation points with me anymore", "label": "rule"}
+{"text": "is that actually true", "label": "other"}
+{"text": "my go to comfort food is mac and cheese", "label": "preference"}
+{"text": "I've got a black belt in taekwondo", "label": "fact"}
+{"text": "ayer llevé al perro al veterinario", "label": "event"}
+{"text": "my nephew lives with us", "label": "fact"}
+{"text": "spent the whole weekend reorganizing the garage", "label": "event"}
+{"text": "mi mamá ya no vive con nosotros", "label": "update"}
+{"text": "what's playing at the movies tonight", "label": "other"}
+{"text": "cuánto cuesta un vuelo a Cancún", "label": "other"}
+{"text": "can you set a timer for 10 minutes", "label": "other"}
+{"text": "we bought plane tickets to visit my wife's family in Monterrey", "label": "event"}
+{"text": "dont suggest anything with gluten ever", "label": "rule"}
+{"text": "went to the ER last night for my ankle", "label": "event"}
+{"text": "how do I fix a running toilet", "label": "other"}
+{"text": "my bad for the long message", "label": "other"}
+{"text": "stop making lists out of everything", "label": "rule"}
+{"text": "I go to the gym monday wednesday friday", "label": "fact"}
+{"text": "i'm having my gallbladder out next month", "label": "event"}
+{"text": "we decided not to sell the house", "label": "update"}
+{"text": "my mom moved in with us, she doesn't live in Tucson anymore", "label": "update"}
+{"text": "that's not what I asked", "label": "other"}
+{"text": "ugh this is so annoying", "label": "other"}
+{"text": "close but not quite", "label": "other"}
+{"text": "ok new rule, no more than 100 words per answer unless i say long", "label": "rule"}
+{"text": "my daughter lost her first tooth last night", "label": "event"}
+{"text": "I'm obsessed with sourdough right now", "label": "preference"}
+{"text": "keep in mind I'm lactose intolerant when you suggest recipes", "label": "remember"}
+{"text": "stop checking in with me at the end", "label": "rule"}
+{"text": "I kinda want to try surfing but who knows", "label": "other"}
+{"text": "how do I get my sourdough to rise more", "label": "other"}
+{"text": "the movers come tomorrow at 8", "label": "event"}
+{"text": "act like a pirate for this message", "label": "other"}
+{"text": "I have a dentist appointment tomorrow at 3", "label": "event"}
+{"text": "i finished the course so i'm not a student anymore", "label": "update"}
+{"text": "what's a good name for a golden retriever puppy", "label": "other"}
+{"text": "the appointment's been canceled", "label": "update"}
+{"text": "our water heater died this morning", "label": "event"}
+{"text": "probably gonna skip the gym today, whatever", "label": "other"}
+{"text": "refactor this to use async await", "label": "other"}
+{"text": "it's so hot today", "label": "other"}
+{"text": "the play date got moved to saturday", "label": "update"}
+{"text": "what's the return policy at costco", "label": "other"}
+{"text": "i love when it's foggy out", "label": "preference"}
+{"text": "no es mi tío, es mi primo", "label": "update"}
+{"text": "always put the price in parentheses after any product you recommend", "label": "rule"}
+{"text": "how do I do a pull up", "label": "other"}
+{"text": "what's the best opening for beginners", "label": "other"}
+{"text": "soy diabético", "label": "fact"}
+{"text": "always write dates like 2024-03-01 in my notes", "label": "rule"}
+{"text": "turns out the flight is out of Oakland, not SFO", "label": "update"}
+{"text": "how do I change a tire", "label": "other"}
+{"text": "how long should I boil an egg", "label": "other"}
+{"text": "what's a good dessert for a potluck", "label": "other"}
+{"text": "my father in law moved back to Ohio", "label": "update"}
+{"text": "dude i just watched the finale and i'm wrecked", "label": "event"}
+{"text": "save that my therapist appointments are every other thursday", "label": "remember"}
+{"text": "we homeschool our kids", "label": "fact"}
+{"text": "forget what i said about hating sushi, i tried it again and its good", "label": "update"}
+{"text": "Please keep in mind that I work in Pacific time.", "label": "remember"}
+{"text": "my dad was in the Marines", "label": "fact"}
+{"text": "I'm considering switching to linux maybe", "label": "other"}
+{"text": "I'm taking a day off friday to go fishing", "label": "event"}
+{"text": "dad jokes are my favorite kind of humor", "label": "preference"}
+{"text": "i coach my son's soccer team", "label": "fact"}
+{"text": "I'm a night owl", "label": "fact"}
+{"text": "I got my MBA acceptance letter today.", "label": "event"}
+{"text": "I take the light rail to work", "label": "fact"}
+{"text": "I'm drawn to minimalist design", "label": "preference"}
+{"text": "sorry if this is a lot", "label": "other"}
+{"text": "dont ever round up my running times", "label": "rule"}
+{"text": "i'd rather pay more for something that lasts", "label": "preference"}
+{"text": "my son broke his arm at recess yesterday", "label": "event"}
+{"text": "who wrote pride and prejudice", "label": "other"}
+{"text": "i love the Dodgers", "label": "preference"}
+{"text": "i live in a tiny house", "label": "fact"}
+{"text": "my neighbor's kid is so loud", "label": "other"}
+{"text": "any ideas for my sister's bachelorette", "label": "other"}
+{"text": "I have a phone screen with Shopify at 2", "label": "event"}
+{"text": "ya deja de disculparte tanto", "label": "rule"}
+{"text": "i'm partial to fountain pens", "label": "preference"}
+{"text": "the deadline got pushed to next friday", "label": "update"}
+{"text": "youtube videos with sponsor reads drive me nuts", "label": "preference"}
+{"text": "how do I get into chess", "label": "other"}
+{"text": "earlier i said 3 kids, it's actually 3 grandkids", "label": "update"}
+{"text": "my daughter got into her first choice college today", "label": "event"}
+{"text": "the cashier at trader joe's was so nice today", "label": "other"}
+{"text": "me pregunto si debo cambiar de carrera", "label": "other"}
+{"text": "please never suggest uber, i only use lyft", "label": "rule"}
+{"text": "what's the capital of Mongolia", "label": "other"}
+{"text": "I work as a nurse in the NICU", "label": "fact"}
+{"text": "finally deleted instagram", "label": "event"}
+{"text": "how do I unclog a drain without chemicals", "label": "other"}
+{"text": "dont ever use the word utilize", "label": "rule"}
+{"text": "he told me always trust your gut, is that good advice?", "label": "other"}
+{"text": "I live alone with my cat", "label": "fact"}
+{"text": "I love cooking Indian food", "label": "preference"}
+{"text": "maybe we'll paint the house blue", "label": "other"}
+{"text": "i prefer reading physical books to ebooks", "label": "preference"}
+{"text": "we postponed the trip to next year", "label": "update"}
+{"text": "jot down that the plumber's number is 555 0193", "label": "remember"}
+{"text": "remember my brother's name is spelled Jaxon with an x", "label": "remember"}
+{"text": "for all future answers skip the intro paragraph", "label": "rule"}
+{"text": "my coworker Raj has a newborn so he's online at weird hours", "label": "fact"}
+{"text": "I'm a lefty", "label": "fact"}
+{"text": "it's crazy how fast kids grow up", "label": "other"}
+{"text": "I've been sober for six years", "label": "fact"}
+{"text": "not Tuesday, Wednesday, my bad", "label": "update"}
+{"text": "can you write a polite no to a wedding invite", "label": "other"}
+{"text": "so for context i'm a pediatric ER nurse and i'm usually exhausted by the time i get home", "label": "fact"}
+{"text": "my friend's mom has dementia and she's not sure what to do, any advice for her?", "label": "other"}
+{"text": "our house is 1400 square feet", "label": "fact"}
+{"text": "i'd rather take the bus than deal with parking", "label": "preference"}
+{"text": "what was that recipe you gave me last week?", "label": "other"}
+{"text": "i usually go for a run before work", "label": "fact"}
+{"text": "use smaller words in this explanation", "label": "other"}
+{"text": "my parents divorced when I was ten", "label": "fact"}
+{"text": "what time is it in Tokyo", "label": "other"}
+{"text": "tight jeans are the worst", "label": "preference"}
+{"text": "i'm not big on sweet wines", "label": "preference"}
+{"text": "my main language at work is Go", "label": "fact"}
+{"text": "remember that theres a peanut allergy in my kid's class so no peanut snacks", "label": "remember"}
+{"text": "anyway my sister, she's the one in nursing school, she's living with us till she graduates", "label": "fact"}
+{"text": "got my learner's permit last week", "label": "event"}
+{"text": "i hate flying, it makes me so anxious", "label": "preference"}
+{"text": "siempre que te pida una receta, ponla en gramos", "label": "rule"}
+{"text": "in a perfect world I'd work four days a week", "label": "other"}
+{"text": "do most dogs live past 12?", "label": "other"}
+{"text": "hey so can you like remember for me that the guy who fixed our ac last summer was from cool breeze and he was actually good so i want to call him again", "label": "remember"}
+{"text": "people who don't use turn signals should lose their license", "label": "other"}
+{"text": "my boss literally said we need to synergize, what does that even mean", "label": "other"}
+{"text": "I am on blood thinners.", "label": "fact"}
+{"text": "never round prices, give exact cents", "label": "rule"}
+{"text": "I've been playing guitar for twenty years", "label": "fact"}
+{"text": "i don't coach little league anymore", "label": "update"}
+{"text": "my sister is getting married in september and i'm a bridesmaid", "label": "event"}
+{"text": "I'm into retro gaming, NES and SNES mostly", "label": "preference"}
+{"text": "please remember that I have a pacemaker in case it matters for anything medical", "label": "remember"}
+{"text": "we went out for my son's birthday dinner at the hibachi place", "label": "event"}
+{"text": "I'm off the night shift now, I work days", "label": "update"}
+{"text": "how do you clean cast iron", "label": "other"}
+{"text": "i got my covid booster yesterday", "label": "event"}
+{"text": "remember that my father in law is coming in december, i'll need ideas", "label": "remember"}
+{"text": "ayer se me descompuso el carro otra vez", "label": "event"}
+{"text": "can you note that my insurance member id starts with XQ", "label": "remember"}
+{"text": "my son's allergist said he outgrew the egg allergy", "label": "update"}
+{"text": "I have two older sisters", "label": "fact"}
+{"text": "stop ending every answer with a question", "label": "rule"}
+{"text": "how do I tell my brother I don't want to lend him money", "label": "other"}
+{"text": "my hours changed to 10 to 6", "label": "update"}
+{"text": "remember that i'm a night owl and do most work after 10pm", "label": "remember"}
+{"text": "ugh mondays", "label": "other"}
+{"text": "if I send you a photo of food always estimate the protein", "label": "rule"}
+{"text": "i like my steak medium rare", "label": "preference"}
+{"text": "what does ubiquitous mean", "label": "other"}
+{"text": "i ment to say my daughter is 11 not 12 sry", "label": "update"}
+{"text": "can you put this reply in bullet points", "label": "other"}
+{"text": "I usually work from 7 to 3", "label": "fact"}
+{"text": "I'm way more of a dog person", "label": "preference"}
+{"text": "i'm not a fan of open toed shoes", "label": "preference"}
+{"text": "always use the metric system and celsius from now on, im done with imperial", "label": "rule"}
+{"text": "i moved my standup to 9:30", "label": "update"}
+{"text": "we had our gender reveal on sunday", "label": "event"}
+{"text": "we're hosting thanksgiving this year", "label": "event"}
+{"text": "keep your answers under three sentences unless I ask for more", "label": "rule"}
+{"text": "my daughter has a cochlear implant", "label": "fact"}
+{"text": "translate the last message to spanish", "label": "other"}
+{"text": "i love going to museums alone", "label": "preference"}
+{"text": "can you explain that again but slower", "label": "other"}
+{"text": "how much water should I drink a day", "label": "other"}
+{"text": "i don't enjoy reading fiction much", "label": "preference"}
+{"text": "rewrite this paragraph so it sounds more professional", "label": "other"}
+{"text": "I can't do spicy food, my stomach hates it", "label": "preference"}
+{"text": "put the tldr at the bottom from now on, not the top", "label": "rule"}
+{"text": "keep note that my medicare plan is the blue one", "label": "remember"}
+{"text": "i'm speaking at a meetup next thursday about typescript", "label": "event"}
+{"text": "I like my coffee black", "label": "preference"}
+{"text": "my coworker always says circle back, it drives everyone crazy, what does it even mean", "label": "other"}
+{"text": "dogs can smell fear, is that real", "label": "other"}
+{"text": "I'm a first generation college student", "label": "fact"}
+{"text": "from now on give me two versions of every email, formal and casual", "label": "rule"}
+{"text": "i love the color orange, like burnt orange specifically", "label": "preference"}
+{"text": "never mention calories when I talk about food, it triggers me", "label": "rule"}
+{"text": "got rear ended on the 101 today", "label": "event"}
+{"text": "how do I write a resignation letter", "label": "other"}
+{"text": "I'd rather shop in person than online", "label": "preference"}
+{"text": "qué tal el clima en Phoenix mañana", "label": "other"}
+{"text": "my daughter does competitive cheer", "label": "fact"}
+{"text": "I'm a barber", "label": "fact"}
+{"text": "remember for the future that my standing desk is at 44 inches", "label": "remember"}
+{"text": "we're going to my in-laws for christmas", "label": "event"}
+{"text": "is it true that you can see the great wall from space", "label": "other"}
+{"text": "we got the keys to the new place today", "label": "event"}
+{"text": "most people get married around 30 these days", "label": "other"}
+{"text": "I'm more of a tea person than a coffee person", "label": "preference"}
+{"text": "musicals make me cringe", "label": "preference"}
+{"text": "correction, i have two dogs, i forgot about Bean", "label": "update"}
+{"text": "Michelle Obama grew up in Chicago", "label": "other"}
+{"text": "i love camping but hate glamping", "label": "preference"}
+{"text": "whenever I ask about money, show it in euros", "label": "rule"}
+{"text": "is oat milk actually good for you", "label": "other"}
+{"text": "we're not using Jira anymore, moved everything to Linear", "label": "update"}
+{"text": "remember que mi mamá vive en Guadalajara", "label": "remember"}
+{"text": "I'm getting really tired of my commute", "label": "preference"}
+{"text": "i'd much rather have a used car than a car payment", "label": "preference"}
+{"text": "my parents are visiting next week", "label": "event"}
+{"text": "I'm a pastry chef", "label": "fact"}
+{"text": "remember when we fixed that webpack bug together?", "label": "other"}
+{"text": "that's exactly what I needed", "label": "other"}
+{"text": "when you write emails for me keep them casual", "label": "rule"}
+{"text": "please make a mental note my coworker Dev covers for me on fridays", "label": "remember"}
+{"text": "I'm an RN at the VA", "label": "fact"}
+{"text": "did I already tell you about my trip?", "label": "other"}
+{"text": "I speak Portuguese fluently", "label": "fact"}
+{"text": "I am a certified scuba diver.", "label": "fact"}
+{"text": "my apartment doesn't allow pets", "label": "fact"}
+{"text": "we use postgres now, migrated off mysql", "label": "update"}
+{"text": "my laptop is a Thinkpad running Ubuntu", "label": "fact"}
+{"text": "use a table for this one", "label": "other"}
+{"text": "i'm having friends over for game night tonight", "label": "event"}
+{"text": "I can't stand tomatoes unless they're in sauce", "label": "preference"}
+{"text": "can you write a unit test for this function", "label": "other"}
+{"text": "what the hell is going on with npm today", "label": "other"}
+{"text": "we're going to the posada at my tía's on friday", "label": "event"}
+{"text": "what's a synonym for happy", "label": "other"}
+{"text": "I'm color blind", "label": "fact"}
+{"text": "I'm a software engineer at a fintech startup", "label": "fact"}
+{"text": "store this somewhere: the storage unit is number 114", "label": "remember"}
+{"text": "I really enjoy cooking on weekends", "label": "preference"}
+{"text": "i got laid off today", "label": "event"}
+{"text": "from now on mix spanish and english like i do, it feels more natural", "label": "rule"}
+{"text": "suppose I invested 1000 dollars in index funds, what would I have in 20 years", "label": "other"}
+{"text": "convert this to typescript", "label": "other"}
+{"text": "my youngest started kindergarten today", "label": "event"}
+{"text": "I have a twin brother", "label": "fact"}
+{"text": "ya no trabajo en el restaurante", "label": "update"}
+{"text": "we sold the honda so i only have the truck now", "label": "update"}
+{"text": "me gusta más el invierno que el verano", "label": "preference"}
+{"text": "hypothetically, if I moved to Canada, would I need a visa", "label": "other"}
+{"text": "i'm taking the bus now that i sold my car", "label": "update"}
+{"text": "we're throwing my wife a surprise party saturday", "label": "event"}
+{"text": "gracias, eres lo máximo", "label": "other"}
+{"text": "what can I make with chicken, rice, and broccoli", "label": "other"}
+{"text": "just keep in the back of your mind that my mom is recovering from surgery", "label": "remember"}
+{"text": "oye y tú qué piensas del fútbol americano", "label": "other"}
+{"text": "how do I hang a heavy mirror", "label": "other"}
+{"text": "I've got a herniated disc", "label": "fact"}
+{"text": "i prefer pc gaming over console", "label": "preference"}
+{"text": "i ran out of gas on the freeway this morning lmao", "label": "event"}
+{"text": "crossfit isn't for me", "label": "preference"}
+{"text": "ok rember this for me my sisters kids are named mia and leo", "label": "remember"}
+{"text": "we're driving to see my grandma for her 90th", "label": "event"}
+{"text": "i want all your answers in a numbered list from now on", "label": "rule"}
+{"text": "correction: it's my cousin who's a nurse, not my aunt", "label": "update"}
+{"text": "my dog is a german shepherd named Rocco", "label": "fact"}
+{"text": "just got off a 3 hour flight delay", "label": "event"}
+{"text": "I'm not a fan of pickles", "label": "preference"}
+{"text": "the super bowl was boring this year", "label": "other"}
+{"text": "cats > dogs, fight me", "label": "preference"}
+{"text": "when I paste a link without saying anything, just give me a short take", "label": "rule"}
+{"text": "use plain english not jargon with me forever", "label": "rule"}
+{"text": "what does my horoscope say for today", "label": "other"}
+{"text": "ok let's move on", "label": "other"}
+{"text": "i have three kids under five", "label": "fact"}
+{"text": "any time I ask for a recipe, include the calories", "label": "rule"}
+{"text": "hold onto this, the kids' swim lessons are at the Y", "label": "remember"}
+{"text": "I'm 5'4", "label": "fact"}
+{"text": "random question but why do cats knead", "label": "other"}
+{"text": "I'm not a morning person at all", "label": "preference"}
+{"text": "save my sister's address, 902 Larch Ave apt 3", "label": "remember"}
+{"text": "i'm married to a woman from Brazil", "label": "fact"}
+{"text": "how do I get rid of a headache fast", "label": "other"}
+{"text": "i hate the cold, give me 100 degrees any day", "label": "preference"}
+{"text": "I play in a rec volleyball league on thursdays", "label": "fact"}
+{"text": "my mom's not in the hospital anymore, she's home", "label": "update"}
+{"text": "what's a good stretching routine", "label": "other"}
+{"text": "sorry, I'm rambling", "label": "other"}
+{"text": "can you recommend a podcast about history", "label": "other"}
+{"text": "i've lived in Phoenix my whole life", "label": "fact"}
+{"text": "i switched majors to nursing", "label": "update"}
+{"text": "you always say that", "label": "other"}
+{"text": "I grew up in Ohio", "label": "fact"}
+{"text": "I'm big on board games with my family", "label": "preference"}
+{"text": "what's the difference between a virus and bacteria", "label": "other"}
+{"text": "remember the vet is Paws and Claws on Main", "label": "remember"}
+{"text": "we've got a koi pond", "label": "fact"}
+{"text": "I'm volunteering as a chaperone on the field trip thursday", "label": "event"}
+{"text": "I love long showers", "label": "preference"}
+{"text": "always use tabs not spaces in my python", "label": "rule"}
+{"text": "summarize this article", "label": "other"}
+{"text": "just set up a new home server with proxmox", "label": "event"}
+{"text": "from now on, if i say go, just do it no confirmation", "label": "rule"}
+{"text": "my girlfriend is a vet tech", "label": "fact"}
+{"text": "I'm bored", "label": "other"}
+{"text": "who sings that song that goes la la la la in the chorus", "label": "other"}
+{"text": "is bitcoin a good investment", "label": "other"}
+{"text": "i'm hard of hearing in my left ear", "label": "fact"}
+{"text": "recommend me some sci fi books", "label": "other"}
+{"text": "lmao", "label": "other"}
+{"text": "I work for the county", "label": "fact"}
+{"text": "we moved the wedding to October", "label": "update"}
+{"text": "just wrapped up a 3 week sprint", "label": "event"}
+{"text": "i quit vaping finally, so no need to factor that in", "label": "update"}
+{"text": "I was wondering if you knew any good dentists in Mesa", "label": "other"}
+{"text": "I've never had a cavity", "label": "fact"}
+{"text": "what's a good beginner camera", "label": "other"}
+{"text": "my sister always forgets to call me back", "label": "fact"}
+{"text": "olives are disgusting", "label": "preference"}
+{"text": "i prefer to work in short bursts", "label": "preference"}
+{"text": "love me some tacos al pastor", "label": "preference"}
+{"text": "i'm not doing dry january this year after all", "label": "update"}
+{"text": "javascript was a mistake lol", "label": "other"}
+{"text": "i'm getting my tubes tied in may", "label": "event"}
+{"text": "I play bass in a cover band", "label": "fact"}
+{"text": "we had a tiny earthquake here last night", "label": "event"}
+{"text": "right now I just need the command, no explanation", "label": "other"}
+{"text": "my stepson is 15", "label": "fact"}
+{"text": "thanks for being patient with me", "label": "other"}
+{"text": "honestly i think the new star wars stuff is mid", "label": "other"}
+{"text": "i go to church every sunday", "label": "fact"}
+{"text": "we have a 6 month old", "label": "fact"}
+{"text": "what are symptoms of strep throat", "label": "other"}
+{"text": "what's a fun thing to do with my nephew this weekend", "label": "other"}
+{"text": "a lo mejor me mudo a Guadalajara, no sé", "label": "other"}
+{"text": "do you learn from our chats", "label": "other"}
+{"text": "do it", "label": "other"}
+{"text": "pineapple on pizza is elite", "label": "preference"}
+{"text": "I never drink on weeknights", "label": "fact"}
+{"text": "I'd pick Python over Java every time", "label": "preference"}
+{"text": "I have an older half brother I've never met", "label": "fact"}
+{"text": "we took the dog to the beach for the first time today", "label": "event"}
+{"text": "can you give me ideas for a 5 year old's birthday", "label": "other"}
+{"text": "the server moved to us-west-2", "label": "update"}
+{"text": "el sábado fuimos a la boda de mi prima", "label": "event"}
+{"text": "i prefer the city to the suburbs", "label": "preference"}
+{"text": "mi esposa es de Oaxaca", "label": "fact"}
+{"text": "what should I get my dad for father's day", "label": "other"}
+{"text": "from now on every reply should start with the answer not a recap of my question", "label": "rule"}
+{"text": "how do I reset my router", "label": "other"}
+{"text": "dont forget my anniversary is june 22", "label": "remember"}
+{"text": "my mom never learned to drive", "label": "fact"}
+{"text": "what's a good halloween costume for a couple", "label": "other"}
+{"text": "I just got back from visiting my dad in the nursing home", "label": "event"}
+{"text": "trabajo en una fábrica en el turno de noche", "label": "fact"}
+{"text": "I'm taking my driving test again friday", "label": "event"}
+{"text": "save this: our wifi network is called PotatoNet", "label": "remember"}
+{"text": "i went on a first date last night, it was weird", "label": "event"}
+{"text": "oh shoot i said my flight was the 12th but it's the 13th", "label": "update"}
+{"text": "is elden ring too hard for a beginner", "label": "other"}
+{"text": "why is my css not applying", "label": "other"}
+{"text": "I love spicy food, the hotter the better", "label": "preference"}
+{"text": "me equivoqué, la cita es el jueves no el martes", "label": "update"}
+{"text": "Keanu Reeves is apparently super nice in real life", "label": "other"}
+{"text": "how much should I feed a kitten", "label": "other"}
+{"text": "my kid's recital is tonight", "label": "event"}
+{"text": "qué hora es en Madrid", "label": "other"}
+{"text": "my dad is a retired cop", "label": "fact"}
+{"text": "a lo mejor compramos una casa el próximo año", "label": "other"}
+{"text": "my abuela lives with us y ella cuida a los niños", "label": "fact"}
+{"text": "what's a good salary for a senior engineer in Austin", "label": "other"}
+{"text": "does that make sense", "label": "other"}
+{"text": "i work in construction", "label": "fact"}
+{"text": "always spell my name Kaitlynn with two n's", "label": "rule"}
+{"text": "remember me telling you this, the closing date on the house is the 18th", "label": "remember"}
+{"text": "i burned dinner and set off the smoke alarm lol", "label": "event"}
+{"text": "i want short replies on weekdays and long ones on weekends, always", "label": "rule"}
+{"text": "the average american has like 1.9 kids right?", "label": "other"}
+{"text": "my sister and I talk every day", "label": "fact"}
+{"text": "we refinanced the mortgage last week", "label": "event"}
+{"text": "ya me cambié de trabajo, ahora estoy en el hospital", "label": "update"}
+{"text": "am I overthinking this", "label": "other"}
+{"text": "just finished my last chemo session", "label": "event"}
+{"text": "remember i have two kids so plan for four people when i ask about trips", "label": "remember"}
+{"text": "my car failed emissions this morning", "label": "event"}
+{"text": "how do I start running", "label": "other"}
+{"text": "mi novio y yo terminamos, ya no está en la foto", "label": "update"}
+{"text": "every time we finish a task, update the changelog", "label": "rule"}
+{"text": "I'm loving my new air fryer", "label": "preference"}
+{"text": "keep in mind that my laptop is a 2019 macbook pro so it cant run heavy stuff", "label": "remember"}
+{"text": "quit narrating what you're about to do just do it", "label": "rule"}
+{"text": "the dentist rescheduled me to the 20th", "label": "update"}
+{"text": "I'm a sucker for anything lemon flavored", "label": "preference"}
+{"text": "can't stand the taste of beer", "label": "preference"}
+{"text": "my name is Daniel, not Danny, sorry I wrote it wrong before", "label": "update"}
+{"text": "for every recipe convert to grams", "label": "rule"}
+{"text": "I said I was vegan earlier but I started eating eggs again", "label": "update"}
+{"text": "remember the name of that thai place, Siam Garden", "label": "remember"}
+{"text": "when i ask for code, only give the changed lines", "label": "rule"}
+{"text": "i'd rather work from home than the office", "label": "preference"}
+{"text": "stop telling me to stay hydrated", "label": "rule"}
+{"text": "my wife runs a daycare out of our house", "label": "fact"}
+{"text": "just had a call with the pediatrician about my son's rash", "label": "event"}
+{"text": "no", "label": "other"}
+{"text": "never write python 2 style code for me", "label": "rule"}
+{"text": "prefiero la playa que la montaña", "label": "preference"}
+{"text": "I took the GRE this morning", "label": "event"}
+{"text": "i love road trips more than flying", "label": "preference"}
+{"text": "some lady on tiktok said you should never rinse chicken", "label": "other"}
+{"text": "why is the sky blue", "label": "other"}
+{"text": "we live in a 1920s bungalow", "label": "fact"}
+{"text": "who's playing in the final", "label": "other"}
+{"text": "my partner is from Nigeria", "label": "fact"}
+{"text": "I've been thinking about whether to have another kid, what are the pros and cons", "label": "other"}
+{"text": "I'm into stand up comedy", "label": "preference"}
+{"text": "what's a good first car for a teenager", "label": "other"}
+{"text": "I got divorced, so please drop the stuff about my husband", "label": "update"}
+{"text": "pop punk is my comfort music", "label": "preference"}
+{"text": "I'm enjoying learning Rust a lot more than I expected", "label": "preference"}
+{"text": "im not doing the bootcamp anymore i dropped out", "label": "update"}
+{"text": "never open a PR without running tests first", "label": "rule"}
+{"text": "stop, that's enough", "label": "other"}
+{"text": "i like to plan trips down to the hour", "label": "preference"}
+{"text": "which one would you choose", "label": "other"}
+{"text": "dont refer to yourself in the third person", "label": "rule"}
+{"text": "I donated blood this afternoon.", "label": "event"}
+{"text": "qué significa la palabra chamba", "label": "other"}
+{"text": "we're maybe thinking about a trip to Peru but nothing's planned", "label": "other"}
+{"text": "nobody reads documentation", "label": "other"}
+{"text": "I need you to remember my license plate is 7KLM204", "label": "remember"}
+{"text": "reply in the same language I write in", "label": "rule"}
+{"text": "lol ok fair", "label": "other"}
+{"text": "I'm hiking Camelback at sunrise tomorrow", "label": "event"}
+{"text": "is it safe to give dogs grapes?", "label": "other"}
+{"text": "i love the desert in winter", "label": "preference"}
+{"text": "eggplant is just slimy to me", "label": "preference"}
+{"text": "how do I politely ask my roommate to clean", "label": "other"}
+{"text": "I'm sick of hearing about AI everywhere", "label": "preference"}
+{"text": "put that in a code block", "label": "other"}
+{"text": "I hate when people chew loud", "label": "preference"}
+{"text": "went to my first therapy session today", "label": "event"}
+{"text": "i dislike open offices", "label": "preference"}
+{"text": "no me gustan nada los mariscos", "label": "preference"}
+{"text": "acabo de terminar el proyecto del trabajo", "label": "event"}
+{"text": "my wife is a software engineer at Microsoft", "label": "fact"}
+{"text": "make sure you remember the alarm code is 2580", "label": "remember"}
+{"text": "never suggest coffee after 2pm, im trying to sleep better", "label": "rule"}
+{"text": "ok remember this one, my mom's flight number is AA 1123", "label": "remember"}
+{"text": "I find yoga boring", "label": "preference"}
+{"text": "my wife and I have been married twelve years", "label": "fact"}
+{"text": "we live on a farm with goats and horses", "label": "fact"}
+{"text": "From now on, please respond in Spanish.", "label": "rule"}
+{"text": "i drive a 2016 civic", "label": "fact"}
+{"text": "i adore my grandma's pozole", "label": "preference"}
+{"text": "my son is in the Army", "label": "fact"}
+{"text": "how do HOA fees work", "label": "other"}
+{"text": "I was born in Korea and adopted at two", "label": "fact"}
+{"text": "my brother's not in the army anymore, he got out last year", "label": "update"}
+{"text": "what documents do I need to buy a house", "label": "other"}
+{"text": "is the post office open on veterans day", "label": "other"}
+{"text": "correction, my son is 7 not 6", "label": "update"}
+{"text": "qué opinas de la inteligencia artificial", "label": "other"}
+{"text": "i really like slow mornings", "label": "preference"}
+{"text": "my daughter wants to know how many legs a spider has", "label": "other"}
+{"text": "stop rephrasing my questions back to me before answering", "label": "rule"}
+{"text": "my friend said that cats can't taste sweet, is that true", "label": "other"}
+{"text": "what if I quit my job and opened a food truck", "label": "other"}
+{"text": "make it a numbered list", "label": "other"}
+{"text": "I'm not a big fan of surprises", "label": "preference"}
+{"text": "i love a cozy rainy day", "label": "preference"}
+{"text": "what's the difference between useEffect and useLayoutEffect", "label": "other"}
+{"text": "anota que el cumpleaños de mi hijo es el 3 de octubre", "label": "remember"}
+{"text": "the tests are in a different folder now, src/__tests__", "label": "update"}
+{"text": "always give me the short answer first then the details", "label": "rule"}
+{"text": "Moving forward, address me formally.", "label": "rule"}
+{"text": "traffic in LA is the worst in the country", "label": "other"}
+{"text": "if i ask for a joke, make it a dad joke every time", "label": "rule"}
+{"text": "i stayed up till 3 playing elden ring", "label": "event"}
+{"text": "please always use 24 hour time with me", "label": "rule"}
+{"text": "my youngest finally switched to big kid bed so ignore the crib question", "label": "update"}
+{"text": "can you make a grocery list for tacos", "label": "other"}
+{"text": "yeah that works", "label": "other"}
+{"text": "quiz me on spanish verbs", "label": "other"}
+{"text": "generate a .gitignore for a node project", "label": "other"}
+{"text": "my daughter switched schools, she's at Lincoln now", "label": "update"}
+{"text": "Please remember that my preferred airport is SFO.", "label": "remember"}
+{"text": "i finally canceled my gym membership today", "label": "event"}
+{"text": "i rebuilt my gaming pc this weekend", "label": "event"}
+{"text": "how much does it cost to fly a dog on a plane", "label": "other"}
+{"text": "i'm divorced", "label": "fact"}
+{"text": "always remind me to save my work when we finish a coding session", "label": "rule"}
+{"text": "had a long talk with my son about bullying last night", "label": "event"}
+{"text": "silly question but do fish sleep", "label": "other"}
+{"text": "we're meeting the wedding photographer tomorrow afternoon", "label": "event"}
+{"text": "what wine goes with salmon", "label": "other"}
+{"text": "I'm taking the bar exam in July", "label": "event"}
+{"text": "pick one for me", "label": "other"}
+{"text": "de ahora en adelante no me des tantas explicaciones", "label": "rule"}
+{"text": "how do I know if I have a concussion", "label": "other"}
+{"text": "when i swear at you dont lecture me about it, just keep going", "label": "rule"}
+{"text": "mi hija estudia en la universidad de Arizona", "label": "fact"}
+{"text": "always keep variable names in camelCase", "label": "rule"}
+{"text": "anoche fuimos al concierto de Los Tigres del Norte", "label": "event"}
+{"text": "if I had a dog I'd name it Waffles", "label": "other"}
+{"text": "please stop using markdown tables, they break on my phone", "label": "rule"}
+{"text": "if a command takes more than a minute run it in the background from now on", "label": "rule"}
+{"text": "me rompí el dedo jugando fútbol el sábado", "label": "event"}
+{"text": "why do I wake up at 3am every night", "label": "other"}
+{"text": "I've got two teenagers", "label": "fact"}
+{"text": "how do I make tamales", "label": "other"}
+{"text": "my grandmother turns 100 on sunday and we're throwing a party", "label": "event"}
+{"text": "i lied earlier lol i'm 34 not 29", "label": "update"}
+{"text": "we went with Mexico for the honeymoon in the end, not Italy", "label": "update"}
+{"text": "how do I introduce a new cat to my dog", "label": "other"}
+{"text": "how much does a timing belt replacement cost", "label": "other"}
+{"text": "trabajo de enfermera en el turno de noche", "label": "fact"}
+{"text": "I keep a journal every night before bed", "label": "fact"}
+{"text": "I just handed in my two weeks notice", "label": "event"}
+{"text": "so the thing is my brother, who lives in tacoma now, is the one who handles all of my dad's bills", "label": "fact"}
+{"text": "always use oxford commas", "label": "rule"}
+{"text": "what day is thanksgiving this year", "label": "other"}
+{"text": "i'm a junior at ASU", "label": "fact"}
+{"text": "I finally called my estranged brother last week.", "label": "event"}
+{"text": "I'm a registered Independent", "label": "fact"}
+{"text": "who won the world series last year", "label": "other"}
+{"text": "can you answer in spanish this time", "label": "other"}
+{"text": "remember porfa que el cumple de mi esposo es en noviembre", "label": "remember"}
+{"text": "i really don't like crowds", "label": "preference"}
+{"text": "I love old Disney cartoons, especially the 1920s stuff", "label": "preference"}
+{"text": "can you make a meal plan for the week", "label": "other"}
+{"text": "how do I take better photos with my phone", "label": "other"}
+{"text": "we're not getting the dog after all, the landlord said no", "label": "update"}
+{"text": "my brother has autism", "label": "fact"}
+{"text": "when is mother's day in mexico", "label": "other"}
+{"text": "dont ever schedule anything before 9am for me", "label": "rule"}
+{"text": "i've gone back to using vim", "label": "update"}
+{"text": "please stop using the word journey", "label": "rule"}
+{"text": "I bike to work most days", "label": "fact"}
+{"text": "I'm into fantasy novels, especially Sanderson", "label": "preference"}
+{"text": "I enjoy hosting dinner parties", "label": "preference"}
+{"text": "i prefer android to iphone", "label": "preference"}
+{"text": "make me a playlist for a road trip", "label": "other"}
+{"text": "i usually meal prep on sundays", "label": "fact"}
+{"text": "if I were taller I'd play basketball lol", "label": "other"}
+{"text": "my husbands a electrician he works for the city", "label": "fact"}
+{"text": "i find jazz relaxing", "label": "preference"}
+{"text": "I'm a Libra lol", "label": "fact"}
+{"text": "what's the best robot vacuum", "label": "other"}
+{"text": "siempre revisa la ortografía antes de mandarme algo", "label": "rule"}
+{"text": "i have a gluten intolerance", "label": "fact"}
+{"text": "the school changed pickup to 3pm", "label": "update"}
+{"text": "what's a good gift for a coworker who's leaving", "label": "other"}
+{"text": "i like electric cars but hate how much they cost", "label": "preference"}
+{"text": "nah my brother doesn't live with us anymore he got his own place", "label": "update"}
+{"text": "coffee is basically a personality now", "label": "other"}
+{"text": "my stepdad raised me", "label": "fact"}
+{"text": "i love sour candy", "label": "preference"}
+{"text": "what's the best mattress for back pain", "label": "other"}
+{"text": "if we win the lottery we're buying a boat lol", "label": "other"}
+{"text": "I'm really enjoying running in the mornings lately", "label": "preference"}
+{"text": "review this PR description", "label": "other"}
+{"text": "i'm no longer vegetarian btw", "label": "update"}
+{"text": "el domingo bautizamos a la bebé", "label": "event"}
+{"text": "i'm a freelance graphic designer", "label": "fact"}
+{"text": "tengo dos perros y un gato", "label": "fact"}
+{"text": "the landlord sold the building so the new contact is the management company", "label": "update"}
+{"text": "in Japan people take their shoes off inside", "label": "other"}
+{"text": "what helps with heartburn", "label": "other"}
+{"text": "our stack is Next.js and Postgres", "label": "fact"}
+{"text": "just got bak from the dentist my mouth is numb lol", "label": "event"}
+{"text": "my abuelita came to visit from Jalisco this week", "label": "event"}
+{"text": "just came back from a silent retreat, five days no talking", "label": "event"}
+{"text": "i prefer dark mode on everything", "label": "preference"}
+{"text": "oh nice", "label": "other"}
+{"text": "can you check my math", "label": "other"}
+{"text": "we lost the championship game on saturday", "label": "event"}
+{"text": "mi hijo tiene asma", "label": "fact"}
+{"text": "in the future when i say brb just reply ok and nothing else", "label": "rule"}
+{"text": "i have like a weird thing where i can't feel cold in my fingers, raynauds i think the doctor called it", "label": "fact"}
+{"text": "i use a wheelchair", "label": "fact"}
+{"text": "my grandma isn't in assisted living anymore, she moved in with my aunt", "label": "update"}
+{"text": "tabs vs spaces is the dumbest argument in tech", "label": "other"}
+{"text": "just passed my driving test", "label": "event"}
+{"text": "i want you to always be blunt with me, no sugarcoating", "label": "rule"}
+{"text": "how do I cancel my spotify", "label": "other"}
+{"text": "what's the plural of octopus", "label": "other"}
+{"text": "give me a workout plan for this week", "label": "other"}
+{"text": "always include a source link when you mention a study", "label": "rule"}
+{"text": "my cat only has three legs", "label": "fact"}
+{"text": "the article says you should never microwave plastic", "label": "other"}
+{"text": "i'm really into anime right now", "label": "preference"}
+{"text": "save this tidbit: the trash goes out sunday night", "label": "remember"}
+{"text": "the smell of cinnamon reminds me of home and i love it", "label": "preference"}
+{"text": "how many siblings does the average person have?", "label": "other"}
+{"text": "my kid asked me why the ocean is salty and I didn't know", "label": "other"}
+{"text": "what's the best time to visit Iceland", "label": "other"}
+{"text": "always format dates as day month year for me", "label": "rule"}
+{"text": "remember the sizes, my son wears a 4T and my daughter a 7", "label": "remember"}
+{"text": "you never remember anything", "label": "other"}
+{"text": "what's big O of this loop", "label": "other"}
+{"text": "i'm getting my ears pierced with my daughter this weekend", "label": "event"}
+{"text": "is target open on christmas", "label": "other"}
+{"text": "tell me a joke", "label": "other"}
+{"text": "what time does the game start", "label": "other"}
+{"text": "great, now do the same for the other file", "label": "other"}
+{"text": "my flight got canceled and i'm stuck in Atlanta", "label": "event"}
+{"text": "don't ever book anything without confirming the price with me first", "label": "rule"}
+{"text": "este fin de semana pintamos el cuarto de los niños", "label": "event"}
+{"text": "can you explain the offside rule to me, my husband keeps trying and failing", "label": "other"}
+{"text": "had a parent teacher conference this afternoon", "label": "event"}
+{"text": "just found out we're having twins", "label": "event"}
+{"text": "we're having a garage sale this weekend", "label": "event"}
+{"text": "had a job interview with Stripe today", "label": "event"}
+{"text": "honestly i'd rather eat cereal for dinner than cook", "label": "preference"}
+{"text": "i'm not allergic to penicillin, turns out it was amoxicillin", "label": "update"}
+{"text": "i got my bloodwork done this morning", "label": "event"}
+{"text": "imagine if dogs could talk", "label": "other"}
+{"text": "we're not doing the remodel after all", "label": "update"}
+{"text": "when i ask you to proofread, only fix typos, never rewrite", "label": "rule"}
+{"text": "from now on use feet and inches for my height stuff", "label": "rule"}
+{"text": "i like quiet restaurants where i can actually hear people", "label": "preference"}
+{"text": "I'm not pregnant anymore, I had the baby", "label": "update"}
+{"text": "that's wrong, try again", "label": "other"}
+{"text": "I'm a hospice chaplain", "label": "fact"}
+{"text": "im really feeling lo-fi beats for coding lately", "label": "preference"}
+{"text": "always show the command before running it", "label": "rule"}
+{"text": "had my wisdom teeth pulled this morning", "label": "event"}
+{"text": "i don't like cooking at all", "label": "preference"}
+{"text": "just ordered a new laptop", "label": "event"}
+{"text": "nobody uses cash anymore", "label": "other"}
+{"text": "thanks that was super helpful", "label": "other"}
+{"text": "my wife and I both work in tech", "label": "fact"}
+{"text": "I'm a veteran, served in the Navy", "label": "fact"}
+{"text": "you saved my life with that", "label": "other"}
+{"text": "going forward, cite your sources every time", "label": "rule"}
+{"text": "blue cheese smells like feet to me, no thanks", "label": "preference"}
+{"text": "is it normal for toddlers to bite?", "label": "other"}
+{"text": "how do i get my kid to eat vegtables", "label": "other"}
+{"text": "never ever give me a workout that needs a gym, i train at home", "label": "rule"}
+{"text": "por favor contesta en español solo esta vez", "label": "other"}
+{"text": "remember that my daughter can't have red dye", "label": "remember"}
+{"text": "I was wondering how long it takes to get a passport", "label": "other"}
+{"text": "how do I file taxes as a freelancer", "label": "other"}
+{"text": "is it rude to bring your own wine to a dinner party", "label": "other"}
+{"text": "hazme una lista del super para la semana", "label": "other"}
+{"text": "we're moving to Portland in June", "label": "event"}
+{"text": "forget the 5k, i'm doing the 10k instead", "label": "update"}
+{"text": "we only have one car between the two of us", "label": "fact"}
+{"text": "my mom fell and broke her hip on tuesday", "label": "event"}
+{"text": "no its my left ankle that's hurt, not the right one", "label": "update"}
+{"text": "my in laws live next door", "label": "fact"}
+{"text": "i'm into vinyl records", "label": "preference"}
+{"text": "just found out I'm getting a raise", "label": "event"}
+{"text": "oye te acuerdas de lo que hablamos ayer?", "label": "other"}
+{"text": "I have a dairy allergy", "label": "fact"}
+{"text": "I'm a sucker for 80s movies", "label": "preference"}
+{"text": "I signed up for a pottery class that starts next week", "label": "event"}
+{"text": "acuérdate que mi hijo no puede comer gluten", "label": "remember"}
+{"text": "if money weren't an issue I'd live in Kyoto", "label": "other"}
+{"text": "what's a good used car under 10k", "label": "other"}
+{"text": "i've gotten super into birdwatching", "label": "preference"}
+{"text": "i'm traveling to Seoul for work the week of the 15th", "label": "event"}
+{"text": "i got a speeding ticket on the way to work", "label": "event"}
+{"text": "i have a peanut allergy", "label": "fact"}
+{"text": "Keep in mind I'm training for a half marathon so factor that into meal ideas.", "label": "remember"}
+{"text": "in this case skip the examples", "label": "other"}
+{"text": "i'm learning Japanese on duolingo", "label": "fact"}
+{"text": "what breed of dog is good for apartments", "label": "other"}
+{"text": "we might go to Hawaii, haven't decided", "label": "other"}
+{"text": "I'm really into Korean dramas these days", "label": "preference"}
+{"text": "idk man", "label": "other"}
+{"text": "whenever you give travel ideas, keep them kid friendly", "label": "rule"}
+{"text": "let's say hypothetically I got fired tomorrow, what's my first step", "label": "other"}
+{"text": "my kid has a speech delay", "label": "fact"}
+{"text": "I just took my citizenship oath this morning", "label": "event"}
+{"text": "should I get the Pixel or the iPhone", "label": "other"}
+{"text": "yeah so our house is old and the wiring is kinda sketchy which is why i keep asking about electricians", "label": "fact"}
+{"text": "i quit my job at the bank, so that's not current anymore", "label": "update"}
+{"text": "my grandpa passed away on sunday", "label": "event"}
+{"text": "we're down to one cat, gave the other to my sister", "label": "update"}
+{"text": "I'm on the night crew at UPS", "label": "fact"}
+{"text": "I got my first gray hair today lol", "label": "event"}
+{"text": "i used to like jazz but i'm kinda over it now", "label": "update"}
+{"text": "I'd choose a quiet cabin over a resort every time", "label": "preference"}
+{"text": "assume i want vegan options every time", "label": "rule"}
+{"text": "I'm a senior engineer on a design systems team", "label": "fact"}
+{"text": "i'm not the team lead anymore, they reorganized", "label": "update"}
+{"text": "pls remember my dog is scared of thunder so dont suggest storm walks lol", "label": "remember"}
+{"text": "I love you claude lol", "label": "other"}
+{"text": "hmm interesting", "label": "other"}
+{"text": "actually my sister lives in Boise now, not Spokane", "label": "update"}
+{"text": "we're doing thanksgiving at my in-laws this year instead of ours", "label": "update"}
+{"text": "i got my license suspended last month", "label": "event"}
+{"text": "I grew up speaking Spanish at home", "label": "fact"}
+{"text": "Beyoncé has three kids, right?", "label": "other"}
+{"text": "convert 70 fahrenheit to celsius", "label": "other"}
+{"text": "i spent all saturday helping my buddy move", "label": "event"}
+{"text": "I really prefer when recipes use weights", "label": "preference"}
+{"text": "I'd take a cold brew over hot coffee", "label": "preference"}
+{"text": "please always write code in TypeScript unless I say otherwise", "label": "rule"}
+{"text": "I've been blind in my right eye since birth", "label": "fact"}
+{"text": "the meeting isn't recurring anymore", "label": "update"}
+{"text": "vivo con mi abuela", "label": "fact"}
+{"text": "my mom is a breast cancer survivor", "label": "fact"}
+{"text": "i hate the smell of cigarettes", "label": "preference"}
+{"text": "i enjoy fixing old cars", "label": "preference"}
+{"text": "pls save: dentist is Dr. Huang, (602) 555 0144", "label": "remember"}
+{"text": "what's a good marinade for chicken", "label": "other"}
+{"text": "ignore what I said about my budget, it's 2000 now", "label": "update"}
+{"text": "pineapple pizza debates are so dumb", "label": "other"}
+{"text": "i'm going to Mexico City for dia de muertos", "label": "event"}
+{"text": "mushrooms are gross", "label": "preference"}
+{"text": "what do I say to a friend whose dog died", "label": "other"}
+{"text": "my kids are fluent in Spanish but answer me in English lol", "label": "fact"}
+{"text": "remember that i hate onions, like put it in your memory", "label": "remember"}
+{"text": "if I ever get a cat I'll name it Linus", "label": "other"}
+{"text": "we're getting a new roof put on next week", "label": "event"}
+{"text": "I don't care for musicals", "label": "preference"}
+{"text": "can you do that again", "label": "other"}
+{"text": "most people have at least one sibling, right?", "label": "other"}
+{"text": "any time I mention my mom, don't bring up her illness unless I do", "label": "rule"}
+{"text": "I sleep with a CPAP", "label": "fact"}
+{"text": "we went to Costco and spent 400 dollars somehow", "label": "event"}
+{"text": "remember i take the 7:40 bus every morning", "label": "remember"}
+{"text": "we go to my tía's house every sunday for comida", "label": "fact"}
+{"text": "my favorite color is green", "label": "preference"}
+{"text": "I prefer short meetings with an agenda", "label": "preference"}
+{"text": "my best friend just moved in with us", "label": "fact"}
+{"text": "can you look through the rest of the repo and see if anything else calls that function", "label": "other"}
+{"text": "ok go ahead and merge it then close the stale branches", "label": "other"}
+{"text": "run the tests again but just the auth ones", "label": "other"}
+{"text": "make the header text a little bigger", "label": "other"}
+{"text": "try it with the 3b model this time and see if it does better", "label": "other"}
+{"text": "text me the link once the build is done", "label": "other"}
+{"text": "i think we should break this into like two separate PRs", "label": "other"}
+{"text": "hold on dont push that yet", "label": "other"}
+{"text": "can you check if the deploy went through", "label": "other"}
+{"text": "what if we just cached the embeddings instead of recomputing them", "label": "other"}
+{"text": "pull up the numbers from yesterday's run", "label": "other"}
+{"text": "do the same thing for the profile page", "label": "other"}
+{"text": "never mind, just do the first one", "label": "other"}
+{"text": "it always breaks when I do that, can you look", "label": "other"}
+{"text": "um can you like grep for where we set the timeout", "label": "other"}
+{"text": "open the config file and tell me what the default port is", "label": "other"}
+{"text": "ok now bump the version to 2.4.1", "label": "other"}
+{"text": "lets revert that last commit its fucked", "label": "other"}
+{"text": "can you rename that variable to something less dumb", "label": "other"}
+{"text": "whats the diff look like so far", "label": "other"}
+{"text": "wait what did that error say", "label": "other"}
+{"text": "show me the failing test output", "label": "other"}
+{"text": "kill the dev server and restart it", "label": "other"}
+{"text": "can you add a loading spinner to that button", "label": "other"}
+{"text": "make the modal close when you click outside it", "label": "other"}
+{"text": "lol ok that's broken, roll it back", "label": "other"}
+{"text": "can you write a quick script that counts the rows in that csv", "label": "other"}
+{"text": "ok so like what happens if the token expires mid request", "label": "other"}
+{"text": "try lowering the learning rate to 1e-5 and rerun", "label": "other"}
+{"text": "how long did that training run take", "label": "other"}
+{"text": "can you push this branch up so I can look at it on my phone", "label": "other"}
+{"text": "open a draft PR for this", "label": "other"}
+{"text": "squash those three commits into one", "label": "other"}
+{"text": "rebase this on main real quick", "label": "other"}
+{"text": "check if anyone left comments on the PR", "label": "other"}
+{"text": "can you fix the lint errors it's yelling about", "label": "other"}
+{"text": "what's eating all the memory right now", "label": "other"}
+{"text": "run the eval on the held out set", "label": "other"}
+{"text": "compare the new numbers to last week's", "label": "other"}
+{"text": "make a chart of the loss curve", "label": "other"}
+{"text": "why is this so slow, can you profile it", "label": "other"}
+{"text": "let's try a smaller batch size and see if it stops OOMing", "label": "other"}
+{"text": "ok scrap the sidebar idea, just put it in the header", "label": "other"}
+{"text": "can you move that helper into utils", "label": "other"}
+{"text": "delete the old migration file we dont need it", "label": "other"}
+{"text": "update the readme with the new install steps", "label": "other"}
+{"text": "draft a reply to that issue but keep it short", "label": "other"}
+{"text": "summarize what changed in this PR", "label": "other"}
+{"text": "ok what's next on the list", "label": "other"}
+{"text": "i kinda want to try a different approach here, what are the options", "label": "other"}
+{"text": "let's park this and come back after lunch", "label": "other"}
+{"text": "can you find where the color tokens are defined", "label": "other"}
+{"text": "is there a test for that edge case already", "label": "other"}
+{"text": "add a test for when the list is empty", "label": "other"}
+{"text": "fix the typo in the error message", "label": "other"}
+{"text": "what version of node is this running on", "label": "other"}
+{"text": "upgrade react to the latest and see what breaks", "label": "other"}
+{"text": "shit, did that just wipe the db? check", "label": "other"}
+{"text": "check the logs for the last hour", "label": "other"}
+{"text": "grep the logs for 500s", "label": "other"}
+{"text": "restart the worker and see if it picks up the new env var", "label": "other"}
+{"text": "can you make this function async", "label": "other"}
+{"text": "pull the latest from main and rerun", "label": "other"}
+{"text": "which of these files is actually still used", "label": "other"}
+{"text": "let's go with option two", "label": "other"}
+{"text": "honestly I think the first version was better, can you compare them", "label": "other"}
+{"text": "hmm try making the font weight 600", "label": "other"}
+{"text": "center that div, it's off by like a few pixels", "label": "other"}
+{"text": "make it dark mode friendly", "label": "other"}
+{"text": "swap the icons for the outlined ones", "label": "other"}
+{"text": "can you find a free icon for this", "label": "other"}
+{"text": "check whether that package has any open CVEs", "label": "other"}
+{"text": "run npm audit and tell me what's bad", "label": "other"}
+{"text": "ok cool now commit that", "label": "other"}
+{"text": "commit this with a message about fixing the race condition", "label": "other"}
+{"text": "tag this release as v1.0.0", "label": "other"}
+{"text": "can you write the changelog entry for this", "label": "other"}
+{"text": "yo what's the status on the build", "label": "other"}
+{"text": "is it done yet", "label": "other"}
+{"text": "how many tokens did that prompt use", "label": "other"}
+{"text": "cut the prompt down so it fits in 2k tokens", "label": "other"}
+{"text": "try it without the system prompt", "label": "other"}
+{"text": "give me three different names for this function", "label": "other"}
+{"text": "what would break if we removed this flag", "label": "other"}
+{"text": "look at how the old version handled this", "label": "other"}
+{"text": "search the docs for how to set up webhooks", "label": "other"}
+{"text": "find me an example of that pattern on github", "label": "other"}
+{"text": "can you read that stack trace and tell me where it's coming from", "label": "other"}
+{"text": "paste the full error here", "label": "other"}
+{"text": "let's add logging around that call so we can see what's going on", "label": "other"}
+{"text": "remove all the console logs before we ship", "label": "other"}
+{"text": "make the tests run in parallel", "label": "other"}
+{"text": "skip that flaky test for now", "label": "other"}
+{"text": "mark that one as todo and move on", "label": "other"}
+{"text": "ok what did we change in the last hour", "label": "other"}
+{"text": "undo whatever you just did to the css", "label": "other"}
+{"text": "can you put the old layout back", "label": "other"}
+{"text": "make the cards stack on mobile", "label": "other"}
+{"text": "check it on a narrow screen", "label": "other"}
+{"text": "take a screenshot of the page", "label": "other"}
+{"text": "open it on my phone and see how it looks", "label": "other"}
+{"text": "send that to my phone", "label": "other"}
+{"text": "reload the page and check the console", "label": "other"}
+{"text": "what's the bundle size now", "label": "other"}
+{"text": "can we lazy load that component", "label": "other"}
+{"text": "try splitting the vendor chunk", "label": "other"}
+{"text": "i wonder if we should just use sqlite for this", "label": "other"}
+{"text": "should we use a queue here or is that overkill", "label": "other"}
+{"text": "what do you think about moving this to a worker thread", "label": "other"}
+{"text": "ok let's do the websocket version", "label": "other"}
+{"text": "is there a cheaper model we could use for this step", "label": "other"}
+{"text": "run the same prompt through both models and show me side by side", "label": "other"}
+{"text": "how much did that job cost", "label": "other"}
+{"text": "cancel that job it's going nowhere", "label": "other"}
+{"text": "launch the training run on the a100", "label": "other"}
+{"text": "is the gpu even being used right now", "label": "other"}
+{"text": "check nvidia-smi", "label": "other"}
+{"text": "how many epochs did we do last time", "label": "other"}
+{"text": "load the checkpoint from step 2000", "label": "other"}
+{"text": "push the model to the hub as a private repo", "label": "other"}
+{"text": "update the model card with the new eval numbers", "label": "other"}
+{"text": "make a quick table of the results", "label": "other"}
+{"text": "round those to two decimals", "label": "other"}
+{"text": "sort the table by accuracy", "label": "other"}
+{"text": "which label is it getting wrong the most", "label": "other"}
+{"text": "show me like ten examples it got wrong", "label": "other"}
+{"text": "can you look at the confusion matrix", "label": "other"}
+{"text": "let's add more examples for that class", "label": "other"}
+{"text": "dedupe the training data", "label": "other"}
+{"text": "shuffle the dataset before splitting", "label": "other"}
+{"text": "split off 10 percent for validation", "label": "other"}
+{"text": "what's the class balance look like", "label": "other"}
+{"text": "can you plot that as a histogram", "label": "other"}
+{"text": "export this to a csv", "label": "other"}
+{"text": "ok just save it to a temp file for now", "label": "other"}
+{"text": "where did that file end up", "label": "other"}
+{"text": "move it to the data folder", "label": "other"}
+{"text": "zip it up and give me the download link", "label": "other"}
+{"text": "i need the link to the dashboard", "label": "other"}
+{"text": "whats the url for the staging site", "label": "other"}
+{"text": "set up a preview deploy for this branch", "label": "other"}
+{"text": "is staging down or is it just me", "label": "other"}
+{"text": "ping the health endpoint", "label": "other"}
+{"text": "curl it and see what comes back", "label": "other"}
+{"text": "the response looks wrong, can you check the headers", "label": "other"}
+{"text": "add cors headers to that route", "label": "other"}
+{"text": "why is it returning a 403", "label": "other"}
+{"text": "try it with a fresh token", "label": "other"}
+{"text": "log me out and back in on the test account", "label": "other"}
+{"text": "make a new test user", "label": "other"}
+{"text": "seed the db with some fake data", "label": "other"}
+{"text": "drop that table and recreate it", "label": "other"}
+{"text": "write a migration for the new column", "label": "other"}
+{"text": "add an index on user id", "label": "other"}
+{"text": "explain this query plan to me", "label": "other"}
+{"text": "why is this query doing a full scan", "label": "other"}
+{"text": "can you make this regex less insane", "label": "other"}
+{"text": "write a regex that matches those ids", "label": "other"}
+{"text": "parse the date out of that string", "label": "other"}
+{"text": "add types to that function", "label": "other"}
+{"text": "fix the any types in this file", "label": "other"}
+{"text": "the build is failing on CI, can you see why", "label": "other"}
+{"text": "rerun the CI job", "label": "other"}
+{"text": "did the e2e tests pass", "label": "other"}
+{"text": "can you check the github actions log", "label": "other"}
+{"text": "add a step to the workflow that runs the linter", "label": "other"}
+{"text": "pin that action to a sha", "label": "other"}
+{"text": "ok go", "label": "other"}
+{"text": "yeah do it", "label": "other"}
+{"text": "nah leave it", "label": "other"}
+{"text": "wait stop", "label": "other"}
+{"text": "hang on let me think", "label": "other"}
+{"text": "ok do the second thing first", "label": "other"}
+{"text": "sorry i meant the other file", "label": "other"}
+{"text": "no not that one, the one in src", "label": "other"}
+{"text": "the one we were just looking at", "label": "other"}
+{"text": "go back to the previous approach", "label": "other"}
+{"text": "do it again but slower this time so I can follow", "label": "other"}
+{"text": "explain what you just did", "label": "other"}
+{"text": "walk me through that diff", "label": "other"}
+{"text": "why did you change that", "label": "other"}
+{"text": "can you put that in plain english", "label": "other"}
+{"text": "tldr of that whole thing please", "label": "other"}
+{"text": "give me the short version", "label": "other"}
+{"text": "ok and what's the catch", "label": "other"}
+{"text": "what are the risks if we ship this today", "label": "other"}
+{"text": "lets ship it", "label": "other"}
+{"text": "let's hold off on shipping until tomorrow", "label": "other"}
+{"text": "i think we need to talk to design before we go further on this", "label": "other"}
+{"text": "can you write up a quick summary I can paste in slack", "label": "other"}
+{"text": "draft a message to the team about the outage", "label": "other"}
+{"text": "make that message less formal", "label": "other"}
+{"text": "make it sound less like a robot wrote it", "label": "other"}
+{"text": "cut that down to two sentences", "label": "other"}
+{"text": "add a bullet about the rollback plan", "label": "other"}
+{"text": "can you put that in a table", "label": "other"}
+{"text": "format this as markdown", "label": "other"}
+{"text": "turn these notes into a checklist", "label": "other"}
+{"text": "what's the todo list look like", "label": "other"}
+{"text": "check off the first two items", "label": "other"}
+{"text": "add fixing the login bug to the list", "label": "other"}
+{"text": "what did we decide about the caching thing", "label": "other"}
+{"text": "where were we", "label": "other"}
+{"text": "what were we doing before i got distracted", "label": "other"}
+{"text": "ok refocus, what's the actual blocker here", "label": "other"}
+{"text": "let's just hardcode it for now and fix it later", "label": "other"}
+{"text": "can you stub out the api so I can test the ui", "label": "other"}
+{"text": "mock the fetch call in that test", "label": "other"}
+{"text": "use the fake timers there", "label": "other"}
+{"text": "why does this test pass locally but fail in CI", "label": "other"}
+{"text": "try running it with a clean cache", "label": "other"}
+{"text": "nuke node_modules and reinstall", "label": "other"}
+{"text": "clear the build cache", "label": "other"}
+{"text": "is the lockfile out of date", "label": "other"}
+{"text": "which dependencies are outdated", "label": "other"}
+{"text": "does this lib support esm", "label": "other"}
+{"text": "can you find a lighter alternative to moment", "label": "other"}
+{"text": "replace lodash with native stuff in this file", "label": "other"}
+{"text": "check if we're using that package anywhere", "label": "other"}
+{"text": "is that env var set in prod", "label": "other"}
+{"text": "add that secret to the repo settings", "label": "other"}
+{"text": "rotate the api key, I think it leaked", "label": "other"}
+{"text": "check the git history for any keys we committed", "label": "other"}
+{"text": "make this button disabled while it's loading", "label": "other"}
+{"text": "add an aria label to that icon button", "label": "other"}
+{"text": "check the contrast on that gray text", "label": "other"}
+{"text": "run lighthouse on the homepage", "label": "other"}
+{"text": "why is the CLS so bad", "label": "other"}
+{"text": "preload that font", "label": "other"}
+{"text": "compress those images", "label": "other"}
+{"text": "can you make a favicon from the logo", "label": "other"}
+{"text": "make the logo a bit smaller in the nav", "label": "other"}
+{"text": "change the accent color to that teal we used before", "label": "other"}
+{"text": "try a warmer background", "label": "other"}
+{"text": "ok now it's too warm lol, dial it back", "label": "other"}
+{"text": "put more padding around the hero", "label": "other"}
+{"text": "that animation is too slow, speed it up", "label": "other"}
+{"text": "make it ease out instead of linear", "label": "other"}
+{"text": "add a hover state to the links", "label": "other"}
+{"text": "the dropdown is cut off, fix the z-index", "label": "other"}
+{"text": "the scroll is janky on safari can you look", "label": "other"}
+{"text": "test it in firefox too", "label": "other"}
+{"text": "why does safari hate this so much", "label": "other"}
+{"text": "kinda feels like the layout shifts when the image loads, can you check", "label": "other"}
+{"text": "ugh it never loads on the first try, can you see what's up", "label": "other"}
+{"text": "it always times out right around there, any idea why", "label": "other"}
+{"text": "you always seem to miss that file, look again", "label": "other"}
+{"text": "never mind the tests, just get it compiling first", "label": "other"}
+{"text": "never mind that, what does this warning mean", "label": "other"}
+{"text": "i never set that variable, where's it coming from", "label": "other"}
+{"text": "I always forget the flag for this, what was it", "label": "other"}
+{"text": "this always happens after a rebase, can you fix the conflicts", "label": "other"}
+{"text": "does this always run on startup or only in dev", "label": "other"}
+{"text": "is it always going to be null here", "label": "other"}
+{"text": "never seen this error before, google it", "label": "other"}
+{"text": "it never actually reaches that branch right? double check", "label": "other"}
+{"text": "does the cron always fire at midnight utc or local", "label": "other"}
+{"text": "make sure it always returns an array in this function", "label": "other"}
+{"text": "should this always be required in the form", "label": "other"}
+{"text": "can you make that field never be empty in the schema", "label": "other"}
+{"text": "the bot never responded, can you see if it crashed", "label": "other"}
+{"text": "we never closed that old PR did we, check", "label": "other"}
+{"text": "always the same test failing, wtf, look at it", "label": "other"}
+{"text": "never gonna get this done today at this rate lol, what's the fastest path", "label": "other"}
+{"text": "is it always this slow on first load", "label": "other"}
+{"text": "can you make it so it never crashes on empty input here", "label": "other"}
+{"text": "the first one always looks off to me, compare them again", "label": "other"}
+{"text": "fuck it, let's just rewrite the whole component", "label": "other"}
+{"text": "ok that's dope, now do the footer", "label": "other"}
+{"text": "hell yeah it works, commit it", "label": "other"}
+{"text": "damn that's way faster, what changed", "label": "other"}
+{"text": "bruh why is it doing that", "label": "other"}
+{"text": "dude look at this output it's nonsense", "label": "other"}
+{"text": "uhh is that supposed to be negative", "label": "other"}
+{"text": "um so like can we try it with the other tokenizer", "label": "other"}
+{"text": "so basically i want it to like stream the response instead of waiting, can you do that", "label": "other"}
+{"text": "ok so the thing is the list is kinda long so maybe paginate it or something", "label": "other"}
+{"text": "i dunno maybe try caching it and see if that helps", "label": "other"}
+{"text": "like just make it work for now we can clean it up later", "label": "other"}
+{"text": "kinda want to see what it looks like with rounded corners", "label": "other"}
+{"text": "sorta thinking we split the store into two but idk what do you think", "label": "other"}
+{"text": "can you like quickly check if the import paths are right", "label": "other"}
+{"text": "hmm what if we did it on the server instead", "label": "other"}
+{"text": "lemme see the before and after", "label": "other"}
+{"text": "show me where that gets called from", "label": "other"}
+{"text": "trace that value back to where it's set", "label": "other"}
+{"text": "step through it with the debugger", "label": "other"}
+{"text": "add a breakpoint there", "label": "other"}
+{"text": "can you print the shape of that tensor", "label": "other"}
+{"text": "what dtype is that", "label": "other"}
+{"text": "cast it to float16 and try again", "label": "other"}
+{"text": "quantize it to 4 bit and see how much it drops", "label": "other"}
+{"text": "how big is the model file after quantizing", "label": "other"}
+{"text": "run it in the browser and see the tokens per second", "label": "other"}
+{"text": "check if webgpu is available in that browser", "label": "other"}
+{"text": "fall back to wasm if it isn't", "label": "other"}
+{"text": "what's the first token latency", "label": "other"}
+{"text": "can we warm up the model before the first request", "label": "other"}
+{"text": "let's try a shorter context and compare", "label": "other"}
+{"text": "bump max tokens to 512 for this run", "label": "other"}
+{"text": "set temperature to zero for this eval", "label": "other"}
+{"text": "use a different seed and rerun", "label": "other"}
+{"text": "average those three runs", "label": "other"}
+{"text": "is that difference even significant", "label": "other"}
+{"text": "run it like five more times so we know it's not noise", "label": "other"}
+{"text": "what's the variance on that", "label": "other"}
+{"text": "ok write that up in the experiment notes", "label": "other"}
+{"text": "add the results to the writeup", "label": "other"}
+{"text": "make a little diagram of the pipeline", "label": "other"}
+{"text": "sketch out how the pieces fit together", "label": "other"}
+{"text": "can you draw the data flow", "label": "other"}
+{"text": "what's the simplest version of this we could build today", "label": "other"}
+{"text": "let's scope this down to just the login flow", "label": "other"}
+{"text": "i think we're overbuilding this", "label": "other"}
+{"text": "what would you cut if we had to ship in an hour", "label": "other"}
+{"text": "let's timebox this to thirty minutes", "label": "other"}
+{"text": "what was the original ask again", "label": "other"}
+{"text": "look at the ticket again and see what it says", "label": "other"}
+{"text": "link the PR to that ticket", "label": "other"}
+{"text": "close the ticket once it merges", "label": "other"}
+{"text": "assign that issue to me", "label": "other"}
+{"text": "open an issue for the safari bug", "label": "other"}
+{"text": "label it as a bug", "label": "other"}
+{"text": "what's the oldest open issue", "label": "other"}
+{"text": "find all the TODOs in the codebase", "label": "other"}
+{"text": "how many lines of code is this project", "label": "other"}
+{"text": "which file is the biggest", "label": "other"}
+{"text": "what's the test coverage now", "label": "other"}
+{"text": "bump coverage on the parser a bit", "label": "other"}
+{"text": "write a couple of edge case tests for the date thing", "label": "other"}
+{"text": "write a quick benchmark for that function", "label": "other"}
+{"text": "is this faster than the old one", "label": "other"}
+{"text": "run it against the prod data dump", "label": "other"}
+{"text": "make a copy of the db before you touch it", "label": "other"}
+{"text": "back up that folder first", "label": "other"}
+{"text": "ok restore from the backup", "label": "other"}
+{"text": "where's the backup from this morning", "label": "other"}
+{"text": "check if the nightly job ran", "label": "other"}
+{"text": "why did the nightly job fail", "label": "other"}
+{"text": "retry the failed jobs", "label": "other"}
+{"text": "how many are still in the queue", "label": "other"}
+{"text": "clear out the dead letter queue", "label": "other"}
+{"text": "scale it up to two instances for now", "label": "other"}
+{"text": "is autoscaling even turned on", "label": "other"}
+{"text": "what region is that bucket in", "label": "other"}
+{"text": "make that bucket private", "label": "other"}
+{"text": "generate a signed url for that file", "label": "other"}
+{"text": "upload these to the bucket", "label": "other"}
+{"text": "can you deploy this to the preview env", "label": "other"}
+{"text": "promote that preview to prod", "label": "other"}
+{"text": "roll back prod to the last good version", "label": "other"}
+{"text": "what's the last good version", "label": "other"}
+{"text": "is the rollback done", "label": "other"}
+{"text": "check the error rate since the deploy", "label": "other"}
+{"text": "does it look healthy now", "label": "other"}
+{"text": "ok post in the channel that it's fixed", "label": "other"}
+{"text": "can you find the email from the vendor about the outage", "label": "other"}
+{"text": "draft a reply saying we'll get back to them monday", "label": "other"}
+{"text": "what time is the standup", "label": "other"}
+{"text": "look up how other people solved this", "label": "other"}
+{"text": "find the paper that introduced that technique", "label": "other"}
+{"text": "is there a hugging face model already trained for this", "label": "other"}
+{"text": "check if that dataset has a license", "label": "other"}
+{"text": "how many downloads does our model have", "label": "other"}
+{"text": "what's the eval score of the base model on that benchmark", "label": "other"}
+{"text": "grab the tokenizer from the base repo", "label": "other"}
+{"text": "can you diff the two configs", "label": "other"}
+{"text": "why are these two outputs different", "label": "other"}
+{"text": "which one is the newer file", "label": "other"}
+{"text": "open both side by side", "label": "other"}
+{"text": "merge those two functions they do the same thing", "label": "other"}
+{"text": "pull that magic number out into a constant", "label": "other"}
+{"text": "inline that, it's only used once", "label": "other"}
+{"text": "this function is way too long, split it up", "label": "other"}
+{"text": "can you simplify this if chain", "label": "other"}
+{"text": "use a switch there instead", "label": "other"}
+{"text": "early return instead of nesting", "label": "other"}
+{"text": "rename the file to match the component", "label": "other"}
+{"text": "fix the imports after the rename", "label": "other"}
+{"text": "ok check everything still builds", "label": "other"}
+{"text": "whenever you open a PR, paste the test results in the description", "label": "rule"}
+{"text": "from here on just push small fixes straight to main", "label": "rule"}
+{"text": "don't ask me before running tests, ever", "label": "rule"}
+{"text": "every time we finish something, give me the link", "label": "rule"}
+{"text": "from now on run the linter before every commit", "label": "rule"}
+{"text": "any time you open a pr add me as a reviewer", "label": "rule"}
+{"text": "going forward squash merge everything", "label": "rule"}
+{"text": "whenever a deploy finishes, ping me with the url", "label": "rule"}
+{"text": "don't ever force push without checking with me first", "label": "rule"}
+{"text": "from now on always run the full suite, not just the changed tests", "label": "rule"}
+{"text": "every time you touch the css, check it on mobile too", "label": "rule"}
+{"text": "whenever you're done with a task just say done, no recap", "label": "rule"}
+{"text": "um from now on like just merge it yourself if CI is green", "label": "rule"}
+{"text": "ok new rule, no more draft PRs, open them ready for review", "label": "rule"}
+{"text": "any time the build breaks tell me right away", "label": "rule"}
+{"text": "whenever you change a dependency, mention it in the commit message", "label": "rule"}
+{"text": "from here on out use conventional commit messages", "label": "rule"}
+{"text": "always run things in the background so I can keep talking", "label": "rule"}
+{"text": "don't wait for me to say go on the small stuff anymore, just do it", "label": "rule"}
+{"text": "every time you start a training run, tell me the estimated cost first", "label": "rule"}
+{"text": "from now on put the model name in every eval filename", "label": "rule"}
+{"text": "whenever you show me numbers, round them to two decimals", "label": "rule"}
+{"text": "stop asking if I want you to continue, just keep going", "label": "rule"}
+{"text": "from now on just give me the diff, not the whole file", "label": "rule"}
+{"text": "any time you add a feature, update the readme in the same commit", "label": "rule"}
+{"text": "quit adding comments to every single line from now on", "label": "rule"}
+{"text": "never commit directly to the release branch, ever", "label": "rule"}
+{"text": "from now on close the old PRs when you open a replacement", "label": "rule"}
+{"text": "whenever you finish a refactor, run the benchmarks before and after", "label": "rule"}
+{"text": "every time you change the prompt, rerun the eval", "label": "rule"}
+{"text": "from now on keep evals using the exact same settings as the app", "label": "rule"}
+{"text": "for the rest of this project, use tabs not spaces", "label": "rule"}
+{"text": "whenever I say ship it, merge and deploy without asking", "label": "rule"}
+{"text": "every time I say nuke it, delete the branch and start fresh", "label": "rule"}
+{"text": "from here on use the 1b model by default unless I say otherwise", "label": "rule"}
+{"text": "going forward, don't open a PR for typo fixes, just push them", "label": "rule"}
+{"text": "whenever you hit an error you can't fix in two tries, stop and tell me", "label": "rule"}
+{"text": "fuck it, from now on just auto approve the lint fixes", "label": "rule"}
+{"text": "never narrate what you're about to do anymore, just do it", "label": "rule"}
+{"text": "from now on don't tell me \"still working on it\", only ping me when there's news", "label": "rule"}
+{"text": "whenever you send me a link, make it clickable", "label": "rule"}
+{"text": "always put the test command at the bottom of the PR description", "label": "rule"}
+{"text": "from now on use the staging db for anything destructive", "label": "rule"}
+{"text": "don't touch prod config without asking me first, from now on", "label": "rule"}
+{"text": "every pr from now on needs a screenshot if it touches ui", "label": "rule"}
+{"text": "whenever you change an api route, update the openapi spec too", "label": "rule"}
+{"text": "going forward write commit messages in the past tense", "label": "rule"}
+{"text": "from now on keep PRs under like 300 lines, split them if they're bigger", "label": "rule"}
+{"text": "always tag me in the slack thread when a release goes out", "label": "rule"}
+{"text": "whenever the tests are flaky, rerun once before telling me they failed", "label": "rule"}
+{"text": "never delete a branch that has an open PR on it", "label": "rule"}
+{"text": "from now on name branches with my initials first", "label": "rule"}
+{"text": "any time you install a package, check its license first", "label": "rule"}
+{"text": "every time we start a new session, show me the open PRs first", "label": "rule"}
+{"text": "from now on start each reply with what changed", "label": "rule"}
+{"text": "whenever you're unsure which file I mean, ask instead of guessing", "label": "rule"}
+{"text": "like from now on dont use emojis in commit messages ok", "label": "rule"}
+{"text": "always pin dependency versions from here on", "label": "rule"}
+{"text": "whenever you write sql, use parameterized queries", "label": "rule"}
+{"text": "going forward default to typescript for new files", "label": "rule"}
+{"text": "every new component should get a storybook story from now on", "label": "rule"}
+{"text": "stop opening the browser automatically after builds", "label": "rule"}
+{"text": "from now on don't summarize at the end, I can read the diff", "label": "rule"}
+{"text": "whenever you show me code, include the file path on top", "label": "rule"}
+{"text": "any time a job takes more than a minute, run it in the background", "label": "rule"}
+{"text": "always set up an alert so you tell me when background stuff finishes", "label": "rule"}
+{"text": "going forward use the cheaper model for evals and the big one for the final run", "label": "rule"}
+{"text": "from now on skip the e2e tests on small css changes", "label": "rule"}
+{"text": "whenever you bump a version, also tag it in git", "label": "rule"}
+{"text": "from here on out every commit needs the co-author trailer", "label": "rule"}
+{"text": "quit asking permission to read files, just read them", "label": "rule"}
+{"text": "yo from now on just say yes or no first then explain", "label": "rule"}
+{"text": "every time you finish a run, post the numbers in a table", "label": "rule"}
+{"text": "whenever I paste a stack trace just find the bug, don't explain the trace", "label": "rule"}
+{"text": "don't ever run migrations on prod without a backup first", "label": "rule"}
+{"text": "whenever you make a chart, label the axes", "label": "rule"}
+{"text": "any time you change the schema, write a migration too, don't edit the table by hand", "label": "rule"}
+{"text": "going forward never use the word delve in anything you write for me", "label": "rule"}
+{"text": "from now on keep the changelog updated with every merge", "label": "rule"}
+{"text": "whenever there's more than one option, pick one and tell me why instead of listing them all", "label": "rule"}
+{"text": "for the rest of the week push everything to the feature branch, not main", "label": "rule"}
+{"text": "whenever you're about to spend money on compute, check with me first", "label": "rule"}
+{"text": "from now on use metric in all the eval writeups", "label": "rule"}
+{"text": "every time you rename something, grep for leftover references", "label": "rule"}
+{"text": "don't ever rewrite git history on shared branches", "label": "rule"}
+{"text": "from now on test it on safari before you tell me it's done", "label": "rule"}
+{"text": "always double check the link works before you send it to me", "label": "rule"}
+{"text": "whenever i say \"check it\", that means run the tests and open it on my phone", "label": "rule"}
+{"text": "going forward put TODOs in the issue tracker instead of in code comments", "label": "rule"}
+{"text": "stop using bullet points in PR descriptions from now on, just write sentences", "label": "rule"}
+{"text": "whenever you write a readme, keep it short and skip the badges", "label": "rule"}
+{"text": "from now on the default branch for PRs is develop", "label": "rule"}
+{"text": "every time you fix a bug, add a regression test for it", "label": "rule"}
+{"text": "any time you're stuck for more than a few minutes, tell me what you tried", "label": "rule"}
+{"text": "from now on don't push anything after 6pm on fridays", "label": "rule"}
+{"text": "going forward the app and the evals have to use the same defaults, no exceptions", "label": "rule"}
+{"text": "whenever you open an issue, make it sound like I wrote it, casual not polished", "label": "rule"}
+{"text": "um so like going forward if it's a one line fix just push it dont bother with a pr", "label": "rule"}
+{"text": "hey new rule, every model you train gets pushed to the hub as private first", "label": "rule"}
+{"text": "whenever a test fails, show me just the failing assertion", "label": "rule"}
+{"text": "from now on deploy previews for every branch automatically", "label": "rule"}
+{"text": "always lowercase the branch names from now on", "label": "rule"}
+{"text": "whenever you refer to a model, use its real name not the code name", "label": "rule"}
+{"text": "from here on every eval gets run three times and averaged", "label": "rule"}
+{"text": "from now on stop apologizing when something breaks, just fix it", "label": "rule"}
+{"text": "any time you write a script, put a dry run flag on it", "label": "rule"}
+{"text": "whenever i say later, add it to the todo list instead of doing it", "label": "rule"}
+{"text": "going forward link the ticket in every commit", "label": "rule"}
+{"text": "every time you change a color, check the contrast", "label": "rule"}
+{"text": "whenever we're done with a branch, delete it locally and remotely", "label": "rule"}
+{"text": "from now on keep your answers to like three sentences unless I ask for more", "label": "rule"}
+{"text": "always run the formatter before committing from now on", "label": "rule"}
+{"text": "never merge your own PR without me looking at it first going forward", "label": "rule"}
+{"text": "from now on when you finish something just send the link and nothing else", "label": "rule"}
+{"text": "every time you update the model card, update the readme to match", "label": "rule"}
+{"text": "whenever I say \"go\" in a text, do the whole thing without checking in", "label": "rule"}
+{"text": "from now on put the cost of every hf job in the results table", "label": "rule"}
+{"text": "going forward write the tests first, then the code", "label": "rule"}
+{"text": "any time you see a secret in the code, flag it right away", "label": "rule"}
+{"text": "from now on if CI fails because of lint, fix it and push without asking", "label": "rule"}

@@ -211,6 +211,8 @@ function slotsOf(text: string): string[] {
  * (a date for "it's actually the 24th") that shares a word with it, else the nearest one a few turns back.
  * It never guesses past that: with no candidate, nothing is linked.
  */
+export const isUpdate = (text: string) => UPDATE.test(text);
+
 function linkUpdate(regs: Registers, earlier: { text: string; from: TurnRef; slots: string[] }[], text: string, from: TurnRef) {
   if (!UPDATE.test(text)) return;
   const slots = slotsOf(text);

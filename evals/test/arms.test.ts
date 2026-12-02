@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import type Anthropic from "@anthropic-ai/sdk";
 import { buildPacket, LAST_ROUND_NOTE, messagePrompt, NO_FILES, PREFETCH_ID, PREFETCH_NOTE, PROFILES, recall, RECALL_HINT, searchHistory, sessionTime, TRUST_NOTE, type Session } from "@beep/core";
 import type { Question } from "../src/longmemeval.ts";
-import { firstMessages, readerSystem } from "../src/arms.ts";
+import { ARMS, DEFAULT_ARMS, firstMessages, readerSystem } from "../src/arms.ts";
 import { embedderFor } from "../src/embedder.ts";
 import { EstimatingModel } from "../src/estimate.ts";
 import type { ModelRequest, ModelResponse } from "../src/model.ts";
@@ -299,4 +299,9 @@ test("the eval packet arm sends the app's welcome back after a long gap, timed f
   assert.match(text(msg!), /Welcome back: the user's last message was 3 days ago\.[\s\S]*- family \/ sister move: moving to Denver next month/);
   const app = messagePrompt({ system: "", history: sessions, message: tagged.question, profile, embed: embedderFor(profile), topics: { now: sessionTime({ id: tagged.date }), welcome: { lastAt: sessionTime(sessions.at(-1)!) } } });
   assert.equal(text(msg!), text(app.prompt.messages[0]!), "the same packet the web chat sends when its last message was then");
+});
+
+test("packet-noabout and packet-notools are labeled ablations of packet", () => {
+  assert.ok(ARMS.includes("packet-noabout") && ARMS.includes("packet-notools"));
+  assert.ok(!DEFAULT_ARMS.includes("packet-noabout") && !DEFAULT_ARMS.includes("packet-notools"));
 });

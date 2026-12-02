@@ -25,6 +25,8 @@ Three packet variants run only when `--arms` names them. Each changes one thing,
 | `packet-tools` | Ablation, not what the app runs: the same packet with its lookups as real tool calls after the message (`packetAs: "tools"`) instead of sections of the `<packet>` block. For now the prefetched `search_history` call holds only the search tool's top `searchResults` units (3 on claude, 1 on small-local), not the packet's budgeted retrieval, so it also cuts how much history the reader gets |
 | `packet-notrust` | No "best guess" trust note (`trustNote: false`). The claude profile has it off since 2026-11-27, matching the web chat, so on claude this is the same as `packet` |
 | `packet-norules` | No standing-rules register in the packet (`standingRules: false`); the `read_registers` tool still lists them. On the dev slice, 21 of 50 packets carry one on both profiles |
+| `packet-noabout` | No about-you lines in the packet (`about` off, `packages/core/src/about.ts`); everything else as `packet`. |
+| `packet-notools` | The packet alone with no tool calls at all (`maxToolRounds: 0`): what the reader answers from what it was handed. |
 
 ### Where the evals still differ from the app
 

@@ -12,6 +12,7 @@ import { isTallyQuestion, SEG_GATE, tallySearch } from "./tally.ts";
 import { unitProbability } from "./gate.ts";
 import { contentWords, estimateTokens, type Stemmer } from "./text.ts";
 import { lookupSymbols, type SymbolIndex, type SymbolItem } from "./symbols.ts";
+import { aboutLine, pickAbout, type AboutLine } from "./about.ts";
 import { cosine, type Embed } from "./embed.ts";
 import { loopLines, maskTurns, trackLoops, type LoopMarks, type LoopsDue } from "./loops.ts";
 
@@ -68,6 +69,8 @@ export interface Packet {
   resolution: Resolution;
   retrieved: boolean;
   segments: PacketSegment[];
+  /** The about-you lines in the packet (about.ts, profile.about). */
+  about: AboutLine[];
   /** Units shown as one-line pointers, not whole (profile.pointerGate). */
   pointers: PacketPointer[];
   /** Interest notes shown, newest value of each topic first. Their source turns stay reachable by search. */
@@ -172,6 +175,11 @@ export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(i
   const symbols = code ? lookupSymbols(message, code, { blockTokens: 0, packetTokens: budget - estimateTokens(`\n\n${CODE}\n`), shape: "signature" }) : undefined;
   const codeLines = symbols?.text ? ["", CODE, symbols.text] : [];
   budget -= estimateTokens(codeLines.join("\n"));
+  // What the user has said about themselves (about.ts): short dated lines, ahead of whole chats so a counting or
+  // "which came first" question sees every piece. Same gate as the rest: small talk and a bare "go" pull nothing.
+  const about = gateOpen && embed && profile.about ? pickAbout(history, resolution.query, embed, { ...profile.about, tokens: Math.min(profile.about.tokens, budget - estimateTokens(`\n\n${ABOUT}`)), stemmer: profile.stemmer, skip: isRecent }) : [];
+  const aboutLines = about.length ? ["", ABOUT, ...about.map(aboutLine)] : [];
+  budget -= estimateTokens(aboutLines.join("\n"));
   const chosen: { segment: Segment; hit: Hit<Segment>; confidence: number; medium: boolean; p: number; sim?: number }[] = [];
   const pointed: { segment: Segment; hit: Hit<Segment>; confidence: number; query: string; line: string }[] = [];
   // A pointer is only worth its line when the reader can open it.
@@ -284,12 +292,12 @@ export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(i
   chosen.sort((a, b) => order(history, a.segment).localeCompare(order(history, b.segment)));
   pointed.sort((a, b) => order(history, a.segment).localeCompare(order(history, b.segment)));
   const body = chosen.map((c) => renderSegment(c.segment, registers, c.confidence, c.hit.matched, history));
-  const headLines = [...head, ...codeLines, ...(noteLines.length ? ["", NOTES, ...noteLines] : [])];
+  const headLines = [...head, ...codeLines, ...(noteLines.length ? ["", NOTES, ...noteLines] : []), ...aboutLines];
   const text = [
     ...headLines,
     ...(body.length ? ["", RETRIEVED, ...body] : []),
     ...(pointed.length ? ["", POINTERS, ...pointed.map((p) => p.line)] : []),
-    ...(gateOpen && profile.notFound && hasOlder && !body.length && !pointed.length && !noteLines.length && !codeLines.length ? notFoundLine(message) : []),
+    ...(gateOpen && profile.notFound && hasOlder && !body.length && !pointed.length && !noteLines.length && !codeLines.length && !about.length ? notFoundLine(message) : []),
   ].join("\n");
   const shown = ({ segment, hit, confidence }: Pick<(typeof chosen)[number], "segment" | "hit" | "confidence">): PacketSegment => ({
     sessionId: segment.sessionId,
@@ -310,6 +318,7 @@ export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(i
     segments: chosen.map(shown),
     pointers: pointed.map((p) => ({ ...shown(p), query: p.query })),
     notes: shownNotes,
+    about,
     code: symbols?.items ?? [],
     rules: profile.standingRules !== false ? registers.rules.map((r) => r.text) : [],
     loops: due,
@@ -493,6 +502,7 @@ function fuse<T>(...lists: Hit<T>[][]): Hit<T>[] {
 const RETRIEVED = "Retrieved history, oldest first:";
 export const RECENT_ANSWERS = "Your latest answers, so you stay consistent:";
 const CODE = "Code the message names, from the workspace's symbol index (read the file before editing):";
+export const ABOUT = "What the user has said about themselves that bears on this message, by date (their words; newer can replace older):";
 export const NOTES = "Notes on what the user said they like or asked you to remember, newest value first:";
 // shortcut: a fixed cap; make it per profile once a reader run shows how many notes help.
 const MAX_NOTE_GROUPS = 3;
