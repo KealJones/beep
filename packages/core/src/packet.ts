@@ -170,8 +170,12 @@ export const TAKING_UP = "The offer being taken up, and everything said since it
  */
 function takingUpLines(view: TurnView, message: string, room: number, isRecent: (ref: TurnRef) => boolean): string[] {
   if (!view.bound.length || !(isAck(message) || isBundle(message))) return [];
-  const turns = view.span.filter((r) => !isRecent(r)).flatMap((r) => view.history.find((s) => s.id === r.sessionId)?.turns[r.turn] ?? []);
-  const lines = turns.map((t) => `${t.role}: ${t.content}`);
+  const lines = view.span
+    .filter((r) => !isRecent(r))
+    .flatMap((r) => {
+      const t = view.history.find((s) => s.id === r.sessionId)?.turns[r.turn];
+      return t ? [`${t.role} [${passageKey(r.sessionId, r.turn, t)}]: ${t.content}`] : [];
+    });
   const cost = () => estimateTokens(["", TAKING_UP, ...lines].join("\n"));
   while (lines.length > 1 && cost() > room) lines.splice(1, 1);
   if (lines.length && cost() > room) lines[0] = lines[0]!.slice(0, Math.max(0, Math.floor((room - estimateTokens(`\n${TAKING_UP}\n…`)) * 3.5))) + "…";
@@ -503,6 +507,81 @@ export function searchHistory(history: Session[], query: string, profile: Profil
 }
 
 /**
+ * The name a passage shows for a turn: its turn ID, or for a turn without one (the evals' benchmark chats) an opaque
+ * hash of its place, since session ids there can name the answer.
+ */
+export function passageKey(sessionId: string, index: number, turn?: { id?: string }): string {
+  if (turn?.id) return turn.id;
+  const text = `${sessionId}\u0000${index}`;
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193) >>> 0;
+  return `t${h.toString(36)}`;
+}
+
+/** A range read: turns around one (`around`, with `before` and `after`, 3 each by default), or `from` one `to` another. */
+export interface TurnRange {
+  around?: string;
+  before?: number;
+  after?: number;
+  from?: string;
+  to?: string;
+}
+
+/** The range a search_history call asks for, if it names a turn. */
+export function rangeOf(input: Record<string, unknown>): TurnRange | undefined {
+  const id = (k: string) => (typeof input[k] === "string" && input[k] ? (input[k] as string) : undefined);
+  const count = (k: string) => (typeof input[k] === "number" && Number.isFinite(input[k]) ? Math.max(0, Math.floor(input[k] as number)) : undefined);
+  const range: TurnRange = { around: id("around"), before: count("before"), after: count("after"), from: id("from"), to: id("to") };
+  return range.around || range.from ? range : undefined;
+}
+
+/** What a search_history call can return at most: one search's units. */
+export const searchBudget = (profile: Pick<Profile, "searchResults" | "segmentTokens">) => profile.searchResults * profile.segmentTokens;
+
+/**
+ * search_history's range read: the turns asked for, word for word with their turn IDs, oldest first, under `budget`
+ * tokens. Around a turn, the farthest go first; from one turn to another, the end is cut and the note says where to read on.
+ * A turn is named as passages name it (passageKey).
+ */
+export function readTurns(history: Session[], range: TurnRange, budget: number): string {
+  const all = history.flatMap((s) => s.turns.map((t, i) => ({ s, t, key: passageKey(s.id, i, t) })));
+  const at = (key?: string) => (key === undefined ? -1 : all.findIndex((x) => x.key === key));
+  const anchor = at(range.around ?? range.from);
+  if (anchor < 0) return `No turn ${range.around ?? range.from} in past chats.`;
+  const MAX = 50;
+  let lo: number;
+  let hi: number;
+  if (range.around) {
+    lo = Math.max(0, anchor - Math.min(range.before ?? 3, MAX));
+    hi = Math.min(all.length - 1, anchor + Math.min(range.after ?? 3, MAX));
+  } else {
+    const end = range.to ? at(range.to) : anchor + MAX;
+    if (end < 0) return `No turn ${range.to} in past chats.`;
+    [lo, hi] = [Math.min(anchor, end), Math.min(all.length - 1, Math.max(anchor, end), Math.min(anchor, end) + 2 * MAX)];
+  }
+  const render = (from: number, to: number) => {
+    const out: string[] = [];
+    for (let i = from; i <= to; i++) {
+      const { s, t, key } = all[i]!;
+      if (i === from || all[i - 1]!.s !== s) out.push(`${out.length ? "\n" : ""}### ${s.date ?? "undated"}`);
+      out.push(`${t.role} [${key}]: ${t.content}`);
+    }
+    return out.join("\n");
+  };
+  let cut = false;
+  while (lo < hi && estimateTokens(render(lo, hi)) > budget) {
+    cut = true;
+    // Around a turn, the farther end goes first; a from/to read keeps its start.
+    if (range.around && anchor - lo > hi - anchor) lo++;
+    else hi--;
+  }
+  let text = render(lo, hi);
+  if (estimateTokens(text) > budget) text = text.slice(0, Math.max(0, Math.floor(budget * 3.5) - 1)) + "…";
+  const more = range.around ? (cut ? "\n(Cut to fit; read on with around or from.)" : "") : hi + 1 < all.length && (cut || !range.to || hi < at(range.to)) ? `\n(More after this: read on with from "${all[hi + 1]!.key}".)` : "";
+  return text + more;
+}
+
+/**
  * Turns left out of search_history this turn: a session's turns from `from` on, which the model already has word for
  * word, and `hide`, archived offers the user chose to start fresh on (loops.ts), whose turns are masked, not their whole units.
  */
@@ -587,6 +666,7 @@ function renderPointer(seg: Segment, query: string): string {
 const VOLATILE = /(?:\bfree\b|\bprices?\b|\bpricing\b|\$\d|\bper month\b|\bsubscription\b|\bfree tier\b|\blatest\b|\bnewest\b|\bversion\b|\bv\d+\.\d|\bdeprecated\b|\bretired\b|\bdiscontinued\b|\bstill available\b|\brate limits?\b)/i;
 
 function renderSegment(seg: Segment, registers: Pick<Registers, "rejected" | "updates">, confidence: number, matched: string[], history: Session[]): string {
+  const session = history.find((s) => s.id === seg.sessionId);
   // No chat ids here: the date is the source the model can use, and ids can carry labels it shouldn't see.
   const stale = seg.turns.some((t) => t.role === "assistant" && VOLATILE.test(t.content));
   const lines = [
@@ -596,7 +676,7 @@ function renderSegment(seg: Segment, registers: Pick<Registers, "rejected" | "up
     const key = refKey({ sessionId: seg.sessionId, turn: seg.start + i });
     const update = registers.updates.get(key);
     const later = update ? ` [changed later (${label(history, update.from)}): "${update.text}"]` : "";
-    lines.push(`${turn.role}: ${registers.rejected.has(key) ? "[an answer the user rejected, left out]" : turn.content}${later}`);
+    lines.push(`${turn.role} [${passageKey(seg.sessionId, seg.start + i, session?.turns[seg.start + i])}]: ${registers.rejected.has(key) ? "[an answer the user rejected, left out]" : turn.content}${later}`);
   });
   return lines.join("\n");
 }

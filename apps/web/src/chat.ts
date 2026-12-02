@@ -209,10 +209,10 @@ export async function sendTurn(log: LogTurn[], message: string, opts: TurnOption
   // packet that found nothing older isn't sent at all.
   const desk = opts.jobs?.at("main");
   const topics = { marks: opts.topicMarks, settings: opts.topicSettings, now: now.getTime(), welcome: opts.welcome };
-  const { packet, block, prefetched, tokens, prompt, search, registers, resolve, welcome } = messagePrompt({ system, history: searchable, message, profile, now, embed: opts.embed, note: opts.note, jobs: desk?.report().text, mutedRules: opts.mutedRules, offers: opts.offers, notes: opts.notes, files: await fileIndex(opts.disk, opts.store), topics, lastCalls: opts.lastCalls });
+  const { packet, block, prefetched, tokens, prompt, search, read, registers, resolve, welcome } = messagePrompt({ system, history: searchable, message, profile, now, embed: opts.embed, note: opts.note, jobs: desk?.report().text, mutedRules: opts.mutedRules, offers: opts.offers, notes: opts.notes, files: await fileIndex(opts.disk, opts.store), topics, lastCalls: opts.lastCalls });
   const messages: unknown[] = [...prompt.messages];
   withAttachments(messages, opts.attachments);
-  const toolCtx: ToolContext = { history: searchable, profile, store: opts.store, disk: opts.disk, fetch: opts.toolFetch ?? opts.fetch, embed: opts.embed, notes: opts.notes, search, registers, resolve, said: ruleSources(history.flatMap((s) => s.turns), message), jobs: desk };
+  const toolCtx: ToolContext = { history: searchable, profile, store: opts.store, disk: opts.disk, fetch: opts.toolFetch ?? opts.fetch, embed: opts.embed, notes: opts.notes, search, read, registers, resolve, said: ruleSources(history.flatMap((s) => s.turns), message), jobs: desk };
   // The reviewer's revision pass (#23) starts from the turn's first context, prefetched calls included.
   const first = [...messages, ...prompt.prefetch];
   const run = await reviewTurn(await runModel(prompt.system, messages, opts, toolCtx, true, { prefetch: prompt.prefetch, request: message }), { rules: packet.rules, message, system: prompt.system, messages: first, opts, toolCtx });
@@ -575,7 +575,7 @@ export function serverResult(content: unknown): Pick<Step, "output" | "isError">
 function startLabel(b: Pick<ReplyBlock, "name" | "input"> & { type?: string }): string {
   const input = b.input ?? {};
   if (b.name === "bash") return `$ ${String(input.command ?? "").replace(/\s+/g, " ").slice(0, 80)}${input.background === true ? " (background)" : ""}`;
-  if (b.name === "search_history") return `searching past chats for “${input.query ?? ""}”`;
+  if (b.name === "search_history") return input.around || input.from ? `reading past chats ${input.around ? `around ${input.around}` : `from ${input.from}`}` : `searching past chats for “${input.query ?? ""}”`;
   if (b.name === REMEMBER_TOOL.name) return `saving a note: ${input.topic ?? ""}`;
   if (b.name === "recall") return `recalling ${gapList(input.gaps)}`;
   if (b.name === "add_hook") return "adding a hook";

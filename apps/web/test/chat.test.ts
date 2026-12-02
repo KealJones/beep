@@ -182,8 +182,9 @@ test("the current session is live under 30 minutes; its last reply rides along r
   assert.match(fresh.packet, /were 30 minutes ago/);
   const sent = JSON.parse(String(later.calls[0]!.init.body)).messages;
   assert.match(sent.at(-1).content[0].content, /cardboard boxes/);
-  // What goes to the API is role and content only, never the log's IDs and times.
-  assert.ok(!JSON.stringify(JSON.parse(String(soon.calls[0]!.init.body)).messages).includes(history[0]!.id));
+  // What goes to the API is role and content only, never the log's fields; IDs show only where passages name their turns.
+  assert.ok(JSON.parse(String(soon.calls[0]!.init.body)).messages.every((m: object) => Object.keys(m).sort().join() === "content,role"));
+  assert.ok(!JSON.stringify(JSON.parse(String(soon.calls[0]!.init.body)).messages).includes(history[0]!.at));
 });
 
 test("a failed call leaves history untouched and surfaces the API's message", async () => {

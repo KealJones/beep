@@ -7,7 +7,7 @@
 // Files (workspace.ts): /home and /repos (git clones) are kept in this browser (IndexedDB) between chats; /tmp and
 // the rest live for the page. git and gh are Squiggle's (gitcli.js, ghcli.js) on isomorphic-git and Beep's GitHub sign-in.
 
-import { type Note, addHook, canHook, commandDir, FileIndexCache, firingHooks, hookCommand, jobStarted, jobStatus, recall, REMEMBER_TOOL, rememberResult, runLookup, searchFiles, searchHistory, type FileIndex, type FileSearchInput, type Embed, type Hook, type JobDesk, type Profile, type Session, type TurnLookups } from "@beep/core";
+import { type Note, addHook, canHook, commandDir, FileIndexCache, firingHooks, hookCommand, jobStarted, jobStatus, recall, REMEMBER_TOOL, rememberResult, rangeOf, readTurns, runLookup, searchBudget, searchFiles, searchHistory, type FileIndex, type FileSearchInput, type Embed, type Hook, type JobDesk, type Profile, type Session, type TurnLookups } from "@beep/core";
 import { calculate } from "./calc.ts";
 import { SNAP_LIMITS } from "./nodefs.ts";
 import { drive, WORKER_SRC, type Job, type OnFs } from "./runner.ts";
@@ -169,6 +169,8 @@ export interface ToolContext {
   approve?: (ask: ops.Ask) => Promise<boolean>;
   /** This turn's search_history (core's messagePrompt), so a prefetched call and the model's own agree word for word. */
   search?: (query: string, limit?: number) => string;
+  /** This turn's search_history range read (core's messagePrompt). */
+  read?: TurnLookups["read"];
   /** This turn's read_registers and resolve_reference (core's messagePrompt), so they read what the packet read. */
   registers?: TurnLookups["registers"];
   resolve?: TurnLookups["resolve"];
@@ -242,8 +244,11 @@ export interface ToolRun {
 
 export async function runTool(name: string, input: Record<string, unknown>, ctx: ToolContext): Promise<ToolRun> {
   if (name === "search_history") {
-    const query = String(input.query ?? "");
-    return { output: ctx.search ? ctx.search(query) : searchHistory(ctx.history, query, ctx.profile, ctx.embed), isError: false, label: `searched past chats for “${query}”` };
+    // core's dispatch: a query searches, a turn ID reads the chat word for word around it or from it.
+    const search = ctx.search ?? ((query: string) => searchHistory(ctx.history, query, ctx.profile, ctx.embed));
+    const read = ctx.read ?? ((range) => readTurns(ctx.history, range, searchBudget(ctx.profile)));
+    const range = rangeOf(input);
+    return { output: runLookup(name, input, { search, read })!, isError: false, label: range ? `read past chats ${range.around ? `around ${range.around}` : `from ${range.from}`}` : `searched past chats for “${String(input.query ?? "")}”` };
   }
   if (name === "recall") {
     const search = ctx.search ?? ((query: string, limit: number) => searchHistory(ctx.history, query, { ...ctx.profile, searchResults: limit }, ctx.embed));

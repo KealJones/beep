@@ -96,7 +96,7 @@ test("--packet shows the whole packet and what its lookups returned", async () =
   assert.equal(await r.done, 0);
   assert.match(r.text(), /Earlier chat history \(since 2026\/11\/20 \(Fri\)\) was left out/);
   // The block (#49's default) holds the search's find.
-  assert.match(r.text(), /Retrieved history, oldest first:\n    ### 2026\/11\/20 \(Fri\)[^\n]*\n    user: My dog Biscuit hates the vacuum\./);
+  assert.match(r.text(), /Retrieved history, oldest first:\n    ### 2026\/11\/20 \(Fri\)[^\n]*\n    user \[[^\]]+\]: My dog Biscuit hates the vacuum\./);
 });
 
 test("a bash call that overwrites a file asks first; with no terminal it's refused and the refusal is saved", async () => {

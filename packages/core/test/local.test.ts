@@ -33,12 +33,19 @@ test("a plain chat renders as LFM3's ChatML, with thinking off", () => {
   );
 });
 
+// The search tool as it was when GOLDEN was rendered with Jinja: these tests check the template, not the tool's text.
+const SEARCH = {
+  name: "search_history",
+  description: "Search all past chats with the user. Returns the best-matching passages with their dates.",
+  input_schema: { type: "object" as const, properties: { query: { type: "string", description: "What to look for" } }, required: ["query"] },
+};
+
 test("tools go in the system prompt, and the packet's prefetched search is a real call and response", () => {
   const req: ModelCall = {
     model: "lfm3-1.7b",
     system: "sys",
     maxTokens: 600,
-    tools: [SEARCH_TOOL, BASH, { type: "web_search_20260209", name: "web_search" }],
+    tools: [SEARCH, BASH, { type: "web_search_20260209", name: "web_search" }],
     messages: [
       { role: "user", content: "<packet>\nnotes\n</packet>" },
       { role: "user", content: "Does Biscuit still hate the vacuum?" },
@@ -67,7 +74,7 @@ test("a turn with two calls in one reply renders exactly as LFM3's own chat temp
     model: "lfm3-1.7b",
     system: "Be brief.\nToday is Monday.",
     maxTokens: 600,
-    tools: [{ ...BASH, description: "Run a command — ünïcode" }, SEARCH_TOOL],
+    tools: [{ ...BASH, description: "Run a command — ünïcode" }, SEARCH],
     messages: [
       { role: "user", content: "<packet>\nnotes\n</packet>" },
       { role: "user", content: "hi" },

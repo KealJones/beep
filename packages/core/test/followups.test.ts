@@ -2,7 +2,7 @@
 // "you forgot", "it's actually the 24th". Most of these need no search, only the write-time registers.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildPacket, PROFILES, rebuildLedger, TAKING_UP, type Session, type Turn } from "../src/index.ts";
+import { buildPacket, passageKey, PROFILES, rebuildLedger, TAKING_UP, type Session, type Turn } from "../src/index.ts";
 import { buildRegisters, extractRules } from "../src/registers.ts";
 import { filler } from "./fixtures.ts";
 
@@ -89,7 +89,10 @@ test("'go' takes up the offer with what was asked since: the packet carries the 
   // The offer's reply and the change asked for since come word for word; the last reply rides along raw already.
   const at = p.text.indexOf(TAKING_UP);
   assert.ok(at >= 0);
-  assert.equal(p.text.slice(at).split("\n").slice(1, 3).join("\n"), "assistant: It's the 64 MB limit. Should I write a script that splits the files?\nuser: also make it gzip each piece");
+  assert.equal(
+    p.text.slice(at).split("\n").slice(1, 3).join("\n"),
+    `assistant [${passageKey("today", 1)}]: It's the 64 MB limit. Should I write a script that splits the files?\nuser [${passageKey("today", 2)}]: also make it gzip each piece`,
+  );
   assert.deepEqual(p.recentTurns.map((t) => t.content), ["Sure, splitting and gzipping each piece works."]);
   // Once "go" is in the log, its "taken" event names those turns.
   const taken = rebuildLedger([...filler, today([...turns, u("go")])]).offers.at(-1)!.events.find((e) => e.status === "taken")!;
@@ -103,8 +106,8 @@ test("a long stretch since the offer keeps the offer's reply and drops the oldes
   const p = ask(turns, "go", { profile: { ...profile, packetTokens: 1200 } });
   assert.ok(p.tokens <= 1200, `${p.tokens} tokens`);
   const section = p.text.slice(p.text.indexOf(TAKING_UP));
-  assert.match(section, /^[^\n]+\nassistant: It's the 64 MB limit\. Should I write/);
-  assert.match(section, /user: also make it gzip each piece/);
+  assert.match(section, /^[^\n]+\nassistant \[[^\]]+\]: It's the 64 MB limit\. Should I write/);
+  assert.match(section, /user \[[^\]]+\]: also make it gzip each piece/);
   assert.doesNotMatch(section, /side question 0 /);
 });
 

@@ -5,7 +5,7 @@ import type { Turn } from "./chat.ts";
 import { readRegisters, REGISTERS_TOOL, RESOLVE_TOOL, resolveReference } from "./lookups.ts";
 import { REMEMBER_TOOL } from "./notes.ts";
 import { HOOK_NOTE, HOOK_TOOL } from "./hooks.ts";
-import { buildPacket, searchHistory, turnView, type BuildPacketInput, type Packet, type TurnView } from "./packet.ts";
+import { buildPacket, readTurns, rangeOf, searchBudget, searchHistory, turnView, type BuildPacketInput, type Packet, type TurnRange, type TurnView } from "./packet.ts";
 import type { Profile } from "./profiles.ts";
 import { fileSearch, FILES_TOOL, searchFiles, type FileIndex, type FileSearchInput } from "./filesearch.ts";
 import type { SymbolItem } from "./symbols.ts";
@@ -56,8 +56,20 @@ export const packetEmpty = (text: string) => !text.includes("\n");
 /** The search tool's definition, the same in every entry point; searchHistory runs it. */
 export const SEARCH_TOOL = {
   name: "search_history",
-  description: "Search all past chats with the user. Returns the best-matching passages with their dates.",
-  input_schema: { type: "object" as const, properties: { query: { type: "string", description: "What to look for" } }, required: ["query"] },
+  description:
+    "Search all past chats with the user. Returns the best-matching passages with their dates; every turn shows its ID in brackets. " +
+    "To read the chat word for word instead, give a turn ID: `around` it (with `before` and `after`, how many turns each side, 3 by default), or `from` one ID `to` another. A long read is cut to one search's size and says where to read on.",
+  input_schema: {
+    type: "object" as const,
+    properties: {
+      query: { type: "string", description: "What to look for" },
+      around: { type: "string", description: "A turn ID to read around, word for word" },
+      before: { type: "number", description: "With around: turns before it" },
+      after: { type: "number", description: "With around: turns after it" },
+      from: { type: "string", description: "A turn ID to read from, word for word" },
+      to: { type: "string", description: "With from: the turn ID to read to" },
+    },
+  },
 };
 
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -237,6 +249,8 @@ export interface TurnLookups {
    * `limit` (default the profile's searchResults) is for recall, which splits one search's units across its gaps.
    */
   search: (query: string, limit?: number) => string;
+  /** search_history's range read: turns word for word around one, or from one to another, within one search's budget. */
+  read: (range: TurnRange) => string;
   /** recall: each gap through this turn's search, one search's worth of units split across the gaps. */
   recall: (gaps: unknown) => string;
   /** read_registers: this turn's registers, as the packet builder holds them. */
@@ -261,6 +275,8 @@ export function turnLookups(input: Omit<BuildPacketInput, "code">, view?: TurnVi
   };
   return {
     search,
+    // Archived offers the user started fresh on stay masked here too.
+    read: (range) => readTurns(at().history, range, searchBudget(input.profile)),
     recall: (gaps) => recall(search, gaps, input.profile.searchResults),
     registers: (kind) => readRegisters(at(), input.history, input.profile.packetTokens, kind),
     resolve: (message) => resolveReference(at(), message ?? input.message),
@@ -271,7 +287,10 @@ export function turnLookups(input: Omit<BuildPacketInput, "code">, view?: TurnVi
 /** Runs one lookup tool call by name (search_files aside: it reads the user's files as they are now); undefined when the name isn't one this turn has. */
 export function runLookup(name: string, input: Record<string, unknown>, lookups: Partial<TurnLookups>): string | undefined {
   const text = (key: string) => (typeof input[key] === "string" && input[key] ? (input[key] as string) : undefined);
-  if (name === SEARCH_TOOL.name) return lookups.search?.(text("query") ?? "");
+  if (name === SEARCH_TOOL.name) {
+    const range = rangeOf(input);
+    return range ? lookups.read?.(range) : lookups.search?.(text("query") ?? "");
+  }
   if (name === RECALL_TOOL.name) return lookups.recall?.(input.gaps);
   if (name === REGISTERS_TOOL.name) return lookups.registers?.(text("kind"));
   if (name === RESOLVE_TOOL.name) return lookups.resolve?.(text("message"));
