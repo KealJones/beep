@@ -880,20 +880,19 @@ function markNote(key: string, removed: boolean) {
   saveToGitHub();
 }
 
-/** Open loops, newest first; archived, taken-up and turned-down ones only behind the toggle, each with a way back. */
+/** Open offers, newest first; archived, done, declined and replaced ones only behind the toggle, each with a way back. */
 function renderLoops() {
   refreshLoops();
   const row = (l: LoopState) => {
     const li = el("li");
     const go = btn("go", l.text);
     const said = l.mentions.length ? ` · brought up ${l.mentions.length === 1 ? "once" : "twice"}` : "";
-    const state = l.status === "taken" ? " · taken up" : l.status === "declined" ? " · turned down" : l.status === "archived" && l.fresh ? " · starting fresh" : "";
+    const state = { open: l.note ? ` · partly done: ${l.note}` : "", done: " · done", declined: " · turned down", replaced: " · replaced", archived: "" }[l.status];
     go.append(el("small", "", ` · ${l.date ? dayName(l.date) : "earlier"}${said}${state}`));
     go.addEventListener("click", () => jumpTo(loopTurn(l.from)));
     li.append(go);
     if (l.status === "archived") {
-      // Bringing it back also ends "start fresh": only archived offers are kept out of the packet.
-      const back = btn("replies", l.fresh ? "Bring back, stop starting fresh" : "Bring back");
+      const back = btn("replies", "Bring back");
       back.addEventListener("click", () => tapLoop(l.key, "kept"));
       li.append(back);
     } else if (l.closedAt && l.status !== "open") {
@@ -913,8 +912,8 @@ function renderLoops() {
 }
 $("show-archived-loops").addEventListener("change", renderLoops);
 
-/** Records a "keep it", "start fresh" or "reopen" tap (or its undo) in the ledger, which the next packet and the sidebar go by. */
-function tapLoop(key: string, status: "kept" | "unkept" | "fresh" | "unfresh" | "reopened") {
+/** Records a "keep it" or "reopen" tap (or its undo) in the ledger, which the next packet and the sidebar go by. */
+function tapLoop(key: string, status: "kept" | "unkept" | "reopened") {
   refreshLoops(); // Caught up first, so a rebuild replays the tap after the same turn.
   if (!tapOffer(offers, key, status)) return;
   saveOffers();
@@ -923,16 +922,15 @@ function tapLoop(key: string, status: "kept" | "unkept" | "fresh" | "unfresh" | 
   saveToGitHub();
 }
 
-/** A tap under a reply that brought a loop back: "keep it" on a last call, "start fresh" on a recap of an archived one. */
-function loopChip(l: LoopState, list: "kept" | "fresh") {
+/** "Keep it" under a reply that brought an offer up again (the model marked it raised), so the clock won't archive it. */
+function loopChip(l: LoopState) {
   const chip = btn("replies");
   const what = l.text.length > 48 ? `${l.text.slice(0, 47).trimEnd()}…` : l.text;
   // The tap's current setting, read from the ledger, since the chip outlives redraws of the sidebar.
-  const on = () => !!loopState.find((x) => x.key === l.key)?.[list];
-  const show = () =>
-    (chip.textContent = list === "kept" ? (on() ? `Kept: ${what} · Undo` : `Keep it: ${what}`) : on() ? `Starting fresh on: ${what} · Undo` : `Start fresh on: ${what}`);
+  const on = () => !!loopState.find((x) => x.key === l.key)?.kept;
+  const show = () => (chip.textContent = on() ? `Kept: ${what} · Undo` : `Keep it: ${what}`);
   chip.addEventListener("click", () => {
-    tapLoop(l.key, on() ? (list === "kept" ? "unkept" : "unfresh") : list);
+    tapLoop(l.key, on() ? "unkept" : "kept");
     show();
   });
   show();
@@ -1281,8 +1279,7 @@ function addTurn(turn: LogTurn, animate: boolean) {
   if (role === "assistant")
     for (const l of loopState) {
       const here = (at: TurnRef) => loopTurn(at) === turn.id;
-      if (l.mentions.some((m) => m.lastCall && here(m.at))) row.append(loopChip(l, "kept"));
-      if (l.circled.some(here)) row.append(loopChip(l, "fresh"));
+      if (l.status === "open" && l.mentions.some((m) => here(m.at))) row.append(loopChip(l));
     }
   const branches = threads.filter((t) => t.parent === row.dataset.key && t.turns.length);
   for (const t of branches) {

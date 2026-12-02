@@ -43,11 +43,9 @@ export const parseRef = (key: string): TurnRef => ({ sessionId: key.slice(0, key
 
 // ---- Cues, English and Spanish. Whole-message cues are anchored so a long message that merely starts with "ok" isn't one.
 
-/** A short message that takes up an offer: "go", "yes", "do it", "dale". */
+/** A short yes: "go", "yes", "do it", "dale". The retrieval gate skips search for it; nothing reads it as taking up an offer. */
 const ACK = /^\s*(?:(?:ok(?:ay)?|alright|all right|yeah|yes|yep|yup|sure|sí|si|dale|claro|va|órale|orale)[\s,!.]*)*(?:go(?: ahead| for it)?|yes|yeah|yep|yup|sure|do it|do that|please do|sounds good|let'?s do it|let'?s go|ok(?:ay)?|dale|sí|si|hazlo|claro|va|órale|orale|adelante)[\s!.]*$/i;
-/** "go do all that", "do both", "haz todo eso": every open offer, not just the last. */
-const BUNDLE = /\b(?:do|go|run|handle|make|send|haz|hazlo|hagan)\b.*\b(?:all (?:of )?(?:that|those|them|it|this|these)|everything|both|todo(?: eso)?)\b/i;
-/** Thanks and small talk: nothing to look up and nothing accepted. */
+/** Thanks and small talk: nothing to look up. */
 const SMALL_TALK = /^\s*(?:thanks?|thank you|thx|ty|lol|lmao|haha+|nice|perfect|awesome|cool|great|gracias|got it|makes sense|word|bet|love it|amazing)\b[\s\w]{0,12}?[\s!.?]*$/i;
 const NEGATIVE =
   /^\s*(?:no\b|nope\b|nah\b|wrong\b|not that\b|not quite\b|that'?s (?:wrong|not (?:it|right|what))|that (?:didn'?t|did not|doesn'?t|does not) work|that'?s not|you forgot\b|you missed\b|not what i asked|eso no\b|está mal|esta mal|te olvidaste)/i;
@@ -68,32 +66,9 @@ const NUMBER =
 const ANSWER_LEAD = /(?:=|\bis|\bare|\bcomes? to|\bequals|\btotals?|\bworks out to|\bcomes out to)\s*(?:about|around|roughly|approximately|~)?\s*$/i;
 const APPROX_START = /^(?:about|around|roughly|approximately|~|it'?s|that'?s|that is|it is)\b/i;
 const LIST_LINE = /^\s*(?:\d+[.)]|[-*•])\s/;
-// The web app's note on the message after a talked-over reply (apps/web/src/voice.ts interruptNote).
-const INTERRUPTED = /\[The user interrupted/;
-const INTERRUPTED_NOTE = /\[The user interrupted[^\]]*\]/g;
 
 export const isAck = (message: string) => ACK.test(message);
-export const isBundle = (message: string) => BUNDLE.test(message);
-export const isSmallTalk = (message: string) => SMALL_TALK.test(message) && !BUNDLE.test(message);
-export const isNegative = (message: string) => NEGATIVE.test(message);
-export const isInterrupted = (message: string) => INTERRUPTED.test(message);
-/** The message without the web app's interruption note: only the words the user said. */
-export const spoken = (message: string) => message.replace(INTERRUPTED_NOTE, "").trim();
-
-// Words that make a sentence an offer, or Spanish function words the English stopword list misses; not what it's about.
-const OFFER_FILLER = new Set(["want", "wanna", "quiere", "quier", "say", "go", "word", "que", "el", "la", "los", "las", "de", "del", "en", "un", "una", "y", "o", "es", "por", "para", "con", "lo", "le", "te", "se", "mi", "tu", "su", "al"]);
-/** What an offer is about: its content words, without the words that make it an offer. */
-export const offerWords = (offer: string) => contentWords(offer).filter((w) => !OFFER_FILLER.has(w));
-/**
- * Whether a "no" turns this offer down. A short "no" does; a longer one only when it names the offer, since "no, it's
- * closer to 211" corrects the answer and says nothing about the offer that came with it.
- */
-export function declines(message: string, offer: string): boolean {
-  const said = spoken(message);
-  if (!NEGATIVE.test(said)) return false;
-  const words = new Set(contentWords(said));
-  return words.size <= 1 || offerWords(offer).some((w) => words.has(w));
-}
+export const isSmallTalk = (message: string) => SMALL_TALK.test(message);
 
 export function buildRegisters(history: Session[], recentAnswerCount: number): Registers {
   const regs: Registers = { rules: [], results: [], recentAnswers: [], rejected: new Set(), updates: new Map() };
@@ -113,7 +88,7 @@ export function buildRegisters(history: Session[], recentAnswerCount: number): R
       regs.recentAnswers.push({ text: firstLine(turn.content), from });
     });
   }
-  // A rejected answer is never a result or a recent answer to lean on (nor an offer: loops.ts).
+  // A rejected answer is never a result or a recent answer to lean on.
   const ok = (r: { from: TurnRef }) => !regs.rejected.has(refKey(r.from));
   regs.results = regs.results.filter(ok);
   const kept = regs.recentAnswers.filter(ok);

@@ -150,18 +150,19 @@ test("main's things kept under old keys move to turn IDs: loop taps, note marks,
 test("the offers ledger opens next to the log; a chat from before it gets one built, its old taps moved in and removed once saved", async () => {
   const { openOffers, LOOP_MARKS_KEY } = await import("../src/store.ts");
   const day = "2026/11/27 (Fri)";
-  const log = migrateDays([{ id: day, turns: [{ role: "user", content: "the deploy is red" }, { role: "assistant", content: "Missing env var. Want me to push the fix?" }, { role: "user", content: "no" }, { role: "assistant", content: "ok" }] }]);
+  const log = migrateDays([{ id: day, turns: [{ role: "user", content: "the deploy is red" }, { role: "assistant", content: "Missing env var. Want me to push the fix?" }] }]);
+  log[1]!.offers = [{ make: ["Push the env var fix"] }];
   const store = memStore();
-  // Old taps under the old day keys: a reopen of the turned-down offer.
-  store.setItem(LOOP_MARKS_KEY, JSON.stringify({ reopened: [`${day}#1/0@${day}#2`] }));
+  // An old tap under the old day key: "keep it" on that offer.
+  store.setItem(LOOP_MARKS_KEY, JSON.stringify({ kept: [`${day}#1/0`] }));
   const db = memDb();
   const opened = await openOffers(db, log, store);
   assert.equal(opened.ready, true);
-  assert.deepEqual(opened.ledger.offers[0]!.events.map((e) => e.status), ["open", "declined", "reopened"]);
+  assert.deepEqual(opened.ledger.offers[0]!.events.map((e) => e.status), ["open", "kept"]);
   assert.deepEqual(db.value, opened.ledger, "saved next to the log");
   assert.equal(store.getItem(LOOP_MARKS_KEY), null, "old taps removed once the ledger is saved");
   // The next open reads the saved one as it is.
-  assert.equal((await openOffers(db, log, memStore())).ledger.offers[0]!.events.length, 3);
+  assert.equal((await openOffers(db, log, memStore())).ledger.offers[0]!.events.length, 2);
   // A store that refuses writes keeps the old taps.
   const kept = memStore();
   kept.setItem(LOOP_MARKS_KEY, "{}");
@@ -174,6 +175,7 @@ test("a pulled ledger's taps merge in, replayed on this log; with nothing new, t
   const { rebuildLedger, tapOffer } = await import("@beep/core");
   const asked = newTurn("user", "the deploy is red", new Date("2026-11-30T10:00:00Z"));
   const log = [asked, newTurn("assistant", "Missing env var. Want me to push the fix?", new Date("2026-11-30T10:00:05Z"), asked.id)];
+  log[1]!.offers = [{ make: ["Push the env var fix"] }];
   const mine = rebuildLedger(log);
   const theirs = rebuildLedger(log);
   tapOffer(theirs, theirs.offers[0]!.id, "kept", new Date("2026-11-30T11:00:00Z"));

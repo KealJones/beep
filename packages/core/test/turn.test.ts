@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { gistOf, LAST_ROUND_NOTE, messagePrompt, PROFILES, RECENT_CALLS_ID, requestTokens, runTurn, MAX_CHAINS, ContextFullError, type LoopRequest, type ModelReply, type Msg, type TurnInput } from "../src/index.ts";
+import { gistOf, LAST_ROUND_NOTE, messagePrompt, OFFERS_TOOL, PROFILES, RECENT_CALLS_ID, requestTokens, runTurn, MAX_CHAINS, ContextFullError, type LoopRequest, type ModelReply, type Msg, type TurnInput } from "../src/index.ts";
 
 const profile = PROFILES.smallLocal;
 const BASH = { name: "bash", description: "Run bash", input_schema: { type: "object" as const, properties: { command: { type: "string" } }, required: ["command"] } };
@@ -343,4 +343,38 @@ test("the claude profile gets none of the small-window extras, and still never s
 
 test("a gist counts lines without the trailing newline", () => {
   assert.match(gistOf("hello\nhome\nrepos\ntmp\n"), / · 4 lines, /);
+});
+
+test("offers calls are recorded, never run: text with only offers calls ends the turn in one call; with other calls they get 'Recorded.'", async () => {
+  const offersCall = (id: string, input: Record<string, unknown>) => ({ type: "tool_use", id, name: OFFERS_TOOL.name, input });
+  const tools = () => [BASH, OFFERS_TOOL];
+  let calls = 0;
+  const ran: string[] = [];
+  const one = await runTurn(
+    turn({
+      tools,
+      runTool: async (c) => (ran.push(c.name), { output: "ok" }),
+      call: async () => (calls++, { content: [{ type: "text", text: "Fixed. Want me to add a test too?" }, offersCall("o1", { make: ["Add a test"], mark: [{ id: "r/0", status: "done" }] })], stop_reason: "tool_use" }),
+    }),
+  );
+  assert.equal(calls, 1);
+  assert.equal(one.answer, "Fixed. Want me to add a test too?");
+  assert.deepEqual(one.offers, [{ make: ["Add a test"], mark: [{ id: "r/0", status: "done" }] }]);
+  assert.equal(ran.length, 0);
+  assert.equal(one.toolCalls, 0);
+  // Beside a bash call the offers call gets its result and the turn goes on; a call with nothing usable gets an error.
+  const sent: LoopRequest[] = [];
+  const replies: ModelReply[] = [
+    { content: [{ type: "text", text: "Checking." }, offersCall("o2", { make: ["Ship it"] }), { type: "tool_use", id: "b1", name: "bash", input: { command: "ls" } }], stop_reason: "tool_use" },
+    { content: [offersCall("o3", { make: [] })], stop_reason: "tool_use" },
+    say("Done."),
+  ];
+  const two = await runTurn(turn({ profile: PROFILES.claude, tools, runTool: async (c) => (ran.push(c.name), { output: "a.txt" }), call: async (req) => (sent.push(structuredClone(req)), replies.shift()!) }));
+  assert.equal(two.answer, "Done.");
+  assert.deepEqual(two.offers, [{ make: ["Ship it"] }]);
+  assert.deepEqual(ran, ["bash"]);
+  const results = (req: LoopRequest) => (req.messages.at(-1)!.content as { tool_use_id?: string; content?: unknown; is_error?: boolean }[]).map((b) => [b.tool_use_id, b.content, b.is_error ?? false]);
+  assert.deepEqual(results(sent[1]!), [["o2", "Recorded.", false], ["b1", "a.txt", false]]);
+  assert.match(String(results(sent[2]!)[0]![1]), /^Nothing recorded/);
+  assert.ok(!two.log.some((g) => g.call.startsWith("offers")), "offers calls stay out of the call log");
 });

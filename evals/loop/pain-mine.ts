@@ -19,7 +19,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { parseArgs } from "node:util";
 import { extractRules } from "@beep/core";
-import { isAck, isBundle } from "../../packages/core/src/registers.ts";
+import { isAck } from "../../packages/core/src/registers.ts";
 import { readExports, type ExportChat } from "../src/exports.ts";
 
 export interface Candidate {
@@ -39,13 +39,15 @@ const FAILURE =
 const RESULT = /\b(?:multipl\w*|times|divide\w*|double|triple|halve|plus|minus|percent|%)\b.*\b(?:it|that|this)\b|\b(?:it|that|this)\b.*\b(?:multipl\w*|times|divide\w*|plus|minus)\b/i;
 const ORDINAL = /\b(?:first|second|third|fourth|fifth|last|other) (?:one|option|item|choice|idea)\b/i;
 const UPDATE = /^\s*(?:actually|correction|scratch that|update:|en realidad)\b/i;
+// Only for finding moments to label in old chats; the app reads no such cue (offers are the model's, loops.ts).
+const BUNDLE = /\b(?:do|go|run|handle|make|send|haz|hazlo|hagan)\b.*\b(?:all (?:of )?(?:that|those|them|it|this|these)|everything|both|todo(?: eso)?)\b/i;
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
 export function kindsOf(message: string): string[] {
   const kinds: string[] = [];
   if (FAILURE.test(message)) kinds.push("failure");
-  if (isBundle(message)) kinds.push("bundle");
+  if (BUNDLE.test(message)) kinds.push("bundle");
   else if (isAck(message)) kinds.push("ack");
   if (RESULT.test(message)) kinds.push("result");
   if (ORDINAL.test(message)) kinds.push("ordinal");

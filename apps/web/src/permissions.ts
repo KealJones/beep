@@ -29,7 +29,8 @@ export const TOOL_NAMES: Record<string, string> = {
   bash: "Shell (files in this browser)",
   search_history: "Search past chats (and recall)",
   read_registers: "Read rules, open offers and corrections from past chats",
-  resolve_reference: "Check what a follow-up like \"go\" points at",
+  resolve_reference: "Check what a follow-up like \"it\" points at",
+  offers: "Keep track of its own offers",
   search_files: "Search your files (/home and /repos)",
   remember: "Save notes about you",
   add_hook: "Turn your rules into hooks (asks every time)",
@@ -88,6 +89,7 @@ export function decide(p: Permissions, tool: string, input: Record<string, unkno
   // What lasts past the turn asks under every preset: a hook runs on its own in later chats.
   if (tool === "add_hook") return "ask";
   if (tool === "job_status") return "allow"; // Only reports what the chat already shows.
+  if (tool === "offers") return "allow"; // Only notes the model's own offers; core's runTurn records it, nothing runs.
   if (site) return site;
   if (p.tools[tool]) return p.tools[tool]!;
   // Like Squiggle's push policy: what lasts beyond the turn asks under every preset, until "Always allow"

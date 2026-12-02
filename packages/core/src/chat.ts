@@ -1,6 +1,8 @@
 // The minimal chat shape the packet builder reads. The web chat stores a turn log (log.ts) and derives these
 // sessions from it with sessionsOf; the evals load benchmark sessions straight into this shape.
 
+import type { OfferCall } from "./loops.ts";
+
 export interface Turn {
   role: "user" | "assistant";
   content: string;
@@ -10,6 +12,8 @@ export interface Turn {
   at?: string;
   /** On a user turn: what the reply model said it was about, as `area / thread` names (topics.ts). */
   topics?: string[];
+  /** On a reply: its offers tool calls, which the offers ledger reads (loops.ts). */
+  offers?: OfferCall[];
   /** The turn's own day, like "2026/11/30 (Mon)", where its session's date doesn't say: side-thread turns carry it. */
   date?: string;
 }

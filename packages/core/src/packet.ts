@@ -4,7 +4,7 @@
 import type { Session, Turn, TurnRef } from "./chat.ts";
 import { currentSession, SESSION_GAP, type Current } from "./log.ts";
 import { Bm25, type Hit } from "./bm25.ts";
-import { buildRegisters, isAck, isBundle, isSmallTalk, refKey, type Registers } from "./registers.ts";
+import { buildRegisters, isAck, isSmallTalk, refKey, type Registers } from "./registers.ts";
 import { resolve, type Resolution } from "./resolver.ts";
 import { segmentKey, splitIntoSegments, type KeyDenoise, type Segment } from "./segments.ts";
 import { extractNotes, groupNotes, groupWords, renderGroup, type Note } from "./notes.ts";
@@ -16,7 +16,7 @@ import { lookupSymbols, type SymbolIndex, type SymbolItem } from "./symbols.ts";
 import { aboutLine, pickAbout, type AboutLine } from "./about.ts";
 import { cosine, type Embed } from "./embed.ts";
 import { timeDigest, timeWindow } from "./when.ts";
-import { loopLines, maskTurns, rebuildLedger, turnLoops, updateLedger, type Ledger, type LoopsDue, type LoopState } from "./loops.ts";
+import { rebuildLedger, turnLoops, updateLedger, type Ledger, type LoopState } from "./loops.ts";
 
 export interface BuildPacketInput {
   history: Session[];
@@ -45,10 +45,7 @@ export interface BuildPacketInput {
    * saves it after the turn. Left out (the evals), it's built from the history.
    */
   offers?: Ledger;
-  /**
-   * `quiet` leaves out the lines that bring loops back, and nothing takes up the main chat's offers, for a side thread,
-   * which stays on its one topic; archived material the user started fresh on stays hidden.
-   */
+  /** `quiet` leaves the main chat's offers out of the packet, for a side thread, which stays on its one topic. */
   loops?: { quiet?: boolean };
 }
 
@@ -91,8 +88,8 @@ export interface Packet {
   code: SymbolItem[];
   /** Standing rules shown, word for word, so a front end can echo them and offer undo (mutedRules). */
   rules: string[];
-  /** Open loops this packet brings back or recaps, and archived turns it keeps out (loops.ts). */
-  loops: LoopsDue;
+  /** The open offers the packet lists (loops.ts): the latest reply's first, then others. */
+  offers: LoopState[];
 }
 
 /** Mentions the search tool only when the model has one, so no arm is told about a tool it can't use. */
@@ -105,7 +102,7 @@ export const TRUST_NOTE = (canSearch = true) =>
 
 /**
  * What the packet builder reads for one message before it searches: the turns riding along raw, the registers as this
- * turn sees them, and the offers "go" and "do all that" take up. The packet and the lookup tools (lookups.ts) both start
+ * turn sees them, and the open offers. The packet and the lookup tools (lookups.ts) both start
  * from this, so a tool's answer matches what the packet shows.
  */
 export interface TurnView {
@@ -116,20 +113,17 @@ export interface TurnView {
   recentStart: number;
   recentTurns: Turn[];
   registers: Registers;
-  /** What "go" and "do all that" take up: the open offers of the newest reply that still has any, from any session or day. */
+  /** The open offers of the newest reply that has any, from any session or day (none in a side thread). */
   bound: LoopState[];
-  /** That reply and every turn after it, oldest first: taking an offer up means it with whatever was said since. */
+  /** That reply and every turn after it, oldest first: what was asked or changed since is part of the offer. */
   span: TurnRef[];
-  /** Every offer still open, newest first, for read_registers. */
+  /** Every offer still open, newest first (none in a side thread). */
   openOffers: LoopState[];
-  /** Open loops this turn brings back or recaps, and archived turns it keeps out (loops.ts). */
-  due: LoopsDue;
-  /** The history with the turns of archived offers the user started fresh on masked out (the rest of their units kept). */
   history: Session[];
 }
 
-export function turnView({ history: full, message, profile, currentSessionId, now, mutedRules = [], offers, loops: marks = {} }: BuildPacketInput): TurnView {
-  const live = currentOf(full, currentSessionId, now);
+export function turnView({ history, profile, currentSessionId, now, mutedRules = [], offers, loops: marks = {} }: BuildPacketInput): TurnView {
+  const live = currentOf(history, currentSessionId, now);
   const current = live?.session;
   // After a break the chat's last turn still rides along, so "it" has something to point at, marked as old.
   const away = live && live.idle >= SESSION_GAP ? live.idle : 0;
@@ -139,48 +133,51 @@ export function turnView({ history: full, message, profile, currentSessionId, no
       ? Math.max(0, current.turns.length - Math.min(profile.rawTurns, AFTER_BREAK_TURNS))
       : topicStart(current.turns, Math.max(0, current.turns.length - profile.rawTurns), profile.topicTokens ?? 0, profile.stemmer);
   const recentTurns = current ? current.turns.slice(recentStart) : [];
-  const registers = buildRegisters(full, profile.recentAnswers);
-  const ledger = offers ? updateLedger(offers, full) : rebuildLedger(full);
-  // After a break the message starts a new session (sessionsOf's rule), so it's a natural break for open loops even
-  // though the last turn still rides along.
-  const tracked = turnLoops(ledger, full, message, away ? undefined : (current?.id ?? currentSessionId));
-  const due: LoopsDue = marks.quiet ? { mention: [], lastCall: [], circled: [], hidden: tracked.due.hidden } : tracked.due;
-  // Archived offers the user started fresh on: their two turns are masked from here on, the rest of their units kept.
-  const history = maskTurns(full, due.hidden);
+  const registers = buildRegisters(history, profile.recentAnswers);
+  const ledger = offers ? updateLedger(offers, history) : rebuildLedger(history);
+  // After a break the message starts a new session (sessionsOf's rule), though the last turn still rides along.
+  const tracked = marks.quiet ? { bound: [], span: [], open: [] } : turnLoops(ledger, history, away ? undefined : (current?.id ?? currentSessionId));
   const isRecent = (ref: TurnRef) => ref.sessionId === current?.id && ref.turn >= recentStart;
   // "It" points at something just said, so only results from the recent turns count.
   registers.results = registers.results.filter((r) => isRecent(r.from));
   // Only answers from this chat count, and ones already riding along raw don't need repeating.
   registers.recentAnswers = registers.recentAnswers.filter((a) => a.from.sessionId === current?.id && !isRecent(a.from));
   registers.rules = registers.rules.filter((r) => !mutedRules.includes(r.text));
-  // A side thread stays on its one topic: nothing said there takes up the main chat's offers.
-  const bound = marks.quiet ? [] : tracked.bound;
-  const span = marks.quiet ? [] : tracked.span;
-  return { current, away, recentStart, recentTurns, registers, bound, span, openOffers: tracked.open, due, history };
+  return { current, away, recentStart, recentTurns, registers, bound: tracked.bound, span: tracked.span, openOffers: tracked.open, history };
 }
 
 /** What the resolver makes of a message in this turn's view. */
-export const resolveIn = (view: TurnView, message: string): Resolution => resolve(message, view.recentTurns, view.registers, view.bound, view.current?.turns ?? []);
+export const resolveIn = (view: TurnView, message: string): Resolution => resolve(message, view.recentTurns, view.registers, view.current?.turns ?? []);
 
-/** Said above the offer's reply and the turns after it, when the message takes an offer up. */
-export const TAKING_UP = "The offer being taken up, and everything said since it, word for word (oldest first; what was asked or changed since is part of it):";
+/** The offers section's first line. Whether the message takes any of them up is the model's to judge, with no cue words. */
+export const OFFERS_HEAD =
+  "Your open offers. Whether this message takes any up is yours to judge. If your reply does one, does part of one, changes one or drops one, mark it with the offers tool in the same response:";
+/** Most other open offers listed by name; the rest are counted. */
+const OTHER_OFFERS = 5;
 
 /**
- * The lines for the offer the message takes up: the reply that made it and every turn after it, except those riding
- * along raw, within `room` tokens. The reply stays; the oldest turns after it go first; a reply too long alone is cut.
+ * The offers section: the open offers of the newest reply that has any, the turns since it word for word (except those
+ * riding along raw; the oldest go first to fit one search's size), then a few other open offers. All with IDs.
  */
-function takingUpLines(view: TurnView, message: string, room: number, isRecent: (ref: TurnRef) => boolean): string[] {
-  if (!view.bound.length || !(isAck(message) || isBundle(message))) return [];
-  const lines = view.span
+function offerLines(view: TurnView, room: number, isRecent: (ref: TurnRef) => boolean, cap: number): string[] {
+  if (!view.bound.length) return [];
+  const item = (l: LoopState) => `- [${l.key}] "${l.text}"${l.note ? ` (partly done: ${l.note})` : ""}`;
+  const head = ["", OFFERS_HEAD, `From your reply of ${view.bound[0]!.date ?? "earlier"}:`, ...view.bound.map(item)];
+  const others = view.openOffers.filter((l) => !view.bound.includes(l));
+  const rest = others.length ? ["Other open offers, newest first:", ...others.slice(0, OTHER_OFFERS).map((l) => `${item(l)} (${l.date ?? "earlier"})`), ...(others.length > OTHER_OFFERS ? [`- …and ${others.length - OTHER_OFFERS} more (read_registers lists them)`] : [])] : [];
+  const since = view.span
+    .slice(1)
     .filter((r) => !isRecent(r))
     .flatMap((r) => {
       const t = view.history.find((s) => s.id === r.sessionId)?.turns[r.turn];
       return t ? [`${t.role} [${passageKey(r.sessionId, r.turn, t)}]: ${t.content}`] : [];
     });
-  const cost = () => estimateTokens(["", TAKING_UP, ...lines].join("\n"));
-  while (lines.length > 1 && cost() > room) lines.splice(1, 1);
-  if (lines.length && cost() > room) lines[0] = lines[0]!.slice(0, Math.max(0, Math.floor((room - estimateTokens(`\n${TAKING_UP}\n…`)) * 3.5))) + "…";
-  return lines.length && cost() <= room ? ["", TAKING_UP, ...lines] : [];
+  const said = (lines: string[]) => (lines.length ? ["What's been said since that reply, word for word, oldest first:", ...lines] : []);
+  const cost = (lines: string[]) => estimateTokens([...head, ...said(lines), ...rest].join("\n"));
+  if (cost([]) > room) return [];
+  const most = Math.min(room, cost([]) + cap);
+  while (since.length && cost(since) > most) since.shift();
+  return [...head, ...said(since), ...rest];
 }
 
 /** The packet's line for a resolution, the same one the resolve_reference tool gives. None when there was nothing to resolve. */
@@ -196,7 +193,7 @@ export const ruleLine = (history: Session[], r: { text: string; from: TurnRef })
 /** @param view this turn's view, when the caller already built it (messagePrompt does, to share it with the tools). */
 export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(input)): Packet {
   const { message, profile, code, embed, notes = [] } = input;
-  const { current, away, recentStart, recentTurns, registers, due, history } = view;
+  const { current, away, recentStart, recentTurns, registers, history } = view;
   const isRecent = (ref: TurnRef) => ref.sessionId === current?.id && ref.turn >= recentStart;
   const resolution = resolveIn(view, message);
 
@@ -215,10 +212,9 @@ export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(i
     head.push("", RECENT_ANSWERS);
     for (const a of registers.recentAnswers) head.push(`- ${a.text}`);
   }
-  head.push(...loopLines(due));
-  head.push(...takingUpLines(view, message, profile.packetTokens - estimateTokens(head.join("\n") + `\n\n${RETRIEVED}`), isRecent));
+  head.push(...offerLines(view, profile.packetTokens - estimateTokens(head.join("\n") + `\n\n${RETRIEVED}`), isRecent, searchBudget(profile)));
 
-  // "Thanks!!", "lol" and a "go" with nothing on offer need no lookup.
+  // "Thanks!!", "lol" and a bare "go" need no lookup (open offers are in the packet either way).
   const gateOpen = !profile.gate || resolution.status !== "none" || (contentWords(message).length > 0 && !isAck(message) && !isSmallTalk(message));
   // Every character of the final text is counted, joins and the section line included, so the packet can't pass its ceiling.
   let budget = profile.packetTokens - estimateTokens(head.join("\n") + `\n\n${RETRIEVED}`);
@@ -378,7 +374,7 @@ export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(i
     about,
     code: symbols?.items ?? [],
     rules: profile.standingRules !== false ? registers.rules.map((r) => r.text) : [],
-    loops: due,
+    offers: view.bound.length ? [...view.bound, ...view.openOffers.filter((l) => !view.bound.includes(l)).slice(0, OTHER_OFFERS)] : [],
   };
 }
 
@@ -587,17 +583,16 @@ export function readTurns(history: Session[], range: TurnRange, budget: number):
 
 /**
  * Turns left out of search_history this turn: a session's turns from `from` on, which the model already has word for
- * word, and `hide`, archived offers the user chose to start fresh on (loops.ts), whose turns are masked, not their whole units.
+ * word.
  */
 export interface SearchSkip {
   sessionId?: string;
   from?: number;
-  hide?: TurnRef[];
 }
 
 /** The units search_history returns, best first, with their marks. */
 export function searchResults(history: Session[], query: string, profile: Profile, embed?: Embed, skip?: SearchSkip): SearchResult[] {
-  const { hits } = searchUnits(maskTurns(history, skip?.hide ?? []), query, profile.segmentTokens, skip?.sessionId, skip?.from ?? 0, profile.stemmer, profile.gateKey);
+  const { hits } = searchUnits(history, query, profile.segmentTokens, skip?.sessionId, skip?.from ?? 0, profile.stemmer, profile.gateKey);
   return markResults(hits, profile, embed && profile.embedSim ? unitSimilarity(embed, query, profile.embedSim) : undefined);
 }
 

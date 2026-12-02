@@ -53,7 +53,7 @@ test("a turn sends system, the packet with its search inside, then the message, 
   assert.match(body.messages[0].content, /^<packet>[\s\S]*Biscuit hates the vacuum[\s\S]*<\/packet>$/);
   assert.doesNotMatch(body.messages[0].content, /already ran tool calls/);
   assert.ok(!JSON.stringify(body.messages).includes("tool_use"));
-  assert.deepEqual(body.tools.map((t: { name: string }) => t.name), ["bash", "search_history", "recall", "read_registers", "resolve_reference", "search_files", "remember", "add_hook", "job_status", "web_search", "web_fetch"]);
+  assert.deepEqual(body.tools.map((t: { name: string }) => t.name), ["bash", "search_history", "recall", "read_registers", "resolve_reference", "offers", "search_files", "remember", "add_hook", "job_status", "web_search", "web_fetch"]);
   assert.deepEqual(body.messages.at(-1), { role: "user", content: "Does Biscuit still hate the vacuum?" });
   assert.match(result.packet, /Biscuit hates the vacuum/);
   assert.deepEqual(result.prefetch, []);
@@ -196,7 +196,9 @@ test("a failed call leaves history untouched and surfaces the API's message", as
 test("read_registers and resolve_reference answer from the turn's own view, the one the packet read", async () => {
   // A minute ago, so it's the live session.
   const asked = newTurn("user", "From now on, always answer in metric units.", new Date(now.getTime() - 60_000));
-  const history = [asked, newTurn("assistant", "Got it. Want me to convert your old recipes too?", new Date(now.getTime() - 55_000), asked.id)];
+  const offered = newTurn("assistant", "Got it. Want me to convert your old recipes too?", new Date(now.getTime() - 55_000), asked.id);
+  offered.offers = [{ make: ["Convert the old recipes to metric"] }];
+  const history = [asked, offered];
   const before = sessionsOf(history);
   const replies = [
     { content: [{ type: "tool_use", id: "r1", name: "read_registers", input: { kind: "offers" } }, { type: "tool_use", id: "r2", name: "resolve_reference", input: {} }], stop_reason: "tool_use" },
@@ -216,7 +218,9 @@ test("read_registers and resolve_reference answer from the turn's own view, the 
       { type: "tool_result", tool_use_id: "r2", content: view.resolve() },
     ],
   });
-  assert.match(view.resolve(), /^Reference resolved: 'go' takes up your offer: "Want me to convert your old recipes too\?"/);
+  // "go" isn't read for offers anymore: the registers list the open offer by ID, and the model judges.
+  assert.match(view.registers("offers"), new RegExp(`\\[${offered.id}/0\\] "Convert the old recipes to metric"`));
+  assert.match(view.resolve(), /^Nothing to resolve/);
   assert.deepEqual(result.steps.map((s) => s.label), ["read the offers register", "checked what the message points at"]);
 });
 
@@ -660,11 +664,12 @@ test("a background job's GitHub write asks through approveJob, not the turn that
   assert.match(jobs.list[0]!.output!, /didn't allow pushing to main in k\/demo/);
 });
 
-test("an offer left unanswered yesterday comes back in today's packet", async () => {
+test("an offer made yesterday is in today's packet, by ID, for the model to judge", async () => {
   const id = dayLabel(new Date(2026, 10, 25, 12));
   const history = migrateDays([{ id, turns: [{ role: "user", content: "the shard upload keeps failing" }, { role: "assistant", content: "It's the 64 MB limit. Should I write a script that splits the files?" }] }]);
+  history[1]!.offers = [{ make: ["Write a script that splits the files"] }];
   const api = fakeApi("Try a scarf.");
   await sendTurn(history, "what should i get my mom for her birthday", { apiKey: "k", model: "claude-sonnet-5-5", now, fetch: api.fetch });
   const body = JSON.parse(String(api.calls[0]!.init.body));
-  assert.match(body.messages[0].content, /never answered[\s\S]*splits the files/);
+  assert.match(body.messages[0].content, new RegExp(`Your open offers[\\s\\S]*\\[${history[1]!.id}/0\\] "Write a script that splits the files"`));
 });

@@ -10,6 +10,7 @@ import type { Profile } from "./profiles.ts";
 import { fileSearch, FILES_TOOL, searchFiles, type FileIndex, type FileSearchInput } from "./filesearch.ts";
 import type { SymbolItem } from "./symbols.ts";
 import { estimateTokens } from "./text.ts";
+import { OFFERS_TOOL } from "./loops.ts";
 import { JOBS_PREFETCH_ID, JOBS_TOOL } from "./jobs.ts";
 import { sessionTime, topicList, topicSystem, topicTree, welcomeBack, type TopicOptions, type Welcome, type WelcomeOptions } from "./topics.ts";
 import { RECENT_CALLS_ID, RECENT_CALLS_TOOL, recentCallsText, type CallGist } from "./turn.ts";
@@ -193,6 +194,7 @@ export function toolDefs(model: string) {
       },
     },
     ...LOOKUP_TOOLS,
+    OFFERS_TOOL,
     FILES_TOOL,
     REMEMBER_TOOL,
     HOOK_TOOL,
@@ -269,13 +271,10 @@ export function turnLookups(input: Omit<BuildPacketInput, "code">, view?: TurnVi
   const at = () => (view ??= turnView(input));
   const search = (query: string, limit = input.profile.searchResults) => {
     const { current, recentStart } = at();
-    // Archived offers the user started fresh on stay masked here too (loops.ts), as in the packet.
-    const { due } = at();
-    return searchHistory(input.history, query, { ...input.profile, searchResults: limit }, input.embed, { ...(current && { sessionId: current.id, from: recentStart }), hide: due.hidden });
+    return searchHistory(input.history, query, { ...input.profile, searchResults: limit }, input.embed, current && { sessionId: current.id, from: recentStart });
   };
   return {
     search,
-    // Archived offers the user started fresh on stay masked here too.
     read: (range) => readTurns(at().history, range, searchBudget(input.profile)),
     recall: (gaps) => recall(search, gaps, input.profile.searchResults),
     registers: (kind) => readRegisters(at(), input.history, input.profile.packetTokens, kind),

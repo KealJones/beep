@@ -1,21 +1,15 @@
-// Deterministic resolver: turns a follow-up like "go", "now do all that", "multiply it by 32" or "the second one" into
+// Deterministic resolver: turns a follow-up like "multiply it by 32" or "the second one" into
 // something standalone, using the registers and the current session. When it can't tell, it says "unsure" and names
 // the candidates instead of guessing.
 
 import type { Turn } from "./chat.ts";
-import { isAck, isBundle, isSmallTalk, type Registers } from "./registers.ts";
+import { isSmallTalk, type Registers } from "./registers.ts";
 import { contentWords } from "./text.ts";
 
 export type Resolution =
   | { status: "none"; query: string }
   | { status: "resolved"; query: string; referent: string; reason: string }
   | { status: "unsure"; query: string; reason: string };
-
-/** An offer "go" or "do all that" can take up: the open offers of the newest reply that still has any (loops.ts). */
-export interface OfferInView {
-  text: string;
-  unheard?: boolean;
-}
 
 const ARITHMETIC = /\b(multipl\w*|times|divide\w*|add|plus|subtract\w*|minus|double|triple|halve|square|percent|%|\*|x\s*\d)/i;
 const PRONOUN = /\b(it|that|this|the (?:result|answer|number|total)|that (?:number|result|total))\b/i;
@@ -27,26 +21,7 @@ const VAGUE = /^\s*(?:and |but |so |ok,? |okay,? )?(?:what about |how about )?(?
  * @param recent the turns riding along raw
  * @param session the whole current session before this message, for lists that scrolled out of the raw window
  */
-export function resolve(message: string, recent: Turn[], registers: Registers, offers: OfferInView[] = [], session: Turn[] = recent): Resolution {
-  if (isBundle(message)) {
-    if (!offers.length) return { status: "unsure", query: withRecentWords(message, recent), reason: "'all that' with no open offer to point at" };
-    const list = offers.map((l, i) => `${i + 1}) "${l.text}"${l.unheard ? " (talked over, never heard)" : ""}`).join(" ");
-    return { status: "resolved", query: `${message} ${offers.map((l) => l.text).join(" ")}`, referent: list, reason: `'${message.trim()}' covers every open offer of your latest reply that made any: ${list}` };
-  }
-
-  if (isAck(message)) {
-    if (offers.length === 1) {
-      const offer = offers[0]!;
-      return { status: "resolved", query: `${message} ${offer.text}`, referent: offer.text, reason: `'${message.trim()}' takes up your offer: "${offer.text}"` };
-    }
-    if (offers.length > 1) {
-      const list = offers.map((l, i) => `${i + 1}) "${l.text}"`).join(" or ");
-      return { status: "unsure", query: withRecentWords(message, recent), reason: `'${message.trim()}' could take up ${list}; ask which, or do all if that's clearly meant` };
-    }
-    // A yes with nothing on offer leans on the recent turns, which ride along raw anyway.
-    return { status: "none", query: message };
-  }
-
+export function resolve(message: string, recent: Turn[], registers: Registers, session: Turn[] = recent): Resolution {
   if (ARITHMETIC.test(message) && PRONOUN.test(message)) {
     const last = registers.results[registers.results.length - 1];
     if (!last) return { status: "unsure", query: message, reason: "a calculation on 'it', but no earlier number to use" };

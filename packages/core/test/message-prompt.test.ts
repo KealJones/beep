@@ -109,17 +109,17 @@ test("with `now`, the newest session is current: its last reply rides along raw,
     first,
     newTurn("assistant", "Good to hear.", new Date("2026-11-30T09:59:05.000Z"), first.id),
     offer,
-    newTurn("assistant", "Sure. Want me to make it funny?", new Date("2026-11-30T10:00:05.000Z"), offer.id),
+    { ...newTurn("assistant", "Sure. Want me to make it funny?", new Date("2026-11-30T10:00:05.000Z"), offer.id), offers: [{ make: ["Make the thank-you note funny"] }] },
   ];
   const timed = sessionsOf(log);
   const soon = messagePrompt({ system: "S", history: timed, message: "Who fixed it?", profile: tools, now: new Date("2026-11-30T10:20:00.000Z") });
   assert.equal(soon.packet.recentTurns.length, 1);
   assert.deepEqual(soon.prompt.messages.slice(-2), [{ role: "assistant", content: "Sure. Want me to make it funny?" }, { role: "user", content: "Who fixed it?" }]);
   assert.ok(!JSON.stringify(soon.prompt.messages).includes(first.id), "role and content only, never IDs and times");
-  // Three hours later: the last reply still rides along, the model is told how old it is, and "go" takes up its offer.
+  // Three hours later: the last reply still rides along, the model is told how old it is, and its offer is listed.
   const later = messagePrompt({ system: "S", history: timed, message: "go", profile: tools, now: new Date("2026-11-30T13:00:05.000Z") });
   assert.deepEqual(later.packet.recentTurns.map((t) => t.content), ["Sure. Want me to make it funny?"]);
-  assert.equal(later.packet.resolution.status, "resolved");
+  assert.match(later.block, /\[[^\]]+\/0\] "Make the thank-you note funny"/);
   assert.match(later.block, /The last messages before this one were 3 hours ago\./);
   // The rest comes back through search.
   const asked = messagePrompt({ system: "S", history: timed, message: "Who fixed the boiler?", profile: tools, now: new Date("2026-11-30T13:00:05.000Z") });
