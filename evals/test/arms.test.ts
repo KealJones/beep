@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import type Anthropic from "@anthropic-ai/sdk";
 import { buildPacket, LAST_ROUND_NOTE, messagePrompt, NO_FILES, PREFETCH_ID, PREFETCH_NOTE, PROFILES, recall, RECALL_HINT, searchHistory, sessionTime, TRUST_NOTE, type Session } from "@beep/core";
 import type { Question } from "../src/longmemeval.ts";
-import { firstMessages, readerSystem } from "../src/arms.ts";
+import { ARMS, DEFAULT_ARMS, firstMessages, readerSystem } from "../src/arms.ts";
 import { embedderFor } from "../src/embedder.ts";
 import { EstimatingModel } from "../src/estimate.ts";
 import type { ModelRequest, ModelResponse } from "../src/model.ts";
@@ -299,4 +299,32 @@ test("the eval packet arm sends the app's welcome back after a long gap, timed f
   assert.match(text(msg!), /Welcome back: the user's last message was 3 days ago\.[\s\S]*- family \/ sister move: moving to Denver next month/);
   const app = messagePrompt({ system: "", history: sessions, message: tagged.question, profile, embed: embedderFor(profile), topics: { now: sessionTime({ id: tagged.date }), welcome: { lastAt: sessionTime(sessions.at(-1)!) } } });
   assert.equal(text(msg!), text(app.prompt.messages[0]!), "the same packet the web chat sends when its last message was then");
+});
+
+test("packet-noabout and packet-notools are labeled ablations of packet", () => {
+  assert.ok(ARMS.includes("packet-noabout") && ARMS.includes("packet-notools"));
+  assert.ok(!DEFAULT_ARMS.includes("packet-noabout") && !DEFAULT_ARMS.includes("packet-notools"));
+});
+
+test("LoCoMo dates read into the LongMemEval shape", async () => {
+  const { locomoDate } = await import("../src/locomo.ts");
+  assert.equal(locomoDate("1:56 pm on 8 May, 2023"), "2023/05/08 (Mon) 13:56");
+  assert.equal(locomoDate("12:05 am on 1 January, 2024"), "2024/01/01 (Mon) 00:05");
+  assert.throws(() => locomoDate("sometime in May"));
+});
+
+test("a subagent answer can be a tool call", async () => {
+  const { mkdtempSync, readdirSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { SubagentModel } = await import("../src/subagent.ts");
+  const dir = mkdtempSync(join(tmpdir(), "sub-"));
+  const model = new SubagentModel(dir);
+  const req = { model: "m", system: "s", messages: [{ role: "user" as const, content: "q" }], maxTokens: 10, purpose: "reader" as const, tools: [{ name: "search_history", description: "d", input_schema: { type: "object" as const, properties: {} } }] };
+  await assert.rejects(model.complete(req), /waiting/);
+  const [name] = readdirSync(join(dir, "pending"));
+  writeFileSync(join(dir, "answers", name!), '<tool_call>{"name": "search_history", "input": {"query": "sister"}}</tool_call>');
+  const res = await model.complete(req);
+  assert.equal(res.toolCalls[0]?.name, "search_history");
+  assert.deepEqual(res.toolCalls[0]?.input, { query: "sister" });
 });

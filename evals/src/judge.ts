@@ -27,6 +27,18 @@ export function judgePrompt(asked: Question, response: string): string {
       return `I will give you a question, a correct answer, and a response from a model. Please answer yes if the response contains the correct answer. Otherwise, answer no. If the response contains some previous information along with an updated answer, the response should be considered as correct as long as the updated answer is the required answer.${body("Correct Answer")}Is the model response correct? Answer yes or no only.`;
     case "single-session-preference":
       return `I will give you a question, a rubric for desired personalized response, and a response from a model. Please answer yes if the response satisfies the desired response. Otherwise, answer no. The model does not need to reflect all the points in the rubric. The response is correct as long as it recalls and utilizes the user's personal information correctly.${body("Rubric")}Is the model response correct? Answer yes or no only.`;
+    // LoCoMo (locomo.ts): Mem0's lenient rubric, the one the MemoryTax paper judged with, reconstructed from its
+    // description (same topic counts; same date or period counts, whatever the format), with this judge's yes/no ending.
+    case "locomo-single-hop":
+    case "locomo-multi-hop":
+    case "locomo-temporal":
+    case "locomo-open-domain":
+      return (
+        "Your task is to label an answer to a question as correct or wrong. You will be given (1) a question posed by one user to another user about their prior conversations, (2) a gold (ground truth) answer, and (3) a generated answer. " +
+        "The gold answer will usually be a short answer that names the topic. The generated answer might be much longer, but be generous with your grading: as long as it touches on the same topic as the gold answer, count it as correct. " +
+        "For time questions, the gold answer will be a specific date, month, year or period. The generated answer might be longer or use relative time references (like \"last Tuesday\" or \"next month\"), but be generous: as long as it refers to the same date or time period as the gold answer, count it as correct, even if the format differs (\"May 7th\" vs \"7 May\"). An empty answer is wrong." +
+        `\n\nQuestion: ${q.question}\n\nGold answer: ${q.answer}\n\nGenerated answer: ${response}\n\nIs the generated answer correct? Answer yes or no only.`
+      );
     default:
       throw new Error(`Unknown question type: ${q.type}`);
   }

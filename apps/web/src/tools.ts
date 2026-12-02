@@ -7,7 +7,7 @@
 // Files (workspace.ts): /home and /repos (git clones) are kept in this browser (IndexedDB) between chats; /tmp and
 // the rest live for the page. git and gh are Squiggle's (gitcli.js, ghcli.js) on isomorphic-git and Beep's GitHub sign-in.
 
-import { addHook, canHook, commandDir, FileIndexCache, firingHooks, hookCommand, jobStarted, jobStatus, recall, REMEMBER_TOOL, rememberResult, runLookup, searchFiles, searchHistory, type FileIndex, type FileSearchInput, type Embed, type Hook, type JobDesk, type Profile, type Session, type TurnLookups } from "@beep/core";
+import { type Note, addHook, canHook, commandDir, FileIndexCache, firingHooks, hookCommand, jobStarted, jobStatus, recall, REMEMBER_TOOL, rememberResult, runLookup, searchFiles, searchHistory, type FileIndex, type FileSearchInput, type Embed, type Hook, type JobDesk, type Profile, type Session, type TurnLookups } from "@beep/core";
 import { calculate } from "./calc.ts";
 import { SNAP_LIMITS } from "./nodefs.ts";
 import { drive, WORKER_SRC, type Job, type OnFs } from "./runner.ts";
@@ -163,6 +163,8 @@ export interface ToolContext {
   disk?: Disk;
   fetch?: typeof fetch;
   embed?: Embed;
+  /** The notes already saved, so remember doesn't save one twice. */
+  notes?: readonly Note[];
   /** Asks the user before a push to a branch that isn't agent/, a PR merge or a GitHub API write. Absent: those are refused. */
   approve?: (ask: ops.Ask) => Promise<boolean>;
   /** This turn's search_history (core's messagePrompt), so a prefetched call and the model's own agree word for word. */
@@ -274,7 +276,7 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
   if (name === "bash" && input.background === true) return background(String(input.command ?? "").trim(), ctx);
   if (name === "bash") return bash(String(input.command ?? "").trim(), ctx);
   // The call is the note: once the turn is saved, remembered.ts reads it back from the turn's tool record.
-  if (name === REMEMBER_TOOL.name) return { ...rememberResult(input), label: `remembered “${input.topic ?? ""}: ${input.value ?? ""}”` };
+  if (name === REMEMBER_TOOL.name) return { ...rememberResult(input, ctx.notes), label: `remembered “${input.topic ?? ""}: ${input.value ?? ""}”` };
   return { output: `No tool named ${name}.`, isError: true, label: name };
 }
 
