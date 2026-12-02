@@ -102,7 +102,7 @@ export async function sendThreadTurn(thread: Thread, history: Session[], others:
   const messages: unknown[] = [...prompt.messages.slice(0, -1), ...own, prompt.messages.at(-1)];
   withAttachments(messages, opts.attachments);
   messages.push(...prompt.prefetch);
-  const toolCtx: ToolContext = { history: searchable, profile, store: opts.store, disk: opts.disk, fetch: opts.fetch, embed: opts.embed, search, registers, resolve, said: ruleSources(thread.turns, message), jobs: desk };
+  const toolCtx: ToolContext = { history: searchable, profile, store: opts.store, disk: opts.disk, fetch: opts.fetch, embed: opts.embed, notes: opts.notes, search, registers, resolve, said: ruleSources(thread.turns, message), jobs: desk };
   const first = [...messages];
   const run = await reviewTurn(await runModel(prompt.system, messages, opts, toolCtx), { rules: packet.rules, message, system: prompt.system, messages: first, opts, toolCtx });
   const { steps } = run;
