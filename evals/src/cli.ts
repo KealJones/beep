@@ -9,7 +9,7 @@ import { READER_TOOLS } from "./tools.ts";
 import { recallChart, type Series } from "./chart.ts";
 import { EstimatingModel } from "./estimate.ts";
 import { heldOutSplit, loadLongMemEval, stratifiedSlice, type Question } from "./longmemeval.ts";
-import { loadLocomo } from "./locomo.ts";
+import { loadLocomo, loadLocomoAll } from "./locomo.ts";
 import { AnthropicModel, PRICES } from "./model.ts";
 import { packetRecall, readableRecall } from "./recall.ts";
 import { embedderFor } from "./embedder.ts";
@@ -24,7 +24,7 @@ const DATA = join(ROOT, "evals/data/longmemeval/longmemeval_s_cleaned.json");
 const SLICE = join(ROOT, "evals/slices/longmemeval-s-dev50.json");
 const HELD_OUT_SLICE = join(ROOT, "evals/slices/longmemeval-s-heldout100.json");
 const BAD_QUERY = join(ROOT, "evals/sets/bad-query/cases.json");
-const SETS = ["longmemeval", "bad-query", "real-chats", "locomo"];
+const SETS = ["longmemeval", "bad-query", "real-chats", "locomo", "locomo-all"];
 const RESULTS = join(ROOT, "evals/results");
 const LOCOMO = join(ROOT, "evals/data/locomo/locomo10.json");
 const PROFILE_NAMES = Object.values(PROFILES).map((p) => p.name);
@@ -45,7 +45,8 @@ Commands:
 Options:
   --set <name>         longmemeval (default), bad-query (dev questions reworded so the packet's prefetched search
                        misses; api backend only), real-chats (needs --chats) or locomo (LoCoMo conv-26's 152
-                       questions as the MemoryTax paper ran them; evals/scripts/fetch-locomo.sh)
+                       questions as the MemoryTax paper ran them; evals/scripts/fetch-locomo.sh) or locomo-all
+                       (all ten LoCoMo conversations as one ~244K-token history; --limit picks a fixed spread, default 100)
   --chats <dir>        real-chats: the unzipped private chats (picked/*.json, pain/candidates.jsonl, questions.jsonl)
   --questions <kind>   real-chats: hand (questions.jsonl, the default when it exists) or cloze (built from the chats)
   --draft              real-chats: write questions.draft.jsonl, stubs from the pain-mined moments to hand-write
@@ -107,7 +108,7 @@ export async function main(argv: string[]): Promise<number> {
     console.error(`Unknown set ${values.set}: use ${SETS.join(", ")}.`);
     return 1;
   }
-  if (values.set !== "longmemeval" && (values.split !== "dev" || values.limit)) {
+  if (values.set !== "longmemeval" && (values.split !== "dev" || (values.limit && values.set !== "locomo-all"))) {
     console.error(`--split and --limit are for the longmemeval set; ${values.set} has its own questions.`);
     return 1;
   }
@@ -116,6 +117,22 @@ export async function main(argv: string[]): Promise<number> {
     return 1;
   }
   if (values.set === "real-chats") return realChats(command, values, picked);
+  if (values.set === "locomo-all") {
+    if (!existsSync(LOCOMO)) {
+      console.error(`No LoCoMo data at ${LOCOMO}. Run evals/scripts/fetch-locomo.sh first.`);
+      return 1;
+    }
+    if (command === "recall") {
+      console.error("Recall is a LongMemEval tuning check; run eval run or estimate on locomo-all.");
+      return 1;
+    }
+    // A fixed spread of the 1,540 questions: ordered by a hash of the id, so every run (and every arm) gets the same ones.
+    const all = loadLocomoAll(LOCOMO);
+    const hash = (id: string) => [...id].reduce((h, c) => Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0, 2166136261);
+    const n = values.limit ? Number(values.limit) : 100;
+    const picked2 = [...all].sort((a, b) => hash(a.id) - hash(b.id)).slice(0, n);
+    return armsCommand(command, values, picked, picked2, { name: `LoCoMo, all 10 conversations as one history (${picked2.length} of 1,540 questions)`, arms: ["packet", "compaction"], estimateFile: () => undefined, subagentOut: (p) => join(RESULTS, "smoke", p) });
+  }
   if (values.set === "locomo") {
     if (!existsSync(LOCOMO)) {
       console.error(`No LoCoMo data at ${LOCOMO}. Run evals/scripts/fetch-locomo.sh first.`);

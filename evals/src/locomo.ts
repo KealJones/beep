@@ -52,6 +52,29 @@ export function locomoDate(raw: string): string {
 export function loadLocomo(path: string, sampleId = "conv-26"): Question[] {
   const sample = (JSON.parse(readFileSync(path, "utf8")) as RawSample[]).find((s) => s.sample_id === sampleId);
   if (!sample) throw new Error(`No ${sampleId} in ${path}`);
+  return fromSample(sample);
+}
+
+/**
+ * All ten LoCoMo conversations as one history, sessions in date order, about 210K tokens: past a 200K window, so a
+ * chat app compacts it. Three conversations have a John (41, 43, 47); 43's and 47's become Liam and Noah, in the
+ * turns, questions and answers, so a "John" question has one right answer. Every question is asked after the last
+ * session, with the whole merged history.
+ */
+export function loadLocomoAll(path: string): Question[] {
+  const RENAME: Record<string, string> = { "conv-43": "Liam", "conv-47": "Noah" };
+  const samples = (JSON.parse(readFileSync(path, "utf8")) as RawSample[]).map((s) => {
+    const to = RENAME[s.sample_id];
+    return to ? (JSON.parse(JSON.stringify(s).replace(/\bJohn\b/g, to)) as RawSample) : s;
+  });
+  const each = samples.map(fromSample);
+  const sessions = each.flatMap((qs) => qs[0]!.sessions).sort((a, b) => a.date!.localeCompare(b.date!));
+  const asked = sessions.at(-1)!.date!;
+  return each.flat().map((q) => ({ ...q, sessions, date: asked, historyKey: "locomo-all" }));
+}
+
+function fromSample(sample: RawSample): Question[] {
+  const sampleId = sample.sample_id;
   const conv = sample.conversation;
   const numbers = Object.keys(conv)
     .map((k) => /^session_(\d+)$/.exec(k)?.[1])

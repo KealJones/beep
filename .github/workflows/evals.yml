@@ -40,9 +40,9 @@ on:
         type: string
         default: claude-opus-5-5
       set:
-        description: Question set. longmemeval (split and limit apply), locomo (LoCoMo conv-26, 152 questions, as in the MemoryTax paper) or locomo-pi (the same questions answered by the Pi coding agent, evals/pi; reader, judge and max_cost apply)
+        description: Question set. longmemeval (split and limit apply), locomo (LoCoMo conv-26, 152 questions, as in the MemoryTax paper) locomo-all (all ten conversations as one ~244K-token history; limit picks a fixed spread) or locomo-pi (the conv-26 questions answered by the Pi coding agent, evals/pi; reader, judge and max_cost apply)
         type: choice
-        options: [longmemeval, locomo, locomo-pi]
+        options: [longmemeval, locomo, locomo-all, locomo-pi]
         default: longmemeval
       no_tools:
         description: No search tool for any arm (full context as the MemoryTax paper ran it)
@@ -127,7 +127,7 @@ jobs:
             --backend api --out evals/runs/actions \
             --profile "$PROFILE" --arms "$ARMS" --repeats "$REPEATS" \
             --reader "$READER" --judge "$JUDGE" --max-cost "$MAX_COST" --set "$SET" $([ "$NO_TOOLS" = true ] && echo --no-tools) \
-            $([ "$SET" = longmemeval ] && echo --split "$SPLIT" ${LIMIT:+--limit "$LIMIT"})
+            $([ "$SET" = longmemeval ] && echo --split "$SPLIT" ${LIMIT:+--limit "$LIMIT"}) $([ "$SET" = locomo-all ] && echo ${LIMIT:+--limit "$LIMIT"})
 
       - name: Job summary
         if: always()
