@@ -124,9 +124,8 @@ export interface TopicMark {
   done: boolean;
   /** When, in ms. */
   at: number;
-  /** The session it was marked in and its length then, so a mention later that same session counts as after it. */
-  sessionId?: string;
-  turns?: number;
+  /** The chat's last turn when it was marked, by ID: a mention in a turn written after it counts as after the mark. Without one, times decide. */
+  turn?: string;
 }
 
 /** One status line, with the user turn whose reply wrote it. */
@@ -226,6 +225,8 @@ const topName = (counts: Map<string, [number, number]>) => [...counts].sort((a, 
 
 interface Mention {
   ref: TurnRef;
+  /** The turn's ID, when it has one: IDs sort in the order turns were written. */
+  id?: string;
   seq: number;
   at: number;
   done: boolean;
@@ -257,9 +258,12 @@ export function topicTree(history: Session[], options: TopicOptions = {}): Topic
           thread.items.at(-1)!.status ??= t.status;
           continue;
         }
-        // A side-thread turn carries its own day; a main-chat turn's is its session's.
-        const at = (typeof turn.date === "string" ? sessionTime({ id: turn.date }) : undefined) ?? times[si] ?? now;
-        thread.items.push({ ref: { sessionId: s.id, turn: i }, seq, at, done: t.done, status: t.status });
+        // A side-thread turn carries its own day; a main-chat turn's is its session's, or its own time when it has a
+        // later one (a turn-log turn; a migrated turn's stand-in time is earlier than its day, so its day counts).
+        const day = (typeof turn.date === "string" ? sessionTime({ id: turn.date }) : undefined) ?? times[si] ?? now;
+        const own = turn.at ? Date.parse(turn.at) : NaN;
+        const at = own > day ? own : day;
+        thread.items.push({ ref: { sessionId: s.id, turn: i }, ...(turn.id ? { id: turn.id } : {}), seq, at, done: t.done, status: t.status });
         named.push(thread);
       }
       if (named.length) byKey.set(`${s.id}#${i}`, named);
@@ -285,7 +289,7 @@ export function topicTree(history: Session[], options: TopicOptions = {}): Topic
       const last = g.items.at(-1)!;
       let { at: lastAt, done } = last;
       const mark = marked.get(g);
-      const after = mark && (mark.sessionId === last.ref.sessionId ? last.ref.turn < (mark.turns ?? Infinity) : last.at < mark.at);
+      const after = mark && (mark.turn && last.id ? last.id <= mark.turn : last.at < mark.at);
       if (mark && after) {
         done = mark.done;
         if (!done) lastAt = Math.max(lastAt, mark.at);

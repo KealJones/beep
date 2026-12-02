@@ -37,7 +37,7 @@ export async function prepare(file: File): Promise<Attachment> {
 
 export const dataUrl = (a: Attachment) => `data:${a.type};base64,${a.data}`;
 
-// ── IndexedDB: one store, keyed like the packets ("<day>#<turn>", or "<thread id>#<turn>") ──
+// ── IndexedDB: one store, keyed by turn ID (or the old "<day>#<turn>" and "<thread id>#<turn>" keys) ──
 
 let db: Promise<IDBDatabase> | null = null;
 const open = () =>
@@ -64,6 +64,12 @@ export const clearFiles = () => run("readwrite", (s) => s.clear());
 // Every turn's packet and tool record, one value: too big for localStorage's ~5 MB once a chat runs long.
 export const savePackets = (packets: object) => run("readwrite", (s) => s.put(packets, "packets:all"));
 export const loadPackets = <T>() => run<T | undefined>("readonly", (s) => s.get("packets:all"));
+
+// The turn log, one value (store.ts opens it and moves older copies in).
+export const logDb = { load: () => run<unknown>("readonly", (s) => s.get("log:all")), save: (log: object) => run("readwrite", (s) => s.put(log, "log:all")) };
+
+// The offers ledger (core's loops.ts), one value next to the log; store.ts opens it.
+export const offersDb = { load: () => run<unknown>("readonly", (s) => s.get("offers:all")), save: (ledger: object) => run("readwrite", (s) => s.put(ledger, "offers:all")) };
 
 // Background jobs' records, the whole list as one value, for the same reason.
 export const saveJobs = (jobs: object) => run("readwrite", (s) => s.put(jobs, "jobs:all"));

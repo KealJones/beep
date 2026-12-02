@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { PROFILES, RECENT_CALLS_ID, toolDefs, type ModelCall, type ModelReply, type Provider, type Session } from "@beep/core";
+import { PROFILES, RECENT_CALLS_ID, toolDefs, type ModelCall, type ModelReply, type Provider, type LogTurn } from "@beep/core";
 import { sendTurn } from "../src/chat.ts";
 import { resetShell } from "../src/tools.ts";
 import { tempDisk } from "./disk.ts";
@@ -30,7 +30,7 @@ function opts(provider: Provider) {
 
 test("on the small profile a big output is saved whole to /tmp/out, the model reads it back in pieces, and the next turn sees both calls", async () => {
   resetShell();
-  const history: Session[] = [];
+  const history: LogTurn[] = [];
   const first = fake((req, n) => (n === 1 ? bash("c1", "seq 1 6000") : n === 2 ? bash("c2", "sed -n '5999,6000p' /tmp/out/1.txt") : say("It counts to 6000.")));
   const o = opts(first.provider);
   const r1 = await sendTurn(history, "count to 6000 in the shell", o);
