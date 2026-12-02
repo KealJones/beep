@@ -6,8 +6,8 @@
     <meta name="theme-color" content="#f5f5f7" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#0b0b0d" media="(prefers-color-scheme: dark)" />
     <title>Beep</title>
-    <script type="module" crossorigin src="./assets/index-BbTXroyK.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-_lTwRCyi.css">
+    <script type="module" crossorigin src="./assets/index-C8PaTIEb.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-BrwOjbxk.css">
   </head>
   <body>
     <div class="app">
@@ -15,6 +15,7 @@
         <div class="side-head">
           <div class="tabs" role="tablist">
             <button role="tab" id="tab-topics" aria-selected="true" aria-controls="panel-topics">Topics</button>
+            <button role="tab" id="tab-loops" aria-selected="false" aria-controls="panel-loops">Loops</button>
             <button role="tab" id="tab-data" aria-selected="false" aria-controls="panel-data">Data</button>
           </div>
           <button class="icon only-narrow" id="close-side" aria-label="Close sidebar">
@@ -23,10 +24,28 @@
         </div>
 
         <section id="panel-topics" role="tabpanel" aria-labelledby="tab-topics">
-          <input id="search" type="search" placeholder="Search everything you've said" aria-label="Search the chat" />
-          <ol id="results" class="results"></ol>
-          <h2>What you talk about</h2>
-          <div id="topics" class="chips"></div>
+          <div class="topics-head">
+            <h2>Topics</h2>
+            <label class="toggle"><input type="checkbox" id="show-archived" /> Show archived</label>
+            <button class="icon" id="dig" type="button" aria-label="Dig: search everything" aria-expanded="false" aria-controls="dig-box">
+              <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6" /><path d="M16 16l4 4" /></svg>
+            </button>
+          </div>
+          <div id="dig-box" hidden>
+            <input id="search" type="search" placeholder="Search everything, archived too" aria-label="Search the whole chat" />
+            <ol id="results" class="results"></ol>
+          </div>
+          <div id="topics" class="topic-tree"></div>
+          <div id="topic-page" class="topic-page topic-tree" hidden></div>
+          <h2>What Beep remembers</h2>
+          <ol id="notes" class="days"></ol>
+        </section>
+
+        <section id="panel-loops" role="tabpanel" aria-labelledby="tab-loops" hidden>
+          <h2>Open loops</h2>
+          <ol id="loops" class="days"></ol>
+          <label class="hint"><input id="show-archived-loops" type="checkbox" /> Show archived and answered (<span id="archived-count">0</span>)</label>
+          <ol id="archived" class="days" hidden></ol>
         </section>
 
         <section id="panel-data" role="tabpanel" aria-labelledby="tab-data" hidden>
@@ -78,6 +97,7 @@
               <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
             </button>
           </div>
+          <div id="jobs" class="jobs" aria-label="Background jobs" hidden></div>
           <p id="status" class="status" role="status"></p>
           <div id="tray" class="tray" hidden></div>
           <div class="pill">
@@ -106,6 +126,7 @@
         </header>
         <main id="thread-log" class="log" aria-live="polite"></main>
         <form id="thread-form" class="composer">
+          <div id="thread-jobs" class="jobs" aria-label="Background jobs" hidden></div>
           <p id="thread-status" class="status" role="status"></p>
           <div id="thread-tray" class="tray" hidden></div>
           <div class="pill">
@@ -128,16 +149,34 @@
     <dialog id="settings" aria-labelledby="settings-title">
       <form method="dialog">
         <h2 id="settings-title">Settings</h2>
-        <label>Anthropic API key
+        <p class="hint">No Claude key? Pick a free provider: Groq, Gemini, OpenRouter's free models, Cloudflare Workers AI, or LFM3 on this device.</p>
+        <label>Provider <select id="provider"></select></label>
+        <p id="provider-note" class="hint"></p>
+        <div id="local-row" class="local-row" hidden>
+          <p id="local-status" class="hint" aria-live="polite"></p>
+          <progress id="local-progress" max="1" value="0" hidden></progress>
+          <button type="button" id="local-download" hidden>Download</button>
+        </div>
+        <label id="base-row">Base URL <input id="base-url" type="url" autocomplete="off" spellcheck="false" /></label>
+        <label id="key-field"><span id="key-label">API key</span>
           <span class="key-row">
-            <input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-..." />
+            <input id="key" type="password" autocomplete="off" spellcheck="false" />
             <button type="button" id="show-key" aria-pressed="false">Show</button>
           </span>
         </label>
-        <p class="hint">Stays in this browser and goes only to api.anthropic.com.</p>
-        <label>Model <select id="model"></select></label>
+        <p id="key-hint" class="hint"></p>
+        <label>Model <select id="model"></select><input id="model-name" autocomplete="off" spellcheck="false" placeholder="Model ID" hidden /></label>
+        <label>Profile <select id="profile"></select></label>
+        <p class="hint">How much past chat each message brings. Small fits models of about 4B parameters or fewer.</p>
         <label>Recent turns sent word for word <select id="raw-turns"></select></label>
         <p class="hint">The packet searches everything else, so 0 tests the packet alone.</p>
+        <label>Check replies before showing them <select id="review"></select></label>
+        <p class="hint">Haiku reads each reply next to your message and standing rules. If it broke a rule or missed something you asked, the model gets one try to fix it. Costs an extra call or two a turn, inside the spending cap.</p>
+        <label>Topics go quiet after <select id="topic-quiet"></select></label>
+        <label>Topics are archived after <select id="topic-archive"></select></label>
+        <p class="hint">Counted from the last time a topic came up. Archived topics leave the sidebar and the topic list the model sees, and come back when they come up again. Nothing is deleted.</p>
+        <label>Welcome back after <select id="welcome-hours"></select></label>
+        <p class="hint">After this long without a message, your next one lets the reply open with a short catch-up on what's open.</p>
         <label>Call voice <select id="voice"></select></label>
         <p class="hint">Voices run in this browser and download once, about 90 MB. Talk over a reply to stop it.</p>
         <label>Speaking speed <select id="speed"></select></label>
@@ -147,9 +186,14 @@
         <p class="hint">A chirp when a call is listening, a "doo doo" when it hangs up, and a beep on the first message after a quiet spell.</p>
         <label>Words it mishears <textarea id="vocab" rows="3" spellcheck="false" autocapitalize="off" placeholder="get hub → GitHub"></textarea></label>
         <p class="hint">One "heard → meant" per line, fixed in what a call sends. Adds to a built-in list (GitHub, Kokoro, Tilde, npm…).</p>
+        <h3>Real Node</h3>
+        <label class="check"><input id="real-node" type="checkbox" /> Real Node (WebContainer)</label>
+        <p class="hint">Lets the shell run real node, npm install, npm test and npx tsc in this tab, on StackBlitz's WebContainer. Takes a page reload. Installs download packages through StackBlitz's servers, and phones may run out of memory. While it's on, images and scripts from other sites load without cookies (on Safari, only from sites that allow it).</p>
+        <p class="hint" id="real-node-state" aria-live="polite"></p>
+        <button type="button" id="real-node-reload" hidden>Reload now</button>
         <h3>Permissions</h3>
         <label>What it does without asking <select id="preset"></select></label>
-        <p class="hint">Risky means deleting or overwriting files. Asks show up in the chat as a card to tap.</p>
+        <p class="hint">Risky means deleting or overwriting files, or installing packages. Asks show up in the chat as a card to tap.</p>
         <label>Spending cap, dollars an hour <input id="cap" type="number" min="0" step="0.5" inputmode="decimal" /></label>
         <p id="spent" class="hint"></p>
         <details class="rules">
