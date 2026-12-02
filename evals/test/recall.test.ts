@@ -78,6 +78,7 @@ const wedding = [
 ];
 const wq = {
   question: "Tell me the venue, date and dress Maria picked for her wedding",
+  date: "2024/03/20 (Wed) 12:00",
   sessions: [...Array.from({ length: 12 }, (_, i) => filler(i)), ...wedding],
   evidence: { sessions: ["chat-w0", "chat-w1", "chat-w2"], turns: ["chat-w0#0", "chat-w1#0", "chat-w2#0"] },
 } as unknown as Question;

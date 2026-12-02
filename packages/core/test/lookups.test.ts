@@ -1,7 +1,7 @@
 // read_registers and resolve_reference: each reads the view the packet builder read, so the tool says what the packet says.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildPacket, estimateTokens, LOOKUP_TOOLS, messagePrompt, PROFILES, runLookup, searchHistory, turnLookups, type Session, type Turn } from "../src/index.ts";
+import { buildPacket, estimateTokens, LOOKUP_TOOLS, rebuildLedger, messagePrompt, PROFILES, runLookup, searchHistory, turnLookups, type Session, type Turn } from "../src/index.ts";
 import { CORRECTIONS, EARLIER_OFFERS, REGISTERS_CUT } from "../src/lookups.ts";
 import { filler } from "./fixtures.ts";
 
@@ -64,9 +64,10 @@ test("read_registers: rules and latest answers are the packet's own lines, muted
 
 test("read_registers: open offers with when they were made, the result 'it' reads, rejections and updates", () => {
   const regs = turnLookups(input("what should I cook")).registers();
-  // This chat's offers are the ones the resolver can take up; yesterday's sit apart, labeled as not taken up by "go".
-  assert.deepEqual(section(regs, "Open offers and questions from this chat"), ['- "Should I draft the shopping list?" (said 2026/04/02 (Thu) 09:00, newest reply)']);
-  assert.deepEqual(section(regs, "Still open from earlier chats"), ['- "Want me to convert your old recipes too?" (said 2026/04/01 (Wed) 20:00)']);
+  // The latest reply's offers are the ones the resolver takes up; yesterday's sit apart, labeled as not taken up by "go".
+  assert.deepEqual(section(regs, "Open offers and questions from your latest reply"), ['- "Should I draft the shopping list?" (said 2026/04/02 (Thu) 09:00, newest reply)']);
+  // Yesterday's offer went unanswered at two breaks, so silence archived it (the offers ledger): it isn't listed as open.
+  assert.deepEqual(section(regs, "Still open from earlier replies"), []);
   // The headline the tool names is the number the packet's resolver reads for "it".
   const packet = buildPacket(input("double it"));
   assert.equal(packet.resolution.status, "resolved");
@@ -80,7 +81,7 @@ test("read_registers: open offers with when they were made, the result 'it' read
 
 test("read_registers: one kind on its own, an unknown kind says which exist", () => {
   const { registers } = turnLookups(input("hi there"));
-  assert.ok(registers("offers").startsWith("Open offers and questions from this chat"));
+  assert.ok(registers("offers").startsWith("Open offers and questions from your latest reply"));
   assert.ok(!registers("offers").includes("Standing rules"));
   assert.match(registers("moods"), /No register called "moods"\. Kinds: rules, offers, results, corrections, answers\./);
   assert.match(turnLookups({ history: [], message: "hi", profile }).registers(), /Standing rules from the user, word for word:\n- none/);
@@ -123,18 +124,17 @@ test("messagePrompt hands back this turn's lookups, and a rerun in the same turn
   assert.deepEqual(LOOKUP_TOOLS.map((t) => t.name), ["search_history", "recall", "read_registers", "resolve_reference"]);
 });
 
-// Review of PR #24, finding 1: Monday's unanswered offer was listed as open next to today's, so a model reading the
-// registers after an unrelated "go" could act on it while the packet resolved nothing.
-test("read_registers: an earlier chat's offer isn't shown as one 'go' takes up", () => {
+// Review of PR #24, finding 1: the registers must list as taken up by "go" exactly what the packet resolves it to.
+// Since the offers ledger, that's the latest reply with offers still open, from any day: here Monday's.
+test("read_registers: the offer 'go' takes up is listed as such, even from an earlier day", () => {
   const monday: Session = { id: "monday", date: "2026/04/06 (Mon) 18:00", turns: [u("the deploy is red again"), a("Found it, a missing env var. Want me to push the fix to main?")] };
   const tuesday: Session = { id: "tuesday", date: "2026/04/07 (Tue) 09:00", turns: [u("can you pick a font for the slides"), a("Inter, at 28pt for body text.")] };
   const go = { history: [monday, tuesday], message: "go", profile, currentSessionId: "tuesday" };
-  assert.equal(buildPacket(go).resolution.status, "none");
+  assert.equal(buildPacket(go).resolution.status, "resolved");
   const offers = turnLookups(go).registers("offers");
-  assert.deepEqual(section(offers, "Open offers and questions from this chat"), ["- none"]);
-  assert.deepEqual(section(offers, "Still open from earlier chats"), ['- "Want me to push the fix to main?" (said 2026/04/06 (Mon) 18:00)']);
-  assert.match(offers, /"go" and "do all that" don't take these up/);
-  assert.match(turnLookups(go).resolve(), /^Nothing to resolve/);
+  assert.deepEqual(section(offers, "Open offers and questions from your latest reply"), ['- "Want me to push the fix to main?" (said 2026/04/06 (Mon) 18:00, newest reply)']);
+  assert.deepEqual(section(offers, "Still open from earlier replies"), []);
+  assert.match(turnLookups(go).resolve(), /takes up your offer: "Want me to push the fix to main\?"/);
 });
 
 // Finding 2: offers and corrections had no cap, so a year of ignored offers made one call bigger than the context window.
@@ -142,14 +142,17 @@ test("read_registers: a year of ignored offers and rejections stays capped and u
   const year: Session[] = Array.from({ length: 365 }, (_, i) => ({
     id: `d${i}`,
     date: `2025/${String(1 + Math.floor(i / 31)).padStart(2, "0")}/${String(1 + (i % 28)).padStart(2, "0")} day ${i}`,
-    turns: [u(`question ${i}`), a(`Answer ${i}. Want me to write up note ${i}?`), u("no, that's wrong"), a(`Sorry. Should I try again with idea ${i}?`)],
+    // Each offer its own words: the ledger counts an offer made again in the same words as one.
+    turns: [u(`question ${i}`), a(`Answer ${i}. Want me to write up note ${i}?`), u("no, that's wrong"), a(`Sorry. Should I try idea${i} with tool${i}?`)],
   }));
-  const day = { history: year, message: "what now", profile, currentSessionId: "d364" };
+  // Kept, so silence never archives them: a year of offers still open.
+  const kept = rebuildLedger(year, year.map((s) => ({ id: `${s.id}#3/0`, status: "kept" as const, after: `${s.id}#3` })));
+  const day = { history: year, message: "what now", profile, currentSessionId: "d364", offers: kept };
   const all = turnLookups(day).registers();
   assert.ok(estimateTokens(all) <= profile.packetTokens, `${estimateTokens(all)} tokens`);
-  const earlier = section(all, "Still open from earlier chats");
+  const earlier = section(all, "Still open from earlier replies");
   assert.equal(earlier.length, EARLIER_OFFERS + 1);
-  assert.match(earlier[0]!, /idea 363\?/, "newest first");
+  assert.match(earlier[0]!, /idea363 /, "newest first");
   assert.equal(earlier.at(-1), `- ${364 - EARLIER_OFFERS} older not shown`);
   const corrections = section(all, "Answers the user rejected");
   assert.equal(corrections.length, CORRECTIONS + 1);

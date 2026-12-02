@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import type Anthropic from "@anthropic-ai/sdk";
 import { buildPacket, LAST_ROUND_NOTE, messagePrompt, NO_FILES, PREFETCH_ID, PREFETCH_NOTE, PROFILES, RECALL_HINT, searchHistory, sessionTime, TRUST_NOTE, turnLookups, type Session } from "@beep/core";
 import type { Question } from "../src/longmemeval.ts";
-import { ARMS, DEFAULT_ARMS, firstMessages, readerSystem } from "../src/arms.ts";
+import { ARMS, askedAt, DEFAULT_ARMS, firstMessages, readerSystem } from "../src/arms.ts";
 import { embedderFor } from "../src/embedder.ts";
 import { EstimatingModel } from "../src/estimate.ts";
 import type { ModelRequest, ModelResponse } from "../src/model.ts";
@@ -181,6 +181,12 @@ test("the eval reader retries an empty answer once with tools off and the last-r
   assert.equal(readers.length, 2);
   assert.equal(readers[1]!.toolChoice, "none");
   assert.match(JSON.stringify(readers[1]!.messages.at(-1)), /No more tool calls this turn/);
+});
+
+test("the packet arm reads the question's date as the time it was asked", () => {
+  assert.deepEqual(askedAt({ date: "2023/05/30 (Tue) 23:40" }), new Date(Date.UTC(2023, 4, 30, 23, 40)));
+  assert.equal(askedAt({ date: "someday" }), undefined);
+  assert.deepEqual(askedAt({ date: "someday", asked: "2026-03-09T07:40:12.345Z" }), new Date("2026-03-09T07:40:12.345Z"));
 });
 
 /** Calls search_files once, then answers. */

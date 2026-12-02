@@ -83,7 +83,8 @@ test("saved notes are ordered by their turn, not by when they were passed in, an
   const older = rememberNote({ topic: "coffee order", value: "cold brew" }, { sessionId: "c1", turn: 0 }, "2026/03/20 (Fri) 09:00")!;
   const [group] = groupNotes(extractNotes(coffee, undefined, [saved, older]).filter((n) => n.topic.includes("coffee")));
   assert.deepEqual(group!.notes.map((n) => n.value), ["oat milk flat white", "cold brew", "black drip coffee"]);
-  const recent = buildPacket({ history: coffee, message: "what's my coffee order?", profile: PROFILES.claude, currentSessionId: "c2", notes: [saved] });
+  // Two raw turns, so the note's own message rides along (every shipped profile sends only the last reply raw).
+  const recent = buildPacket({ history: coffee, message: "what's my coffee order?", profile: { ...PROFILES.claude, rawTurns: 2 }, currentSessionId: "c2", notes: [saved] });
   assert.doesNotMatch(recent.text, /\(remembered/);
 });
 

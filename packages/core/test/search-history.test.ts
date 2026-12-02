@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildPacket, PROFILES, retrieveHistory, searchHistory, type Session } from "../src/index.ts";
+import { buildPacket, estimateTokens, PROFILES, retrieveHistory, searchHistory, type Session } from "../src/index.ts";
 
 const history: Session[] = [
   { id: "a", date: "2024/01/02", turns: [{ role: "user", content: "My favorite BBQ sauce is Kansas City Masterpiece, smoky and sweet." }, { role: "assistant", content: "Great pick for ribs." }] },
@@ -40,7 +40,9 @@ test("search_history fills the budget it's given, whole units only", () => {
   const query = "Maria wedding vineyard venue Sonoma";
   const full = retrieveHistory(many, query, PROFILES.claude);
   assert.equal(full.segments.length, 6, "every unit the packet would take, not a top 3");
-  const one = retrieveHistory(many, query, PROFILES.claude, undefined, { budget: 50 });
+  // Room for one unit as rendered (turn IDs included), not two.
+  const budget = estimateTokens("\n" + full.text.split("\n\n")[0]!) + 5;
+  const one = retrieveHistory(many, query, PROFILES.claude, undefined, { budget });
   assert.equal(one.segments.length, 1);
-  assert.ok(one.text.length / 3.5 <= 50);
+  assert.ok(one.text.length / 3.5 <= budget);
 });

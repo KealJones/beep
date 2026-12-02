@@ -106,7 +106,8 @@ export interface Profile {
   packetAs?: "block" | "tools";
   /**
    * Most gaps one recall call searches (splitting the turn's search budget), and how many units the plain ranked search
-   * (searchResults, dig mode) returns. search_history itself returns the builder's retrieval, not a fixed count.
+   * (searchResults, dig mode) returns; times segmentTokens, the most a range read or time digest returns (searchBudget).
+   * A search_history query itself returns the builder's retrieval, not a fixed count.
    */
   searchResults: number;
   /** Ceiling on one search_files result, definitions and matches together. */
@@ -179,7 +180,7 @@ export const PROFILES = {
     // evals/loop/about.ts on dev: about-you lines reached 38 of 47 questions' evidence (37 without), temporal 11 of 13
     // (10 without), for about 260 tokens.
     about: { tokens: 600, minP: 0.5, minCover: 0.08, expand: { floor: 0.6, k: 5 } },
-    rawTurns: 6,
+    rawTurns: 1,
     // Small units beat whole exchanges at every budget on the dev slice (evals/results). 400 keeps a short
     // question and answer together; smaller still scored a little higher on a benchmark whose facts sit in user turns.
     segmentTokens: 400,
@@ -240,7 +241,7 @@ export const PROFILES = {
     embedFloor: 0.25,
     // About-you lines are off here: on dev they cost a whole unit's worth of the 2,500 budget and reached nothing new
     // (evals/loop/about.ts, small-local: all-evidence 31 → 30 of 47, evidence reached 31 → 31).
-    rawTurns: 2,
+    rawTurns: 1,
     segmentTokens: 400,
     // Ungated, every cap that kept its recall gain added wrong pieces (P06). Behind the tally gate it holds recall with
     // fewer tokens and fewer false inclusions (fit-tally-gate.ts sweep).

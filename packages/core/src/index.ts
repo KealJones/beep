@@ -1,6 +1,7 @@
 // @beep/core: the engine every front end shares.
 export type { Session, Turn, TurnRef } from "./chat.ts";
-export { buildPacket, turnView, pickPointers, retrieveHistory, searchHistory, searchResults, markResults, searchUnits, unitSimilarity, HISTORY_NOTICE, RECALL_HINT, TRUST_NOTE, NO_MATCHES, type SearchSkip, type SearchOptions, type Retrieval, type Packet, type PacketSegment, type PacketPointer, type BuildPacketInput, type SearchResult, type TurnView } from "./packet.ts";
+export { byDay, currentSession, dayOf, isDayId, isTurnId, legacyDay, legacyTurn, legacyTurns, mergeTurns, migrateDays, newTurn, orderLog, sessionsOf, SESSION_GAP, timeLabel, turnId, type Current, type LogTurn } from "./log.ts";
+export { buildPacket, turnView, TAKING_UP, passageKey, readTurns, rangeOf, searchBudget, type TurnRange, AFTER_BREAK, AFTER_BREAK_TURNS, pickPointers, retrieveHistory, searchHistory, searchResults, markResults, searchUnits, unitSimilarity, HISTORY_NOTICE, RECALL_HINT, TRUST_NOTE, NO_MATCHES, type SearchSkip, type SearchOptions, type Retrieval, type Packet, type PacketSegment, type PacketPointer, type BuildPacketInput, type SearchResult, type TurnView } from "./packet.ts";
 export { assemblePrompt, dayLabel, withToday, replyTokens, NO_WEB_NOTE, messagePrompt, packetEmpty, SEARCH_TOOL, RECALL_TOOL, recall, PREFETCH_ID, FILES_PREFETCH_ID, LAST_ROUND_NOTE, withNote, PREFETCH_NOTE, BASH_DESCRIPTION, REAL_NODE_NOTE, toolDefs, systemPrompt, LOOKUP_TOOLS, turnLookups, runLookup, type TurnLookups, type SystemPromptInput, type AssembledPrompt, type PromptParts, type MessagePromptInput, type MessagePromptResult, type PromptBlock, type PromptMessage } from "./prompt.ts";
 export { FILES_TOOL, NO_FILES, NO_FILE_MATCHES, FileIndex, FileIndexCache, GitIgnore, codeWords, fileSearch, inScope, listFiles, queryMode, searchFiles, SEARCH_ROOTS, SKIP_DIRS, type FileSearch, type FileSearchInput, type FilesFs, type ListedFile } from "./filesearch.ts";
 export { PROFILES, profileByName, type PointerPick, type Profile } from "./profiles.ts";
@@ -8,16 +9,17 @@ export { Bm25, type Hit } from "./bm25.ts";
 export { splitIntoSegments, splitTurn, type Segment } from "./segments.ts";
 export { contentWords, estimateTokens } from "./text.ts";
 export type { Resolution } from "./resolver.ts";
-export { buildRegisters, extractRules, isUpdate, refKey, type Loop, type Registers } from "./registers.ts";
+export { buildRegisters, extractRules, isUpdate, refKey, type Registers } from "./registers.ts";
 export { INTENTS, readIntent, readWith, features as intentFeatures, cues as intentCues, sentencesFor, softmax, type Intent, type IntentModel, type IntentRead } from "./intent.ts";
 export { INTENT_WEIGHTS } from "./intent-weights.ts";
 export { REGISTERS_TOOL, RESOLVE_TOOL, REGISTER_KINDS, readRegisters, resolveReference, type RegisterKind } from "./lookups.ts";
 export { REMEMBER_TOOL, REMEMBERED, rememberNote, rememberResult, type Note } from "./notes.ts";
-export { trackLoops, loopLines, maskTurns, STARTED_FRESH, LAST_CALL_AFTER, type LoopState, type LoopStatus, type LoopMarks, type LoopsDue } from "./loops.ts";
+export { detectOffers, emptyLedger, rebuildLedger, updateLedger, tapOffer, tapsOf, marksToTaps, loopStates, turnLoops, turnKeys, loopLines, maskTurns, STARTED_FRESH, LAST_CALL_AFTER, type Ledger, type Offer, type OfferEvent, type OfferStatus, type Tap, type TurnLoops, type LoopState, type LoopStatus, type LoopMarks, type LoopsDue } from "./loops.ts";
 export { SymbolIndex, indexSource, identifiersIn, languageOf, lookupSymbols, type SymbolDef, type SymbolItem, type SymbolKind, type SymbolLookup, type SymbolBudget, type SourceFile } from "./symbols.ts";
 export { UNIT_FEATURES, UNIT_WEIGHTS, unitProbability } from "./gate.ts";
 export { formatTopic, parseTopic, sessionTime, splitTopics, topicList, topicSystem, topicTree, welcomeBack, SAME_TOPIC, STATUS_NOTE, TOPIC_LIST, TOPIC_SETTINGS, TOPICS_NOTE, WELCOME, type TopicArea, type TopicMark, type TopicName, type TopicOptions, type TopicSettings, type TopicState, type TopicStatus, type TopicThread, type TopicTree, type Welcome, type WelcomeOptions } from "./topics.ts";
 export { staticEmbedder, fileEmbedder, embedModelOf, EMBED_FILES, wordPiece, readSafetensors, cosine, type Embed } from "./embed.ts";
+export { timeWindow, timeDigest, DIGEST, type TimeWindow } from "./when.ts";
 export { isTallyQuestion, tallySearch, TALLY_FEATURES } from "./tally.ts";
 export { compareCost, costOf, priceOf, promptTokens, PRICES, MINUTE, type CostCall, type CostTurn, type CostTotals, type Usage } from "./cost.ts";
 export { REVIEW_MODEL, reviewRequest, reviewNote, REVISE_NOTE } from "./review.ts";

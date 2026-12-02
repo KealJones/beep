@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { dayLabel, estimateTokens, FileIndex, FILES_PREFETCH_ID, LAST_ROUND_NOTE, messagePrompt, NO_FILES, PREFETCH_ID, PREFETCH_NOTE, PROFILES, searchFiles, searchHistory, withNote, type Session } from "../src/index.ts";
+import { dayLabel, estimateTokens, FileIndex, FILES_PREFETCH_ID, LAST_ROUND_NOTE, messagePrompt, newTurn, NO_FILES, PREFETCH_ID, PREFETCH_NOTE, PROFILES, searchFiles, searchHistory, sessionsOf, withNote, type Session } from "../src/index.ts";
 
 const history: Session[] = [{ id: "2026/01/02", date: "2026/01/02", turns: [{ role: "user", content: "My landlord Bob fixed the boiler." }, { role: "assistant", content: "Good to hear." }] }];
 // The block form (an ablation; the shipped profiles use tool calls) for the first two tests.
@@ -144,6 +144,33 @@ test("packetAs tools: no search_files call when the message names nothing define
   const block = messagePrompt({ system: "S", history, message: "does scheduleRepair need changing?", profile, files });
   assert.match(block.sent, /boiler\.ts:1/);
   assert.deepEqual(block.prompt.prefetch, []);
+});
+
+test("with `now`, the newest session is current: its last reply rides along raw, marked as old after a break", () => {
+  const first = newTurn("user", "My landlord Bob fixed the boiler.", new Date("2026-11-30T09:59:00.000Z"));
+  const offer = newTurn("user", "Can you draft a thank-you note to him?", new Date("2026-11-30T10:00:00.000Z"));
+  const log = [
+    first,
+    newTurn("assistant", "Good to hear.", new Date("2026-11-30T09:59:05.000Z"), first.id),
+    offer,
+    newTurn("assistant", "Sure. Want me to make it funny?", new Date("2026-11-30T10:00:05.000Z"), offer.id),
+  ];
+  const timed = sessionsOf(log);
+  const soon = messagePrompt({ system: "S", history: timed, message: "Who fixed it?", profile: tools, now: new Date("2026-11-30T10:20:00.000Z") });
+  assert.equal(soon.packet.recentTurns.length, 1);
+  assert.deepEqual(soon.prompt.messages.slice(-2), [{ role: "assistant", content: "Sure. Want me to make it funny?" }, { role: "user", content: "Who fixed it?" }]);
+  assert.ok(!JSON.stringify(soon.prompt.messages).includes(first.id), "role and content only, never IDs and times");
+  // Three hours later: the last reply still rides along, the model is told how old it is, and "go" takes up its offer.
+  const later = messagePrompt({ system: "S", history: timed, message: "go", profile: tools, now: new Date("2026-11-30T13:00:05.000Z") });
+  assert.deepEqual(later.packet.recentTurns.map((t) => t.content), ["Sure. Want me to make it funny?"]);
+  assert.equal(later.packet.resolution.status, "resolved");
+  assert.match(later.block, /The last messages before this one were 3 hours ago\./);
+  // The rest comes back through search.
+  const asked = messagePrompt({ system: "S", history: timed, message: "Who fixed the boiler?", profile: tools, now: new Date("2026-11-30T13:00:05.000Z") });
+  assert.match(asked.prefetched[0]!.result, /Bob fixed the boiler/);
+  // A named session still wins, and sessions without times are never current.
+  assert.equal(messagePrompt({ system: "S", history: timed, message: "x", profile: tools, currentSessionId: timed[0]!.id }).packet.recentTurns.length, 1);
+  assert.equal(messagePrompt({ system: "S", history, message: "x", profile: tools, now: new Date("2026-01-02T00:10:00.000Z") }).packet.recentTurns.length, 0);
 });
 
 test("the forced last round's note asks for the answer from what was found, not a status report, and goes at the end of the last user message", () => {
