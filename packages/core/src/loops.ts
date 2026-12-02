@@ -98,7 +98,21 @@ interface Walk {
 /** The detector: the sentences of a reply that offer to do something. The one place the ledger finds offers. */
 // shortcut: word cues; a classifier replaces this function once one is trained.
 export function detectOffers(reply: string): string[] {
-  return sentencesOf(reply.replace(/\n\s*(?:\d+[.)]|[-*•])\s[^\n]*/g, "")).filter((s) => OFFER.test(s));
+  // Menu items go after the sentences, so offers already in a ledger keep their numbers.
+  return [...sentencesOf(reply.replace(/\n\s*(?:\d+[.)]|[-*•])\s[^\n]*/g, "")).filter((s) => OFFER.test(s) && !s.trimEnd().endsWith(":")), ...menuItems(reply)];
+}
+/** A line that heads a list of things the assistant could do: "Two things I could do next:", "Want me to:". */
+const MENU_HEAD = /(?:\bi (?:can|could) (?:also )?(?:do|help)\b|\bi can also\b|want me to|would you like me to)[^\n]*:\s*$/i;
+/** The list items under a menu head, each one offer. */
+function menuItems(reply: string): string[] {
+  const out: string[] = [];
+  let under = false;
+  for (const line of reply.split("\n")) {
+    const item = /^\s*(?:\d+[.)]|[-*•])\s+(.+)/.exec(line);
+    if (item) under && out.push(item[1]!.trim());
+    else if (line.trim()) under = MENU_HEAD.test(line);
+  }
+  return out;
 }
 /** A sentence where the assistant offers to do something or asks the user to say go. */
 const OFFER =

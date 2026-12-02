@@ -133,3 +133,11 @@ test("an update reads only the new turns: what's said in the turns it already re
   assert.equal(ledger.offers.at(-1)!.text, "Should I build mike november?");
   assert.ok(!ledger.offers.some((o) => /rewrite history/.test(o.text)));
 });
+
+test("a menu of next steps counts as offers, one per item", async () => {
+  const { detectOffers } = await import("../src/index.ts");
+  const reply = "Fun! Keep it simple:\n\n- **Time:** 2 hours max.\n- **Food:** pizza.\n\nTwo things I could do next:\n1. Write a day-of timeline.\n2. Draft a short invite text.";
+  assert.deepEqual(detectOffers(reply), ["Write a day-of timeline.", "Draft a short invite text."]);
+  assert.deepEqual(detectOffers("Here's what I found:\n- one\n- two"), []);
+  assert.deepEqual(detectOffers("Done. Want me to add tests too?\n\nI can also:\n- update the README"), ["Want me to add tests too?", "update the README"]);
+});
