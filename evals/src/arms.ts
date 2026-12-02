@@ -9,11 +9,11 @@ import type { Question } from "./longmemeval.ts";
 import { BilledError, costOf, type ModelClient, type ModelRequest } from "./model.ts";
 import { emptyDisk, READER_TOOLS, runReaderTool } from "./tools.ts";
 
-export type ArmName = "full" | "compaction" | "compaction-search" | "packet" | "packet-tools" | "packet-notrust" | "packet-norules" | "bare";
+export type ArmName = "full" | "compaction" | "compaction-search" | "packet" | "packet-tools" | "packet-notrust" | "packet-norules" | "packet-noabout" | "packet-notools" | "bare";
 /** The five main arms, run when --arms isn't given. */
 export const DEFAULT_ARMS: ArmName[] = ["full", "compaction", "compaction-search", "packet", "bare"];
 /** Every arm: the main five plus packet variants that each change one thing. The variants are ablations, not what the app runs. */
-export const ARMS: ArmName[] = [...DEFAULT_ARMS, "packet-tools", "packet-notrust", "packet-norules"];
+export const ARMS: ArmName[] = [...DEFAULT_ARMS, "packet-tools", "packet-notrust", "packet-norules", "packet-noabout", "packet-notools"];
 
 /** Output cap for the summarizer and the judge, generous since a cut-off there is a measurement error. The reader gets the app's cap (core's replyTokens). */
 export const MAX_OUTPUT = 16_000;
@@ -108,6 +108,11 @@ export function firstMessages(
       return firstMessages("packet", q, { ...profile, trustNote: false });
     case "packet-norules":
       return firstMessages("packet", q, { ...profile, standingRules: false });
+    case "packet-noabout":
+      return firstMessages("packet", q, { ...profile, about: undefined });
+    // The packet alone, no tool calls at all: the reader answers from what it was handed.
+    case "packet-notools":
+      return firstMessages("packet", q, { ...profile, maxToolRounds: 0 });
     // Ablation, not what the app runs: the packet's lookups as real tool calls after the message instead of in the block.
     case "packet-tools":
       return firstMessages("packet", q, { ...profile, packetAs: "tools" });
@@ -132,6 +137,7 @@ export async function runArm(arm: ArmName, q: Question, cfg: ArmConfig): Promise
       const note = SUMMARY_NOTE(reader.profile.maxToolRounds > 0, reader.profile.recallHint);
       return await readerLoop(reader, calls, [{ role: "user", content: `${note}\n\n${context}\n\n${q.question}` }], estimateTokens(`${note}\n\n${context}`), q, undefined, false);
     }
+    if (arm === "packet-notools") cfg = { ...cfg, profile: { ...cfg.profile, maxToolRounds: 0 } };
     const { messages, contextTokens, lookups, prefetch } = firstMessages(arm, q, cfg.profile);
     // `full` is the goal post with the whole history, so it isn't held to the profile's window.
     return await readerLoop(cfg, calls, messages, contextTokens, q, lookups, arm !== "full", prefetch);
