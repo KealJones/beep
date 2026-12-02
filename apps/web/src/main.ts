@@ -1732,7 +1732,7 @@ async function reply(message: string, files: Attachment[], voice: boolean, conn:
     packets[id] = packetRecord(result, model);
     saveChat();
     saveOffers(); // Caught up to the message by the turn; the next refresh reads the message and reply.
-    if (!voice) saveToGitHub(); // A call saves once the reply has been spoken.
+    if (!voice || !hangUp) saveToGitHub(); // A call saves once the reply has been spoken; a hung-up one never speaks it.
     pending.remove();
     live.remove();
     showTyping(false);
@@ -2045,7 +2045,9 @@ function endCall() {
   callButton.classList.remove("pending");
   callButton.setAttribute("aria-pressed", "false");
   callButton.setAttribute("aria-label", "Start a voice call");
-  showTyping(false);
+  // A reply on its way keeps going after hang up, just not read aloud, so its typing bubble and tool calls stay.
+  if (log.querySelector(".typing-row")) presence.textContent = "typing…";
+  else showTyping(false);
   showHeard("");
   sync();
 }
