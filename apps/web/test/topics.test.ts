@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { PROFILES, searchResults, topicTree, TOPIC_SETTINGS, welcomeBack, type Session } from "@beep/core";
-import { badge, cleanTopics, dayName, digHits, lastMessageAt, lastSentAt, markSession, markThread, rememberWildcard, threadPage, topicSettings, visibleTopics, welcomeFor, welcomeHours } from "../src/topics.ts";
+import { migrateDays, newTurn, PROFILES, searchResults, sessionsOf, topicTree, TOPIC_SETTINGS, welcomeBack, type Session } from "@beep/core";
+import { badge, cleanTopics, dayName, digHits, lastMessageAt, lastSentAt, markThread, rekeyTopicMarks, rememberWildcard, threadPage, topicSettings, visibleTopics, welcomeFor, welcomeHours } from "../src/topics.ts";
 import { dayLabel } from "../src/chat.ts";
 
 const DAY = 86_400_000;
@@ -28,27 +28,38 @@ test("marking a thread replaces any earlier mark on it, under any of its names, 
   let tree = topicTree(history, { now });
   const [area] = tree.areas;
   const thread = area!.threads.find((t) => t.name === "topic sidebar")!;
-  let marks = markThread([{ topic: "beep / topic sidebar", done: false, at: 1 }, { topic: "garden / soil", done: true, at: 2 }], area!, thread, true, now, { id: history[1]!.id, turns: 2 });
-  assert.deepEqual(marks, [{ topic: "garden / soil", done: true, at: 2 }, { topic: "beep / topic sidebar", done: true, at: now, sessionId: history[1]!.id, turns: 2 }]);
+  let marks = markThread([{ topic: "beep / topic sidebar", done: false, at: 1 }, { topic: "garden / soil", done: true, at: 2 }], area!, thread, true, now, "20261121-110000000-aaaa");
+  assert.deepEqual(marks, [{ topic: "garden / soil", done: true, at: 2 }, { topic: "beep / topic sidebar", done: true, at: now, turn: "20261121-110000000-aaaa" }]);
   tree = topicTree(history, { now, marks });
   assert.equal(badge(tree.areas[0]!.threads.find((t) => t.name === "topic sidebar")!), "done");
   marks = markThread(marks, tree.areas[0]!, tree.areas[0]!.threads.find((t) => t.name === "topic sidebar")!, false, now + DAY);
   assert.equal(badge(topicTree(history, { now: now + DAY, marks }).areas[0]!.threads.find((t) => t.name === "topic sidebar")!), "active");
 });
 
-test("Done before today's first message still gives way to a mention later today", () => {
+test("Done gives way to a mention in any turn written after it, by turn ID, in the same session or after a break", () => {
   const morning = new Date(2026, 10, 30, 9);
-  const history = [day(29, ["beep / topic sidebar"])];
-  let tree = topicTree(history, { now: morning.getTime() });
-  const marks = markThread([], tree.areas[0]!, tree.areas[0]!.threads[0]!, true, morning.getTime(), markSession(history, morning));
-  assert.deepEqual(marks[0]!.sessionId, dayLabel(morning));
-  assert.equal(marks[0]!.turns, 0);
-  assert.equal(badge(topicTree(history, { now: morning.getTime(), marks }).areas[0]!.threads[0]!), "done");
-  // A message at 10:00 tagged with the thread: today's session now exists, and its first turn is after the mark.
-  const id = dayLabel(morning);
-  history.push({ id, date: id, turns: [{ role: "user", content: "back to it", topics: ["beep / topic sidebar"] }, { role: "assistant", content: "ok" }] });
-  tree = topicTree(history, { now: new Date(2026, 10, 30, 10).getTime(), marks });
+  const log = migrateDays([{ id: "2026/11/29 (Sun)", turns: [{ role: "user", content: "m", topics: ["beep / topic sidebar"] }, { role: "assistant", content: "ok" }] }]);
+  let tree = topicTree(sessionsOf(log), { now: morning.getTime() });
+  const marks = markThread([], tree.areas[0]!, tree.areas[0]!.threads[0]!, true, morning.getTime(), log.at(-1)!.id);
+  assert.equal(marks[0]!.turn, log[1]!.id);
+  assert.equal(badge(topicTree(sessionsOf(log), { now: morning.getTime(), marks }).areas[0]!.threads[0]!), "done");
+  // A message at 10:00 tagged with the thread: written after the mark's turn.
+  const back = newTurn("user", "back to it", new Date(2026, 10, 30, 10));
+  back.topics = ["beep / topic sidebar"];
+  log.push(back, newTurn("assistant", "ok", new Date(2026, 10, 30, 10, 0, 5), back.id));
+  tree = topicTree(sessionsOf(log), { now: new Date(2026, 10, 30, 10, 1).getTime(), marks });
   assert.equal(badge(tree.areas[0]!.threads[0]!), "active");
+  // Marked again inside that live session, then mentioned a minute later: still by turn ID.
+  const again = markThread(marks, tree.areas[0]!, tree.areas[0]!.threads[0]!, true, new Date(2026, 10, 30, 10, 2).getTime(), log.at(-1)!.id);
+  assert.equal(badge(topicTree(sessionsOf(log), { now: new Date(2026, 10, 30, 10, 2).getTime(), marks: again }).areas[0]!.threads[0]!), "done");
+  const more = newTurn("user", "one more thing", new Date(2026, 10, 30, 10, 3));
+  more.topics = ["beep / topic sidebar"];
+  log.push(more, newTurn("assistant", "ok", new Date(2026, 10, 30, 10, 3, 5), more.id));
+  assert.equal(badge(topicTree(sessionsOf(log), { now: new Date(2026, 10, 30, 10, 4).getTime(), marks: again }).areas[0]!.threads[0]!), "active");
+  // Marks saved with a session and its length move to the turn they stood at.
+  const old = [{ topic: "beep / topic sidebar", done: true, at: 1, sessionId: back.id, turns: 2 }, { topic: "garden / soil", done: true, at: 2 }];
+  rekeyTopicMarks(sessionsOf(log), old);
+  assert.deepEqual(old, [{ topic: "beep / topic sidebar", done: true, at: 1, turn: log[3]!.id }, { topic: "garden / soil", done: true, at: 2 }]);
 });
 
 test("an import keeps only string topics and dates", () => {

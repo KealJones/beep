@@ -22,7 +22,7 @@ test("values older versions kept under their own keys move into the registry onc
   const { store, s } = device({
     "beep:key": "sk-ant-secret",
     "beep:model": "claude-opus-5-5",
-    "beep:raw-turns": "3",
+    "beep:raw-turns": "0",
     "beep:permissions": JSON.stringify({ preset: "ask", tools: { bash: "deny" }, sites: { "x.com": "allow" }, capPerHour: 5, grants: ["push a/b main"] }),
     "beep:muted-rules": JSON.stringify(["always say hi"]),
     "beep:vocab": "get hub → GitHub",
@@ -35,7 +35,7 @@ test("values older versions kept under their own keys move into the registry onc
   });
   assert.equal(s.get("anthropic-key"), "sk-ant-secret");
   assert.equal(s.get("model"), "claude-opus-5-5");
-  assert.equal(s.get("raw-turns"), 3);
+  assert.equal(s.get("raw-turns"), 0);
   assert.deepEqual(permissionsOf(s), { preset: "ask", tools: { bash: "deny" }, sites: { "x.com": "allow" }, capPerHour: 5, grants: ["push a/b main"] });
   assert.deepEqual(s.get("muted-rules"), ["always say hi"]);
   assert.equal(s.get("vocab"), "get hub → GitHub");
@@ -43,7 +43,7 @@ test("values older versions kept under their own keys move into the registry onc
   // The old keys are gone; history isn't a setting and stays.
   assert.deepEqual([...store.m.keys()].sort(), ["beep:history", STORE_KEY]);
   // A second load changes nothing.
-  assert.equal(new Settings(store).get("raw-turns"), 3);
+  assert.equal(new Settings(store).get("raw-turns"), 0);
 
   // A value that doesn't fit its type (a retired model) stays under its old key instead of being dropped.
   const old = device({ "beep:model": "claude-2", "beep:sidebar": "" });
@@ -100,7 +100,7 @@ test("two devices sync through settings.json, newest change wins per setting, ke
   withNew.settings["from-the-future"] = { value: 1, changed: new Date(5000).toISOString() };
   desk.s.merge(JSON.stringify(withNew));
   desk.clock.t = 6000;
-  desk.s.set("raw-turns", 2);
+  desk.s.set("raw-turns", 0);
   assert.ok(JSON.parse(desk.s.outgoing()!).settings["from-the-future"]);
 
   // A value this version can't take is skipped, not applied.
@@ -169,8 +169,8 @@ test("beep config lists, gets, sets, resets and moves settings, and never prints
   assert.match((await run("set model gpt-9")).stderr, /model: must be one of claude-sonnet-5-5, claude-opus-5-5, claude-haiku-5-5/);
   assert.match((await run("set raw-turns lots")).stderr, /must be a number/);
   assert.match((await run(`set raw-turns ${PROFILES.claude.rawTurns + 1}`)).stderr, /at most/);
-  assert.equal((await run("set raw-turns 2")).exitCode, 0);
-  assert.equal(s.get("raw-turns"), 2);
+  assert.equal((await run("set raw-turns 0")).exitCode, 0);
+  assert.equal(s.get("raw-turns"), 0);
   assert.equal((await run("set sidebar on")).exitCode, 0);
   assert.equal(s.get("sidebar"), true);
   // Text takes the rest of the line, with \n for new lines.
