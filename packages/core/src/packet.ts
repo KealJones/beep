@@ -4,8 +4,8 @@
 import type { Session, Turn, TurnRef } from "./chat.ts";
 import { currentSession, SESSION_GAP, type Current } from "./log.ts";
 import { Bm25, type Hit } from "./bm25.ts";
-import { buildRegisters, isAck, isSmallTalk, refKey, type Registers } from "./registers.ts";
-import { resolve, type LoopsInView, type Resolution } from "./resolver.ts";
+import { buildRegisters, isAck, isBundle, isSmallTalk, refKey, type Registers } from "./registers.ts";
+import { resolve, type Resolution } from "./resolver.ts";
 import { segmentKey, splitIntoSegments, type KeyDenoise, type Segment } from "./segments.ts";
 import { extractNotes, groupNotes, groupWords, renderGroup, type Note } from "./notes.ts";
 import type { PointerPick, Profile } from "./profiles.ts";
@@ -15,17 +15,17 @@ import { contentWords, estimateTokens, type Stemmer } from "./text.ts";
 import { lookupSymbols, type SymbolIndex, type SymbolItem } from "./symbols.ts";
 import { aboutLine, pickAbout, type AboutLine } from "./about.ts";
 import { cosine, type Embed } from "./embed.ts";
-import { loopLines, maskTurns, trackLoops, type LoopMarks, type LoopsDue } from "./loops.ts";
+import { loopLines, maskTurns, rebuildLedger, turnLoops, updateLedger, type Ledger, type LoopsDue, type LoopState } from "./loops.ts";
 
 export interface BuildPacketInput {
   history: Session[];
   message: string;
   profile: Profile;
-  /** Set when the message continues an existing session; its latest turns ride along raw. */
+  /** Set when the message continues an existing session; its latest turn rides along raw. */
   currentSessionId?: string;
   /**
    * When the message is sent. With no currentSessionId, the session with the newest turn is current (log.ts): live when
-   * that turn is under 30 minutes old, and after a longer break only its last exchange rides along raw.
+   * that turn is under 30 minutes old, and after a longer break its last turn still rides along raw, marked as old.
    */
   now?: Date;
   /**
@@ -40,10 +40,15 @@ export interface BuildPacketInput {
   /** Notes the remember tool saved (notes.ts rememberNote). They go through the same section and bar as rule notes. */
   notes?: Note[];
   /**
-   * The user's taps on open loops (loops.ts): "keep it" and "start fresh". `quiet` leaves out the lines that bring loops
-   * back, for a side thread, which stays on its one topic; archived material the user started fresh on stays hidden.
+   * The chat's offers ledger (loops.ts), with the user's taps. It's caught up with `history` here, in place, so the caller
+   * saves it after the turn. Left out (the evals), it's built from the history.
    */
-  loops?: LoopMarks & { quiet?: boolean };
+  offers?: Ledger;
+  /**
+   * `quiet` leaves out the lines that bring loops back, and nothing takes up the main chat's offers, for a side thread,
+   * which stays on its one topic; archived material the user started fresh on stays hidden.
+   */
+  loops?: { quiet?: boolean };
 }
 
 /** One retrieved unit of history in the packet, with the labels the model sees. */
@@ -99,8 +104,8 @@ export const TRUST_NOTE = (canSearch = true) =>
 
 /**
  * What the packet builder reads for one message before it searches: the turns riding along raw, the registers as this
- * turn sees them, and the open offers "go" and "do all that" can take up. The packet and the lookup tools (lookups.ts)
- * both start from this, so a tool's answer matches what the packet shows.
+ * turn sees them, and the offers "go" and "do all that" take up. The packet and the lookup tools (lookups.ts) both start
+ * from this, so a tool's answer matches what the packet shows.
  */
 export interface TurnView {
   current?: Session;
@@ -110,17 +115,22 @@ export interface TurnView {
   recentStart: number;
   recentTurns: Turn[];
   registers: Registers;
-  loops: LoopsInView;
+  /** What "go" and "do all that" take up: the open offers of the newest reply that still has any, from any session or day. */
+  bound: LoopState[];
+  /** That reply and every turn after it, oldest first: taking an offer up means it with whatever was said since. */
+  span: TurnRef[];
+  /** Every offer still open, newest first, for read_registers. */
+  openOffers: LoopState[];
   /** Open loops this turn brings back or recaps, and archived turns it keeps out (loops.ts). */
   due: LoopsDue;
   /** The history with the turns of archived offers the user started fresh on masked out (the rest of their units kept). */
   history: Session[];
 }
 
-export function turnView({ history: full, message, profile, currentSessionId, now, mutedRules = [], loops: marks = {} }: BuildPacketInput): TurnView {
+export function turnView({ history: full, message, profile, currentSessionId, now, mutedRules = [], offers, loops: marks = {} }: BuildPacketInput): TurnView {
   const live = currentOf(full, currentSessionId, now);
   const current = live?.session;
-  // After a break the chat's last exchange still rides along, so "go" and "it" have something to point at, but no more.
+  // After a break the chat's last turn still rides along, so "it" has something to point at, marked as old.
   const away = live && live.idle >= SESSION_GAP ? live.idle : 0;
   const recentStart = !current
     ? 0
@@ -129,10 +139,11 @@ export function turnView({ history: full, message, profile, currentSessionId, no
       : topicStart(current.turns, Math.max(0, current.turns.length - profile.rawTurns), profile.topicTokens ?? 0, profile.stemmer);
   const recentTurns = current ? current.turns.slice(recentStart) : [];
   const registers = buildRegisters(full, profile.recentAnswers);
+  const ledger = offers ? updateLedger(offers, full) : rebuildLedger(full);
   // After a break the message starts a new session (sessionsOf's rule), so it's a natural break for open loops even
-  // though the last exchange still rides along.
-  const tracked = trackLoops(full, message, away ? undefined : (current?.id ?? currentSessionId), marks, registers).due;
-  const due: LoopsDue = marks.quiet ? { mention: [], lastCall: [], circled: [], hidden: tracked.hidden } : tracked;
+  // though the last turn still rides along.
+  const tracked = turnLoops(ledger, full, message, away ? undefined : (current?.id ?? currentSessionId));
+  const due: LoopsDue = marks.quiet ? { mention: [], lastCall: [], circled: [], hidden: tracked.due.hidden } : tracked.due;
   // Archived offers the user started fresh on: their two turns are masked from here on, the rest of their units kept.
   const history = maskTurns(full, due.hidden);
   const isRecent = (ref: TurnRef) => ref.sessionId === current?.id && ref.turn >= recentStart;
@@ -141,15 +152,31 @@ export function turnView({ history: full, message, profile, currentSessionId, no
   // Only answers from this chat count, and ones already riding along raw don't need repeating.
   registers.recentAnswers = registers.recentAnswers.filter((a) => a.from.sessionId === current?.id && !isRecent(a.from));
   registers.rules = registers.rules.filter((r) => !mutedRules.includes(r.text));
-  // "Go" takes up the newest reply's offers, only while that reply is still in view; "do all that" takes up this session's.
-  const sessionLoops = registers.openLoops.filter((l) => l.from.sessionId === current?.id);
-  const newest = sessionLoops.at(-1);
-  const loops = { all: sessionLoops, latest: newest && isRecent(newest.from) ? sessionLoops.filter((l) => l.from.turn === newest.from.turn) : [] };
-  return { current, away, recentStart, recentTurns, registers, loops, due, history };
+  // A side thread stays on its one topic: nothing said there takes up the main chat's offers.
+  const bound = marks.quiet ? [] : tracked.bound;
+  const span = marks.quiet ? [] : tracked.span;
+  return { current, away, recentStart, recentTurns, registers, bound, span, openOffers: tracked.open, due, history };
 }
 
 /** What the resolver makes of a message in this turn's view. */
-export const resolveIn = (view: TurnView, message: string): Resolution => resolve(message, view.recentTurns, view.registers, view.loops, view.current?.turns ?? []);
+export const resolveIn = (view: TurnView, message: string): Resolution => resolve(message, view.recentTurns, view.registers, view.bound, view.current?.turns ?? []);
+
+/** Said above the offer's reply and the turns after it, when the message takes an offer up. */
+export const TAKING_UP = "The offer being taken up, and everything said since it, word for word (oldest first; what was asked or changed since is part of it):";
+
+/**
+ * The lines for the offer the message takes up: the reply that made it and every turn after it, except those riding
+ * along raw, within `room` tokens. The reply stays; the oldest turns after it go first; a reply too long alone is cut.
+ */
+function takingUpLines(view: TurnView, message: string, room: number, isRecent: (ref: TurnRef) => boolean): string[] {
+  if (!view.bound.length || !(isAck(message) || isBundle(message))) return [];
+  const turns = view.span.filter((r) => !isRecent(r)).flatMap((r) => view.history.find((s) => s.id === r.sessionId)?.turns[r.turn] ?? []);
+  const lines = turns.map((t) => `${t.role}: ${t.content}`);
+  const cost = () => estimateTokens(["", TAKING_UP, ...lines].join("\n"));
+  while (lines.length > 1 && cost() > room) lines.splice(1, 1);
+  if (lines.length && cost() > room) lines[0] = lines[0]!.slice(0, Math.max(0, Math.floor((room - estimateTokens(`\n${TAKING_UP}\n…`)) * 3.5))) + "…";
+  return lines.length && cost() <= room ? ["", TAKING_UP, ...lines] : [];
+}
 
 /** The packet's line for a resolution, the same one the resolve_reference tool gives. None when there was nothing to resolve. */
 export function resolutionLine(resolution: Resolution): string | undefined {
@@ -184,6 +211,7 @@ export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(i
     for (const a of registers.recentAnswers) head.push(`- ${a.text}`);
   }
   head.push(...loopLines(due));
+  head.push(...takingUpLines(view, message, profile.packetTokens - estimateTokens(head.join("\n") + `\n\n${RETRIEVED}`), isRecent));
 
   // "Thanks!!", "lol" and a "go" with nothing on offer need no lookup.
   const gateOpen = !profile.gate || resolution.status !== "none" || (contentWords(message).length > 0 && !isAck(message) && !isSmallTalk(message));
@@ -612,9 +640,9 @@ export function currentOf(history: Session[], id?: string, now?: Date): Current 
   return session && { session, idle: 0 };
 }
 
-/** Turns that ride along raw after a break of 30 minutes or more: the last exchange. */
+/** Turns that ride along raw after a break of 30 minutes or more: the last one, as on every profile; never more than the profile's rawTurns. */
 // shortcut: fixed, not per profile; make it a profile setting if the evals ever get timed chats to sweep it on.
-export const AFTER_BREAK_TURNS = 2;
+export const AFTER_BREAK_TURNS = 1;
 /** Said when the turns riding along raw are from before a break, so the model knows they're old. */
 export const AFTER_BREAK = (ms: number) => {
   const minutes = Math.round(ms / 60_000);

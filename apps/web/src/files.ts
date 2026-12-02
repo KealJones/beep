@@ -68,6 +68,9 @@ export const loadPackets = <T>() => run<T | undefined>("readonly", (s) => s.get(
 // The turn log, one value (store.ts opens it and moves older copies in).
 export const logDb = { load: () => run<unknown>("readonly", (s) => s.get("log:all")), save: (log: object) => run("readwrite", (s) => s.put(log, "log:all")) };
 
+// The offers ledger (core's loops.ts), one value next to the log; store.ts opens it.
+export const offersDb = { load: () => run<unknown>("readonly", (s) => s.get("offers:all")), save: (ledger: object) => run("readwrite", (s) => s.put(ledger, "offers:all")) };
+
 // Background jobs' records, the whole list as one value, for the same reason.
 export const saveJobs = (jobs: object) => run("readwrite", (s) => s.put(jobs, "jobs:all"));
 export const loadJobs = <T>() => run<T | undefined>("readonly", (s) => s.get("jobs:all"));

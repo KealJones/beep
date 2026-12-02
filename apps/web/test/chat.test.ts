@@ -59,10 +59,10 @@ test("a turn sends system, the packet with its search inside, then the message, 
   assert.deepEqual(result.prefetch, []);
 
   assert.equal(result.answer, "Probably, yes.");
-  // The trust note is off in the web chat. Days later, the chat's last exchange still rides along raw, marked as old.
+  // The trust note is off in the web chat. Days later, the chat's last reply still rides along raw, marked as old.
   assert.doesNotMatch(result.packet, /best guess/);
-  assert.equal(result.rawTurns, 2);
-  assert.deepEqual(body.messages.slice(-3, -1).map((m: { content: string }) => m.content), ["Thinking about repainting the kitchen green.", "Sage green works well with wood."]);
+  assert.equal(result.rawTurns, 1);
+  assert.deepEqual(body.messages.slice(-2, -1).map((m: { content: string }) => m.content), ["Sage green works well with wood."]);
   assert.match(result.packet, /The last messages before this one were \d+ days ago\./);
   // Both turns join the log with IDs and times; the reply names the message it answers, and the message's ID keys the packet.
   assert.deepEqual(history.slice(-2), [result.message, result.reply]);
@@ -107,7 +107,7 @@ test("the reply's hidden topics line is taken off, saved on the user turn, and i
   const body = JSON.parse(String(api.calls[0]!.init.body));
   assert.ok(body.system[0].text.includes(TOPICS_NOTE));
   assert.match(body.messages[0].content, /^<packet>[\s\S]*Recent: tilde \/ kernel crash[\s\S]*<\/packet>$/);
-  assert.deepEqual(body.messages[1], { role: "user", content: "the tilde kernel crashed again" }, "saved turns go out as role and content only");
+  assert.deepEqual(body.messages[1], { role: "assistant", content: "Ugh, again?" }, "saved turns go out as role and content only");
   assert.deepEqual(kept(history[2]!), { role: "user", content: "fixed it" }, "no line, no names");
   // A thread marked done in the sidebar leaves the list.
   const marked = fakeApi("ok");
@@ -149,33 +149,36 @@ test("a reply that's only the topics line is retried once like an empty one, and
   assert.deepEqual(kept(history[0]!), { role: "user", content: "write the docs", topics: ["beep / docs"] });
 });
 
-test("with nothing older to find, no packet is sent, only the current session's turns raw", async () => {
+test("with nothing older to find, no packet is sent, only the last reply raw", async () => {
   const history: LogTurn[] = [];
   await sendTurn(history, "hi", { apiKey: "k", model: "m", now, fetch: fakeApi("hello").fetch });
   const api = fakeApi("ok");
   const result = await sendTurn(history, "again", { apiKey: "k", model: "m", now, fetch: api.fetch });
   const { messages } = JSON.parse(String(api.calls[0]!.init.body));
-  assert.deepEqual(messages.map((m: { content: string }) => m.content), ["hi", "hello", "again"]);
+  assert.deepEqual(messages.map((m: { content: string }) => m.content), ["hello", "again"]);
   assert.equal(result.packet, "");
   assert.equal(result.packetTokens, 0);
-  assert.equal(result.rawTurns, 2);
+  assert.equal(result.rawTurns, 1);
   assert.equal(history.length, 4);
 });
 
-test("the current session is live under 30 minutes; after a longer gap only its last exchange rides along and the rest comes back through search", async () => {
+test("the current session is live under 30 minutes; its last reply rides along raw either way, marked as old after a longer gap, and the rest comes back through search", async () => {
   const history: LogTurn[] = [];
   const at = (minutes: number) => new Date(now.getTime() + minutes * 60_000);
   await sendTurn(history, "My cat Mochi loves cardboard boxes.", { apiKey: "k", model: "m", now: at(0), fetch: fakeApi("Cute!").fetch });
-  // 29 minutes later: same session, so its turns ride along raw.
+  // 29 minutes later: same session, so its last reply rides along raw and the message before it comes through the packet.
   const soon = fakeApi("Boxes.");
   const same = await sendTurn(history, "What does Mochi love?", { apiKey: "k", model: "m", now: at(29), fetch: soon.fetch });
-  assert.equal(same.rawTurns, 2);
-  assert.deepEqual(JSON.parse(String(soon.calls[0]!.init.body)).messages.map((m: { content: unknown }) => m.content).slice(0, 2), ["My cat Mochi loves cardboard boxes.", "Cute!"]);
-  // 30 minutes after the last turn: only the last exchange rides along, and the first is found by search.
+  assert.equal(same.rawTurns, 1);
+  const live = JSON.parse(String(soon.calls[0]!.init.body)).messages.map((m: { content: unknown }) => m.content);
+  assert.deepEqual(live.slice(-2), ["Cute!", "What does Mochi love?"]);
+  assert.match(live[0], /^<packet>[\s\S]*cardboard boxes/);
+  assert.doesNotMatch(live[0], /were \d+ minutes ago/);
+  // 30 minutes after the last turn: still only the last reply rides along, marked as old, and the first is found by search.
   const later = fakeApi("Still boxes.");
   // packetAs tools, so the search shows as its own call whatever the block's bars keep.
   const fresh = await sendTurn(history, "What does Mochi love again?", { apiKey: "k", model: "m", now: at(59), fetch: later.fetch, packetAs: "tools" });
-  assert.equal(fresh.rawTurns, 2);
+  assert.equal(fresh.rawTurns, 1);
   assert.match(fresh.packet, /were 30 minutes ago/);
   const sent = JSON.parse(String(later.calls[0]!.init.body)).messages;
   assert.match(sent.at(-1).content[0].content, /cardboard boxes/);
@@ -273,7 +276,9 @@ test("packetAs tools: the model running the prefetched query again gets the same
   const again = sent[1]!.messages.at(-1)!.content[0]!.content;
   assert.equal(again, prefetched);
   assert.match(prefetched, /Biscuit hates the vacuum/);
-  assert.doesNotMatch(prefetched, /cord/, "the current session's turns ride along raw, so the search leaves them out");
+  // Only the last reply rides along raw (rawTurns 1): the search leaves it out, and the message before it is searchable.
+  assert.doesNotMatch(prefetched, /Oh no, Biscuit/, "the raw reply isn't searched again");
+  assert.match(prefetched, /cord/);
 });
 
 test("packetAs tools: when the user's settings block search_history, the search stays in the packet block", async () => {

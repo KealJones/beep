@@ -2,7 +2,7 @@
 // done and reopen marks, which live in this browser. A thread opens as a status page; dig mode lists core's history
 // search hits. No DOM here, so it tests in Node.
 
-import { buildRegisters, currentSession, refKey, SESSION_GAP, TOPIC_SETTINGS, turnKeys, WELCOME, type SearchResult, type Session, type TopicArea, type TopicMark, type TopicSettings, type TopicThread, type TopicTree } from "@beep/core";
+import { currentSession, loopStates, rebuildLedger, refKey, SESSION_GAP, TOPIC_SETTINGS, turnKeys, WELCOME, type LoopState, type SearchResult, type Session, type TopicArea, type TopicMark, type TopicSettings, type TopicThread, type TopicTree } from "@beep/core";
 
 /** What the sidebar shows: archived areas and threads only with the toggle on. */
 export function visibleTopics(tree: TopicTree, showArchived: boolean): { area: TopicArea; threads: TopicThread[] }[] {
@@ -109,14 +109,14 @@ export interface ThreadPage {
   status?: string;
   /** The thread's last exchange, short, keyed to its user turn. */
   leftOff?: { key: string; day: string; you: string; reply?: string };
-  /** Offers and questions still open from replies in this thread, oldest first, keyed to the reply. */
+  /** Offers and questions still open (the offers ledger's) from replies in this thread, oldest first, keyed to the reply. */
   unsettled: { key: string; text: string }[];
   /** Status lines, newest first, each keyed to the user turn whose reply wrote it. */
   timeline: { key: string; day: string; text: string }[];
 }
 
-/** `sessions` is everything the tree was built from, side threads included. */
-export function threadPage(area: TopicArea, thread: TopicThread, sessions: Session[], now = new Date()): ThreadPage {
+/** `sessions` is everything the tree was built from, side threads included; `offers`, every offer's state (the app's, or read from them). */
+export function threadPage(area: TopicArea, thread: TopicThread, sessions: Session[], now = new Date(), offers: LoopState[] = loopStates(rebuildLedger(sessions), sessions)): ThreadPage {
   const turnAt = (key: { sessionId: string; turn: number }) => sessions.find((s) => s.id === key.sessionId)?.turns[key.turn];
   // Keys are turn IDs where the turns have them (the turn log's), so a jump finds the row wherever sessions split.
   const keyOf = turnKeys(sessions);
@@ -124,12 +124,11 @@ export function threadPage(area: TopicArea, thread: TopicThread, sessions: Sessi
   const you = last && turnAt(last);
   const reply = last && turnAt({ ...last, turn: last.turn + 1 });
   const mine = new Set(thread.turns.map(refKey));
-  const { openLoops } = buildRegisters(sessions, 0);
   return {
     title: `${area.name} / ${thread.name}`,
     ...(thread.status ? { status: thread.status } : {}),
     ...(last && you ? { leftOff: { key: keyOf(last), day: dayName(sessionDay(sessions, last.sessionId), now), you: clip(you.content, 160), ...(reply?.role === "assistant" ? { reply: clip(reply.content, 200) } : {}) } } : {}),
-    unsettled: openLoops.filter((l) => mine.has(refKey({ ...l.from, turn: l.from.turn - 1 }))).map((l) => ({ key: keyOf(l.from), text: clip(l.text, 200) })),
+    unsettled: offers.filter((l) => l.status === "open" && mine.has(refKey({ ...l.from, turn: l.from.turn - 1 }))).map((l) => ({ key: keyOf(l.from), text: clip(l.text, 200) })),
     timeline: [...thread.statuses].reverse().map((s) => ({ key: keyOf(s.ref), day: dayName(sessionDay(sessions, s.ref.sessionId), now), text: s.text })),
   };
 }

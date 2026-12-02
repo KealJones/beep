@@ -100,7 +100,7 @@ export async function sendThreadTurn(thread: Thread, log: readonly LogTurn[], ot
   const profile = turnProfile(opts, 0);
   const desk = opts.jobs?.at(thread.id);
   const topics = { marks: opts.topicMarks, settings: opts.topicSettings, now: sentAt.getTime() };
-  const { packet, sent, prompt, search, registers, resolve } = messagePrompt({ system: threadSystem(thread, today, opts, log), history: searchable, message, profile, embed: opts.embed, jobs: desk?.report().text, mutedRules: opts.mutedRules, loops: { ...opts.loops, quiet: true }, notes: opts.notes, files: await fileIndex(opts.disk, opts.store), topics });
+  const { packet, sent, prompt, search, registers, resolve } = messagePrompt({ system: threadSystem(thread, today, opts, log), history: searchable, message, profile, embed: opts.embed, jobs: desk?.report().text, mutedRules: opts.mutedRules, offers: opts.offers, loops: { quiet: true }, notes: opts.notes, files: await fileIndex(opts.disk, opts.store), topics });
   // With no current session the packet sends no recent turns; the thread's own go in ahead of the message instead,
   // as role and content only (saved turns carry IDs, times and topics, which the API refuses).
   const own = thread.turns.map(({ role, content }) => ({ role, content }));

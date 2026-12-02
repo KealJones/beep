@@ -1,6 +1,6 @@
 // The page: a texting-style chat, a settings dialog, and a sidebar for topics and your data.
 
-import { byDay, compareCost, dayOf, MINUTE, priceOf, searchResults, sessionsOf, topicTree, trackLoops, turnKeys, WELCOME, type CostTurn, type LogTurn, type LoopMarks, type LoopState, type TopicArea, type TopicMark, type TopicThread, type TurnRef } from "@beep/core";
+import { byDay, compareCost, dayOf, MINUTE, priceOf, searchResults, loopStates, rebuildLedger, sessionsOf, tapOffer, topicTree, turnKeys, updateLedger, WELCOME, type CostTurn, type Ledger, type LogTurn, type LoopState, type TopicArea, type TopicMark, type TopicThread, type TurnRef } from "@beep/core";
 import { ATTACHED, dayLabel, MODELS, packetRecord, PROFILE, replyText, rounds, sendTurn, trimSteps, type Ask, type Attachment, type Step } from "./chat.ts";
 import { hostOf, presetById, PRESETS, profileOf, providerOf } from "./presets.ts";
 import { downloadLocal, hasWebGPU, localFile, localStatus, NO_WEBGPU, sizeOf } from "./local.ts";
@@ -105,12 +105,10 @@ const logOpened = Store.openLog(Files.logDb, localStorage).then(({ log, ready, e
   chatLog.push(...log);
   logReady = ready;
   if (error) setStatus(error);
-  // Side threads saved before the turn log point at old keys and have turns without IDs. Note and loop taps move to IDs too.
+  // Side threads saved before the turn log point at old keys and have turns without IDs. Note taps move to IDs too.
   Store.migrateThreads(chatLog, threads);
   R.rekeyMarks(chatLog, noteMarks);
   saveMarks();
-  Store.rekeyLoopMarks(chatLog, loopMarks);
-  localStorage.setItem("beep:loop-marks", JSON.stringify(loopMarks));
 }).catch((e) => setStatus(`Couldn't open the chat: ${e instanceof Error ? e.message : e}`));
 // Packets from before they moved to IndexedDB come from localStorage once; loadPackets merges them in and clears it.
 const packets: Packets = load("beep:packets", {});
@@ -164,19 +162,37 @@ const noteMarks: R.NoteMarks = load("beep:note-marks", {});
 const saveMarks = () => localStorage.setItem("beep:note-marks", JSON.stringify(noteMarks));
 /** The remembered notes the packet gets: the main chat's and the side threads', minus the removed ones. */
 const keptNotes = () => R.rememberedNotes(chatLog, packets, threads, noteMarks);
-// shortcut: like undone rules, "keep it", "start fresh" and "reopen" taps live in this browser only.
-const loopMarks: Required<LoopMarks> = { kept: [], fresh: [], reopened: [], ...load<LoopMarks>("beep:loop-marks", {}) };
-/** Every offer's state, from core's trackLoops (side threads aren't part of it), for the sidebar and the chips under replies. */
+/**
+ * The offers ledger (core's loops.ts): every offer and what happened to it, taps included. In IndexedDB next to the log,
+ * and in the GitHub repo as offers.json. Read from the log until the saved one is in; a failed load never saves over it.
+ */
+let offers: Ledger = rebuildLedger([]);
+let offersReady = false;
+const offersLoaded = logOpened
+  .then(() => Store.openOffers(Files.offersDb, chatLog, localStorage))
+  .then(({ ledger, ready, error }) => {
+    offers = ledger;
+    offersReady = ready;
+    if (error) setStatus(error);
+  })
+  .finally(() => renderLog());
+const saveOffers = () => {
+  if (offersReady) Files.offersDb.save(offers).catch(() => setStatus("Couldn't save your offers to this browser's storage."));
+};
+/** Every offer's state (side threads aren't part of it), for the sidebar and the chips under replies. */
 let loopState: LoopState[] = [];
 /** The turn ID of a loop's TurnRef, in the sessions loopState was walked on. */
 let loopTurn: (ref: TurnRef) => string = () => "";
 let loopsFor = "";
-/** Reruns the walk only when the chat or the taps changed since the last time. */
+/** Catches the ledger up (only the turns it hasn't read) and rereads it when the chat or the taps changed since the last time. */
 const refreshLoops = () => {
-  const key = `${chatLog.length}|${chatLog.at(-1)?.id}|${JSON.stringify(loopMarks)}`;
+  const key = `${chatLog.length}|${chatLog.at(-1)?.id}|${offers.seen?.turn}|${offers.offers.reduce((n, o) => n + o.events.length, 0)}`;
   if (key === loopsFor) return;
   const sessions = sessionsOf(chatLog);
-  loopState = trackLoops(sessions, undefined, undefined, loopMarks).loops;
+  const before = offers.seen?.turn;
+  updateLedger(offers, sessions);
+  if (offers.seen?.turn !== before) saveOffers();
+  loopState = loopStates(offers, sessions);
   loopTurn = turnKeys(sessions);
   loopsFor = key;
 };
@@ -679,7 +695,7 @@ function signOut() {
 
 // One sync at a time; each one sends whatever is new by then.
 // Waits for the saved packets, so a startup pull or sync never works from a half-loaded set.
-let ghQueue: Promise<unknown> = Promise.all([packetsLoaded, jobsLoaded]); // which wait for the log
+let ghQueue: Promise<unknown> = Promise.all([packetsLoaded, jobsLoaded, offersLoaded]); // which wait for the log
 /** Threads with each turn's whole tool records in place of the trimmed copies they keep here. */
 async function withFullSteps(list: T.Thread[]): Promise<T.Thread[]> {
   return Promise.all(
@@ -714,7 +730,13 @@ function saveToGitHub(loud = false) {
       // Turns saved from another browser come in first, so this save never writes over them. Note marks merge too.
       const marksBefore = JSON.stringify(noteMarks);
       const pulling = !replying();
-      const pulled = pulling && (await GH.pull(ghEnv, chatLog, packets, () => !replying(), (k, s) => void Files.saveSteps(k, s).catch(() => {}), { [R.MARKS_FILE]: (json) => R.mergeMarks(noteMarks, json as R.NoteMarks) }));
+      let theirOffers: unknown;
+      const pulled = pulling && (await GH.pull(ghEnv, chatLog, packets, () => !replying(), (k, s) => void Files.saveSteps(k, s).catch(() => {}), { [R.MARKS_FILE]: (json) => R.mergeMarks(noteMarks, json as R.NoteMarks), [Store.OFFERS_FILE]: (json) => (theirOffers = json) }));
+      // Another device's taps on offers come in as events, replayed on a rebuild from the merged log.
+      if (theirOffers !== undefined && offersReady) {
+        const merged = Store.mergeOffers(offers, theirOffers, chatLog);
+        if (merged !== offers) (offers = merged), saveOffers(), (loopsFor = "");
+      }
       // Marks another device saved under old "<day>#<index>" keys move to turn IDs.
       R.rekeyMarks(chatLog, noteMarks);
       const marksJson = JSON.stringify(noteMarks);
@@ -728,6 +750,11 @@ function saveToGitHub(loud = false) {
       // leaves them for the next save.
       const marksOut = R.marksUpload(noteMarks, localStorage.getItem("beep:note-marks-saved"), pulling);
       if (marksOut) sending[R.MARKS_FILE] = Files.toBase64(new TextEncoder().encode(JSON.stringify(noteMarks, null, 2) + "\n"));
+      // The offers ledger goes up whole when it changed, after a pull merged in the repo's, like the note marks.
+      refreshLoops();
+      const offersJson = JSON.stringify(offers, null, 2);
+      const offersMark = hash(offersJson);
+      if (offersReady && pulling && offersMark !== localStorage.getItem("beep:offers-saved")) sending[Store.OFFERS_FILE] = Files.toBase64(new TextEncoder().encode(offersJson + "\n"));
       const full: Record<string, Step[]> = {};
       for (const t of GH.unsyncedTurns(ghEnv, chatLog)) {
         for (const suffix of ["", ":prefetch"]) {
@@ -741,6 +768,7 @@ function saveToGitHub(loud = false) {
       if (marksOut) localStorage.setItem("beep:note-marks-saved", marksOut);
       if (sending["hooks.json"]) localStorage.setItem("beep:hooks-saved", hooksJson);
       if (sending["jobs.json"]) localStorage.setItem("beep:jobs-saved", jobsMark);
+      if (sending[Store.OFFERS_FILE]) localStorage.setItem("beep:offers-saved", offersMark);
       ghSaved = new Date();
       renderGitHub();
     } catch (err) {
@@ -863,11 +891,11 @@ function renderLoops() {
     if (l.status === "archived") {
       // Bringing it back also ends "start fresh": only archived offers are kept out of the packet.
       const back = btn("replies", l.fresh ? "Bring back, stop starting fresh" : "Bring back");
-      back.addEventListener("click", () => toggleMark("kept", l.key));
+      back.addEventListener("click", () => tapLoop(l.key, "kept"));
       li.append(back);
     } else if (l.closedAt && l.status !== "open") {
       const reopen = btn("replies", "Reopen");
-      reopen.addEventListener("click", () => toggleMark("reopened", `${l.key}@${loopTurn(l.closedAt!)}`));
+      reopen.addEventListener("click", () => tapLoop(l.key, "reopened"));
       li.append(reopen);
     }
     return li;
@@ -882,24 +910,26 @@ function renderLoops() {
 }
 $("show-archived-loops").addEventListener("change", renderLoops);
 
-/** Flips a "keep it", "start fresh" or "reopen" tap, which the next packet and the sidebar go by. */
-function toggleMark(list: "kept" | "fresh" | "reopened", key: string) {
-  const i = loopMarks[list].indexOf(key);
-  if (i >= 0) loopMarks[list].splice(i, 1);
-  else loopMarks[list].push(key);
-  localStorage.setItem("beep:loop-marks", JSON.stringify(loopMarks));
+/** Records a "keep it", "start fresh" or "reopen" tap (or its undo) in the ledger, which the next packet and the sidebar go by. */
+function tapLoop(key: string, status: "kept" | "unkept" | "fresh" | "unfresh" | "reopened") {
+  refreshLoops(); // Caught up first, so a rebuild replays the tap after the same turn.
+  if (!tapOffer(offers, key, status)) return;
+  saveOffers();
   refreshLoops();
   if (app.classList.contains("side-open")) renderLoops();
+  saveToGitHub();
 }
 
 /** A tap under a reply that brought a loop back: "keep it" on a last call, "start fresh" on a recap of an archived one. */
 function loopChip(l: LoopState, list: "kept" | "fresh") {
   const chip = btn("replies");
   const what = l.text.length > 48 ? `${l.text.slice(0, 47).trimEnd()}…` : l.text;
+  // The tap's current setting, read from the ledger, since the chip outlives redraws of the sidebar.
+  const on = () => !!loopState.find((x) => x.key === l.key)?.[list];
   const show = () =>
-    (chip.textContent = list === "kept" ? (loopMarks.kept.includes(l.key) ? `Kept: ${what} · Undo` : `Keep it: ${what}`) : loopMarks.fresh.includes(l.key) ? `Starting fresh on: ${what} · Undo` : `Start fresh on: ${what}`);
+    (chip.textContent = list === "kept" ? (on() ? `Kept: ${what} · Undo` : `Keep it: ${what}`) : on() ? `Starting fresh on: ${what} · Undo` : `Start fresh on: ${what}`);
   chip.addEventListener("click", () => {
-    toggleMark(list, l.key);
+    tapLoop(l.key, on() ? (list === "kept" ? "unkept" : "unfresh") : list);
     show();
   });
   show();
@@ -1002,7 +1032,8 @@ function areaPageNodes(area: TopicArea, showArchived: boolean): Node[] {
 }
 
 function threadPageNodes(area: TopicArea, thread: TopicThread, sessions: ReturnType<typeof topicSessions>): Node[] {
-  const page = threadPage(area, thread, sessions);
+  refreshLoops();
+  const page = threadPage(area, thread, sessions, new Date(), loopState);
   const head = el("h3", "", page.title);
   head.append(" ", el("span", `badge ${badge(thread)}`, badge(thread)));
   const left = page.leftOff;
@@ -1227,7 +1258,7 @@ function addTurn(turn: LogTurn, animate: boolean) {
   row.append(bubble);
   if (ATTACHED.test(content)) showSavedFiles(row, Store.storeKeys(turn));
   if (packet && role === "user") {
-    const empty = "Nothing older matched, so no packet went to the model, only this session's latest turns and your message.";
+    const empty = "Nothing older matched, so no packet went to the model, only the last reply and your message.";
     const parts = peek(`<path d="M21 16V8l-9-5-9 5v8l9 5 9-5zM3.3 7L12 12l8.7-5M12 22V12"/>`, GH.packetLabel(packet), packet.text || (packet.prefetch?.length ? "" : empty));
     // The calls made for the model before it saw the message, one row each with its query and result, under the block.
     if (packet.prefetch?.length) {
@@ -1674,6 +1705,7 @@ async function reply(message: string, files: Attachment[], voice: boolean, conn:
     const model = conn.model;
     const today = dayLabel(new Date());
     await jobsLoaded;
+    await offersLoaded;
     // The last reply's calls and any plan it left waiting, so "continue" picks up instead of starting over.
     const lastAsked = chatLog.findLast((t) => t.role === "user");
     const before = lastAsked ? packets[lastAsked.id] : undefined;
@@ -1682,7 +1714,7 @@ async function reply(message: string, files: Attachment[], voice: boolean, conn:
       lastCalls: before?.log, lastTask: before?.task,
       permissions: perms, approve: approver(log, signal), spend,
       extraSessions: T.threadSessions(threads), note: T.threadsNote(threads, today),
-      attachments: files, mutedRules, notes: keptNotes(), loops: loopMarks, signal, hooks, saveHooks, jobs, approveJob,
+      attachments: files, mutedRules, notes: keptNotes(), offers, signal, hooks, saveHooks, jobs, approveJob,
       topicMarks, topicSettings: topicSettings(localStorage), welcome: await welcomeOptions(),
     });
     saveJobs(); // The results it carried are marked seen now.
@@ -1696,6 +1728,7 @@ async function reply(message: string, files: Attachment[], voice: boolean, conn:
     if (result.prefetch.length) await Files.saveSteps(`${id}:prefetch`, result.prefetch).catch(() => {});
     packets[id] = packetRecord(result, model);
     saveChat();
+    saveOffers(); // Caught up to the message by the turn; the next refresh reads the message and reply.
     if (!voice) saveToGitHub(); // A call saves once the reply has been spoken.
     pending.remove();
     live.remove();
@@ -1903,9 +1936,10 @@ async function threadReply(t: T.Thread, message: string, files: Attachment[], co
   try {
     const wasWrapped = !!t.wrap;
     await jobsLoaded;
+    await offersLoaded;
     const began = Date.now();
     const { steps, message: sent } = await T.sendThreadTurn(t, chatLog, threads, message, {
-      ...conn, permissions: perms, approve: approver(threadLog), spend, attachments: files, mutedRules, notes: keptNotes(), loops: loopMarks, embed: await embedder(), review: reviewSelect.value === "on", hooks, saveHooks,
+      ...conn, permissions: perms, approve: approver(threadLog), spend, attachments: files, mutedRules, notes: keptNotes(), offers, embed: await embedder(), review: reviewSelect.value === "on", hooks, saveHooks,
       topicMarks, topicSettings: topicSettings(localStorage),
       onStep: (steps) => live.update(steps), jobs, approveJob,
     });

@@ -3,6 +3,7 @@
 //
 // Everything lives in one folder (~/.beep, or --dir), in the web app's shapes:
 //   log.json, packets.json       the turn log and packets, keyed by turn ID, as the browser keeps them in IndexedDB
+//   offers.json                  the offers ledger (core's loops.ts), caught up after every turn
 //                                (a history.json of per-day sessions from before the log moves in, kept as history.json.migrated)
 //   days/, turns/                what its GitHub sync commits (each exchange's whole packet and tool records), and
 //                                synced.json, the IDs of messages already written there
@@ -18,11 +19,11 @@ import readline from "node:readline/promises";
 import { parseArgs } from "node:util";
 import * as git from "isomorphic-git";
 import http from "isomorphic-git/http/node";
-import { EMBED_FILES, isTurnId, mergeTurns, migrateDays, orderLog, type Embed, type LogTurn, type Session } from "@beep/core";
+import { EMBED_FILES, isTurnId, mergeTurns, migrateDays, orderLog, rebuildLedger, updateLedger, type Embed, type LogTurn, type Session } from "@beep/core";
 import { MODELS, packetRecord, PROFILE, sendTurn, type Ask, type Step, type TurnResult } from "@beep/web/chat";
 import { DEFAULT_PERMISSIONS, PRESETS, remember, type Permissions, type Preset, type Spend } from "@beep/web/permissions";
 import { changedFiles, packetLabel, type Packets } from "@beep/web/github";
-import { rekey } from "@beep/web/store";
+import { isLedger, rekey } from "@beep/web/store";
 import { loadEmbedder } from "@beep/web/embedder";
 import type { Disk } from "@beep/web/workspace";
 import { guardedFetch } from "./fetch.ts";
@@ -113,6 +114,8 @@ export async function chat(argv: string[], io: ChatIO = {}): Promise<number> {
     const spendLog = readJson<Spend[]>(file("spend.json"), []).filter((s) => Date.now() - s.at < 3_600_000);
     const mutedRules = readJson<string[]>(file("muted-rules.json"), []);
     const store = fileStore(file("store.json"));
+    const savedOffers = readJson<object>(file("offers.json"), {});
+    const offers = isLedger(savedOffers) ? savedOffers : rebuildLedger(log);
     // --ask is for this run only; what gets saved is the "always allow" answers.
     const savedPreset = perms.preset;
     if (args.ask) perms.preset = args.ask as Preset;
@@ -182,7 +185,7 @@ export async function chat(argv: string[], io: ChatIO = {}): Promise<number> {
       try {
         const embed = await embedder();
         result = await sendTurn(log, message, {
-          apiKey, model, now: io.now?.(), fetch: doFetch, toolFetch, store, disk, embed, permissions: perms, approve, spend, mutedRules, signal: running.signal,
+          apiKey, model, now: io.now?.(), fetch: doFetch, toolFetch, store, disk, embed, permissions: perms, approve, spend, mutedRules, offers, signal: running.signal,
           // Each tool call shows once it's done, so long turns show their progress.
           onStep: (steps) => steps.filter((s) => !s.running && s.output !== undefined).forEach(show),
         });
@@ -199,6 +202,7 @@ export async function chat(argv: string[], io: ChatIO = {}): Promise<number> {
       packets[key] = packetRecord(result, model);
       writeJson(file("log.json"), log);
       writeJson(file("packets.json"), packets);
+      writeJson(file("offers.json"), updateLedger(offers, log));
       for (const [name, text] of Object.entries(changedFiles(log, packets, synced, { [key]: result.steps, [`${key}:prefetch`]: result.prefetch }))) {
         fs.mkdirSync(path.dirname(file(name)), { recursive: true });
         fs.writeFileSync(file(name), text);

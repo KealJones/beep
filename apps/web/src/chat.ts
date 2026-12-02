@@ -1,7 +1,7 @@
 // One chat turn: build the packet from history, send it to the model, and add both turns to history.
 // No DOM here, so the test can run it in Node with a fake fetch.
 
-import { anthropicProvider, dayLabel as coreDayLabel, estimateTokens, hooksIn, messagePrompt, newTurn, NO_WEB_NOTE, orderLog, parseHook, PROFILES, REMEMBER_TOOL, REVIEW_MODEL, reviewNote, reviewRequest, REVISE_NOTE, ruleSources, runTurn, sessionsOf, splitTopics, systemPrompt, type CallGist, type CostCall, type Embed, type Hook, type Jobs, type LogTurn, type LoopMarks, type Msg, type Note, type Profile, type Provider, type ReplyBlock, type Session, type Task, type TopicMark, type TopicSettings, type TurnError, type Welcome, type WelcomeOptions } from "@beep/core";
+import { anthropicProvider, dayLabel as coreDayLabel, estimateTokens, hooksIn, messagePrompt, newTurn, NO_WEB_NOTE, orderLog, parseHook, PROFILES, REMEMBER_TOOL, REVIEW_MODEL, reviewNote, reviewRequest, REVISE_NOTE, ruleSources, runTurn, sessionsOf, splitTopics, systemPrompt, type CallGist, type CostCall, type Embed, type Hook, type Jobs, type Ledger, type LogTurn, type Msg, type Note, type Profile, type Provider, type ReplyBlock, type Session, type Task, type TopicMark, type TopicSettings, type TurnError, type Welcome, type WelcomeOptions } from "@beep/core";
 import { bashRule, costOf, usageOf, decide, DEFAULT_PERMISSIONS, githubRule, offeredTools, siteOf, spentLastHour, type Permissions, type Spend, type Usage } from "./permissions.ts";
 import { fileIndex, filesLabel, gapList, runTool, saveOutput, toolDefs, type ToolContext } from "./tools.ts";
 
@@ -77,8 +77,8 @@ export interface TurnOptions {
   mutedRules?: string[];
   /** Notes the remember tool saved and the user kept (remembered.ts); the packet shows them like the rule noter's. */
   notes?: Note[];
-  /** Open loops the user tapped "keep it" or "start fresh" on (core's trackLoops). */
-  loops?: LoopMarks;
+  /** The chat's offers ledger, taps included (core's loops.ts). The turn catches it up in place; save it after. Built from the log when left out. */
+  offers?: Ledger;
   /** Cancels the turn: the call throws and history is left as it was. Background jobs it started keep running. */
   signal?: AbortSignal;
   /** The reviewer gate (Settings, off by default): a cheaper model checks the reply before it's shown (reviewTurn). */
@@ -209,7 +209,7 @@ export async function sendTurn(log: LogTurn[], message: string, opts: TurnOption
   // packet that found nothing older isn't sent at all.
   const desk = opts.jobs?.at("main");
   const topics = { marks: opts.topicMarks, settings: opts.topicSettings, now: now.getTime(), welcome: opts.welcome };
-  const { packet, block, prefetched, tokens, prompt, search, registers, resolve, welcome } = messagePrompt({ system, history: searchable, message, profile, now, embed: opts.embed, note: opts.note, jobs: desk?.report().text, mutedRules: opts.mutedRules, loops: opts.loops, notes: opts.notes, files: await fileIndex(opts.disk, opts.store), topics, lastCalls: opts.lastCalls });
+  const { packet, block, prefetched, tokens, prompt, search, registers, resolve, welcome } = messagePrompt({ system, history: searchable, message, profile, now, embed: opts.embed, note: opts.note, jobs: desk?.report().text, mutedRules: opts.mutedRules, offers: opts.offers, notes: opts.notes, files: await fileIndex(opts.disk, opts.store), topics, lastCalls: opts.lastCalls });
   const messages: unknown[] = [...prompt.messages];
   withAttachments(messages, opts.attachments);
   const toolCtx: ToolContext = { history: searchable, profile, store: opts.store, disk: opts.disk, fetch: opts.toolFetch ?? opts.fetch, embed: opts.embed, notes: opts.notes, search, registers, resolve, said: ruleSources(history.flatMap((s) => s.turns), message), jobs: desk };

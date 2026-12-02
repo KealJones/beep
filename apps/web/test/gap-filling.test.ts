@@ -44,7 +44,7 @@ test("a recall call runs each gap through the turn's own search and comes back g
   assert.ok(api.sent[0]!.tools!.some((t) => t.name === "recall"));
   const output = (api.sent[1]!.messages.at(-1)!.content as { tool_use_id: string; content: string }[])[0]!;
   assert.equal(output.tool_use_id, "r1");
-  // The same per-turn search search_history runs, leaving out the last exchange, which rides along raw.
+  // The same per-turn search search_history runs, leaving out the last reply, which rides along raw.
   const turn = turnLookups({ history: sessionsOf(history.slice(0, -2)), message: "Remind me what's coming up?", profile: PROFILE, now });
   assert.equal(output.content, turn.recall(gaps));
   assert.ok(!output.content.includes("Nice weather"));

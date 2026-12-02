@@ -40,7 +40,7 @@ export type Packets = Record<string, { text: string; tokens: number; prefetch?: 
 import { packetEmpty } from "@beep/core";
 export { packetEmpty };
 
-/** "packet · 58 tokens · plus the last 6 turns sent raw", or "no packet · 0 tokens · …" when it found nothing and none was sent. */
+/** "packet · 58 tokens · plus the last 1 turn sent raw", or "no packet · 0 tokens · …" when it found nothing and none was sent. */
 export function packetLabel(p: Packets[string]): string {
   const raw = p.raw === undefined ? "" : p.raw ? ` · plus the last ${p.raw} ${p.raw === 1 ? "turn" : "turns"} sent raw` : " · no turns sent raw";
   // Older turns saved a notice-only packet that was still sent; newer ones save "" for none sent.

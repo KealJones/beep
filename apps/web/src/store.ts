@@ -2,7 +2,7 @@
 // format"). The log lives in IndexedDB, which has room for a long chat; localStorage caps out around 5 MB.
 // No DOM, so it tests in Node.
 
-import { isDayId, isTurnId, legacyTurn, mergeTurns, migrateDays, orderLog, type LogTurn } from "@beep/core";
+import { isDayId, isTurnId, legacyTurn, marksToTaps, mergeTurns, migrateDays, orderLog, rebuildLedger, tapsOf, type Ledger, type LogTurn, type LoopMarks } from "@beep/core";
 
 type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 type OldTurn = { role: "user" | "assistant"; content: string; topics?: string[]; date?: string };
@@ -138,4 +138,56 @@ export function rekeyLoopMarks(log: readonly LogTurn[], marks: { kept?: string[]
     return at < 0 ? loop(k) : `${loop(k.slice(0, at))}@${ids.get(k.slice(at + 1)) ?? k.slice(at + 1)}`;
   };
   for (const list of ["kept", "fresh", "reopened"] as const) if (marks[list]) marks[list] = [...new Set(marks[list]!.map(swap))];
+}
+
+/** Where the "keep it", "start fresh" and "reopen" taps were kept before the offers ledger. */
+export const LOOP_MARKS_KEY = "beep:loop-marks";
+/** The ledger's file in the GitHub repo. */
+export const OFFERS_FILE = "offers.json";
+
+export const isLedger = (v: unknown): v is Ledger => {
+  const l = v as Ledger;
+  return !!l && l.version === 1 && Array.isArray(l.offers) && !!l.walk && Array.isArray(l.walk.tables);
+};
+
+/**
+ * Opens the offers ledger kept next to the log. With none saved (a chat from before the ledger), it's built from the log,
+ * the old taps moved in as events, and the old taps removed once it's saved. `ready` is false when the saved one couldn't
+ * be read, so the caller mustn't save over it.
+ */
+export async function openOffers(db: { load(): Promise<unknown>; save(ledger: Ledger): Promise<unknown> }, log: readonly LogTurn[], store: Store): Promise<{ ledger: Ledger; ready: boolean; error?: string }> {
+  let saved: unknown;
+  try {
+    saved = await db.load();
+  } catch (e) {
+    return { ledger: rebuildLedger(log), ready: false, error: `Couldn't read your offers from this browser's storage: ${e instanceof Error ? e.message : e}` };
+  }
+  if (isLedger(saved)) return { ledger: saved, ready: true };
+  let marks: LoopMarks = {};
+  try {
+    marks = JSON.parse(store.getItem(LOOP_MARKS_KEY) ?? "{}") ?? {};
+  } catch {
+    // Unreadable old taps: the ledger starts without them.
+  }
+  rekeyLoopMarks(log, marks);
+  const ledger = rebuildLedger(log, marksToTaps(marks));
+  try {
+    await db.save(ledger);
+    store.removeItem(LOOP_MARKS_KEY);
+  } catch (e) {
+    return { ledger, ready: true, error: `Couldn't save your offers to this browser's storage: ${e instanceof Error ? e.message : e}` };
+  }
+  return { ledger, ready: true };
+}
+
+/** Another device's ledger merged in: every tap from both, replayed on a rebuild from this log. */
+export function mergeOffers(local: Ledger, remote: unknown, log: readonly LogTurn[]): Ledger {
+  if (!isLedger(remote)) return local;
+  const seen = new Set<string>();
+  const taps = [...tapsOf(local), ...tapsOf(remote)].filter((t) => {
+    const k = `${t.id}|${t.status}|${t.at}|${t.after}`;
+    return !seen.has(k) && seen.add(k);
+  });
+  // Nothing new from there: this one stands (turns a pull brought in are read on the next update).
+  return taps.length === tapsOf(local).length ? local : rebuildLedger(log, taps);
 }

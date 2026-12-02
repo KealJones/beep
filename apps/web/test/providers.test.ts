@@ -50,10 +50,9 @@ test("a turn on an OpenAI-compatible provider sends the packet's search as a fun
   // #47's systemPrompt describes only the tools this provider gets, with #27's note that the web is out of reach.
   assert.match(first.messages[0].content, new RegExp(`a search of all your past chats\\.[\\s\\S]*${NO_WEB_NOTE.replace(/\./g, "\\.")}`));
   assert.doesNotMatch(first.messages[0].content, /web search and fetch/);
-  // The packet, then the chat's last exchange (riding along raw after the break), then the message. Back-to-back
-  // user messages (the packet and that exchange's message) go as one.
+  // The packet, then the chat's last reply (riding along raw after the break), then the message.
   assert.equal(first.messages.length, 6);
-  assert.match(first.messages[1].content, /^<packet>[\s\S]*already ran tool calls[\s\S]*<\/packet>\n\nNice weather today\.$/);
+  assert.match(first.messages[1].content, /^<packet>[\s\S]*already ran tool calls[\s\S]*<\/packet>$/);
   assert.deepEqual(first.messages.slice(2, 4).map((m: { content: string }) => m.content), ["Enjoy it.", "Does Biscuit still hate the vacuum?"]);
   assert.deepEqual(first.tools.map((t: { function: { name: string } }) => t.function.name), toolDefs("").filter((d) => !("type" in d)).map((d) => d.name));
   // The packet's lookup arrives as a real call and its result, after the message.
@@ -157,8 +156,8 @@ test("a turn on the on-device model sends the packet's search as an LFM3 tool ca
   assert.deepEqual(maxTokens, [PROFILES.smallLocal.answerTokens, PROFILES.smallLocal.answerTokens]);
   assert.deepEqual(result.steps.map((s) => [s.tool, s.input]), [["search_history", { query: "kitchen paint" }]]);
   assert.equal(result.answer, "Still does, and the kitchen's going sage.");
-  // The chat's last exchange rides along raw after the break.
-  assert.equal(result.rawTurns, 2);
+  // The chat's last reply rides along raw after the break.
+  assert.equal(result.rawTurns, 1);
   assert.deepEqual(result.calls, []);
 });
 

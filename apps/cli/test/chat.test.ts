@@ -65,7 +65,7 @@ test("--once runs the web chat's turn, prints the packet line and answer, and sa
   assert.match(String(body.messages[0]!.content), /^<packet>[\s\S]*Biscuit hates the vacuum[\s\S]*<\/packet>$/);
   assert.deepEqual(body.messages.at(-1), { role: "user", content: "Does Biscuit still hate the vacuum?" });
 
-  assert.match(r.text(), /packet · \d+ tokens · plus the last 2 turns sent raw/);
+  assert.match(r.text(), /packet · \d+ tokens · plus the last 1 turn sent raw/);
   assert.match(r.text(), /\nProbably, yes\.\n/);
   assert.doesNotMatch(r.text(), /Biscuit hates the vacuum/, "the packet's contents only show with --packet");
 
@@ -137,15 +137,16 @@ test("--ask auto runs it without asking; read-only commands never ask under the 
   assert.equal(read(r.dir, "log.json").length, 4);
 });
 
-test("a chat reads messages line by line, each a turn, and the next turn sends today's turns raw", async () => {
+test("a chat reads messages line by line, each a turn, and the next turn sends the last reply raw", async () => {
   const input = new PassThrough();
   const api = fakeApi(say("hello"), say("still here"));
   const r = run([], { fetch: api.fetch, input });
   input.end("hi\nagain\n/exit\n");
   assert.equal(await r.done, 0);
   assert.equal(api.bodies.length, 2);
-  assert.deepEqual(api.bodies[1]!.messages.map((m) => m.content), ["hi", "hello", "again"]);
-  assert.match(r.text(), /no packet · 0 tokens · plus the last 2 turns sent raw/);
+  // rawTurns 1: only the last reply rides along raw; "hi" would come through the packet, which finds nothing to add here.
+  assert.deepEqual(api.bodies[1]!.messages.map((m) => m.content), ["hello", "again"]);
+  assert.match(r.text(), /no packet · 0 tokens · plus the last 1 turn sent raw/);
   assert.equal(read(r.dir, "log.json").length, 4);
 });
 

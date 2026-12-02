@@ -12,7 +12,7 @@ function memDb(saved?: unknown, full = false) {
   const db = {
     value: saved,
     load: async () => db.value,
-    save: async (log: LogTurn[]) => {
+    save: async (log: unknown) => {
       if (full) throw new Error("QuotaExceededError");
       db.value = structuredClone(log);
     },
@@ -145,4 +145,40 @@ test("main's things kept under old keys move to turn IDs: loop taps, note marks,
   assert.equal(q!.id.slice(0, 8), "20261128", "the 29th's stand-in: 14 hours before its UTC midnight");
   assert.deepEqual(q!.topics, ["home / paint"]);
   assert.equal(thread.parent, log[1]!.id);
+});
+
+test("the offers ledger opens next to the log; a chat from before it gets one built, its old taps moved in and removed once saved", async () => {
+  const { openOffers, LOOP_MARKS_KEY } = await import("../src/store.ts");
+  const day = "2026/11/27 (Fri)";
+  const log = migrateDays([{ id: day, turns: [{ role: "user", content: "the deploy is red" }, { role: "assistant", content: "Missing env var. Want me to push the fix?" }, { role: "user", content: "no" }, { role: "assistant", content: "ok" }] }]);
+  const store = memStore();
+  // Old taps under the old day keys: a reopen of the turned-down offer.
+  store.setItem(LOOP_MARKS_KEY, JSON.stringify({ reopened: [`${day}#1/0@${day}#2`] }));
+  const db = memDb();
+  const opened = await openOffers(db, log, store);
+  assert.equal(opened.ready, true);
+  assert.deepEqual(opened.ledger.offers[0]!.events.map((e) => e.status), ["open", "declined", "reopened"]);
+  assert.deepEqual(db.value, opened.ledger, "saved next to the log");
+  assert.equal(store.getItem(LOOP_MARKS_KEY), null, "old taps removed once the ledger is saved");
+  // The next open reads the saved one as it is.
+  assert.equal((await openOffers(db, log, memStore())).ledger.offers[0]!.events.length, 3);
+  // A store that refuses writes keeps the old taps.
+  const kept = memStore();
+  kept.setItem(LOOP_MARKS_KEY, "{}");
+  await openOffers(memDb(undefined, true), log, kept);
+  assert.equal(kept.getItem(LOOP_MARKS_KEY), "{}");
+});
+
+test("a pulled ledger's taps merge in, replayed on this log; with nothing new, the ledger stays as it is", async () => {
+  const { mergeOffers } = await import("../src/store.ts");
+  const { rebuildLedger, tapOffer } = await import("@beep/core");
+  const asked = newTurn("user", "the deploy is red", new Date("2026-11-30T10:00:00Z"));
+  const log = [asked, newTurn("assistant", "Missing env var. Want me to push the fix?", new Date("2026-11-30T10:00:05Z"), asked.id)];
+  const mine = rebuildLedger(log);
+  const theirs = rebuildLedger(log);
+  tapOffer(theirs, theirs.offers[0]!.id, "kept", new Date("2026-11-30T11:00:00Z"));
+  const merged = mergeOffers(mine, structuredClone(theirs), log);
+  assert.deepEqual(merged.offers[0]!.events.map((e) => e.status), ["open", "kept"]);
+  assert.equal(mergeOffers(merged, theirs, log), merged);
+  assert.equal(mergeOffers(merged, { not: "a ledger" }, log), merged);
 });

@@ -1,18 +1,527 @@
-// The open-loop lifecycle: what happens to an offer the user never answered. Ignoring an offer isn't a no (they may have
-// cut in before it, or skimmed past it), so it comes back once, bundled with any others, at a natural break; then once
-// more as a last call; then silence archives it. Silence is never a yes: only a clear act takes an offer up or turns it
-// down, and every close can be undone. Archived offers stay searchable, and circling back to one gets a "we dug into this
-// on <date>" line. All of it is worked out from the history every turn, with no model calls, so the web chat and the
-// evals see the same packet. See docs/architecture.md, "Open loops and the archive".
+// The open-loop lifecycle, kept in the offers ledger. Every offer a reply makes gets its own record, in the order they
+// were made, with an append-only list of what happened to it: made, carried into a packet, brought back, taken up,
+// turned down, archived, the user's taps. Statuses are events added as turns come in, never worked out again.
+//
+// Ignoring an offer isn't a no (they may have cut in before it, or skimmed past it), so it comes back once, bundled with
+// any others, at a natural break; then once more as a last call; then silence archives it. Silence is never a yes: only a
+// clear act takes an offer up or turns it down, and every close can be undone. Archived offers stay searchable, and
+// circling back to one gets a "we dug into this on <date>" line. No model calls, so the web chat, the CLI and the evals
+// see the same packet. See docs/architecture.md, "Open loops and the archive" and "The offers ledger".
 
 import type { Session, TurnRef } from "./chat.ts";
-import { buildRegisters, declines, isAck, isBundle, isInterrupted, isSmallTalk, offerWords, refKey, spoken, type Loop, type Registers } from "./registers.ts";
+import { sessionsOf, type LogTurn } from "./log.ts";
+import { declines, isAck, isBundle, isInterrupted, isNegative, isSmallTalk, offerWords, parseRef, refKey, sentencesOf, spoken } from "./registers.ts";
 import { contentWords } from "./text.ts";
 
-export type LoopStatus = "open" | "taken" | "declined" | "archived";
+/**
+ * What can happen to an offer. `taken`, `declined`, `archived` and `dismissed` close it; `reopened` (and `kept` on an
+ * archived one) opens it again. `kept`, `unkept`, `fresh`, `unfresh` and `reopened` are the user's taps.
+ */
+export type OfferStatus =
+  | "open" // made: every record's first event
+  | "made-again" // a later reply made the same offer
+  | "carried" // a user turn's packet carried it, to be brought up
+  | "mentioned" // a reply brought it back
+  | "last-call" // a reply brought it back for the last time
+  | "unheard" // the reply that made it or brought it back was talked over in a voice call (`turn` is that reply)
+  | "rejected" // the user rejected the reply that made it ("no, that's wrong"): still open, but nothing binds to it
+  | "circled" // a reply's packet said "we dug into this" (`turn` is that reply)
+  | "taken"
+  | "declined"
+  | "archived"
+  | "dismissed"
+  | "kept"
+  | "unkept"
+  | "fresh"
+  | "unfresh"
+  | "reopened";
 
+export interface OfferEvent {
+  status: OfferStatus;
+  /** When: the time of the turn that caused it, or of the tap. Absent for turns without times (LongMemEval's). */
+  at?: string;
+  /** The turn that caused it, when one did: a turn ID, or `<session id>#<index>` for a turn without one. */
+  turn?: string;
+  /** On `taken` by "go" or "do all that": the reply that put it on the table and every turn after it, up to the message. */
+  span?: string[];
+  /** On a tap: the last turn the ledger had read when it was made, so a rebuild replays it at the same place. */
+  after?: string;
+}
+
+export interface Offer {
+  /** `<reply turn>/<n>`: the reply that made it and its place among that reply's offers. Never changes. */
+  id: string;
+  /** The reply that made it. */
+  turn: string;
+  text: string;
+  /** When the reply was written, when known. */
+  at?: string;
+  /** Its session's date, as the packet shows it. */
+  date?: string;
+  /** The reply's first line: what it landed on, for "we dug into this". */
+  landed: string;
+  /** Offer words found nowhere else in its reply or in the message before it: what a take-up in other words has to name. */
+  own: string[];
+  events: OfferEvent[];
+}
+
+/** A tap to replay: an event, and the offer it's on. */
+export type Tap = OfferEvent & { id: string };
+
+export interface Ledger {
+  version: 1;
+  /** Every offer ever made, in the order they were made. */
+  offers: Offer[];
+  /** The last turn read, how many main-chat turns that makes, and its session. The next update reads only what's after it. */
+  seen?: { turn: string; count: number; session: string };
+  /** What the walk carries from one turn to the next. Bookkeeping, not statuses. */
+  walk: Walk;
+  /** Taps whose offer the last rebuild didn't find, kept for the next one. */
+  unplaced?: Tap[];
+}
+
+interface Walk {
+  /** The session of the last turn read, counted from 0. */
+  session: number;
+  /** That session has had a user turn. */
+  asked: boolean;
+  /** Per offer, the session it was last made or brought back in. */
+  since: Record<string, number>;
+  /** The last reply's offers, which the next message can take up, turn down, or leave in silence. */
+  reply?: { turn: string; loops: string[]; made: string[]; mentioned: string[]; ending: string[] };
+  /** What the last user turn's packet carried, so the reply after it can be checked for bringing it back. */
+  pending?: { turn: string; mention: string[]; lastCall: string[]; circled: string[] };
+  /** Replies that made or brought back offers still open, oldest first: "go" and "do all that" bind to the last. */
+  tables: { turn: string; offers: string[] }[];
+}
+
+/** The detector: the sentences of a reply that offer to do something. The one place the ledger finds offers. */
+// shortcut: word cues; a classifier replaces this function once one is trained.
+export function detectOffers(reply: string): string[] {
+  return sentencesOf(reply.replace(/\n\s*(?:\d+[.)]|[-*•])\s[^\n]*/g, "")).filter((s) => OFFER.test(s));
+}
+/** A sentence where the assistant offers to do something or asks the user to say go. */
+const OFFER =
+  /\b(?:want me to|do you want me to|would you like me to|should i|shall i|i can also|if you(?:'d)? (?:want|like),? i(?:'ll| can| could)|say ["“']?go["”']?|just say the word|quieres que)\b/i;
+
+export const emptyLedger = (): Ledger => ({ version: 1, offers: [], walk: { session: -1, asked: false, since: {}, tables: [] } });
+
+/** Main-chat sessions from a log or from sessions; side threads aren't part of the ledger. */
+const mainOf = (history: readonly Session[] | readonly LogTurn[]): Session[] =>
+  (history.length && !("turns" in history[0]!) ? sessionsOf(history as LogTurn[]) : (history as Session[])).filter((s) => !s.sideThread);
+const keyIn = (s: Session, i: number) => s.turns[i]?.id ?? refKey({ sessionId: s.id, turn: i });
+
+/** The ledger read from the whole log. The safety valve, and how an existing chat gets its first one. Taps are replayed where they were made. */
+export function rebuildLedger(log: readonly Session[] | readonly LogTurn[], taps: readonly Tap[] = []): Ledger {
+  const ledger = emptyLedger();
+  const main = mainOf(log);
+  const w = walker(ledger, main, taps);
+  w.read(0, 0);
+  w.finish();
+  return ledger;
+}
+
+/**
+ * Catches the ledger up with the history, in place: only the turns after the last one it read. If that turn is gone or
+ * moved (a pull brought in older turns, a turn was deleted), it's rebuilt from the log with its taps instead.
+ */
+export function updateLedger(ledger: Ledger, history: readonly Session[] | readonly LogTurn[]): Ledger {
+  const main = mainOf(history);
+  const at = ledger.seen ? find(main, ledger.seen) : { s: 0, i: 0 };
+  if (!at) {
+    const fresh = rebuildLedger(main, tapsOf(ledger));
+    for (const k of Object.keys(ledger)) delete (ledger as unknown as Record<string, unknown>)[k];
+    Object.assign(ledger, fresh);
+    return ledger;
+  }
+  walker(ledger, main).read(at.s, at.i);
+  return ledger;
+}
+
+/** Where to pick up after `seen`, or undefined when it isn't where the ledger left it. */
+function find(main: Session[], seen: NonNullable<Ledger["seen"]>): { s: number; i: number } | undefined {
+  let count = main.reduce((n, s) => n + s.turns.length, 0);
+  for (let s = main.length - 1; s >= 0; s--) {
+    count -= main[s]!.turns.length;
+    for (let i = main[s]!.turns.length - 1; i >= 0; i--)
+      if (keyIn(main[s]!, i) === seen.turn) return main[s]!.id === seen.session && count + i + 1 === seen.count ? { s, i: i + 1 } : undefined;
+  }
+  return undefined;
+}
+
+/** Every tap in the ledger, in order, to replay in a rebuild. */
+export const tapsOf = (ledger: Ledger): Tap[] => [
+  ...ledger.offers.flatMap((o) => o.events.filter((e) => TAPS.has(e.status)).map((e) => ({ ...e, id: o.id }))),
+  ...(ledger.unplaced ?? []),
+];
+const TAPS = new Set<OfferStatus>(["kept", "unkept", "fresh", "unfresh", "reopened"]);
+
+/** Records a tap now. Catch the ledger up first, so a rebuild replays it after the same turn. False when there's no such offer. */
+export function tapOffer(ledger: Ledger, id: string, status: "kept" | "unkept" | "fresh" | "unfresh" | "reopened", now = new Date()): boolean {
+  const offer = ledger.offers.find((o) => o.id === id);
+  if (!offer) return false;
+  offer.events.push({ status, at: now.toISOString(), ...(ledger.seen ? { after: ledger.seen.turn } : {}) });
+  return true;
+}
+
+/** The app's taps from before the ledger. */
+export interface LoopMarks {
+  kept?: string[];
+  fresh?: string[];
+  /** As `${offer id}@${turn it closed at}`. */
+  reopened?: string[];
+}
+
+/** Old taps as ledger taps: "keep it" and "start fresh" from when the offer was made (as they counted), a reopen right after the close it undid. */
+export function marksToTaps(marks: LoopMarks): Tap[] {
+  const reply = (id: string) => id.slice(0, id.lastIndexOf("/"));
+  return [
+    ...(marks.kept ?? []).map((id) => ({ id, status: "kept" as const, after: reply(id) })),
+    ...(marks.fresh ?? []).map((id) => ({ id, status: "fresh" as const, after: reply(id) })),
+    ...(marks.reopened ?? []).map((m) => ({ id: m.slice(0, m.indexOf("@")), status: "reopened" as const, after: m.slice(m.indexOf("@") + 1) })),
+  ];
+}
+
+// ---- Reading statuses back from events.
+
+interface State {
+  status: "open" | "taken" | "declined" | "archived" | "dismissed";
+  closedAt?: string;
+  kept: boolean;
+  fresh: boolean;
+  unheard: boolean;
+  rejected: boolean;
+  mentions: OfferEvent[];
+  carried: string[];
+  circled: string[];
+}
+const blank = (): State => ({ status: "open", kept: false, fresh: false, unheard: false, rejected: false, mentions: [], carried: [], circled: [] });
+function apply(s: State, e: OfferEvent): State {
+  switch (e.status) {
+    case "taken":
+    case "declined":
+    case "archived":
+    case "dismissed":
+      return { ...s, status: e.status, closedAt: e.turn };
+    case "reopened":
+      return { ...s, status: "open", closedAt: undefined };
+    case "kept":
+      // Bringing one back from the archive is a "keep it": silence never archives it again.
+      return { ...s, kept: true, ...(s.status === "archived" ? { status: "open" as const, closedAt: undefined } : {}) };
+    case "unkept":
+      return { ...s, kept: false };
+    case "fresh":
+      return { ...s, fresh: true };
+    case "unfresh":
+      return { ...s, fresh: false };
+    case "mentioned":
+    case "last-call":
+      return { ...s, mentions: [...s.mentions, e] };
+    case "unheard":
+      // A talked-over reply wasn't heard: what it brought back doesn't count.
+      return { ...s, unheard: true, mentions: s.mentions.filter((m) => m.turn !== e.turn) };
+    case "rejected":
+      return { ...s, rejected: true };
+    case "carried":
+      return { ...s, carried: [...s.carried, e.turn!] };
+    case "circled":
+      return { ...s, circled: [...s.circled, e.turn!] };
+    default:
+      return s;
+  }
+}
+
+// ---- The walk.
+
+/** Unanswered mentions before the last call: the first mention is gentle, the second is the last call. */
+export const LAST_CALL_AFTER = 1;
+/** Breaks a loop can be carried at without the reply mentioning it; then silence archives it. */
+const MAX_MISSED = 2;
+/** Sessions an open loop can go without being made or brought back; then silence archives it. */
+const STALE_SESSIONS = 3;
+/** Most offers bundled into one packet, and most archived ones it recaps. */
+const MAX_BUNDLE = 3;
+const MAX_CIRCLED = 2;
+/** Only the newest open loops are looked at for a bundle or a repeat, so a long chat stays fast. */
+const MAX_SCAN = 50;
+/** A message this short (in content words) is never read as a topic change. */
+const TOPIC_WORDS = 3;
+/** A message that takes something up opens with one of these. */
+const YES = /^\s*(?:yeah|yes|yep|yup|sure|ok(?:ay)?|alright|all right|do|go|please|pls|let'?s|sí|si|dale|claro|va|órale|orale|hazlo|haz|adelante)\b/i;
+/** A message that asks for the old material: a recap, or what was said or decided before. */
+const ASKS_FOR =
+  /\b(?:recap|remind me|what (?:was|were|did|is|'s) (?:the|that|we|it|our|you)|what'?s the|where did we land|what we (?:found|decided|landed)|again|remember|recall|last time|earlier|before|previously|recuerdas|la última vez|otra vez)\b/i;
+const NEW = "\u0000new";
+
+/** A turn as the walk sees it: its key and time. */
+interface At {
+  key: string;
+  time?: string;
+}
+interface Due {
+  mention: number[];
+  lastCall: number[];
+  circled: number[];
+  hidden: number[];
+}
+
+/**
+ * The walk over the ledger's records, with what it needs in memory (statuses, the open list, words). `taps` are replayed
+ * after the turn they name, for a rebuild. Everything it changes is written into the ledger as it goes.
+ */
+function walker(ledger: Ledger, main: Session[], taps: readonly Tap[] = []) {
+  const w = ledger.walk;
+  const offers = ledger.offers;
+  const index = new Map(offers.map((o, n) => [o.id, n]));
+  const st = offers.map((o) => o.events.reduce(apply, blank()));
+  /** Open offers by creation order. Closed ones are skipped where it's read and swept out now and then, so walks stay short. */
+  let open = offers.flatMap((_, n) => (st[n]!.status === "open" ? [n] : []));
+  let closedSince = 0;
+  const memo = new Map<number, { offer: Set<string>; own: Set<string>; topic: Set<string> }>();
+  const info = (n: number) => {
+    let i = memo.get(n);
+    if (!i) {
+      const o = offers[n]!;
+      const offer = new Set(offerWords(o.text));
+      memo.set(n, (i = { offer, own: new Set(o.own), topic: new Set([...offer, ...contentWords(o.landed)]) }));
+    }
+    return i;
+  };
+  // Circling back needs one of the offer's words, so those are enough to find an archived one by. Built on first use.
+  let byWord: Map<string, number[]> | undefined;
+  const archivedByWord = () => {
+    if (!byWord) {
+      byWord = new Map();
+      st.forEach((s, n) => s.status === "archived" && info(n).offer.forEach((x) => push(byWord!, x, n)));
+    }
+    return byWord;
+  };
+  const after = new Map<string, Tap[]>();
+  const waiting = new Map<string, Tap[]>();
+  const keys = taps.length ? new Set(main.flatMap((s) => s.turns.map((_, i) => keyIn(s, i)))) : undefined;
+  for (const t of taps) push(after, t.after && keys!.has(t.after) ? t.after : "", t);
+
+  const event = (n: number, e: OfferEvent) => {
+    const was = st[n]!.status;
+    offers[n]!.events.push(e);
+    st[n] = apply(st[n]!, e);
+    if (was !== "open" && st[n]!.status === "open" && !open.includes(n)) open = [...open, n].sort((a, b) => a - b);
+    if (was !== "archived" && st[n]!.status === "archived" && byWord) for (const x of info(n).offer) push(byWord, x, n);
+  };
+  const ev = (status: OfferStatus, at: At, more: Partial<OfferEvent> = {}): OfferEvent => ({ status, ...(at.time ? { at: at.time } : {}), turn: at.key, ...more });
+  const close = (n: number, status: "taken" | "declined" | "archived", at: At, more?: Partial<OfferEvent>) => {
+    const s = st[n]!;
+    if (s.status === status || s.status === "taken" || s.status === "declined" || s.status === "dismissed") return;
+    if (status === "archived" && s.kept) return;
+    event(n, ev(status, at, more));
+    if (++closedSince > 64) (open = open.filter((x) => st[x]!.status === "open")), (closedSince = 0);
+  };
+  const tap = (t: Tap) => {
+    const n = index.get(t.id);
+    if (n === undefined) return push(waiting, t.id, t);
+    const { id: _, ...e } = t;
+    event(n, e);
+  };
+  /** The newest open loops, newest first, at most MAX_SCAN. */
+  const newestOpen = () => {
+    const out: number[] = [];
+    for (let i = open.length - 1; i >= 0 && out.length < MAX_SCAN; i--) if (st[open[i]!]!.status === "open") out.push(open[i]!);
+    return out;
+  };
+  /** What "go" and "do all that" take up: the open offers of the newest reply that still has any, and that reply. */
+  const bound = (): { turn?: string; offers: number[] } => {
+    for (let i = w.tables.length - 1; i >= 0; i--) {
+      const live = w.tables[i]!.offers.map((id) => index.get(id)!).filter((n) => st[n]!.status === "open" && !st[n]!.rejected);
+      if (live.length) return { turn: w.tables[i]!.turn, offers: live };
+    }
+    return { offers: [] };
+  };
+  /** Keys of the turns from `from` up to the one before `message`, oldest first: what a take-up by "go" covers. */
+  const since = (from: string, message: string): string[] => {
+    const out: string[] = [];
+    let on = false;
+    for (let s = main.length - 1; s >= 0; s--)
+      for (let i = main[s]!.turns.length - 1; i >= 0; i--) {
+        const k = keyIn(main[s]!, i);
+        if (!on) on = k === message;
+        else if (out.push(k) && k === from) return out.reverse();
+      }
+    return [];
+  };
+
+  /** A user turn: clear acts first, then silence. `prev` is the turn right before it in its session. */
+  const settle = (text: string, at: At, newSession: boolean, prev?: string) => {
+    const said = spoken(text);
+    const last = w.reply;
+    w.reply = undefined;
+    const table = bound();
+    if (last) {
+      const words = new Set(contentWords(said));
+      const yes = YES.test(said);
+      for (const id of last.loops) {
+        const n = index.get(id)!;
+        if (st[n]!.status !== "open") continue;
+        // A yes that names the offer by two of its own words.
+        if (yes && hits(words, info(n).own) >= 2) close(n, "taken", at);
+        else if (declines(said, offers[n]!.text)) close(n, "declined", at);
+      }
+      // A rejected answer is never an offer to lean on.
+      if (last.turn === prev && isNegative(said)) for (const id of last.made) st[index.get(id)!]!.status === "open" && event(index.get(id)!, ev("rejected", at));
+    }
+    // "Do all that" takes every offer on the table, "go" the one; the table is the newest reply's, from any session or day.
+    const takes = isBundle(said) ? table.offers : isAck(said) && table.offers.length === 1 ? table.offers : [];
+    if (takes.length) {
+      const span = since(table.turn!, at.key);
+      for (const n of takes) close(n, "taken", at, { span });
+    }
+    if (last) {
+      if (isInterrupted(text)) {
+        // A talked-over reply wasn't heard: what it made or brought back counts as unheard, and the next message isn't silence.
+        for (const id of [...last.made, ...last.mentioned]) if (st[index.get(id)!]!.status === "open") event(index.get(id)!, { status: "unheard", ...(at.time ? { at: at.time } : {}), turn: last.turn });
+      } else for (const id of last.ending) if (st[index.get(id)!]!.status === "open") close(index.get(id)!, "archived", at);
+    }
+    // Offers nobody has made or brought back in a while fade into the archive.
+    if (newSession) for (const n of open.slice()) if (st[n]!.status === "open" && w.session - (w.since[offers[n]!.id] ?? 0) >= STALE_SESSIONS) close(n, "archived", at);
+  };
+
+  /** What the packet for a user turn carries. `inSession` holds the keys of its session's turns. */
+  const dueAt = (text: string, heard: Set<string>, newSession: boolean, current: boolean, inSession: Set<string>, prev?: string): Due => {
+    const said = new Set(contentWords(spoken(text)));
+    const chat = !isAck(text) && !isBundle(text) && !isSmallTalk(text);
+    const shift = !newSession && chat && said.size >= TOPIC_WORDS && hits(heard, said) === 0;
+    const due: Due = { mention: [], lastCall: [], circled: [], hidden: [] };
+    if (ledger.seen && (newSession || shift)) {
+      const ready = newestOpen()
+        .filter((n) => {
+          const s = st[n]!;
+          return s.mentions.length <= LAST_CALL_AFTER && s.carried.length - s.mentions.length < MAX_MISSED && !s.carried.some((t) => inSession.has(t)) && offers[n]!.turn !== prev;
+        })
+        // Talked-over ones first, since they were never heard; newest first otherwise (the order newestOpen gives).
+        .sort((a, b) => Number(st[b]!.unheard) - Number(st[a]!.unheard))
+        .slice(0, MAX_BUNDLE);
+      for (const n of ready) (st[n]!.mentions.length ? due.lastCall : due.mention).push(n);
+    }
+    const about = (n: number) => hits(said, info(n).offer) >= 1 && hits(said, info(n).topic) >= 2;
+    // A "start fresh" tap counts from now on; past replies keep the line they got.
+    if (current) st.forEach((s, n) => s.fresh && s.status === "archived" && !(ASKS_FOR.test(text) && about(n)) && due.hidden.push(n));
+    if (chat) {
+      const seen = new Set<number>();
+      for (const x of said) for (const n of archivedByWord().get(x) ?? []) seen.add(n);
+      due.circled = [...seen]
+        .filter((n) => st[n]!.status === "archived" && !(current && st[n]!.fresh) && !st[n]!.circled.some((t) => inSession.has(t)) && about(n))
+        .sort((a, b) => b - a)
+        .slice(0, MAX_CIRCLED);
+    }
+    return due;
+  };
+
+  /** A reply: did it bring back what its packet carried, and what offers does it make? */
+  const answer = (s: Session, i: number, at: At) => {
+    const turn = s.turns[i]!;
+    const now: NonNullable<Walk["reply"]> = { turn: at.key, loops: [], made: [], mentioned: [], ending: [] };
+    const p = w.pending;
+    if (p && i > 0 && p.turn === keyIn(s, i - 1)) {
+      // It counts as brought back only when it uses half the offer's words.
+      const said = new Set(contentWords(spoken(turn.content)));
+      for (const id of [...p.mention, ...p.lastCall]) {
+        const n = index.get(id)!;
+        const offer = info(n).offer;
+        const lastCall = p.lastCall.includes(id);
+        if (offer.size && hits(said, offer) >= Math.max(Math.min(2, offer.size), offer.size / 2)) {
+          event(n, ev(lastCall ? "last-call" : "mentioned", at));
+          w.since[id] = w.session;
+          now.loops.push(id);
+          now.mentioned.push(id);
+          if (lastCall) now.ending.push(id);
+        } else if (st[n]!.carried.length - st[n]!.mentions.length >= MAX_MISSED) now.ending.push(id);
+      }
+      for (const id of p.circled) event(index.get(id)!, ev("circled", at));
+    }
+    w.pending = undefined;
+    const before = s.turns[i - 1]?.role === "user" ? contentWords(spoken(s.turns[i - 1]!.content)) : [];
+    detectOffers(turn.content).forEach((text, k) => {
+      const offer = new Set(offerWords(text));
+      // The same offer made again is the same loop, not a new one.
+      const again = offer.size ? newestOpen().find((n) => jaccard(info(n).offer, offer) >= 0.6) : undefined;
+      if (again !== undefined) {
+        const id = offers[again]!.id;
+        event(again, ev("made-again", at));
+        w.since[id] = w.session;
+        now.mentioned = now.mentioned.filter((x) => x !== id);
+        if (!now.loops.includes(id)) now.loops.push(id);
+        return;
+      }
+      const id = `${at.key}/${k}`;
+      const around = new Set([...contentWords(turn.content.replace(text, "")), ...before]);
+      const o: Offer = { id, turn: at.key, text, ...(at.time ? { at: at.time } : {}), ...(s.date ? { date: s.date } : {}), landed: firstLine(turn.content), own: [...offer].filter((x) => !around.has(x)), events: [] };
+      const n = offers.push(o) - 1;
+      index.set(id, n);
+      st.push(blank());
+      event(n, ev("open", at));
+      open.push(n);
+      w.since[id] = w.session;
+      now.loops.push(id);
+      now.made.push(id);
+      for (const t of waiting.get(id) ?? []) tap(t);
+      waiting.delete(id);
+    });
+    if (now.loops.length) {
+      // This reply is now where its offers sit; tables with nothing open left drop out.
+      const moved = new Set(now.loops);
+      w.tables = w.tables.map((t) => ({ ...t, offers: t.offers.filter((id) => !moved.has(id)) })).filter((t) => t.offers.some((id) => st[index.get(id)!]!.status === "open"));
+      w.tables.push({ turn: at.key, offers: [...now.loops] });
+    }
+    w.reply = now.loops.length || now.ending.length ? now : undefined;
+  };
+
+  return {
+    /** Reads the main chat from session `s0`, turn `i0` on. */
+    read(s0: number, i0: number) {
+      for (let s = s0; s < main.length; s++) {
+        const session = main[s]!;
+        if (!session.turns.length) continue;
+        if (session.id !== ledger.seen?.session) (w.session++, (w.asked = false));
+        const inSession = new Set(session.turns.map((_, i) => keyIn(session, i)));
+        const words = (i: number) => (i >= 0 ? contentWords(spoken(session.turns[i]!.content)) : []);
+        for (let i = s === s0 ? i0 : 0; i < session.turns.length; i++) {
+          const turn = session.turns[i]!;
+          const at = { key: keyIn(session, i), ...(turn.at ? { time: turn.at } : {}) };
+          const prev = i > 0 ? keyIn(session, i - 1) : undefined;
+          if (turn.role === "user") {
+            const first = !w.asked;
+            w.asked = true;
+            settle(turn.content, at, first, prev);
+            const due = dueAt(turn.content, new Set([...words(i - 2), ...words(i - 1)]), first, false, inSession, prev);
+            for (const n of [...due.mention, ...due.lastCall]) event(n, ev("carried", at));
+            const ids = (l: number[]) => l.map((n) => offers[n]!.id);
+            w.pending = { turn: at.key, mention: ids(due.mention), lastCall: ids(due.lastCall), circled: ids(due.circled) };
+          } else answer(session, i, at);
+          ledger.seen = { turn: at.key, count: (ledger.seen?.count ?? 0) + 1, session: session.id };
+          for (const t of after.get(at.key) ?? []) tap(t);
+        }
+      }
+    },
+    /** Places taps whose turn isn't in the log, and keeps the ones whose offer never turned up. */
+    finish() {
+      for (const t of after.get("") ?? []) tap(t);
+      const left = [...waiting.values()].flat();
+      if (left.length) ledger.unplaced = left;
+      else delete ledger.unplaced;
+    },
+    bound,
+    settle,
+    dueAt,
+    st,
+  };
+}
+
+// ---- What the app and the packet read.
+
+export type LoopStatus = State["status"];
+
+/** One offer as the app and the packet read it, its turns as places in the history. */
 export interface LoopState {
-  /** Stable id for the app's taps: the offer's turn and its place in it, like "2026/11/28 (Sat)#5/0". */
+  /** The offer's id: its reply's turn ID and its place in it, like "20261128-140000000-k3f9/0". */
   key: string;
   text: string;
   from: TurnRef;
@@ -36,14 +545,6 @@ export interface LoopState {
   circled: TurnRef[];
 }
 
-/** The app's taps, by LoopState.key. */
-export interface LoopMarks {
-  kept?: string[];
-  fresh?: string[];
-  /** Closes the user undid, as `${key}@${turnKey(history, closedAt)}`: that one close doesn't happen; a later one still can. */
-  reopened?: string[];
-}
-
 /** What one message's packet does with the loops. */
 export interface LoopsDue {
   /** Never answered: mention once, gently. */
@@ -56,245 +557,98 @@ export interface LoopsDue {
   hidden: TurnRef[];
 }
 
-/** Unanswered mentions before the last call: the first mention is gentle, the second is the last call. */
-export const LAST_CALL_AFTER = 1;
-/** Breaks a loop can be carried at without the reply mentioning it; then silence archives it. */
-const MAX_MISSED = 2;
-/** Sessions an open loop can go without being made or brought back; then silence archives it. */
-const STALE_SESSIONS = 3;
-/** Most offers bundled into one packet, and most archived ones it recaps. */
-const MAX_BUNDLE = 3;
-const MAX_CIRCLED = 2;
-/** Only the newest open loops are looked at for a bundle or a repeat, so a long chat stays fast. */
-const MAX_SCAN = 50;
-/** A message this short (in content words) is never read as a topic change. */
-const TOPIC_WORDS = 3;
-/** A message that takes something up opens with one of these. */
-const YES = /^\s*(?:yeah|yes|yep|yup|sure|ok(?:ay)?|alright|all right|do|go|please|pls|let'?s|sí|si|dale|claro|va|órale|orale|hazlo|haz|adelante)\b/i;
-/** A message that asks for the old material: a recap, or what was said or decided before. */
-const ASKS_FOR =
-  /\b(?:recap|remind me|what (?:was|were|did|is|'s) (?:the|that|we|it|our|you)|what'?s the|where did we land|what we (?:found|decided|landed)|again|remember|recall|last time|earlier|before|previously|recuerdas|la última vez|otra vez)\b/i;
-const NEW = "\u0000new";
-
-interface Info {
-  /** Creation order, for "newest first" without searching the list. */
-  n: number;
-  /** What the offer is about. */
-  offer: Set<string>;
-  /** Offer words found nowhere else in its reply or in the message before it: what a take-up has to name. */
-  own: Set<string>;
-  /** The offer's words plus its reply's first line, for "circling back". */
-  topic: Set<string>;
-  /** The session index it was last made or brought back in. */
-  since: number;
+/** Turn keys as places in `history`, and a session's date. */
+function places(history: readonly Session[]) {
+  let ids: Map<string, TurnRef> | undefined;
+  const dates = new Map(history.map((s) => [s.id, s.date]));
+  const ref = (key: string): TurnRef => {
+    ids ??= new Map(history.flatMap((s) => s.turns.flatMap((t, i) => (t.id ? [[t.id, { sessionId: s.id, turn: i }] as const] : []))));
+    return ids.get(key) ?? parseRef(key);
+  };
+  return { ref, date: (r: TurnRef) => dates.get(r.sessionId) };
 }
 
-/** The latest reply's loops, which the next user message can take up, turn down, or leave in silence. */
-interface Reply {
-  at: TurnRef;
-  /** Offers it made (or made again) and loops it brought back. */
-  loops: LoopState[];
-  /** Those it brought back, with no offer sentence of its own for them. */
-  mentioned: LoopState[];
-  /** Loops whose time is up after this reply: a last call it gave, or a second break it skipped. */
-  ending: LoopState[];
+function stateOf(o: Offer, s: State, at: ReturnType<typeof places>): LoopState {
+  return {
+    key: o.id,
+    text: o.text,
+    from: at.ref(o.turn),
+    ...(o.date !== undefined ? { date: o.date } : {}),
+    status: s.status,
+    mentions: s.mentions.map((m) => {
+      const r = at.ref(m.turn!);
+      return { at: r, date: at.date(r), lastCall: m.status === "last-call" };
+    }),
+    offered: s.carried.map(at.ref),
+    ...(s.closedAt ? { closedAt: at.ref(s.closedAt) } : {}),
+    kept: s.kept,
+    fresh: s.fresh,
+    unheard: s.unheard,
+    landed: o.landed,
+    circled: s.circled.map(at.ref),
+  };
+}
+
+/** Every offer's state, for the sidebar and the chips under replies. */
+export function loopStates(ledger: Ledger, history: readonly Session[]): LoopState[] {
+  const at = places(history);
+  return ledger.offers.map((o) => stateOf(o, o.events.reduce(apply, blank()), at));
+}
+
+/** What one message does with the offers, read from a caught-up ledger (left as it was). */
+export interface TurnLoops {
+  due: LoopsDue;
+  /** What "go" and "do all that" take up: the open offers of the newest reply that still has any. */
+  bound: LoopState[];
+  /** That reply and every turn after it, oldest first: a take-up means the offer with whatever was said since. */
+  span: TurnRef[];
+  /** Every offer still open, newest first. */
+  open: LoopState[];
 }
 
 /**
- * Walks the history and returns every offer's state, plus what the packet for `message` should do with them.
- * Side-thread sessions are left out. `registers` lets buildPacket pass the ones it already built.
+ * The offers as `message` meets them: what it binds to, and, after it settles what it takes up or turns down, what its
+ * packet brings back, recaps or keeps out. Reads a copy, so the ledger itself only changes once the message is in the log.
  */
-export function trackLoops(history: Session[], message?: string, currentSessionId?: string, marks: LoopMarks = {}, registers?: Registers): { loops: LoopState[]; due: LoopsDue } {
-  const main = history.filter((s) => !s.sideThread);
-  const key = turnKeys(main);
-  const regs = registers ?? buildRegisters(main, 0);
-  const kept = new Set(marks.kept ?? []);
-  const fresh = new Set(marks.fresh ?? []);
-  const reopened = new Set(marks.reopened ?? []);
-  const loops: LoopState[] = [];
-  const info = new Map<LoopState, Info>();
-  const owner = new Map<Loop, LoopState>();
-  const offersAt = new Map<string, Loop[]>();
-  const closings = new Map<string, Loop[]>();
-  for (const l of regs.allLoops) {
-    push(offersAt, refKey(l.from), l);
-    if (l.closed) push(closings, refKey(l.closed.at), l);
-  }
-  const archivedByWord = new Map<string, LoopState[]>();
-  /** Open loops, oldest first. Closed ones are skipped where it's read and swept out now and then, so walks stay short. */
-  let open: LoopState[] = [];
-  let closedSince = 0;
-  let reply: Reply | undefined;
-  let pending: { at: TurnRef; due: LoopsDue } | undefined;
-  let session = -1;
-  let older = false;
-
-  const close = (l: LoopState, status: LoopStatus, at: TurnRef) => {
-    if (l.status === status || l.status === "taken" || l.status === "declined") return;
-    if (status === "archived" && l.kept) return;
-    if (reopened.has(`${l.key}@${key(at)}`)) return;
-    l.status = status;
-    l.closedAt = at;
-    if (++closedSince > 64) (open = open.filter((x) => x.status === "open")), (closedSince = 0);
-    // Circling back needs one of the offer's words, so those are enough to find it by.
-    if (status === "archived") for (const w of info.get(l)!.offer) push(archivedByWord, w, l);
-  };
-
-  /** The newest open loops, newest first, at most MAX_SCAN. */
-  const newestOpen = () => {
-    const out: LoopState[] = [];
-    for (let i = open.length - 1; i >= 0 && out.length < MAX_SCAN; i--) if (open[i]!.status === "open") out.push(open[i]!);
-    return out;
-  };
-
-  /** A user turn: clear acts first, then silence. */
-  const settle = (text: string, at: TurnRef, newSession: boolean) => {
-    const said = spoken(text);
-    for (const r of closings.get(refKey(at)) ?? []) {
-      const l = owner.get(r);
-      if (l) close(l, r.closed!.how, at);
-    }
-    const last = reply;
-    reply = undefined;
-    if (last) {
-      const words = new Set(contentWords(said));
-      const yes = YES.test(said);
-      for (const l of last.loops) {
-        if (l.status !== "open") continue;
-        // "Go" with only this on offer, or a yes that names the offer by two of its own words.
-        if ((isAck(said) && last.loops.length === 1) || (yes && hits(words, info.get(l)!.own) >= 2)) close(l, "taken", at);
-        else if (declines(said, l.text)) close(l, "declined", at);
+export function turnLoops(ledger: Ledger, history: readonly Session[], message: string, currentSessionId?: string): TurnLoops {
+  const main = mainOf(history);
+  const at = places(history);
+  const copy: Ledger = { ...ledger, offers: ledger.offers.map((o) => ({ ...o, events: [...o.events] })), walk: structuredClone(ledger.walk) };
+  const w = walker(copy, main);
+  const view = (n: number) => stateOf(copy.offers[n]!, w.st[n]!, at);
+  const table = w.bound();
+  const bound = table.offers.map(view);
+  const open = w.st.flatMap((s, n) => (s.status === "open" && !s.rejected ? [n] : [])).reverse().map(view);
+  const span: TurnRef[] = [];
+  if (table.turn)
+    for (let s = main.length - 1, found = false; s >= 0 && !found; s--)
+      for (let i = main[s]!.turns.length - 1; i >= 0 && !found; i--) {
+        span.push({ sessionId: main[s]!.id, turn: i });
+        found = keyIn(main[s]!, i) === table.turn;
       }
-      if (isBundle(said)) for (const l of newestOpen()) if (l.from.sessionId === at.sessionId || l.mentions.some((m) => m.at.sessionId === at.sessionId)) close(l, "taken", at);
-      if (isInterrupted(text)) {
-        // A talked-over reply wasn't heard: what it brought back doesn't count, and the next message isn't silence.
-        for (const l of last.mentioned) {
-          l.mentions = l.mentions.filter((m) => !same(m.at, last.at));
-          l.unheard = true;
-        }
-      } else for (const l of last.ending) if (l.status === "open") close(l, "archived", at);
-    }
-    // Offers nobody has made or brought back in a while fade into the archive.
-    if (newSession) for (const l of open.slice()) if (l.status === "open" && session - info.get(l)!.since >= STALE_SESSIONS) close(l, "archived", at);
-  };
+  span.reverse();
 
-  /** What the packet for a user turn carries. */
-  const dueAt = (text: string, at: TurnRef, heard: Set<string>, newSession: boolean, current: boolean): LoopsDue => {
-    const said = new Set(contentWords(spoken(text)));
-    const chat = !isAck(text) && !isBundle(text) && !isSmallTalk(text);
-    const shift = !newSession && chat && said.size >= TOPIC_WORDS && hits(heard, said) === 0;
-    const due: LoopsDue = { mention: [], lastCall: [], circled: [], hidden: [] };
-    if (older && (newSession || shift)) {
-      const ready = newestOpen()
-        .filter(
-          (l) =>
-            l.mentions.length <= LAST_CALL_AFTER &&
-            l.offered.length - l.mentions.length < MAX_MISSED &&
-            !l.offered.some((o) => o.sessionId === at.sessionId) &&
-            !(l.from.sessionId === at.sessionId && l.from.turn === at.turn - 1),
-        )
-        // Talked-over ones first, since they were never heard; newest first otherwise (the order newestOpen gives).
-        .sort((a, b) => Number(b.unheard) - Number(a.unheard))
-        .slice(0, MAX_BUNDLE);
-      for (const l of ready) (l.mentions.length ? due.lastCall : due.mention).push(l);
-    }
-    const about = (l: LoopState) => {
-      const w = info.get(l)!;
-      return hits(said, w.offer) >= 1 && hits(said, w.topic) >= 2;
-    };
-    // A "start fresh" tap counts from now on; past replies keep the line they got.
-    if (current)
-      for (const l of loops) if (l.fresh && l.status === "archived" && !(ASKS_FOR.test(text) && about(l))) due.hidden.push(...material(l));
-    if (chat) {
-      const seen = new Set<LoopState>();
-      for (const w of said) for (const l of archivedByWord.get(w) ?? []) seen.add(l);
-      due.circled = [...seen]
-        .filter((l) => l.status === "archived" && !(current && l.fresh) && !l.circled.some((c) => c.sessionId === at.sessionId) && about(l))
-        .sort((a, b) => info.get(b)!.n - info.get(a)!.n)
-        .slice(0, MAX_CIRCLED);
-    }
-    return due;
-  };
-
-  for (const s of main) {
-    if (s.turns.length) session++;
-    const words = s.turns.map((t) => contentWords(spoken(t.content)));
-    let seenUser = false;
-    s.turns.forEach((turn, i) => {
-      const at = { sessionId: s.id, turn: i };
-      if (turn.role === "user") {
-        const first = !seenUser;
-        seenUser = true;
-        settle(turn.content, at, first);
-        const due = dueAt(turn.content, at, new Set([...(words[i - 2] ?? []), ...(words[i - 1] ?? [])]), first, false);
-        for (const l of [...due.mention, ...due.lastCall]) l.offered.push(at);
-        pending = { at, due };
-      } else {
-        const now: Reply = { at, loops: [], mentioned: [], ending: [] };
-        // Did the reply bring them back? It counts only when it uses half the offer's words.
-        if (pending && same(pending.at, { sessionId: s.id, turn: i - 1 })) {
-          const said = new Set(words[i]);
-          for (const l of [...pending.due.mention, ...pending.due.lastCall]) {
-            const offer = info.get(l)!.offer;
-            const lastCall = pending.due.lastCall.includes(l);
-            if (offer.size && hits(said, offer) >= Math.max(Math.min(2, offer.size), offer.size / 2)) {
-              l.mentions.push({ at, date: s.date, lastCall });
-              info.get(l)!.since = session;
-              now.loops.push(l);
-              now.mentioned.push(l);
-              if (lastCall) now.ending.push(l);
-            } else if (l.offered.length - l.mentions.length >= MAX_MISSED) now.ending.push(l);
-          }
-          for (const l of pending.due.circled) l.circled.push(at);
-        }
-        pending = undefined;
-        (offersAt.get(refKey(at)) ?? []).forEach((r, n) => {
-          const offer = new Set(offerWords(r.text));
-          // The same offer made again is the same loop, not a new one.
-          const again = offer.size ? newestOpen().find((l) => jaccard(info.get(l)!.offer, offer) >= 0.6) : undefined;
-          if (again) {
-            owner.set(r, again);
-            info.get(again)!.since = session;
-            now.mentioned = now.mentioned.filter((l) => l !== again);
-            if (!now.loops.includes(again)) now.loops.push(again);
-            return;
-          }
-          const landed = firstLine(turn.content);
-          const k = `${key(at)}/${n}`;
-          const around = new Set([...contentWords(turn.content.replace(r.text, "")), ...(s.turns[i - 1]?.role === "user" ? words[i - 1]! : [])]);
-          const l: LoopState = { key: k, text: r.text, from: at, date: s.date, status: "open", mentions: [], offered: [], kept: kept.has(k), fresh: fresh.has(k), unheard: !!r.unheard, landed, circled: [] };
-          loops.push(l);
-          open.push(l);
-          owner.set(r, l);
-          info.set(l, { n: loops.length, offer, own: new Set([...offer].filter((w) => !around.has(w))), topic: new Set([...offer, ...contentWords(landed)]), since: session });
-          now.loops.push(l);
-        });
-        if (now.loops.length || now.ending.length) reply = now;
-        else reply = undefined;
-      }
-      older = true;
-    });
-  }
-
-  const none: LoopsDue = { mention: [], lastCall: [], circled: [], hidden: [] };
-  if (message === undefined) return { loops, due: none };
   const current = main.find((s) => s.id === currentSessionId && s.turns.length);
   const turns = current?.turns ?? [];
-  const at = { sessionId: current?.id ?? currentSessionId ?? NEW, turn: turns.length };
+  const here = { key: refKey({ sessionId: current?.id ?? currentSessionId ?? NEW, turn: turns.length }) };
   const newSession = !turns.some((t) => t.role === "user");
-  if (!current) session++;
-  settle(message, at, newSession);
+  if (!current) copy.walk.session++;
+  const prev = current ? keyIn(current, turns.length - 1) : undefined;
+  w.settle(message, here, newSession, prev);
   const heard = new Set(turns.slice(-2).flatMap((t) => contentWords(spoken(t.content))));
-  return { loops, due: dueAt(message, at, heard, newSession, true) };
-}
-
-/**
- * What marks call a turn: its turn-log ID when it has one (the web chat's), else `<session id>#<index>` (refKey).
- * IDs don't move when a pull or a 30-minute session split changes where a turn sits.
- */
-export function turnKeys(history: readonly Session[]): (ref: TurnRef) => string {
-  const byId = new Map(history.map((s) => [s.id, s]));
-  return (ref) => byId.get(ref.sessionId)?.turns[ref.turn]?.id ?? refKey(ref);
+  const inSession = new Set(current ? turns.map((_, i) => keyIn(current, i)) : []);
+  const d = w.dueAt(message, heard, newSession, true, inSession, prev);
+  const due: LoopsDue = {
+    mention: d.mention.map(view),
+    lastCall: d.lastCall.map(view),
+    circled: d.circled.map(view),
+    // An offer's material: the reply that made it and the message it answered.
+    hidden: d.hidden.flatMap((n) => {
+      const r = at.ref(copy.offers[n]!.turn);
+      return [r, ...(r.turn > 0 ? [{ sessionId: r.sessionId, turn: r.turn - 1 }] : [])];
+    }),
+  };
+  return { due, bound, span: table.turn ? span : [], open };
 }
 
 /** The packet's lines for what's due, or none. */
@@ -337,10 +691,15 @@ export function maskTurns(history: Session[], hidden: TurnRef[]): Session[] {
   );
 }
 
-/** An offer's material: the reply that made it and the message it answered. */
-const material = (l: LoopState): TurnRef[] => [l.from, ...(l.from.turn > 0 ? [{ sessionId: l.from.sessionId, turn: l.from.turn - 1 }] : [])];
+/**
+ * What marks call a turn: its turn-log ID when it has one (the web chat's), else `<session id>#<index>` (refKey).
+ * IDs don't move when a pull or a 30-minute session split changes where a turn sits.
+ */
+export function turnKeys(history: readonly Session[]): (ref: TurnRef) => string {
+  const byId = new Map(history.map((s) => [s.id, s]));
+  return (ref) => byId.get(ref.sessionId)?.turns[ref.turn]?.id ?? refKey(ref);
+}
 
-const same = (a: TurnRef, b: TurnRef) => a.sessionId === b.sessionId && a.turn === b.turn;
 const hits = (said: Set<string>, words: Iterable<string>) => {
   let n = 0;
   for (const w of words) if (said.has(w)) n++;
@@ -350,7 +709,7 @@ const jaccard = (a: Set<string>, b: Set<string>) => {
   const both = hits(a, b);
   return both / (a.size + b.size - both || 1);
 };
-const push = <T>(map: Map<string, T[]>, key: string, value: T) => {
+const push = <K, T>(map: Map<K, T[]>, key: K, value: T) => {
   const list = map.get(key);
   if (list) list.push(value);
   else map.set(key, [value]);
