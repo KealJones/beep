@@ -2,8 +2,20 @@
 // then silence archives it; circling back to an archived one gets a "we dug into this" line, and "start fresh" hides it.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildPacket, messagePrompt, PROFILES, trackLoops, type Session, type Turn } from "../src/index.ts";
+import { buildPacket, loopStates, marksToTaps, messagePrompt, PROFILES, rebuildLedger, turnLoops, type LoopMarks, type Session, type Turn } from "../src/index.ts";
 import { filler } from "./fixtures.ts";
+
+/** Every offer's state once `message` is in the log, and what its packet does with them; `marks` are taps from the old format. */
+function trackLoops(history: Session[], message?: string, currentSessionId?: string, marks: LoopMarks = {}) {
+  const taps = marksToTaps(marks);
+  const ledger = rebuildLedger(history, taps);
+  const due = message === undefined ? { mention: [], lastCall: [], circled: [], hidden: [] } : turnLoops(ledger, history, message, currentSessionId).due;
+  if (message === undefined) return { loops: loopStates(ledger, history), due };
+  const at = history.findIndex((s) => s.id === currentSessionId && s.turns.length);
+  const sent = at >= 0 ? history.map((s, i) => (i === at ? { ...s, turns: [...s.turns, u(message)] } : s)) : [...history, { id: currentSessionId ?? "new", date: currentSessionId, turns: [u(message)] }];
+  return { loops: loopStates(rebuildLedger(sent, taps), sent), due };
+}
+const withTaps = (history: Session[], marks: LoopMarks) => rebuildLedger(history, marksToTaps(marks));
 
 const profile = { ...PROFILES.claude, packetAs: "block" as const };
 const u = (content: string): Turn => ({ role: "user", content });
@@ -134,12 +146,12 @@ test("'start fresh' keeps the archived material out of the packet and search unt
   const message = "my landlord still hasn't fixed the heater, starting over on this";
   const plain = messagePrompt({ system: "S", history, message, profile, currentSessionId: "2026/11/24 (Tue)" });
   assert.match(plain.sent, /past the 7 days/);
-  const fresh = messagePrompt({ system: "S", history, message, profile, currentSessionId: "2026/11/24 (Tue)", loops: { fresh: [key] } });
+  const fresh = messagePrompt({ system: "S", history, message, profile, currentSessionId: "2026/11/24 (Tue)", offers: withTaps(history, { fresh: [key] }) });
   assert.deepEqual(fresh.packet.loops.circled, []);
   assert.doesNotMatch(fresh.sent, /past the 7 days|still hasn't fixed the heater/);
   assert.doesNotMatch(fresh.search("landlord heater lease"), /past the 7 days/);
   // Asking for it brings it back.
-  const asked = messagePrompt({ system: "S", history, message: "remind me what we found about the landlord and the heater lease clause", profile, currentSessionId: "2026/11/24 (Tue)", loops: { fresh: [key] } });
+  const asked = messagePrompt({ system: "S", history, message: "remind me what we found about the landlord and the heater lease clause", profile, currentSessionId: "2026/11/24 (Tue)", offers: withTaps(history, { fresh: [key] }) });
   assert.deepEqual(asked.packet.loops.hidden, []);
   assert.match(asked.sent, /past the 7 days/);
 });
@@ -155,7 +167,7 @@ test("a side thread stays quiet but still hides fresh-start material", () => {
   assert.deepEqual(p.loops.mention, []);
   assert.doesNotMatch(p.text, /never answered/);
   const history = [...filler, d1, d2, { ...d3, turns: [...d3.turns, u("thanks, what color should i paint the door"), a("A satin finish in a warm gray.")] }];
-  const thread = messagePrompt({ system: "S", history, message: "my landlord still hasn't fixed the heater, starting over", profile, loops: { quiet: true, fresh: [key] } });
+  const thread = messagePrompt({ system: "S", history, message: "my landlord still hasn't fixed the heater, starting over", profile, offers: withTaps(history, { fresh: [key] }), loops: { quiet: true } });
   assert.equal(thread.packet.loops.hidden.length, 2);
   assert.doesNotMatch(thread.sent + thread.search("landlord heater lease"), /past the 7 days/);
 });
@@ -228,10 +240,10 @@ test("'start fresh' masks only the offer's two turns; the rest of the unit stays
   const history = [s1, quiet("2026/11/11 (Wed)"), quiet("2026/11/12 (Thu)"), quiet("2026/11/13 (Fri)"), quiet("2026/11/14 (Sat)")];
   const k = "2026/11/10 (Tue)#1/0";
   assert.equal(trackLoops(history).loops[0]!.status, "archived");
-  const fresh = messagePrompt({ system: "S", history, message: "the shard upload is failing again, new plan", profile, currentSessionId: "2026/11/20 (Fri)", loops: { fresh: [k] } });
+  const fresh = messagePrompt({ system: "S", history, message: "the shard upload is failing again, new plan", profile, currentSessionId: "2026/11/20 (Fri)", offers: withTaps(history, { fresh: [k] }) });
   assert.doesNotMatch(fresh.search("per-file size limit bucket shard upload"), /64 MB/);
   assert.match(fresh.search("is a bucket hat dorky"), /bucket hats are back/);
-  const asked = messagePrompt({ system: "S", history, message: "what was the per-file size limit on the bucket for the shard upload", profile, currentSessionId: "2026/11/20 (Fri)", loops: { fresh: [k] } });
+  const asked = messagePrompt({ system: "S", history, message: "what was the per-file size limit on the bucket for the shard upload", profile, currentSessionId: "2026/11/20 (Fri)", offers: withTaps(history, { fresh: [k] }) });
   assert.deepEqual(asked.packet.loops.hidden, []);
   assert.match(asked.search("per-file size limit bucket shard upload"), /64 MB/);
 });

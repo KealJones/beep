@@ -176,7 +176,7 @@ export const PROFILES = {
     // evals/loop/about.ts on dev: about-you lines reached 38 of 47 questions' evidence (37 without), temporal 11 of 13
     // (10 without), for about 260 tokens.
     about: { tokens: 600, minP: 0.5, minCover: 0.08, expand: { floor: 0.6, k: 5 } },
-    rawTurns: 6,
+    rawTurns: 1,
     // Small units beat whole exchanges at every budget on the dev slice (evals/results). 400 keeps a short
     // question and answer together; smaller still scored a little higher on a benchmark whose facts sit in user turns.
     segmentTokens: 400,
@@ -238,7 +238,7 @@ export const PROFILES = {
     embedRecall: { k: 5, floor: 0.4 },
     // About-you lines are off here: on dev they cost a whole unit's worth of the 2,500 budget and reached nothing new
     // (evals/loop/about.ts, small-local: all-evidence 31 → 30 of 47, evidence reached 31 → 31).
-    rawTurns: 2,
+    rawTurns: 1,
     segmentTokens: 400,
     // Ungated, every cap that kept its recall gain added wrong pieces (P06). Behind the tally gate it holds recall with
     // fewer tokens and fewer false inclusions (fit-tally-gate.ts sweep).

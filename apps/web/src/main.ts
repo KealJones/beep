@@ -1,7 +1,7 @@
 // The page: a texting-style chat, a settings dialog, and a sidebar for topics and your data.
 
-import { compareCost, MINUTE, priceOf, searchResults, topicTree, trackLoops, WELCOME, type CostTurn, type LoopMarks, type LoopState, type Session, type TopicArea, type TopicMark, type TopicThread } from "@beep/core";
-import { ATTACHED, attachedNote, dayLabel, MODELS, packetRecord, PROFILE, replyText, rounds, sendTurn, trimSteps, type Ask, type Attachment, type Step } from "./chat.ts";
+import { byDay, compareCost, dayOf, MINUTE, priceOf, searchResults, loopStates, rebuildLedger, sessionsOf, tapOffer, topicTree, turnKeys, updateLedger, WELCOME, type CostTurn, type Ledger, type LogTurn, type LoopState, type TopicArea, type TopicMark, type TopicThread, type TurnRef } from "@beep/core";
+import { ATTACHED, dayLabel, MODELS, packetRecord, PROFILE, replyText, rounds, sendTurn, trimSteps, type Ask, type Attachment, type Step } from "./chat.ts";
 import { hostOf, presetById, PRESETS, profileOf, providerOf } from "./presets.ts";
 import { downloadLocal, hasWebGPU, localFile, localStatus, NO_WEBGPU, sizeOf } from "./local.ts";
 import * as Files from "./files.ts";
@@ -10,9 +10,10 @@ import * as T from "./threads.ts";
 import { extractRules, importHooks, isHook, jobHeadline, Jobs, removeHook, saidIn, type Hook, type Job } from "@beep/core";
 import * as Voice from "./voice.ts";
 import * as GH from "./github.ts";
+import * as Store from "./store.ts";
 import * as R from "./remembered.ts";
 import { clearFiles, FILES_KEY, homeFiles, replaceHome, warmShell } from "./tools.ts";
-import { badge, cleanTopics, dayName, digHits, lastSentAt, markSession, markThread, rememberWildcard, threadPage, topicSettings, visibleTopics, welcomeFor, welcomeHours } from "./topics.ts";
+import { badge, cleanTopics, dayName, digHits, lastSentAt, markThread, rekeyTopicMarks, rememberWildcard, threadPage, topicSettings, visibleTopics, welcomeFor, welcomeHours } from "./topics.ts";
 import { loadEmbedder } from "./embedder.ts";
 import * as Sounds from "./sounds.ts";
 import { renderMarkdown } from "./markdown.ts";
@@ -55,7 +56,7 @@ for (const old of Object.keys(localStorage).filter((k) => k.startsWith("long-con
   }
 }
 
-// History and threads stay in localStorage (it caps out around 5 MB); packets live in IndexedDB (see loadPackets).
+// Threads stay in localStorage (it caps out around 5 MB); the turn log and packets live in IndexedDB (see openLog and loadPackets).
 const load = <T>(key: string, fallback: T): T => {
   try {
     return JSON.parse(localStorage.getItem(key) ?? "null") ?? fallback;
@@ -65,11 +66,12 @@ const load = <T>(key: string, fallback: T): T => {
 };
 const saveChat = () => {
   try {
-    localStorage.setItem("beep:history", JSON.stringify(history));
     localStorage.setItem("beep:threads", JSON.stringify(threads));
   } catch {
     setStatus("Couldn't save to this browser's storage. Export your chat so nothing is lost.");
   }
+  // The log goes to IndexedDB once the saved one is open, so an early save can't write over it.
+  if (logReady) Files.logDb.save(chatLog).catch(() => setStatus("Couldn't save the chat to this browser's storage. Export your chat so nothing is lost."));
   // Packets go to IndexedDB, and only once the saved ones are in, so an early save can't write over them.
   if (packetsReady)
     Files.savePackets(packets).then(
@@ -78,6 +80,7 @@ const saveChat = () => {
     );
 };
 let packetsReady = false;
+let logReady = false;
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const app = document.querySelector<HTMLElement>(".app")!;
@@ -94,13 +97,31 @@ const sidebar = $("sidebar");
 const scrim = $("scrim");
 const search = $<HTMLInputElement>("search");
 
-const history: Session[] = load("beep:history", []);
+/** Every turn of the main chat, oldest first (docs/architecture.md, "The turn log format"). Filled once IndexedDB answers. */
+const chatLog: LogTurn[] = [];
+const threads: T.Thread[] = load("beep:threads", []);
+/** Opens the log, moving older history into it (old per-day history, even one an old tab wrote after the move). Sends wait for it. */
+const logOpened = Store.openLog(Files.logDb, localStorage).then(({ log, ready, error }) => {
+  chatLog.push(...log);
+  logReady = ready;
+  if (error) setStatus(error);
+  // Side threads saved before the turn log point at old keys and have turns without IDs. Note taps move to IDs too.
+  Store.migrateThreads(chatLog, threads);
+  R.rekeyMarks(chatLog, noteMarks);
+  saveMarks();
+  // Topic marks saved with a session and its length move to the turn they stood at.
+  rekeyTopicMarks(sessionsOf(chatLog), topicMarks);
+  localStorage.setItem("beep:topic-marks", JSON.stringify(topicMarks));
+}).catch((e) => setStatus(`Couldn't open the chat: ${e instanceof Error ? e.message : e}`));
 // Packets from before they moved to IndexedDB come from localStorage once; loadPackets merges them in and clears it.
 const packets: Packets = load("beep:packets", {});
-const packetsLoaded = Files.loadPackets<Packets>()
+const packetsLoaded = logOpened
+  .then(() => Files.loadPackets<Packets>())
   .then((saved) => {
     // What this page already has (old localStorage packets, a pull, a reply) is newer than what was saved.
     for (const [k, v] of Object.entries(saved ?? {})) packets[k] ??= v;
+    // Packets saved under old "<day>#<index>" keys move to their turn IDs.
+    Store.rekey(chatLog, packets);
   })
   .catch(() => setStatus("Couldn't read packets from this browser's storage; older packets may not show."))
   .finally(() => {
@@ -108,17 +129,20 @@ const packetsLoaded = Files.loadPackets<Packets>()
     saveChat();
     renderLog();
   });
-const threads: T.Thread[] = load("beep:threads", []);
 // Background jobs: core's Jobs registry, its records in IndexedDB. Sends wait for the load, so no job starts before the
 // saved ones are in. A failed load never saves over the stored records: this page's jobs still run, but aren't saved or
 // synced, and ids carry on from the last one this browser gave out.
 const jobs = new Jobs([], jobChanged);
 jobs.lastId = Number(localStorage.getItem("beep:job-id")) || 0;
 let jobsReady = false;
-const jobsLoaded = Files.loadJobs<Job[]>()
+const jobsLoaded = logOpened
+  .then(() => Files.loadJobs<Job[]>())
   .then(
     (saved) => {
       jobs.adopt(saved ?? []);
+      // Records placed after a message under its old "<day>#<index>" key move to its turn ID.
+      const ids = Store.legacyIds(chatLog);
+      for (const j of jobs.list) if (j.after) j.after = ids.get(j.after) ?? j.after;
       jobsReady = true;
     },
     () => setStatus("Couldn't read background jobs from this browser's storage. New ones still run, but aren't saved until a reload can read the old ones."),
@@ -140,16 +164,40 @@ const saveMuted = () => localStorage.setItem("beep:muted-rules", JSON.stringify(
 const noteMarks: R.NoteMarks = load("beep:note-marks", {});
 const saveMarks = () => localStorage.setItem("beep:note-marks", JSON.stringify(noteMarks));
 /** The remembered notes the packet gets: the main chat's and the side threads', minus the removed ones. */
-const keptNotes = () => R.rememberedNotes(packets, threads, noteMarks);
-// shortcut: like undone rules, "keep it", "start fresh" and "reopen" taps live in this browser only.
-const loopMarks: Required<LoopMarks> = { kept: [], fresh: [], reopened: [], ...load<LoopMarks>("beep:loop-marks", {}) };
-/** Every offer's state, from core's trackLoops (side threads aren't part of it), for the sidebar and the chips under replies. */
+const keptNotes = () => R.rememberedNotes(chatLog, packets, threads, noteMarks);
+/**
+ * The offers ledger (core's loops.ts): every offer and what happened to it, taps included. In IndexedDB next to the log,
+ * and in the GitHub repo as offers.json. Read from the log until the saved one is in; a failed load never saves over it.
+ */
+let offers: Ledger = rebuildLedger([]);
+let offersReady = false;
+const offersLoaded = logOpened
+  .then(() => Store.openOffers(Files.offersDb, chatLog, localStorage))
+  .then(({ ledger, ready, error }) => {
+    offers = ledger;
+    offersReady = ready;
+    if (error) setStatus(error);
+  })
+  .finally(() => renderLog());
+const saveOffers = () => {
+  if (offersReady) Files.offersDb.save(offers).catch(() => setStatus("Couldn't save your offers to this browser's storage."));
+};
+/** Every offer's state (side threads aren't part of it), for the sidebar and the chips under replies. */
 let loopState: LoopState[] = [];
+/** The turn ID of a loop's TurnRef, in the sessions loopState was walked on. */
+let loopTurn: (ref: TurnRef) => string = () => "";
 let loopsFor = "";
-/** Reruns the walk only when the chat or the taps changed since the last time. */
+/** Catches the ledger up (only the turns it hasn't read) and rereads it when the chat or the taps changed since the last time. */
 const refreshLoops = () => {
-  const key = `${history.length}|${history.reduce((n, s) => n + s.turns.length, 0)}|${history.at(-1)?.id}|${JSON.stringify(loopMarks)}`;
-  if (key !== loopsFor) (loopState = trackLoops(history, undefined, undefined, loopMarks).loops), (loopsFor = key);
+  const key = `${chatLog.length}|${chatLog.at(-1)?.id}|${offers.seen?.turn}|${offers.offers.reduce((n, o) => n + o.events.length, 0)}`;
+  if (key === loopsFor) return;
+  const sessions = sessionsOf(chatLog);
+  const before = offers.seen?.turn;
+  updateLedger(offers, sessions);
+  if (offers.seen?.turn !== before) saveOffers();
+  loopState = loopStates(offers, sessions);
+  loopTurn = turnKeys(sessions);
+  loopsFor = key;
 };
 // shortcut: like undone rules, topics marked done or reopened in the sidebar live in this browser only.
 let topicMarks: TopicMark[] = load("beep:topic-marks", []);
@@ -161,7 +209,14 @@ const spendLog: P.Spend[] = load<P.Spend[]>("beep:spend", []).filter((s) => Date
 const spend = { log: spendLog, record: (s: P.Spend) => (spendLog.push(s), localStorage.setItem("beep:spend", JSON.stringify(spendLog)), renderSpent()) };
 /** Attached files not in the GitHub repo yet, path → base64. shortcut: kept for this page only; a reload before a save leaves them out of the repo (they stay in this browser). */
 const unsavedFiles: Record<string, string> = {};
-const keyOf = (sessionId: string, turn: number) => `${sessionId}#${turn}`;
+/** The first of `keys` IndexedDB has something under: a turn's things sit under its ID, or its old key from before the turn log. */
+async function loadFirst<T>(load: (key: string) => Promise<T | undefined>, keys: string[]): Promise<T | undefined> {
+  for (const k of keys) {
+    const found = await load(k).catch(() => undefined);
+    if (found) return found;
+  }
+  return undefined;
+}
 
 // ---------- Settings ----------
 
@@ -643,14 +698,17 @@ function signOut() {
 
 // One sync at a time; each one sends whatever is new by then.
 // Waits for the saved packets, so a startup pull or sync never works from a half-loaded set.
-let ghQueue: Promise<unknown> = Promise.all([packetsLoaded, jobsLoaded]);
+let ghQueue: Promise<unknown> = Promise.all([packetsLoaded, jobsLoaded, offersLoaded]); // which wait for the log
 /** Threads with each turn's whole tool records in place of the trimmed copies they keep here. */
 async function withFullSteps(list: T.Thread[]): Promise<T.Thread[]> {
   return Promise.all(
     list.map(async (t) => {
       if (!t.steps) return t;
-      const steps: Record<number, Step[]> = {};
-      for (const [i, s] of Object.entries(t.steps)) steps[Number(i)] = (await Files.loadSteps(`${t.id}#${i}`).catch(() => undefined)) ?? s;
+      const steps: Record<string, Step[]> = {};
+      for (const [id, s] of Object.entries(t.steps)) {
+        const turn = t.turns.find((x) => x.id === id);
+        steps[id] = (await loadFirst(Files.loadSteps, turn ? Store.storeKeys(turn) : [id])) ?? s;
+      }
       return { ...t, steps };
     }),
   );
@@ -675,7 +733,15 @@ function saveToGitHub(loud = false) {
       // Turns saved from another browser come in first, so this save never writes over them. Note marks merge too.
       const marksBefore = JSON.stringify(noteMarks);
       const pulling = !replying();
-      const pulled = pulling && (await GH.pull(ghEnv, history, packets, () => !replying(), (k, s) => void Files.saveSteps(k, s).catch(() => {}), { [R.MARKS_FILE]: (json) => R.mergeMarks(noteMarks, json as R.NoteMarks) }));
+      let theirOffers: unknown;
+      const pulled = pulling && (await GH.pull(ghEnv, chatLog, packets, () => !replying(), (k, s) => void Files.saveSteps(k, s).catch(() => {}), { [R.MARKS_FILE]: (json) => R.mergeMarks(noteMarks, json as R.NoteMarks), [Store.OFFERS_FILE]: (json) => (theirOffers = json) }));
+      // Another device's taps on offers come in as events, replayed on a rebuild from the merged log.
+      if (theirOffers !== undefined && offersReady) {
+        const merged = Store.mergeOffers(offers, theirOffers, chatLog);
+        if (merged !== offers) (offers = merged), saveOffers(), (loopsFor = "");
+      }
+      // Marks another device saved under old "<day>#<index>" keys move to turn IDs.
+      R.rekeyMarks(chatLog, noteMarks);
       const marksJson = JSON.stringify(noteMarks);
       if (marksJson !== marksBefore) saveMarks();
       if (pulled || marksJson !== marksBefore) {
@@ -687,19 +753,25 @@ function saveToGitHub(loud = false) {
       // leaves them for the next save.
       const marksOut = R.marksUpload(noteMarks, localStorage.getItem("beep:note-marks-saved"), pulling);
       if (marksOut) sending[R.MARKS_FILE] = Files.toBase64(new TextEncoder().encode(JSON.stringify(noteMarks, null, 2) + "\n"));
+      // The offers ledger goes up whole when it changed, after a pull merged in the repo's, like the note marks.
+      refreshLoops();
+      const offersJson = JSON.stringify(offers, null, 2);
+      const offersMark = hash(offersJson);
+      if (offersReady && pulling && offersMark !== localStorage.getItem("beep:offers-saved")) sending[Store.OFFERS_FILE] = Files.toBase64(new TextEncoder().encode(offersJson + "\n"));
       const full: Record<string, Step[]> = {};
-      for (const k of GH.unsyncedKeys(ghEnv, history)) {
-        for (const key of [k, `${k}:prefetch`]) {
-          const steps = await Files.loadSteps(key).catch(() => undefined);
-          if (steps) full[key] = steps;
+      for (const t of GH.unsyncedTurns(ghEnv, chatLog)) {
+        for (const suffix of ["", ":prefetch"]) {
+          const steps = await loadFirst(Files.loadSteps, Store.storeKeys(t).map((k) => k + suffix));
+          if (steps) full[t.id + suffix] = steps;
         }
       }
-      await GH.sync(ghEnv, history, packets, new Date(), sending, full);
+      await GH.sync(ghEnv, chatLog, packets, new Date(), sending, full);
       for (const k of Object.keys(sending)) delete unsavedFiles[k];
       if (sending["threads.json"]) localStorage.setItem("beep:threads-saved", threadsJson);
       if (marksOut) localStorage.setItem("beep:note-marks-saved", marksOut);
       if (sending["hooks.json"]) localStorage.setItem("beep:hooks-saved", hooksJson);
       if (sending["jobs.json"]) localStorage.setItem("beep:jobs-saved", jobsMark);
+      if (sending[Store.OFFERS_FILE]) localStorage.setItem("beep:offers-saved", offersMark);
       ghSaved = new Date();
       renderGitHub();
     } catch (err) {
@@ -748,7 +820,7 @@ function renderSidebar() {
     // A side thread's note opens its thread, since its turns have no row in the main chat.
     const thread = n.thread && threads.find((t) => t.id === n.thread);
     go.addEventListener("click", () => {
-      if (!thread) return jumpTo(keyOf(n.from.sessionId, n.from.turn));
+      if (!thread) return jumpTo(n.id);
       if (narrow.matches) setSidebar(false);
       showThread(thread);
     });
@@ -762,32 +834,39 @@ function renderSidebar() {
   if (!notes.length) $("notes").append(el("li", "hint", "When you ask Beep to remember something, it shows up here."));
 
   // Data
-  const messages = history.reduce((n, s) => n + s.turns.length, 0);
-  // shortcut: counts localStorage only, not the shell's files and clones in IndexedDB; add navigator.storage.estimate() if that matters.
-  const bytes = ["beep:history", "beep:packets", FILES_KEY].reduce((n, k) => n + (localStorage.getItem(k)?.length ?? 0), 0);
-  $("stats").replaceChildren(stat(messages, "messages"), stat(history.length, "days"), stat(`${bytes ? Math.max(1, Math.round(bytes / 1024)) : 0} KB`, "stored"));
+  // shortcut: counts the log and the shell's saved files, not packets or the shell's clones in IndexedDB; add navigator.storage.estimate() if that matters.
+  // The log is in IndexedDB: its JSON is about its text plus ~150 characters a turn.
+  const bytes = [FILES_KEY].reduce((n, k) => n + (localStorage.getItem(k)?.length ?? 0), 0) + chatLog.reduce((n, t) => n + t.content.length + 150, 0);
+  const days = byDay(chatLog);
+  $("stats").replaceChildren(stat(chatLog.length, "messages"), stat(days.length, "days"), stat(`${bytes ? Math.max(1, Math.round(bytes / 1024)) : 0} KB`, "stored"));
   renderCost();
-  $("days").replaceChildren(...[...history].reverse().map((s) => {
+  $("days").replaceChildren(...days.reverse().map(({ day, turns }) => {
     const li = el("li");
-    const go = btn("go", dayName(s.id));
-    go.append(el("small", "", ` · ${s.turns.length} messages`));
-    go.addEventListener("click", () => jumpTo(keyOf(s.id, 0)));
+    const go = btn("go", dayName(day));
+    go.append(el("small", "", ` · ${turns.length} messages`));
+    go.addEventListener("click", () => jumpTo(turns[0]!.id));
     const del = btn("icon");
-    del.setAttribute("aria-label", `Delete ${dayName(s.id)}`);
+    del.setAttribute("aria-label", `Delete ${dayName(day)}`);
     del.innerHTML = BIN;
     del.addEventListener("click", () => {
-      if (!confirm(`Delete everything from ${dayName(s.id)}? This can't be undone.`)) return;
-      history.splice(history.indexOf(s), 1);
-      GH.skipDays(ghEnv, [s.id]);
-      for (const k of Object.keys(packets)) if (k.startsWith(`${s.id}#`)) delete packets[k];
+      if (!confirm(`Delete everything from ${dayName(day)}? This can't be undone.`)) return;
+      forget(turns);
       saveChat();
-      GH.resend(ghEnv);
       renderLog();
       renderSidebar();
     });
     li.append(go, del);
     return li;
   }));
+}
+
+/** Takes turns out of this browser's chat for good, and keeps a pull from bringing them back. */
+function forget(turns: LogTurn[]) {
+  const gone = new Set(turns.map((t) => t.id));
+  // Old-format repo files are skipped by their day, as before the turn log.
+  GH.skipTurns(ghEnv, [...gone, ...turns.filter((t) => t.legacy).map(dayOf)]);
+  chatLog.splice(0, chatLog.length, ...chatLog.filter((t) => !gone.has(t.id)));
+  for (const t of turns) delete packets[t.id];
 }
 
 const BIN = `<svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>`;
@@ -810,16 +889,16 @@ function renderLoops() {
     const said = l.mentions.length ? ` · brought up ${l.mentions.length === 1 ? "once" : "twice"}` : "";
     const state = l.status === "taken" ? " · taken up" : l.status === "declined" ? " · turned down" : l.status === "archived" && l.fresh ? " · starting fresh" : "";
     go.append(el("small", "", ` · ${l.date ? dayName(l.date) : "earlier"}${said}${state}`));
-    go.addEventListener("click", () => jumpTo(keyOf(l.from.sessionId, l.from.turn)));
+    go.addEventListener("click", () => jumpTo(loopTurn(l.from)));
     li.append(go);
     if (l.status === "archived") {
       // Bringing it back also ends "start fresh": only archived offers are kept out of the packet.
       const back = btn("replies", l.fresh ? "Bring back, stop starting fresh" : "Bring back");
-      back.addEventListener("click", () => toggleMark("kept", l.key));
+      back.addEventListener("click", () => tapLoop(l.key, "kept"));
       li.append(back);
     } else if (l.closedAt && l.status !== "open") {
       const reopen = btn("replies", "Reopen");
-      reopen.addEventListener("click", () => toggleMark("reopened", `${l.key}@${keyOf(l.closedAt!.sessionId, l.closedAt!.turn)}`));
+      reopen.addEventListener("click", () => tapLoop(l.key, "reopened"));
       li.append(reopen);
     }
     return li;
@@ -834,24 +913,26 @@ function renderLoops() {
 }
 $("show-archived-loops").addEventListener("change", renderLoops);
 
-/** Flips a "keep it", "start fresh" or "reopen" tap, which the next packet and the sidebar go by. */
-function toggleMark(list: "kept" | "fresh" | "reopened", key: string) {
-  const i = loopMarks[list].indexOf(key);
-  if (i >= 0) loopMarks[list].splice(i, 1);
-  else loopMarks[list].push(key);
-  localStorage.setItem("beep:loop-marks", JSON.stringify(loopMarks));
+/** Records a "keep it", "start fresh" or "reopen" tap (or its undo) in the ledger, which the next packet and the sidebar go by. */
+function tapLoop(key: string, status: "kept" | "unkept" | "fresh" | "unfresh" | "reopened") {
+  refreshLoops(); // Caught up first, so a rebuild replays the tap after the same turn.
+  if (!tapOffer(offers, key, status)) return;
+  saveOffers();
   refreshLoops();
   if (app.classList.contains("side-open")) renderLoops();
+  saveToGitHub();
 }
 
 /** A tap under a reply that brought a loop back: "keep it" on a last call, "start fresh" on a recap of an archived one. */
 function loopChip(l: LoopState, list: "kept" | "fresh") {
   const chip = btn("replies");
   const what = l.text.length > 48 ? `${l.text.slice(0, 47).trimEnd()}…` : l.text;
+  // The tap's current setting, read from the ledger, since the chip outlives redraws of the sidebar.
+  const on = () => !!loopState.find((x) => x.key === l.key)?.[list];
   const show = () =>
-    (chip.textContent = list === "kept" ? (loopMarks.kept.includes(l.key) ? `Kept: ${what} · Undo` : `Keep it: ${what}`) : loopMarks.fresh.includes(l.key) ? `Starting fresh on: ${what} · Undo` : `Start fresh on: ${what}`);
+    (chip.textContent = list === "kept" ? (on() ? `Kept: ${what} · Undo` : `Keep it: ${what}`) : on() ? `Starting fresh on: ${what} · Undo` : `Start fresh on: ${what}`);
   chip.addEventListener("click", () => {
-    toggleMark(list, l.key);
+    tapLoop(l.key, on() ? (list === "kept" ? "unkept" : "unfresh") : list);
     show();
   });
   show();
@@ -868,7 +949,7 @@ const openPage = (page: typeof topicPage) => {
   topicPage = page;
   renderTopics();
 };
-const topicSessions = () => [...history, ...T.threadSessions(threads)];
+const topicSessions = () => [...sessionsOf(chatLog), ...T.threadSessions(threads)];
 const currentTree = (sessions = topicSessions()) => topicTree(sessions, { embed: embedLoaded, marks: topicMarks, now: Date.now(), settings: topicSettings(localStorage) });
 
 function renderTopics() {
@@ -914,7 +995,7 @@ function threadRow(area: TopicArea, t: TopicThread, withStatus: boolean) {
   mark.setAttribute("aria-label", `${t.done ? "Reopen" : "Mark done"}: ${area.name} / ${t.name}`);
   mark.addEventListener("click", () => {
     const now = new Date();
-    topicMarks = markThread(topicMarks, area, t, !t.done, now.getTime(), markSession(history, now));
+    topicMarks = markThread(topicMarks, area, t, !t.done, now.getTime(), chatLog.at(-1)?.id);
     localStorage.setItem("beep:topic-marks", JSON.stringify(topicMarks));
     renderTopics();
   });
@@ -953,8 +1034,9 @@ function areaPageNodes(area: TopicArea, showArchived: boolean): Node[] {
   return [backButton("Topics", null), head, ul, ...(hidden ? [el("p", "hint", `${hidden} archived. Show archived to see ${hidden === 1 ? "it" : "them"}.`)] : [])];
 }
 
-function threadPageNodes(area: TopicArea, thread: TopicThread, sessions: typeof history): Node[] {
-  const page = threadPage(area, thread, sessions);
+function threadPageNodes(area: TopicArea, thread: TopicThread, sessions: ReturnType<typeof topicSessions>): Node[] {
+  refreshLoops();
+  const page = threadPage(area, thread, sessions, new Date(), loopState);
   const head = el("h3", "", page.title);
   head.append(" ", el("span", `badge ${badge(thread)}`, badge(thread)));
   const left = page.leftOff;
@@ -973,13 +1055,12 @@ function threadPageNodes(area: TopicArea, thread: TopicThread, sessions: typeof 
 
 /** Beep's real bill since the meter started, next to a classic chat that resends everything, at both cache lifetimes. */
 function renderCost() {
-  const turns: CostTurn[] = history.flatMap((s) =>
-    s.turns.flatMap((t, i) => {
-      if (t.role !== "user") return [];
-      const p = packets[keyOf(s.id, i)];
-      return [{ model: p?.model, message: t.content, answer: s.turns[i + 1]?.content, context: p?.context, calls: p?.calls }];
-    }),
-  );
+  const turns: CostTurn[] = chatLog.flatMap((t, i) => {
+    if (t.role !== "user") return [];
+    const p = packets[t.id];
+    const answer = chatLog[i + 1]?.re === t.id ? chatLog[i + 1]!.content : undefined;
+    return [{ model: p?.model, message: t.content, answer, context: p?.context, calls: p?.calls }];
+  });
   const short = compareCost(turns, { ttl: 5 * MINUTE });
   const long = compareCost(turns, { ttl: 60 * MINUTE });
   if (!short.turns) return $("cost").replaceChildren(el("p", "hint", "Starts counting with your next message: what it really costs here, next to what a classic chat that resends everything would."));
@@ -1047,8 +1128,9 @@ search.addEventListener("input", () => {
 
 /** Jumps to a turn: in the main chat, or opens the side thread it's in. */
 function jumpAny(key: string) {
+  // Keys are turn IDs; a key in "<session id>#<index>" form is a turn without one (a side thread's wrap-up line).
   const sessionId = key.slice(0, key.lastIndexOf("#"));
-  const side = threads.find((t) => T.threadSessions([t])[0]?.id === sessionId);
+  const side = threads.find((t) => t.turns.some((x) => x.id === key) || T.threadSessionId(t) === sessionId);
   if (!side) return jumpTo(key);
   if (narrow.matches) setSidebar(false);
   showThread(side);
@@ -1065,7 +1147,7 @@ function jumpTo(key: string) {
 
 $("export").addEventListener("click", async () => {
   const files = await homeFiles().catch(() => ({}));
-  const blob = new Blob([JSON.stringify({ history, packets, files, noteMarks, hooks }, null, 2)], { type: "application/json" });
+  const blob = new Blob([JSON.stringify({ log: chatLog, packets, files, noteMarks, hooks }, null, 2)], { type: "application/json" });
   const a = el("a") as HTMLAnchorElement;
   a.href = URL.createObjectURL(blob);
   a.download = `beep-${new Date().toISOString().slice(0, 10)}.json`;
@@ -1077,30 +1159,31 @@ $<HTMLInputElement>("import").addEventListener("change", async (e) => {
   const file = (e.target as HTMLInputElement).files?.[0];
   (e.target as HTMLInputElement).value = "";
   if (!file) return;
+  await logOpened;
   try {
     const data = JSON.parse(await file.text());
-    // Only the shape the chat reads gets in; anything else is refused.
-    const ok =
-      Array.isArray(data?.history) &&
-      data.history.every((s: Session) => typeof s?.id === "string" && Array.isArray(s.turns) && s.turns.every((t) => (t?.role === "user" || t?.role === "assistant") && typeof t.content === "string"));
-    if (!ok) throw new Error("That file isn't a Beep export.");
+    // Only the shapes the chat reads get in (a log, or an export from before it); anything else is refused.
+    if (data && typeof data === "object" && Array.isArray(data.history)) cleanTopics(data.history);
+    const imported = Store.asLog(data ?? {});
+    if (!imported) throw new Error("That file isn't a Beep export (or it has a day without a date).");
+    cleanTopics([{ id: "", turns: imported }]); // a log's topics too, so bad data can't reach topicTree
     // Its hooks come in turned off, and the prompt says how many, so none starts running unnoticed.
-    const incoming = importHooks(data.hooks, data.history);
+    const incoming = importHooks(data.hooks, sessionsOf(imported));
     const note = incoming.length ? ` It brings ${incoming.length} ${incoming.length === 1 ? "hook" : "hooks"} from your rules, turned off: turn each on under its message.` : "";
-    if ((history.length || incoming.length) && !confirm(`${history.length ? "Replace the chat in this browser with the imported one?" : "Import this chat?"}${note}`)) return;
-    cleanTopics(data.history);
-    history.splice(0, history.length, ...data.history);
+    if ((chatLog.length || incoming.length) && !confirm(`${chatLog.length ? "Replace the chat in this browser with the imported one?" : "Import this chat?"}${note}`)) return;
+    chatLog.splice(0, chatLog.length, ...imported);
     for (const k of Object.keys(packets)) delete packets[k];
     Object.assign(packets, typeof data.packets === "object" && data.packets ? data.packets : {});
+    Store.rekey(chatLog, packets);
     for (const k of Object.keys(noteMarks)) delete noteMarks[k];
     R.mergeMarks(noteMarks, typeof data.noteMarks === "object" && data.noteMarks ? data.noteMarks : {});
+    R.rekeyMarks(chatLog, noteMarks);
     saveMarks();
     const files = data.files && typeof data.files === "object" ? Object.entries(data.files).filter(([p, c]) => p.startsWith("/home/") && typeof c === "string") : [];
     await replaceHome(Object.fromEntries(files) as Record<string, string>);
     hooks.splice(0, hooks.length, ...incoming);
     saveHooks();
     saveChat();
-    GH.resend(ghEnv);
     saveToGitHub();
     renderLog();
     renderSidebar();
@@ -1111,8 +1194,8 @@ $<HTMLInputElement>("import").addEventListener("change", async (e) => {
 
 $("clear").addEventListener("click", async () => {
   if (!confirm("Delete the whole chat and its files (and the shell's git clones) from this browser? This can't be undone. Export first if you want a copy.")) return;
-  GH.skipDays(ghEnv, history.map((s) => s.id));
-  history.length = 0;
+  await logOpened;
+  forget([...chatLog]);
   jobs.clear();
   saveJobs();
   renderJobs();
@@ -1122,7 +1205,6 @@ $("clear").addEventListener("click", async () => {
   hooks.length = 0;
   saveHooks();
   saveChat();
-  GH.resend(ghEnv);
   renderLog();
   renderSidebar();
 });
@@ -1156,28 +1238,30 @@ function pendingBubble(message: string) {
 let lastDay = "";
 let lastRow: HTMLElement | null = null;
 
-function addTurn(sessionId: string, turn: number, role: "user" | "assistant", content: string, animate: boolean) {
+function addTurn(turn: LogTurn, animate: boolean) {
+  const { role, content } = turn;
   log.querySelector(".empty")?.remove();
-  if (sessionId !== lastDay) {
-    log.append(el("div", "day", dayName(sessionId)));
-    lastDay = sessionId;
+  // Calendar-day headers are display only; sessions (30-minute gaps) are what the packet uses.
+  if (dayOf(turn) !== lastDay) {
+    log.append(el("div", "day", dayName(dayOf(turn))));
+    lastDay = dayOf(turn);
     lastRow = null;
   }
   // Consecutive bubbles from one side group like a text thread: only the last keeps its tail.
   if (lastRow?.classList.contains(role)) lastRow.querySelector(".bubble")?.classList.remove("last");
-  const packet = packets[keyOf(sessionId, role === "user" ? turn : turn - 1)];
+  const packet = packets[role === "user" ? turn.id : (turn.re ?? "")];
   // What the model said between tool calls comes first, a bubble each with the calls after it, then the reply.
   const steps = role === "assistant" ? packet?.steps : undefined;
   const said = steps?.some((s) => s.text) ? rounds(steps) : undefined;
   for (const r of said ?? []) log.append(roundRow(r).row);
   const row = el("div", `row ${role}`);
-  row.dataset.key = keyOf(sessionId, turn);
+  row.dataset.key = turn.id;
   const bubble = el("div", `bubble last${animate ? "" : " still"}`);
   bubble.append(richText((said ? replyText(content, steps!) : content).replace(ATTACHED, "")));
   row.append(bubble);
-  if (ATTACHED.test(content)) showSavedFiles(row, row.dataset.key);
+  if (ATTACHED.test(content)) showSavedFiles(row, Store.storeKeys(turn));
   if (packet && role === "user") {
-    const empty = "Nothing older matched, so no packet went to the model, only today's latest turns and your message.";
+    const empty = "Nothing older matched, so no packet went to the model, only the last reply and your message.";
     const parts = peek(`<path d="M21 16V8l-9-5-9 5v8l9 5 9-5zM3.3 7L12 12l8.7-5M12 22V12"/>`, GH.packetLabel(packet), packet.text || (packet.prefetch?.length ? "" : empty));
     // The calls made for the model before it saw the message, one row each with its query and result, under the block.
     if (packet.prefetch?.length) {
@@ -1189,13 +1273,14 @@ function addTurn(sessionId: string, turn: number, role: "user" | "assistant", co
     } else row.append(...parts);
   }
   if (steps?.length && !said) row.append(...toolCalls(steps).parts);
-  if (role === "assistant") for (const n of R.notesFromSteps(steps, sessionId, turn - 1, sessionId)) row.append(noteChip(n));
+  // Only the note's key matters for its chip, so its place in a session is left out.
+  if (role === "assistant") for (const n of R.notesFromSteps(steps, turn.re ?? "", "", 0, "")) row.append(noteChip(n));
   // A rule the packet will pin from now on says so under the message, with undo, so a stray "always" can't stick unseen.
   if (role === "user") for (const rule of extractRules(content)) row.append(ruleChip(rule));
   if (role === "user") row.append(...hookChips(content));
   if (role === "assistant")
     for (const l of loopState) {
-      const here = (at: { sessionId: string; turn: number }) => at.sessionId === sessionId && at.turn === turn;
+      const here = (at: TurnRef) => loopTurn(at) === turn.id;
       if (l.mentions.some((m) => m.lastCall && here(m.at))) row.append(loopChip(l, "kept"));
       if (l.circled.some(here)) row.append(loopChip(l, "fresh"));
     }
@@ -1371,13 +1456,14 @@ function renderLog() {
   log.replaceChildren();
   lastDay = "";
   lastRow = null;
-  if (!history.length) {
+  if (!logReady && !chatLog.length) return; // Still opening: no "empty chat" flash.
+  if (!chatLog.length) {
     const empty = el("div", "empty");
     empty.append(el("div", "avatar", "B"), el("h1", "", "One chat, forever"), el("p", "", "Text like you would a friend. Every reply gets a fresh packet of what matters from everything you've said, and you can peek at it under each message."));
     log.append(empty);
   }
   refreshLoops();
-  for (const s of history) s.turns.forEach((t, i) => addTurn(s.id, i, t.role, t.content, false));
+  for (const t of chatLog) addTurn(t, false);
   // Jobs that ended during the reply still on its way: at the bottom until that reply is saved.
   for (const j of jobs.list.filter((j) => j.status !== "running" && !j.after)) log.append(jobCard(j));
   log.scrollTop = log.scrollHeight;
@@ -1423,8 +1509,7 @@ const hash = (text: string) => {
   return (h >>> 0).toString(36) + text.length.toString(36);
 };
 const latestKey = () => {
-  const last = history.at(-1);
-  return last?.turns.length ? keyOf(last.id, last.turns.length - 1) : undefined;
+  return chatLog.at(-1)?.id;
 };
 /** Ended jobs with no place yet show after the latest message, and move there for good. */
 function placeJobs() {
@@ -1561,7 +1646,7 @@ async function ask(message: string, voice = false, signal?: AbortSignal): Promis
     settings.showModal();
     return null;
   }
-  Sounds.beepIfNew(() => JSON.stringify([history, message]));
+  Sounds.beepIfNew(() => JSON.stringify([chatLog, message]));
   const conn = connection();
   setStatus("");
   if (!voice) input.value = "";
@@ -1599,6 +1684,7 @@ async function welcomeOptions() {
 }
 
 async function reply(message: string, files: Attachment[], voice: boolean, conn: ReturnType<typeof connection>, pending: HTMLElement, signal?: AbortSignal): Promise<string | null> {
+  await logOpened;
   if (signal?.aborted) return null;
   if (mainLane.state.failed) {
     pending.remove();
@@ -1622,34 +1708,37 @@ async function reply(message: string, files: Attachment[], voice: boolean, conn:
     const model = conn.model;
     const today = dayLabel(new Date());
     await jobsLoaded;
+    await offersLoaded;
     // The last reply's calls and any plan it left waiting, so "continue" picks up instead of starting over.
-    const lastDay = history.at(-1);
-    const before = lastDay && lastDay.turns.length >= 2 ? packets[keyOf(lastDay.id, lastDay.turns.length - 2)] : undefined;
-    const result = await sendTurn(history, message, {
+    const lastAsked = chatLog.findLast((t) => t.role === "user");
+    const before = lastAsked ? packets[lastAsked.id] : undefined;
+    const result = await sendTurn(chatLog, message, {
       ...conn, voice, rawTurns: Number(rawSelect.value), onStep, embed: await embedder(), review: reviewSelect.value === "on",
       lastCalls: before?.log, lastTask: before?.task,
       permissions: perms, approve: approver(log, signal), spend,
       extraSessions: T.threadSessions(threads), note: T.threadsNote(threads, today),
-      attachments: files, mutedRules, notes: keptNotes(), loops: loopMarks, signal, hooks, saveHooks, jobs, approveJob,
+      attachments: files, mutedRules, notes: keptNotes(), offers, signal, hooks, saveHooks, jobs, approveJob,
       topicMarks, topicSettings: topicSettings(localStorage), welcome: await welcomeOptions(),
     });
     saveJobs(); // The results it carried are marked seen now.
     // So the next welcome back brings a different older thread, or the same one again after one without.
     rememberWildcard(localStorage, result.welcome);
     localStorage.setItem("beep:last-sent", String(Date.now()));
-    if (files.length) await keepFiles(keyOf(result.sessionId, result.turn), files, result.sessionId, result.turn);
+    const id = result.message.id;
+    if (files.length) await keepFiles(result.message, files);
     // Whole tool records go to IndexedDB (and from there to GitHub); this browser's packets keep trimmed copies.
-    if (result.steps.length) await Files.saveSteps(keyOf(result.sessionId, result.turn), result.steps).catch(() => {});
-    if (result.prefetch.length) await Files.saveSteps(`${keyOf(result.sessionId, result.turn)}:prefetch`, result.prefetch).catch(() => {});
-    packets[keyOf(result.sessionId, result.turn)] = packetRecord(result, model);
+    if (result.steps.length) await Files.saveSteps(id, result.steps).catch(() => {});
+    if (result.prefetch.length) await Files.saveSteps(`${id}:prefetch`, result.prefetch).catch(() => {});
+    packets[id] = packetRecord(result, model);
     saveChat();
-    if (!voice) saveToGitHub(); // A call saves once the reply has been spoken.
+    saveOffers(); // Caught up to the message by the turn; the next refresh reads the message and reply.
+    if (!voice || !hangUp) saveToGitHub(); // A call saves once the reply has been spoken; a hung-up one never speaks it.
     pending.remove();
     live.remove();
     showTyping(false);
     refreshLoops();
-    addTurn(result.sessionId, result.turn, "user", message + attachedNote(files), false);
-    addTurn(result.sessionId, result.turn + 1, "assistant", result.answer, true);
+    addTurn(result.message, false);
+    addTurn(result.reply, true);
     placeJobs();
     saveJobs();
     log.scrollTop = log.scrollHeight;
@@ -1690,9 +1779,9 @@ function fileTile(f: Attachment) {
 }
 
 /** Keeps a message's files in this browser, and queues them for the GitHub repo. */
-async function keepFiles(key: string, files: Attachment[], sessionId: string, turn: number) {
-  await Files.saveFiles(key, files).catch(() => setStatus("Couldn't keep the files in this browser; they were still sent."));
-  for (const f of files) unsavedFiles[GH.attachmentPath(sessionId, turn, f.name)] = f.data;
+async function keepFiles(turn: LogTurn, files: Attachment[]) {
+  await Files.saveFiles(turn.id, files).catch(() => setStatus("Couldn't keep the files in this browser; they were still sent."));
+  for (const f of files) unsavedFiles[GH.attachmentPath(turn, f.name)] = f.data;
 }
 
 /** A composer's "+" button, paste and tray. */
@@ -1738,9 +1827,9 @@ function attacher(text: HTMLTextAreaElement, picker: HTMLInputElement, tray: HTM
 }
 const mainFiles = attacher(input, $<HTMLInputElement>("files"), $("tray"), () => sync(), setStatus);
 
-/** Fills in a saved message's files once they're read back from IndexedDB. */
-function showSavedFiles(row: HTMLElement, key: string) {
-  Files.loadFiles(key).then((files) => files?.length && row.querySelector(".bubble")!.after(fileStrip(files)), () => {});
+/** Fills in a saved message's files once they're read back from IndexedDB, from the first of `keys` that has them. */
+function showSavedFiles(row: HTMLElement, keys: string[]) {
+  loadFirst(Files.loadFiles, keys).then((files) => files?.length && row.querySelector(".bubble")!.after(fileStrip(files)), () => {});
 }
 
 // ---------- Side threads ----------
@@ -1793,16 +1882,16 @@ function showThread(t: T.Thread) {
 
 function addThreadTurn(t: T.Thread, i: number, animate: boolean) {
   const turn = t.turns[i]!;
-  const steps = turn.role === "assistant" ? t.steps?.[i - 1] : undefined;
+  const steps = turn.re ? t.steps?.[turn.re] : undefined;
   const said = steps?.some((s) => s.text) ? rounds(steps) : undefined;
   for (const r of said ?? []) threadLog.append(roundRow(r).row);
   const row = el("div", `row ${turn.role}`);
   const bubble = el("div", `bubble last${animate ? "" : " still"}`);
   bubble.append(richText((said ? replyText(turn.content, steps!) : turn.content).replace(ATTACHED, "")));
   row.append(bubble);
-  if (ATTACHED.test(turn.content)) showSavedFiles(row, `${t.id}#${i}`);
+  if (ATTACHED.test(turn.content)) showSavedFiles(row, Store.storeKeys(turn));
   if (steps?.length && !said) row.append(...toolCalls(steps).parts);
-  for (const n of R.notesFromSteps(steps, T.threadSessionId(t), i - 1, t.day)) row.append(noteChip(n));
+  for (const n of R.notesFromSteps(steps, turn.re ?? "", T.threadSessionId(t), i - 1, t.day)) row.append(noteChip(n));
   if (turn.role === "user") row.append(...hookChips(turn.content));
   threadLog.append(row);
 }
@@ -1836,6 +1925,7 @@ threadForm.addEventListener("submit", async (event) => {
 
 const threadLane = lane();
 async function threadReply(t: T.Thread, message: string, files: Attachment[], conn: ReturnType<typeof connection>, pending: HTMLElement) {
+  await logOpened;
   const shown = () => openThread === t;
   if (threadLane.state.failed) {
     pending.remove();
@@ -1849,9 +1939,10 @@ async function threadReply(t: T.Thread, message: string, files: Attachment[], co
   try {
     const wasWrapped = !!t.wrap;
     await jobsLoaded;
+    await offersLoaded;
     const began = Date.now();
-    const { steps } = await T.sendThreadTurn(t, history, threads, message, {
-      ...conn, permissions: perms, approve: approver(threadLog), spend, attachments: files, mutedRules, notes: keptNotes(), loops: loopMarks, embed: await embedder(), review: reviewSelect.value === "on", hooks, saveHooks,
+    const { steps, message: sent } = await T.sendThreadTurn(t, chatLog, threads, message, {
+      ...conn, permissions: perms, approve: approver(threadLog), spend, attachments: files, mutedRules, notes: keptNotes(), offers, embed: await embedder(), review: reviewSelect.value === "on", hooks, saveHooks,
       topicMarks, topicSettings: topicSettings(localStorage),
       onStep: (steps) => live.update(steps), jobs, approveJob,
     });
@@ -1859,10 +1950,10 @@ async function threadReply(t: T.Thread, message: string, files: Attachment[], co
     // Jobs that ended while this reply was on its way show after it.
     for (const j of jobs.list) if (j.thread === t.id && j.ended && j.ended >= began) j.threadAt = t.turns.length;
     saveJobs();
-    if (steps.length) await Files.saveSteps(`${t.id}#${t.turns.length - 2}`, steps).catch(() => {});
+    if (steps.length) await Files.saveSteps(sent.id, steps).catch(() => {});
     if (!threads.includes(t)) threads.push(t);
     if (files.length) {
-      await Files.saveFiles(`${t.id}#${t.turns.length - 2}`, files).catch(() => {});
+      await Files.saveFiles(sent.id, files).catch(() => {});
       for (const f of files) unsavedFiles[`attachments/threads/${t.id}/${f.name.replace(/[^\w.-]+/g, "-")}`] = f.data;
     }
     saveThreads();
@@ -1903,8 +1994,7 @@ threadWrap.addEventListener("click", async () => {
   threadSync();
   threadPresence.textContent = "wrapping up…";
   try {
-    const last = history.at(-1);
-    const after = last?.turns.length ? keyOf(last.id, last.turns.length - 1) : t.parent;
+    const after = chatLog.at(-1)?.id ?? t.parent;
     await T.wrapUp(t, after, { ...connection(), permissions: perms, spend });
     saveThreads();
     renderLog();
@@ -1955,7 +2045,9 @@ function endCall() {
   callButton.classList.remove("pending");
   callButton.setAttribute("aria-pressed", "false");
   callButton.setAttribute("aria-label", "Start a voice call");
-  showTyping(false);
+  // A reply on its way keeps going after hang up, just not read aloud, so its typing bubble and tool calls stay.
+  if (log.querySelector(".typing-row")) presence.textContent = "typing…";
+  else showTyping(false);
   showHeard("");
   sync();
 }
@@ -2005,7 +2097,7 @@ function openMenu(bubble: HTMLElement, x: number, y: number) {
   // Read-aloud takes the rendered text; Copy and "Branch from here" take the markdown source, so links and code survive.
   menuText = bubble.innerText;
   menuRow = bubble.closest<HTMLElement>(".row");
-  menuSource = (menuRow?.dataset.key && T.turnText(history, menuRow.dataset.key)) ?? menuText;
+  menuSource = (menuRow?.dataset.key && T.turnText(chatLog, menuRow.dataset.key)) ?? menuText;
   // What was said between tool calls isn't a turn of its own, so there's nothing to branch from.
   menu.querySelector<HTMLElement>('[data-act="branch"]')!.hidden = !menuRow?.dataset.key;
   menu.hidden = false;
