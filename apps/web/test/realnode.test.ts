@@ -324,18 +324,18 @@ test("a page the program opens ($BROWSER, like Vitest's browser mode) loads in t
   const opened: string[] = [];
   const closed: string[] = [];
   const openPage = (url: string) => (opened.push(url), () => void closed.push(url));
+  // Checked after the run: an assert failing inside a fake program would leave it hanging.
+  const seen: Record<string, unknown> = {};
   const box = new FakeBox({
     npx: async (run, b, out) => {
-      assert.equal(run.env.BROWSER, `${b.workdir}/beep-open.js`);
-      assert.match(b.text("beep-open.js")!, /\[beep\] open/);
+      Object.assign(seen, { browser: run.env.BROWSER, opener: b.text("beep-open.js") });
       // The ask can come before the port's event: it waits for it.
       out("[beep] open http://localhost:63315/__vitest_test__/?sessionId=1\r\n");
       out("[beep] open https://example.com/\r\n");
       await new Promise((r) => setTimeout(r, 5));
-      assert.deepEqual(opened, []);
+      seen.beforePort = [...opened];
       b.port(63315, "open");
-      assert.deepEqual(opened, ["https://box--63315.example/__vitest_test__/?sessionId=1"]);
-      assert.deepEqual(closed, []);
+      Object.assign(seen, { afterPort: [...opened], closedWhileRunning: [...closed] });
       out("Test Files  1 passed (1)\r\n");
       return 0;
     },
@@ -343,11 +343,16 @@ test("a page the program opens ($BROWSER, like Vitest's browser mode) loads in t
   const r = await runInBox(box, shellFs, "npx", ["vitest", "run"], { cwd: "/home/p", openPage });
   assert.equal(r.exitCode, 0, r.stderr);
   assert.match(r.stdout, /1 passed/);
+  assert.equal(seen.browser, `${box.workdir}/beep-open.js`);
+  assert.match(String(seen.opener), /\[beep\] open/);
+  assert.deepEqual(seen.beforePort, []);
+  assert.deepEqual(seen.afterPort, ["https://box--63315.example/__vitest_test__/?sessionId=1"]);
+  assert.deepEqual(seen.closedWhileRunning, []);
   assert.deepEqual(closed, opened);
   assert.match(r.stderr, /opened the page it asked for \(port 63315\)/);
   assert.match(r.stderr, /didn't open https:\/\/example\.com\//);
   // Without openPage (no page to open it in), nothing changes: no opener, no $BROWSER.
-  const plain = new FakeBox({ npx: async (run) => (assert.equal(run.env.BROWSER, undefined), 0) });
+  const plain = new FakeBox({ npx: async (run) => (run.env.BROWSER ? 1 : 0) });
   assert.equal((await runInBox(plain, shellFs, "npx", ["vitest", "run"], { cwd: "/home/p" })).exitCode, 0);
   assert.equal(plain.text("beep-open.js"), undefined);
 });

@@ -60,7 +60,7 @@ export class FakeBox implements NodeBox {
     },
     writeFile: async (path: string, data: Uint8Array) => {
       if (path.startsWith("/")) throw new Error("paths are relative to the workdir");
-      if (!this.dirs.has(path.slice(0, path.lastIndexOf("/")))) throw Object.assign(new Error(`ENOENT ${path}`), { code: "ENOENT" });
+      if (!this.dirs.has(path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "")) throw Object.assign(new Error(`ENOENT ${path}`), { code: "ENOENT" });
       this.files.set(path, new Uint8Array(data));
       this.writes.push(path);
     },
