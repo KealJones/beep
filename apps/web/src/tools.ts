@@ -146,6 +146,10 @@ when the user has turned on Settings → Real Node. node -v tells you whether it
   the command to bring those too. node_modules lives only in the container: after a page reload, npm install again.
   stdout and stderr come back together. Output keeps its start and end (20,000 characters). Stops after 10 minutes.
   npx runs installed packages only; npx -y (or npm exec --yes) downloads one, and installs ask the user first.
+  A page the program opens (vite --open, Vitest browser mode) loads hidden in this tab until the command ends, so
+  Vitest's browser mode runs here with its preview provider (@vitest/browser-preview, browser.headless: false, since
+  CI=true makes headless the default). Playwright and WebdriverIO can't start a browser in the container.
+  Servers that never exit (vite, npm run dev) run until the time limit; nothing reaches their pages from outside.
 When it's off, node, npm, npx, tsc and esbuild are this shell's own, from the CDN (man node, man npm, man tsc); pnpm, yarn and vitest aren't there.
 To check work then, ask the user to turn on Settings → Real Node and reload, or push a branch and read CI:
 git push, then gh run list --branch <branch> and gh run view <id>.`,
@@ -756,9 +760,23 @@ function withRealNode(defineCommand: JustBash["defineCommand"], base: Cmd[], ctx
       realNodeCode ??= await import("./realnode.ts");
       return realNodeCode.runInBox(box, shellFs as unknown as ShellFs, name, argv, {
         cwd: followLinks(c.cwd, links), env: c.exportedEnv, stdin: c.stdin ? utf8(c.stdin) : undefined, signal: c.signal ?? ctx.signal, ignored,
+        openPage: typeof document === "undefined" ? undefined : openFrame,
       });
     }) as Cmd;
   return [...base.filter((c) => !(NODE_PROGRAMS as readonly string[]).includes(c.name)), ...NODE_PROGRAMS.map(real)];
+}
+
+/** A page a real Node program opened: an iframe off screen, at a desktop size so tests in it get a real layout. */
+function openFrame(url: string) {
+  const frame = document.createElement("iframe");
+  frame.src = url;
+  frame.title = "Page opened by a real Node program";
+  frame.setAttribute("aria-hidden", "true");
+  frame.tabIndex = -1;
+  frame.allow = "cross-origin-isolated";
+  frame.style.cssText = "position:fixed;left:-10000px;top:0;width:1280px;height:800px;border:0";
+  document.body.append(frame);
+  return () => frame.remove();
 }
 
 /** A page's readable text: no scripts, styles or hidden parts. Browser only (DOMParser). */

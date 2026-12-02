@@ -35,6 +35,22 @@ export interface NodeBox {
     exit: Promise<number>;
     kill(): void;
   }>;
+  /** A server in the container opened or closed a port; `url` is where the page can reach it. */
+  on?(event: "port", listener: (port: number, type: "open" | "close", url: string) => void): () => void;
+}
+
+/**
+ * Vite runs $BROWSER (a .js file) with node to open a page: `vite --open`, and Vitest's preview provider (browser mode)
+ * opening its test page. This one prints the address for runInBox to open in the page.
+ */
+const OPENER = "beep-open.js";
+const OPENER_SRC = `console.log("[beep] open " + process.argv[process.argv.length - 1]);\n`;
+const OPEN_LINE = /\[beep\] open (\S+)/;
+
+/** A localhost address in the container: its port and the rest (null for any other address). */
+export function localAddress(url: string): { port: number; rest: string } | null {
+  const m = /^https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\])(?::(\d+))?(\/.*)?$/.exec(url);
+  return m ? { port: Number(m[1] ?? 80), rest: m[2] ?? "/" } : null;
 }
 
 /** The shell's files as just-bash sees them (WorkspaceFs). */
@@ -265,6 +281,11 @@ export interface RunOptions {
   ignored?: Ignored;
   /** How long copying in or back may take (tests shorten it). */
   copyTimeoutMs?: number;
+  /**
+   * Opens a page the program asked for (Vite's $BROWSER) in this tab, so Vitest's browser mode has a browser to run its
+   * tests in; returns what closes it, called when the run ends. Left out, programs open nothing.
+   */
+  openPage?: (url: string) => () => void;
 }
 
 export interface RunResult {
@@ -297,10 +318,57 @@ export async function runInBox(box: NodeBox, fs: ShellFs, program: string, args:
   // CI keeps vitest and friends out of watch mode; npx installs nothing unless asked (-y), so it never sits on a prompt.
   Object.assign(env, { CI: "true", npm_config_yes: "false", NO_UPDATE_NOTIFIER: "1", npm_config_update_notifier: "false", ...env, PATH: [...bins, box.path].join(":") });
 
+  // Pages the program asks to open: its localhost address becomes the container's address for that port, opened in
+  // this tab until the run ends. A port can open just after the ask, so an ask waits for its port.
+  const ports = new Map<number, string>();
+  const asked: { port: number; rest: string }[] = [];
+  const closers: (() => void)[] = [];
+  const openAsked = () => {
+    for (let i = asked.length - 1; i >= 0; i--) {
+      const { port, rest } = asked[i]!;
+      const base = ports.get(port);
+      if (!base) continue;
+      asked.splice(i, 1);
+      const url = base.replace(/\/+$/, "") + rest;
+      try {
+        closers.push(o.openPage!(url));
+        notes.push(`opened the page it asked for (port ${port}) in this tab while it ran`);
+      } catch (e) {
+        notes.push(`couldn't open the page it asked for (port ${port}): ${(e as Error)?.message ?? e}`);
+      }
+    }
+  };
+  let offPorts: (() => void) | undefined;
+  if (o.openPage && box.on) {
+    try {
+      await box.fs.writeFile(OPENER, new TextEncoder().encode(OPENER_SRC));
+      env.BROWSER ??= `${work}/${OPENER}`;
+      offPorts = box.on("port", (port, type, url) => {
+        if (type === "open") ports.set(port, url);
+        else ports.delete(port);
+        openAsked();
+      });
+    } catch {
+      // No opener: programs open nothing, as before.
+    }
+  }
+  let line = "";
+  const watchOpens = (chunk: string) => {
+    const lines = (line + chunk).split("\n");
+    line = lines.pop() ?? "";
+    for (const l of lines) {
+      const m = OPEN_LINE.exec(l);
+      const at = m && localAddress(m[1]!);
+      if (at) asked.push(at), openAsked();
+      else if (m) notes.push(`didn't open ${m[1]}: only the container's own servers open here`);
+    }
+  };
+
   const timeout = o.timeoutMs ?? RUN_TIMEOUT_MS;
   let raw = "";
   let dropped = 0;
   const keep = (chunk: string) => {
+    if (offPorts) watchOpens(chunk);
     raw += chunk;
     // Long output keeps its start and its end; the middle goes as it comes, so memory stays small.
     if (raw.length > OUTPUT_CAP * 8) {
@@ -344,6 +412,15 @@ export async function runInBox(box: NodeBox, fs: ShellFs, program: string, args:
     await Promise.race([reading, new Promise((r) => setTimeout(r, 200))]);
   } catch (e) {
     return { stdout: "", stderr: `${program}: couldn't start in the container: ${(e as Error)?.message ?? e}\n`, exitCode: 127 };
+  } finally {
+    offPorts?.();
+    for (const close of closers) {
+      try {
+        close();
+      } catch {
+        // Gone already.
+      }
+    }
   }
 
   let text = plainText(raw).split(`${work}/`).join("/");

@@ -317,3 +317,37 @@ test("a container that stops answering can't hold the copy queue: the run says s
   assert.equal(b.exitCode, 0);
   assert.equal(fine.runs.length, 1);
 });
+
+test("a page the program opens ($BROWSER, like Vitest's browser mode) loads in this tab at the port's address, until the run ends", async () => {
+  const shellFs = memFs({ "/home/p/package.json": "{}" });
+  resetRealNode();
+  const opened: string[] = [];
+  const closed: string[] = [];
+  const openPage = (url: string) => (opened.push(url), () => void closed.push(url));
+  const box = new FakeBox({
+    npx: async (run, b, out) => {
+      assert.equal(run.env.BROWSER, `${b.workdir}/beep-open.js`);
+      assert.match(b.text("beep-open.js")!, /\[beep\] open/);
+      // The ask can come before the port's event: it waits for it.
+      out("[beep] open http://localhost:63315/__vitest_test__/?sessionId=1\r\n");
+      out("[beep] open https://example.com/\r\n");
+      await new Promise((r) => setTimeout(r, 5));
+      assert.deepEqual(opened, []);
+      b.port(63315, "open");
+      assert.deepEqual(opened, ["https://box--63315.example/__vitest_test__/?sessionId=1"]);
+      assert.deepEqual(closed, []);
+      out("Test Files  1 passed (1)\r\n");
+      return 0;
+    },
+  });
+  const r = await runInBox(box, shellFs, "npx", ["vitest", "run"], { cwd: "/home/p", openPage });
+  assert.equal(r.exitCode, 0, r.stderr);
+  assert.match(r.stdout, /1 passed/);
+  assert.deepEqual(closed, opened);
+  assert.match(r.stderr, /opened the page it asked for \(port 63315\)/);
+  assert.match(r.stderr, /didn't open https:\/\/example\.com\//);
+  // Without openPage (no page to open it in), nothing changes: no opener, no $BROWSER.
+  const plain = new FakeBox({ npx: async (run) => (assert.equal(run.env.BROWSER, undefined), 0) });
+  assert.equal((await runInBox(plain, shellFs, "npx", ["vitest", "run"], { cwd: "/home/p" })).exitCode, 0);
+  assert.equal(plain.text("beep-open.js"), undefined);
+});

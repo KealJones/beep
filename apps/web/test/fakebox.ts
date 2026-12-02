@@ -25,6 +25,16 @@ export class FakeBox implements NodeBox {
     this.programs = programs;
   }
 
+  private portListeners = new Set<(port: number, type: "open" | "close", url: string) => void>();
+  on(_event: "port", listener: (port: number, type: "open" | "close", url: string) => void) {
+    this.portListeners.add(listener);
+    return () => void this.portListeners.delete(listener);
+  }
+  /** A server in the box opens or closes a port. */
+  port(port: number, type: "open" | "close", url = `https://box--${port}.example`) {
+    for (const l of this.portListeners) l(port, type, url);
+  }
+
   text(p: string) {
     const f = this.files.get(p);
     return f ? new TextDecoder().decode(f) : undefined;
