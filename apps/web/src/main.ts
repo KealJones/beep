@@ -912,29 +912,14 @@ function renderLoops() {
 }
 $("show-archived-loops").addEventListener("change", renderLoops);
 
-/** Records a "keep it" or "reopen" tap (or its undo) in the ledger, which the next packet and the sidebar go by. */
-function tapLoop(key: string, status: "kept" | "unkept" | "reopened") {
+/** Records a sidebar tap, "Bring back" (kept) or "Reopen", in the ledger, which the next packet and the sidebar go by. */
+function tapLoop(key: string, status: "kept" | "reopened") {
   refreshLoops(); // Caught up first, so a rebuild replays the tap after the same turn.
   if (!tapOffer(offers, key, status)) return;
   saveOffers();
   refreshLoops();
   if (app.classList.contains("side-open")) renderLoops();
   saveToGitHub();
-}
-
-/** "Keep it" under a reply that brought an offer up again (the model marked it raised), so the clock won't archive it. */
-function loopChip(l: LoopState) {
-  const chip = btn("replies");
-  const what = l.text.length > 48 ? `${l.text.slice(0, 47).trimEnd()}…` : l.text;
-  // The tap's current setting, read from the ledger, since the chip outlives redraws of the sidebar.
-  const on = () => !!loopState.find((x) => x.key === l.key)?.kept;
-  const show = () => (chip.textContent = on() ? `Kept: ${what} · Undo` : `Keep it: ${what}`);
-  chip.addEventListener("click", () => {
-    tapLoop(l.key, on() ? "unkept" : "kept");
-    show();
-  });
-  show();
-  return chip;
 }
 
 // Topics: areas with their threads nested under them, newest first, each with its state. Archived ones show only with
@@ -1276,11 +1261,6 @@ function addTurn(turn: LogTurn, animate: boolean) {
   // A rule the packet will pin from now on says so under the message, with undo, so a stray "always" can't stick unseen.
   if (role === "user") for (const rule of extractRules(content)) row.append(ruleChip(rule));
   if (role === "user") row.append(...hookChips(content));
-  if (role === "assistant")
-    for (const l of loopState) {
-      const here = (at: TurnRef) => loopTurn(at) === turn.id;
-      if (l.status === "open" && l.mentions.some((m) => here(m.at))) row.append(loopChip(l));
-    }
   const branches = threads.filter((t) => t.parent === row.dataset.key && t.turns.length);
   for (const t of branches) {
     const chip = btn("replies", `${t.turns.length / 2} ${t.turns.length === 2 ? "reply" : "replies"} · ${t.title}`);

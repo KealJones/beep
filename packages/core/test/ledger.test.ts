@@ -86,7 +86,6 @@ test("caught up turn by turn, with taps in between, the ledger equals one rebuil
     const id = (t: RegExp) => ledger.offers.find((o) => t.test(o.text))!.id;
     if (i === 6) assert.ok(tapOffer(ledger, id(/size cap/), "reopened", new Date(start.getTime() + 4 * 60_000)));
     if (i === 8) tapOffer(ledger, id(/cold nights/), "kept", new Date(start.getTime() + 98 * 60_000));
-    if (i === 14) tapOffer(ledger, id(/cold nights/), "unkept", new Date(start.getTime() + 401 * 60_000));
     assert.deepEqual(JSON.parse(JSON.stringify(ledger)), JSON.parse(JSON.stringify(rebuildLedger(log, tapsOf(ledger)))), `after turn ${i + 1}`);
   }
   // A tap after the model's mark wins: the size cap the model marked declined opened again, until the clock archived it.

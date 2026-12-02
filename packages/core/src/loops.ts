@@ -25,18 +25,9 @@ export interface OfferCall {
 export const OFFERS_TOOL = {
   name: "offers",
   description:
-    "Your offers to the user. Call it in the same response as your reply text. make: what this reply offers to do, one short line each (\"want me to…?\", options to pick from). " +
-    "mark: offers the packet lists, by ID: done (done in this reply, whether or not they said go), partly-done (note what's left), declined, replaced (by: the new offer's ID, or its place in make, \"0\" first), raised (brought up again).",
-  input_schema: {
-    type: "object" as const,
-    properties: {
-      make: { type: "array", items: { type: "string" } },
-      mark: {
-        type: "array",
-        items: { type: "object", properties: { id: { type: "string" }, status: { type: "string", enum: [...MARKS] }, note: { type: "string" }, by: { type: "string" } }, required: ["id", "status"] },
-      },
-    },
-  },
+    "Track your offers to the user, in the same response as your reply text. make: what this reply offers to do, one line each. " +
+    "mark: [{id, status, note?, by?}] for offers the packet lists; status done (done now, go or not), partly-done (note what's left), declined, replaced (by: new offer's ID or its place in make, \"0\" first), or raised.",
+  input_schema: { type: "object" as const, properties: { make: { type: "array", items: { type: "string" } }, mark: { type: "array", items: { type: "object" } } } },
 };
 
 /** A call's input as the ledger can use it, or undefined when it has neither offers to make nor marks to set. */
@@ -53,10 +44,10 @@ export function readOffersCall(input: unknown): OfferCall | undefined {
 
 /**
  * What can happen to an offer. `open` starts every record. The model's marks: done, partly-done, declined, replaced,
- * raised. The clock: archived. The user's taps: kept, unkept, reopened. Ledgers from before the tool also hold older
+ * raised. The clock: archived. The user's sidebar taps: kept (Bring back), reopened. Ledgers from before the tool also hold older
  * statuses (taken, dismissed, mentioned, last-call and the rest), read as their nearest new one.
  */
-export type OfferStatus = "open" | Mark | "archived" | "kept" | "unkept" | "reopened" | (string & {});
+export type OfferStatus = "open" | Mark | "archived" | "kept" | "reopened" | (string & {});
 
 export interface OfferEvent {
   status: OfferStatus;
@@ -178,7 +169,7 @@ export const tapsOf = (ledger: Ledger): Tap[] => [
 ];
 
 /** Records a tap now. Catch the ledger up first, so a rebuild replays it after the same turn. False when there's no such offer. */
-export function tapOffer(ledger: Ledger, id: string, status: "kept" | "unkept" | "reopened", now = new Date()): boolean {
+export function tapOffer(ledger: Ledger, id: string, status: "kept" | "reopened", now = new Date()): boolean {
   const offer = ledger.offers.find((o) => o.id === id);
   if (!offer) return false;
   offer.events.push({ status, at: now.toISOString(), ...(ledger.seen ? { after: ledger.seen.turn } : {}) });
@@ -237,7 +228,7 @@ function apply(s: State, e: OfferEvent): State {
     case "kept":
       // Bringing one back from the archive is a "keep it": the clock never archives it again.
       return { ...s, kept: true, ...(s.status === "archived" ? { status: "open" as const, closedAt: undefined } : {}) };
-    case "unkept":
+    case "unkept": // only in ledgers from before the chips under replies went away
       return { ...s, kept: false };
     case "raised":
     case "mentioned":
@@ -355,7 +346,7 @@ export interface LoopState {
   mentions: { at: TurnRef; date?: string }[];
   /** The turn that closed it: the reply that marked it, or the message whose session start archived it. */
   closedAt?: TurnRef;
-  /** The user tapped "keep it" (or "bring back"): the clock never archives it. */
+  /** The user tapped Bring back in the sidebar: the clock never archives it. */
   kept: boolean;
   /** The model's latest note on it, like what's left of a partly done one. */
   note?: string;
