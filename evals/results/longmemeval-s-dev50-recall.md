@@ -8,11 +8,11 @@ These are tuning numbers, not results: the segment cap and the cutoff were picke
 
 | Profile | Budget ceiling | Evidence chats found | Evidence turns found | All evidence in packet | 95% interval | Mean packet tokens | Largest packet |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| claude | 8,000 | 92.1% | 86.5% | 78.7% | 66.0% to 89.4% | 3,812 | 7,980 |
+| claude | 8,000 | 92.1% | 86.5% | 78.7% | 66.0% to 89.4% | 3,861 | 7,981 |
 | claude: pointers as found | | | 87.6% | 80.9% | | | |
 | claude: readable (pointers open in 3 searches) | | | | 80.9% | | | |
 | claude: plain BM25 top-k | 8,000 | 93.0% | 85.1% | 76.6% | 63.8% to 87.2% | 7,886 | 8,000 |
-| small-local | 2,500 | 77.8% | 72.2% | 66.0% | 53.2% to 78.7% | 1,356 | 2,482 |
+| small-local | 2,500 | 77.8% | 72.2% | 66.0% | 53.2% to 78.7% | 1,360 | 2,492 |
 | small-local: plain BM25 top-k | 2,500 | 85.9% | 72.5% | 59.6% | 44.7% to 72.3% | 2,476 | 2,499 |
 
 Packet against plain BM25 top-k on the same questions:
@@ -30,8 +30,8 @@ System prompt, tool definitions, packet and question; then the same plus one sea
 
 | Profile | Context window | First call, mean | First call, largest | With one lookup, mean | With one lookup, largest | Fits with room to answer |
 | --- | --- | --- | --- | --- | --- | --- |
-| claude | 200,000 | 6,136 | 10,515 | 7,077 | 11,827 | 50 of 50 |
-| small-local | 6,000 | 3,488 | 4,682 | 3,810 | 5,182 | 50 of 50 |
+| claude | 200,000 | 6,361 | 10,695 | 7,322 | 12,008 | 50 of 50 |
+| small-local | 6,000 | 3,671 | 4,862 | 3,999 | 5,323 | 50 of 50 |
 
 ## Recall against packet size
 
@@ -41,14 +41,14 @@ System prompt, tool definitions, packet and question; then the same plus one sea
 
 | Budget ceiling | Fixed: all evidence | Fixed: mean tokens | Adaptive: all evidence | Adaptive: mean tokens |
 | --- | --- | --- | --- | --- |
-| 1,000 | 46.8% | 916 | 46.8% | 891 |
-| 1,500 | 57.4% | 1,318 | 59.6% | 1,269 |
-| 2,000 | 70.2% | 1,702 | 72.3% | 1,613 |
-| 2,500 | 70.2% | 2,066 | 72.3% | 1,938 |
-| 3,000 | 70.2% | 2,440 | 72.3% | 2,236 |
-| 4,000 | 74.5% | 3,069 | 76.6% | 2,733 |
-| 6,000 | 74.5% | 4,288 | 76.6% | 3,422 |
-| 8,000 | 76.6% | 5,423 | 78.7% | 3,812 |
+| 1,000 | 44.7% | 910 | 44.7% | 885 |
+| 1,500 | 57.4% | 1,331 | 59.6% | 1,281 |
+| 2,000 | 68.1% | 1,713 | 70.2% | 1,636 |
+| 2,500 | 68.1% | 2,077 | 70.2% | 1,958 |
+| 3,000 | 70.2% | 2,428 | 72.3% | 2,245 |
+| 4,000 | 74.5% | 3,086 | 76.6% | 2,726 |
+| 6,000 | 74.5% | 4,304 | 76.6% | 3,460 |
+| 8,000 | 76.6% | 5,449 | 78.7% | 3,861 |
 
 Smallest ceiling within 2 points of its own 8K score: fixed 8,000, adaptive 8,000.
 
@@ -56,14 +56,14 @@ Smallest ceiling within 2 points of its own 8K score: fixed 8,000, adaptive 8,00
 
 | Budget ceiling | Fixed: all evidence | Fixed: mean tokens | Adaptive: all evidence | Adaptive: mean tokens |
 | --- | --- | --- | --- | --- |
-| 1,000 | 46.8% | 696 | 46.8% | 672 |
-| 1,500 | 55.3% | 979 | 55.3% | 958 |
-| 2,000 | 61.7% | 1,214 | 63.8% | 1,174 |
-| 2,500 | 63.8% | 1,420 | 66.0% | 1,356 |
-| 3,000 | 63.8% | 1,611 | 66.0% | 1,502 |
-| 4,000 | 66.0% | 1,901 | 66.0% | 1,720 |
-| 6,000 | 66.0% | 2,215 | 66.0% | 1,848 |
-| 8,000 | 66.0% | 2,356 | 66.0% | 1,848 |
+| 1,000 | 44.7% | 694 | 44.7% | 665 |
+| 1,500 | 55.3% | 983 | 55.3% | 959 |
+| 2,000 | 59.6% | 1,213 | 61.7% | 1,170 |
+| 2,500 | 63.8% | 1,434 | 66.0% | 1,360 |
+| 3,000 | 63.8% | 1,614 | 66.0% | 1,517 |
+| 4,000 | 66.0% | 1,917 | 66.0% | 1,750 |
+| 6,000 | 66.0% | 2,244 | 66.0% | 1,880 |
+| 8,000 | 66.0% | 2,389 | 66.0% | 1,880 |
 
 Smallest ceiling within 2 points of its own 8K score: fixed 4,000, adaptive 2,500.
 
@@ -73,20 +73,20 @@ Smallest ceiling within 2 points of its own 8K score: fixed 4,000, adaptive 2,50
 
 | Type | Questions | Evidence turns found | All evidence in packet | Mean packet tokens |
 | --- | --- | --- | --- | --- |
-| knowledge-update | 8 | 93.8% | 87.5% | 3,861 |
-| multi-session | 11 | 72.7% | 54.5% | 1,403 |
-| single-session-assistant | 6 | 100.0% | 100.0% | 3,020 |
-| single-session-preference | 3 | 83.3% | 66.7% | 5,854 |
-| single-session-user | 6 | 100.0% | 100.0% | 4,092 |
-| temporal-reasoning | 13 | 82.1% | 76.9% | 5,586 |
+| knowledge-update | 8 | 93.8% | 87.5% | 3,892 |
+| multi-session | 11 | 72.7% | 54.5% | 1,429 |
+| single-session-assistant | 6 | 100.0% | 100.0% | 3,070 |
+| single-session-preference | 3 | 83.3% | 66.7% | 5,921 |
+| single-session-user | 6 | 100.0% | 100.0% | 4,152 |
+| temporal-reasoning | 13 | 82.1% | 76.9% | 5,653 |
 
 ### small-local
 
 | Type | Questions | Evidence turns found | All evidence in packet | Mean packet tokens |
 | --- | --- | --- | --- | --- |
-| knowledge-update | 8 | 87.5% | 87.5% | 1,360 |
-| multi-session | 11 | 58.3% | 36.4% | 592 |
-| single-session-assistant | 6 | 100.0% | 100.0% | 2,018 |
-| single-session-preference | 3 | 16.7% | 0.0% | 977 |
-| single-session-user | 6 | 100.0% | 100.0% | 1,843 |
-| temporal-reasoning | 13 | 61.5% | 61.5% | 1,559 |
+| knowledge-update | 8 | 87.5% | 87.5% | 1,384 |
+| multi-session | 11 | 58.3% | 36.4% | 605 |
+| single-session-assistant | 6 | 100.0% | 100.0% | 2,029 |
+| single-session-preference | 3 | 16.7% | 0.0% | 994 |
+| single-session-user | 6 | 100.0% | 100.0% | 1,854 |
+| temporal-reasoning | 13 | 61.5% | 61.5% | 1,533 |
