@@ -312,3 +312,19 @@ test("LoCoMo dates read into the LongMemEval shape", async () => {
   assert.equal(locomoDate("12:05 am on 1 January, 2024"), "2024/01/01 (Mon) 00:05");
   assert.throws(() => locomoDate("sometime in May"));
 });
+
+test("a subagent answer can be a tool call", async () => {
+  const { mkdtempSync, readdirSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { SubagentModel } = await import("../src/subagent.ts");
+  const dir = mkdtempSync(join(tmpdir(), "sub-"));
+  const model = new SubagentModel(dir);
+  const req = { model: "m", system: "s", messages: [{ role: "user" as const, content: "q" }], maxTokens: 10, purpose: "reader" as const, tools: [{ name: "search_history", description: "d", input_schema: { type: "object" as const, properties: {} } }] };
+  await assert.rejects(model.complete(req), /waiting/);
+  const [name] = readdirSync(join(dir, "pending"));
+  writeFileSync(join(dir, "answers", name!), '<tool_call>{"name": "search_history", "input": {"query": "sister"}}</tool_call>');
+  const res = await model.complete(req);
+  assert.equal(res.toolCalls[0]?.name, "search_history");
+  assert.deepEqual(res.toolCalls[0]?.input, { query: "sister" });
+});

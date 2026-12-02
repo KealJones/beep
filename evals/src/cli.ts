@@ -64,7 +64,7 @@ Options:
   --local-url <url>    The server (default ${Object.entries(DEFAULT_URL).map(([k, v]) => `${v} for ${k}`).join(", ")})
   --local-model <name> The model's name in Ollama or LM Studio (default ${DEFAULT_MODEL}; llama.cpp ignores it)
   --judge-backend <b>  api (default: the judge on ANTHROPIC_API_KEY) or none (keep the answers, judge nothing, spend nothing)
-  --no-tools           No search tool for any arm (the subagent backend needs this)
+  --no-tools           No search tool for any arm (the subagent backend can now answer with tool calls too)
   --out <dir>          Where a run writes its prompts, answers and summary
   --max-cost <usd>     Refuse an API run whose estimate is higher, and stop starting new answers once a run has spent it (default 5)`;
 
@@ -285,10 +285,6 @@ async function armsCommand(command: string, values: Values, picked: Profile | un
   if (values.backend === "subagent") {
     if (!set.subagentOut) {
       console.error(`The ${set.name} set needs the search tool, so it runs on --backend api only. Nothing was run.`);
-      return 1;
-    }
-    if (profile.maxToolRounds > 0) {
-      console.error("The subagent backend can't run the search tool. Add --no-tools. Nothing was run.");
       return 1;
     }
     const outDir = values.out ?? set.subagentOut(profile.name);
