@@ -8,6 +8,10 @@ export interface Turn {
   id?: string;
   /** When it was written (ISO 8601), when the source knows. Only a session with times can be the current one. */
   at?: string;
+  /** On a user turn: what the reply model said it was about, as `area / thread` names (topics.ts). */
+  topics?: string[];
+  /** The turn's own day, like "2026/11/30 (Mon)", where its session's date doesn't say: side-thread turns carry it. */
+  date?: string;
 }
 
 export interface Session {
@@ -15,6 +19,8 @@ export interface Session {
   /** When the session happened, as the source wrote it. Shown to the model next to retrieved history. */
   date?: string;
   turns: Turn[];
+  /** A side thread branched off the main chat. Searchable, but the open-loop lifecycle (loops.ts) leaves it out. */
+  sideThread?: boolean;
 }
 
 /** A stable pointer to one turn. */

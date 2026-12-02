@@ -50,6 +50,11 @@ export function costOf(model: string, u: Usage): number {
 /** One API call of a Beep turn, with when it was sent (ms). */
 export interface CostCall extends Usage {
   at: number;
+  /**
+   * Set for a side call on another model that carries no history, like the reviewer's: it costs the same in a classic
+   * chat, and adds nothing to its transcript.
+   */
+  model?: string;
 }
 /** One turn of the chat. `context` is the tokens Beep sent in place of the history (packet plus raw turns).
  * A turn without `calls` wasn't metered: it still grows the classic chat's history, but costs nothing on either side. */
@@ -96,9 +101,14 @@ export function compareCost(turns: CostTurn[], o: ClassicOptions): CostTotals {
   let last = -Infinity;
   const totals: CostTotals = { beep: 0, classic: 0, turns: 0, compactions: 0, peak: 0 };
   for (const t of turns) {
-    const calls = t.calls ?? [];
+    const side = (t.calls ?? []).filter((c) => c.model);
+    const calls = (t.calls ?? []).filter((c) => !c.model);
     const model = t.model ?? "claude-opus-5-5";
-    if (calls.length) totals.turns++;
+    if (calls.length || side.length) totals.turns++;
+    for (const c of side) {
+      totals.beep += costOf(c.model!, c);
+      totals.classic += costOf(c.model!, c);
+    }
     for (const c of calls) {
       totals.beep += costOf(model, c);
       let prompt = promptTokens(c) - (t.context ?? 0) + history;

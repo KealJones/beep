@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { LogTurn } from "@beep/core";
 import { sendTurn, type Ask } from "../src/chat.ts";
-import { costOf, decide, DEFAULT_PERMISSIONS, githubRule, offeredTools, risky, siteOf, spentLastHour, type Permissions } from "../src/permissions.ts";
+import { bashRule, costOf, decide, DEFAULT_PERMISSIONS, githubRule, offeredTools, remember, risky, siteOf, spentLastHour, TOOL_NAMES, type Permissions } from "../src/permissions.ts";
 import { toolDefs } from "../src/tools.ts";
 
 const perms = (over: Partial<Permissions> = {}): Permissions => ({ ...DEFAULT_PERMISSIONS, ...over });
@@ -11,6 +11,15 @@ test("risky means deleting or overwriting files, not reading or appending", () =
   for (const c of ["rm /home/a.txt", "mv a b", "echo hi > /home/notes.txt", "sed -i s/a/b/ f", "cat x >f"]) assert.ok(risky("bash", { command: c }), c);
   for (const c of ["ls /home", "cat a | grep b", "echo hi >> /home/log.txt", "ls 2>&1", "echo x > /tmp/y", "cmd > /dev/null", "grep -rn form /home"]) assert.ok(!risky("bash", { command: c }), c);
   assert.ok(!risky("web_search", {}));
+});
+
+test("risky also means installing packages, which runs their scripts; running tests and local tools isn't", () => {
+  for (const c of ["npm install", "cd /repos/beep && npm i", "npm ci", "pnpm add zod", "yarn", "yarn add zod", "npx -y prettier .", "npx --yes cowsay", "npm exec --yes foo", "pnpm dlx foo", "npm --prefix x install"])
+    assert.ok(risky("bash", { command: c }), c);
+  for (const c of ["npm test", "npx tsc -p .", "npx vitest run", "npm run build", "node -v", "yarn test", "pnpm test"]) assert.ok(!risky("bash", { command: c }), c);
+  assert.equal(decide(perms({ preset: "risky" }), "bash", { command: "cd /repos/beep && npm install" }), "ask");
+  assert.equal(decide(perms({ preset: "risky" }), "bash", { command: "cd /repos/beep && npm test" }), "allow");
+  assert.equal(decide(perms({ preset: "auto" }), "bash", { command: "npm install" }), "allow");
 });
 
 test("presets, then tool overrides, then sites, with a block anywhere winning", () => {
@@ -22,6 +31,10 @@ test("presets, then tool overrides, then sites, with a block anywhere winning", 
   // GitHub writes (a push that isn't to agent/, a merge) ask under every preset until "Always allow".
   assert.equal(decide(perms({ preset: "auto" }), "github_write"), "ask");
   assert.equal(decide(perms({ preset: "auto", tools: { github_write: "allow" } }), "github_write"), "allow");
+  // A remember note lasts beyond the turn too, so it asks under every preset until the tool is set to Allow.
+  for (const preset of ["ask", "risky", "auto"] as const) assert.equal(decide(perms({ preset }), "remember"), "ask", preset);
+  assert.equal(decide(perms({ preset: "risky", tools: { remember: "allow" } }), "remember"), "allow");
+  assert.equal(decide(perms({ preset: "auto", tools: { remember: "deny" } }), "remember"), "deny");
 });
 
 test("Always allow on a GitHub write covers that one repo + branch (or action); workflow pushes always ask", () => {
@@ -51,15 +64,41 @@ test("Do whatever pushes any branch but main/master/gh-pages without asking; wor
   assert.equal(githubRule(perms({ preset: "auto", tools: { github_write: "deny" } }), { branch: "feature/x" }), "deny");
 });
 
+// Review of PR #24, finding 4: Settings couldn't block read_registers or resolve_reference, and blocking "Search past
+// chats" didn't reach them, though read_registers quotes past chats too.
+test("read_registers and resolve_reference are in Settings and follow search_history's rule unless given their own", () => {
+  for (const tool of ["read_registers", "resolve_reference"]) {
+    assert.ok(TOOL_NAMES[tool], `${tool} shows in Settings`);
+    assert.equal(decide(perms({ preset: "auto", tools: { search_history: "deny" } }), tool), "deny");
+    assert.equal(decide(perms({ preset: "auto", tools: { search_history: "ask" } }), tool), "ask");
+    assert.equal(decide(perms({ preset: "ask" }), tool), "ask");
+    assert.equal(decide(perms({ preset: "auto", tools: { search_history: "deny", [tool]: "allow" } }), tool), "allow", "its own rule wins");
+  }
+  const offered = offeredTools(toolDefs("claude-sonnet-5-5"), perms({ tools: { search_history: "deny" } }), new Set()).map((d) => d.name);
+  assert.ok(!offered.some((n) => ["search_history", "read_registers", "resolve_reference"].includes(n)));
+});
+
+test("asking before read_registers says it reads past chats", async () => {
+  const replies = [
+    { content: [{ type: "tool_use", id: "r1", name: "read_registers", input: {} }, { type: "tool_use", id: "r2", name: "resolve_reference", input: {} }], stop_reason: "tool_use" },
+    { content: [{ type: "text", text: "ok" }], stop_reason: "end_turn" },
+  ];
+  let n = 0;
+  const fetch = (async () => new Response(JSON.stringify(replies[n++]), { status: 200 })) as unknown as typeof globalThis.fetch;
+  const asks: Ask[] = [];
+  await sendTurn([], "go", { apiKey: "k", model: "claude-sonnet-5-5", fetch, permissions: perms({ preset: "ask" }), approve: async (a) => (asks.push(a), true) });
+  assert.deepEqual(asks.map((a) => a.label), ["Read rules, open offers and corrections from your past chats?", "Check what your message points at?"]);
+});
+
 test("web tools that need asking become stand-ins, and an OK turns the real one on for that site", () => {
   const defs = toolDefs("claude-sonnet-5-5");
   const names = (p: Permissions, a = new Set<string>()) => offeredTools(defs, p, a).map((d) => d.name);
-  assert.deepEqual(names(perms({ preset: "auto" })), ["bash", "search_history", "find_code", "web_search", "web_fetch"]);
-  assert.deepEqual(names(perms({ preset: "ask" })), ["bash", "search_history", "find_code", "ask_web_search", "ask_web_fetch"]);
-  assert.deepEqual(names(perms({ preset: "ask" }), new Set(["web_search", "a.com"])), ["bash", "search_history", "find_code", "web_search", "web_fetch", "ask_web_fetch"]);
+  assert.deepEqual(names(perms({ preset: "auto" })), ["bash", "search_history", "recall", "read_registers", "resolve_reference", "search_files", "remember", "add_hook", "job_status", "web_search", "web_fetch"]);
+  assert.deepEqual(names(perms({ preset: "ask" })), ["bash", "search_history", "recall", "read_registers", "resolve_reference", "search_files", "remember", "add_hook", "job_status", "ask_web_search", "ask_web_fetch"]);
+  assert.deepEqual(names(perms({ preset: "ask" }), new Set(["web_search", "a.com"])), ["bash", "search_history", "recall", "read_registers", "resolve_reference", "search_files", "remember", "add_hook", "job_status", "web_search", "web_fetch", "ask_web_fetch"]);
   assert.deepEqual(offeredTools(defs, perms({ preset: "ask" }), new Set(["a.com"])).find((d) => d.name === "web_fetch")?.allowed_domains, ["a.com"]);
   const auto = offeredTools(defs, perms({ preset: "auto", tools: { bash: "deny" }, sites: { "bad.com": "deny", "careful.com": "ask" } }), new Set());
-  assert.deepEqual(auto.map((d) => d.name), ["search_history", "find_code", "web_search", "web_fetch", "ask_web_fetch"]);
+  assert.deepEqual(auto.map((d) => d.name), ["search_history", "recall", "read_registers", "resolve_reference", "search_files", "remember", "add_hook", "job_status", "web_search", "web_fetch", "ask_web_fetch"]);
   assert.deepEqual(auto.find((d) => d.name === "web_fetch")?.blocked_domains, ["bad.com", "careful.com"]);
   assert.deepEqual(auto.find((d) => d.name === "web_search")?.blocked_domains, ["bad.com"]);
 });
@@ -111,4 +150,34 @@ test("the spending cap stops a turn before the next call, under every preset", a
   const r = await sendTurn([], "hi", { apiKey: "k", model: "claude-opus-5-5", fetch: a.fetch, permissions: perms({ preset: "auto", capPerHour: 1 }), spend: { log, record: (s) => log.push(s) } });
   assert.match(r.answer, /Stopped before finishing: .*spending cap of \$1 an hour/);
   assert.equal(a.bodies.length, 1, "the first call went, the second was stopped");
+});
+
+// Combined test build: every tool the app offers has a row in Settings → Permissions.
+test("every tool in the app's list has a Settings row", () => {
+  // recall has no row of its own: #23 runs it under "Search past chats (and recall)".
+  for (const d of toolDefs("claude-sonnet-5-5")) assert.ok(TOOL_NAMES[d.name] || (d.name === "recall" && /recall/.test(TOOL_NAMES.search_history!)), `${d.name} shows in Settings`);
+});
+
+test("a command's hooks get the strictest rule of the command and each hook's command", () => {
+  const p = perms();
+  assert.equal(bashRule(p, "git status", []), "allow");
+  assert.equal(bashRule(p, "git status", [{ run: "ls /home" }]), "allow");
+  assert.equal(bashRule(p, "git status", [{ run: "ls" }, { run: "rm -rf /home/build" }]), "ask");
+  assert.equal(bashRule({ ...p, preset: "auto" }, "git status", [{ run: "rm -rf /home/build" }]), "allow");
+  assert.equal(bashRule({ ...p, preset: "ask" }, "git status", []), "ask");
+  assert.equal(bashRule({ ...p, tools: { bash: "deny" } }, "git status", [{ run: "ls" }]), "deny");
+});
+
+test("add_hook asks under every preset, even set to Allow; only a block stops it", () => {
+  for (const preset of ["ask", "risky", "auto"] as const) assert.equal(decide(perms({ preset }), "add_hook"), "ask", preset);
+  assert.equal(decide(perms({ preset: "auto", tools: { add_hook: "allow" } }), "add_hook"), "ask");
+  assert.equal(decide(perms({ tools: { add_hook: "deny" } }), "add_hook"), "deny");
+});
+
+test("remember keeps an 'Always allow' as narrow as the ask: the grant, else the site, else the tool", () => {
+  const p: Permissions = { ...DEFAULT_PERMISSIONS, tools: {}, sites: {}, grants: [] };
+  assert.equal(remember(p, { tool: "github_write", grant: "push o/r main", site: "x.com" }), "push o/r main");
+  assert.equal(remember(p, { tool: "web_fetch", site: "example.com" }), "example.com");
+  assert.equal(remember(p, { tool: "bash" }), TOOL_NAMES.bash);
+  assert.deepEqual([p.grants, p.sites, p.tools], [["push o/r main"], { "example.com": "allow" }, { bash: "allow" }]);
 });

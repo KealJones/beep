@@ -1,6 +1,9 @@
 // Voice calls: the browser's speech recognition listens, Kokoro (a small voice model, run in the browser) speaks,
 // and talking over a reply stops it. The pure helpers at the top are what the tests check.
 
+import * as Sounds from "./sounds.ts";
+import { loadTilde } from "./tilde.ts";
+
 /** Kokoro voices worth offering, best first; "builtin" is the browser's own voice. */
 export const VOICES: Record<string, string> = {
   af_heart: "Heart (US)",
@@ -116,7 +119,6 @@ export let voiceError = "";
 
 // Tilde (a WebGPU engine built for iPhone Safari) runs Kokoro-82M on the GPU, ~4x faster than real time on an iPhone 16 Pro.
 // kokoro-js crashed Safari's GPU there and was slower than real time on WebAssembly.
-const TILDE = "https://cdn.jsdelivr.net/gh/KealJones/tilde@v0.2.0/src/index.js";
 const GGUF = "https://huggingface.co/ggml-org/Kokoro-82M-GGUF/resolve/main/";
 // speed stretches the model's own durations, so a faster voice keeps its pitch.
 type TildeKokoro = { speak(phonemes: string, o: { voice: string; speed: number }): Promise<Float32Array> };
@@ -131,7 +133,7 @@ export function loadKokoro(onProgress: (pct: number) => void): Promise<Kokoro | 
   return (kokoro ??= (async () => {
     try {
       if (!(navigator as { gpu?: unknown }).gpu) throw new Error("this browser has no WebGPU");
-      const [t, { phonemize }] = await Promise.all([import(/* @vite-ignore */ TILDE) as Promise<TildeLib>, import("./phonemize.js")]);
+      const [t, { phonemize }] = await Promise.all([loadTilde<TildeLib>(), import("./phonemize.js")]);
       const k = await t.loadKokoro(GGUF + "Kokoro-82M-F32.gguf", GGUF + "mmproj-Kokoro-82M-F16.gguf", {
         onProgress: (p) => onProgress(Math.round((100 * p.loaded) / p.total)),
       });
@@ -269,7 +271,9 @@ export function startCall(opts: CallOptions): () => void {
   const signal = stop.signal;
   const audio = new AudioContext();
   void audio.resume();
+  Sounds.unlock();
   speechSynthesis.speak(new SpeechSynthesisUtterance("")); // unlocks the built-in voice on iPhone
+  keepAwake(signal);
   let tooSlow = false;
   /** Said once, the next time the call is listening. */
   let notice = "";
@@ -286,6 +290,7 @@ export function startCall(opts: CallOptions): () => void {
       opts.state("loading", "loading the voice, about 90 MB the first time");
       await loadKokoro((pct) => opts.state("loading", `loading the voice, ${pct}%`));
     }
+    if (!signal.aborted) Sounds.ready();
     while (!signal.aborted) {
       opts.state("listening", notice || (voiceError && opts.voice() !== "builtin" ? "(Kokoro didn't load, using this device's voice)" : undefined));
       notice = "";
@@ -420,7 +425,31 @@ export function startCall(opts: CallOptions): () => void {
     stop.abort();
     speechSynthesis.cancel();
     void audio.close();
+    Sounds.hungUp();
   };
+}
+
+/**
+ * Keeps the screen on until the signal aborts, so the phone doesn't lock mid-call, mid-reply or mid-read. The browser
+ * drops the lock whenever the page is hidden, so it's asked for again each time the page comes back. Browsers without
+ * it just lock as usual.
+ */
+export function keepAwake(signal: AbortSignal) {
+  if (!("wakeLock" in navigator)) return;
+  let lock: WakeLockSentinel | null = null;
+  const take = async () => {
+    if (signal.aborted || document.visibilityState !== "visible" || (lock && !lock.released)) return;
+    try {
+      const got = await navigator.wakeLock.request("screen");
+      if (signal.aborted) void got.release();
+      else lock = got;
+    } catch (err) {
+      console.warn("wake lock", err);
+    }
+  };
+  void take();
+  document.addEventListener("visibilitychange", take, { signal });
+  signal.addEventListener("abort", () => void lock?.release(), { once: true });
 }
 
 async function timed<T>(p: Promise<T>) {
@@ -518,8 +547,14 @@ export function readAloud(text: string, voice: string, speed: number, state: (s:
     }));
   let run = 0;
   let src: AudioBufferSourceNode | null = null;
+  // The screen stays on from the tap until it's done or stopped. Each start or restart takes a fresh lock.
+  let awake = new AbortController();
+  const sleep = () => awake.abort();
 
   async function go(me: number) {
+    sleep();
+    awake = new AbortController();
+    keepAwake(awake.signal);
     state(builtin ? "playing" : "loading");
     // Queue every sentence now, so the voice never sits idle while one plays (that idling was the gap between sentences).
     if (!builtin) parts.forEach((_, i) => void make(i).catch(() => {}));
@@ -555,6 +590,7 @@ export function readAloud(text: string, voice: string, speed: number, state: (s:
       });
     }
     if (me === run) {
+      sleep();
       state("done");
       if (reading === reader) reading = null;
     }
@@ -571,6 +607,7 @@ export function readAloud(text: string, voice: string, speed: number, state: (s:
     restart: () => (halt(), void ctx.resume(), void go(run)),
     stop: () => {
       halt();
+      sleep();
       if (!builtin) void loadKokoro(() => {}).then((tts) => tts?.cancel());
       void ctx.close();
       if (reading === reader) reading = null;

@@ -68,6 +68,10 @@ export const loadPackets = <T>() => run<T | undefined>("readonly", (s) => s.get(
 // The turn log, one value (store.ts opens it and moves older copies in).
 export const logDb = { load: () => run<unknown>("readonly", (s) => s.get("log:all")), save: (log: object) => run("readwrite", (s) => s.put(log, "log:all")) };
 
+// Background jobs' records, the whole list as one value, for the same reason.
+export const saveJobs = (jobs: object) => run("readwrite", (s) => s.put(jobs, "jobs:all"));
+export const loadJobs = <T>() => run<T | undefined>("readonly", (s) => s.get("jobs:all"));
+
 // Whole tool records ("steps:<key>"): localStorage keeps trimmed copies, GitHub gets these.
 export const saveSteps = (key: string, steps: Step[]) => run("readwrite", (s) => s.put(steps, `steps:${key}`));
 export const loadSteps = (key: string) => run<Step[] | undefined>("readonly", (s) => s.get(`steps:${key}`));

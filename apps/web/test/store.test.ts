@@ -124,3 +124,25 @@ test("side threads from before the log: keys move to turn IDs, turns get IDs, to
   migrateThreads(log, [thread]);
   assert.deepEqual(again, thread);
 });
+
+test("main's things kept under old keys move to turn IDs: loop taps, note marks, and a thread turn's own day and topics", async () => {
+  const { rekeyLoopMarks } = await import("../src/store.ts");
+  const { rekeyMarks } = await import("../src/remembered.ts");
+  const day = "2026/11/27 (Fri)";
+  const log = migrateDays([{ id: day, turns: [{ role: "user", content: "a", topics: ["beep / log"] }, { role: "assistant", content: "Want me to do b?" }, { role: "user", content: "no" }, { role: "assistant", content: "ok" }] }]);
+  assert.deepEqual(log[0]!.topics, ["beep / log"], "topics come along, and aren't in the hashed tag");
+  assert.equal(log[0]!.id, migrateDays([{ id: day, turns: [{ role: "user", content: "a" }] }])[0]!.id);
+  const marks = { kept: [`${day}#1/0`], fresh: ["other#9/0"], reopened: [`${day}#1/0@${day}#2`] };
+  rekeyLoopMarks(log, marks);
+  assert.deepEqual(marks, { kept: [`${log[1]!.id}/0`], fresh: ["other#9/0"], reopened: [`${log[1]!.id}/0@${log[2]!.id}`] });
+  const notes = { [`${day}#0|coffee|black`]: { removed: true, at: 1 }, "x|y|z": { removed: false, at: 2 } };
+  rekeyMarks(log, notes);
+  assert.deepEqual(notes, { "x|y|z": { removed: false, at: 2 }, [`${log[0]!.id}|coffee|black`]: { removed: true, at: 1 } });
+  // A side-thread turn an older build saved with its own day is dated by that day, and keeps its topics.
+  const thread = { id: "t1", day, parent: `${day}#1`, turns: [{ role: "user" as const, content: "q", date: "2026/11/29 (Sun)", topics: ["home / paint"] }, { role: "assistant" as const, content: "r" }] };
+  migrateThreads(log, [thread]);
+  const [q] = thread.turns as LogTurn[];
+  assert.equal(q!.id.slice(0, 8), "20261128", "the 29th's stand-in: 14 hours before its UTC midnight");
+  assert.deepEqual(q!.topics, ["home / paint"]);
+  assert.equal(thread.parent, log[1]!.id);
+});

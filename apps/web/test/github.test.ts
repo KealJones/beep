@@ -157,7 +157,7 @@ test("a pull merges by ID: old-format and new files from other browsers come in 
   const laptopReply = newTurn("assistant", "laptop answer", new Date("2026-11-28T09:31:00.000Z"), laptop.id);
   const blobs: Record<string, unknown> = {
     s1: old(day, 1, "hi", "hey!"),
-    s2: { ...old(day, 2, "from the phone", "phone answer"), steps: [{ tool: "bash", input: { command: "cat big.txt" }, label: "$ cat big.txt", output: "y".repeat(5000) }] },
+    s2: { ...old(day, 2, "from the phone", "phone answer"), topics: ["beep / phone sync", 7], steps: [{ text: "Reading it.", tool: "bash", input: { command: "cat big.txt" }, label: "$ cat big.txt", output: "y".repeat(5000) }] },
     s3: old(other, 1, "old day", "old answer"),
     s4: { turns: [laptop, laptopReply], packet: "LAPTOP", packetTokens: 2 },
   };
@@ -200,6 +200,9 @@ test("a pull merges by ID: old-format and new files from other browsers come in 
   // The whole record goes to keepFull; this browser's packet gets the trimmed copy.
   assert.equal(kept[phone.id]!.length, 5000);
   assert.equal(p[phone.id]!.steps![0]!.truncated, true);
+  assert.equal(p[phone.id]!.steps![0]!.text, "Reading it.");
+  assert.ok(p[phone.id]!.steps![0]!.output!.length < 4100);
+  assert.deepEqual(phone.topics, ["beep / phone sync"], "topics come back, strings only");
   assert.equal(p[phone.id]!.text, "P2");
   assert.equal(p[laptop.id]!.text, "LAPTOP");
   assert.equal(p[desk.id]!.text, "DESK");
@@ -233,6 +236,27 @@ test("the repo gets each exchange's whole tool record, and the day file shows a 
   assert.ok(files["days/2026-11-27.md"]!.includes(`$ ${command}`));
   // With no whole record at hand, the trimmed copy goes up, marked.
   assert.equal(JSON.parse(GH.changedFiles(history(), p, new Set())[turnFile(hi)]!).steps[0].truncated, true);
+});
+
+test("what was said between tool calls goes up whole, and the day file shows it in order like the chat", () => {
+  const said = `Let me look. ${"w".repeat(5000)}`;
+  const whole = [
+    { tool: "bash", id: "t1", input: { command: "ls" }, label: "$ ls", output: "a.txt" },
+    { text: said, tool: "bash", id: "t2", input: { command: "cat a.txt" }, label: "$ cat a.txt", output: "x".repeat(6000) },
+    { tool: "bash", id: "t3", input: { command: "wc a.txt" }, label: "$ wc a.txt", output: "1" },
+  ];
+  const ask = newTurn("user", "what's in a.txt?", new Date("2026-11-28T12:00:00.000Z"));
+  const answer = newTurn("assistant", "Just x's.", new Date("2026-11-28T12:00:05.000Z"), ask.id);
+  const p: GH.Packets = { [ask.id]: { text: "N", tokens: 1, steps: trimSteps(whole) } };
+  const files = GH.changedFiles([ask, answer], p, new Set(), { [ask.id]: whole });
+  assert.deepEqual(JSON.parse(files[turnFile(ask)]!).steps, whole);
+  const md = Object.entries(files).find(([path]) => path.startsWith("days/"))![1];
+  // The call before it said anything, then its words with the two calls after, then the reply.
+  const at = (s: string) => md.indexOf(s);
+  assert.ok(at("1 tool call<") < at(said) && at(said) < at("2 tool calls<") && at("2 tool calls<") < at("Just x's."));
+  assert.equal(md.split("**Beep**").length - 1, 2);
+  // A turn with no text between calls reads as before: the reply, then one list.
+  assert.match(GH.changedFiles(history(), packets, new Set())["days/2026-11-27.md"]!, /\*\*Beep\*\*\n\nhey!\n\n<details><summary>1 tool call<\/summary>/);
 });
 
 test("an exchange's prefetched calls go up as structured records, whole", () => {
@@ -283,4 +307,18 @@ test("an old file whose exchange an old build moved to another position comes in
   assert.deepEqual(log.map((t) => t.content).sort(), ["1", "2", "3", "a", "b", "phone"]);
   // "b" is in the repo (at another position), so it isn't sent again.
   assert.deepEqual(GH.unsyncedTurns(env, log), []);
+});
+
+test("a turn's topics go up with it, on the message as the log keeps it", () => {
+  const h = history();
+  h[0]!.topics = ["beep / nested topics"];
+  assert.deepEqual(JSON.parse(GH.changedFiles(h, {}, new Set())[turnFile(hi)]!).turns[0].topics, ["beep / nested topics"]);
+  assert.equal(JSON.parse(GH.changedFiles(history(), {}, new Set())[turnFile(hi)]!).turns[0].topics, undefined);
+});
+
+test("other JSON files in the repo, like the note marks, go to their handlers on a pull", async () => {
+  const repo = repoWith({ "note-marks.json": { a: { removed: true, at: 1 } } });
+  const got: unknown[] = [];
+  assert.equal(await GH.pull(signedInEnv(repo.fetch), [], {}, () => true, undefined, { "note-marks.json": (json) => got.push(json) }), 0);
+  assert.deepEqual(got, [{ a: { removed: true, at: 1 } }]);
 });

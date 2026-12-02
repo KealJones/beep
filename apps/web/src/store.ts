@@ -5,7 +5,7 @@
 import { isDayId, isTurnId, legacyTurn, mergeTurns, migrateDays, orderLog, type LogTurn } from "@beep/core";
 
 type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;
-type OldTurn = { role: "user" | "assistant"; content: string };
+type OldTurn = { role: "user" | "assistant"; content: string; topics?: string[]; date?: string };
 type OldDay = { id: string; turns: OldTurn[] };
 
 /** Where the log is kept: IndexedDB in the page (files.ts), a Map in tests. */
@@ -111,7 +111,9 @@ export function migrateThreads(log: readonly LogTurn[], threads: ThreadLike[]) {
     const turns: LogTurn[] = [];
     t.turns.forEach((x, i) => {
       const prev = turns.at(-1);
-      const turn = "id" in x && isTurnId(x.id) ? x : legacyTurn(t.day, i, x.role, x.content, t.id);
+      // Dated by the turn's own day where an older build saved one (so its topics count from then), else the thread's.
+      const old = x as OldTurn;
+      const turn = "id" in x && isTurnId(x.id) ? x : legacyTurn(isDayId(old.date) ? old.date! : t.day, i, x.role, x.content, t.id, old.topics);
       if (turn.role === "assistant" && prev?.role === "user" && !turn.re) turn.re = prev.id;
       turns.push(turn);
     });
@@ -122,3 +124,18 @@ export function migrateThreads(log: readonly LogTurn[], threads: ThreadLike[]) {
 
 /** The keys a turn's things may sit under in IndexedDB: its ID, then its old key. */
 export const storeKeys = (t: LogTurn) => (t.legacy ? [t.id, t.legacy] : [t.id]);
+
+/** Open-loop taps ("keep it", "start fresh", "reopen") saved under old `<day>#<index>` keys, moved to turn IDs, in place. */
+export function rekeyLoopMarks(log: readonly LogTurn[], marks: { kept?: string[]; fresh?: string[]; reopened?: string[] }) {
+  const ids = legacyIds(log);
+  // A loop's key is `<turn>/<n>`; a reopen is `<loop key>@<turn it closed at>`.
+  const loop = (k: string) => {
+    const at = k.lastIndexOf("/");
+    return at > 0 ? (ids.get(k.slice(0, at)) ?? k.slice(0, at)) + k.slice(at) : k;
+  };
+  const swap = (k: string) => {
+    const at = k.indexOf("@");
+    return at < 0 ? loop(k) : `${loop(k.slice(0, at))}@${ids.get(k.slice(at + 1)) ?? k.slice(at + 1)}`;
+  };
+  for (const list of ["kept", "fresh", "reopened"] as const) if (marks[list]) marks[list] = [...new Set(marks[list]!.map(swap))];
+}

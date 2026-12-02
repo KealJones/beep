@@ -3,8 +3,8 @@
 // One commit per sync: each day as readable markdown, and each exchange as JSON with its exact packet.
 // No DOM here, so the test can run it in Node with a fake fetch.
 
-import { byDay, dayOf, isDayId, isTurnId, legacyTurn, mergeTurns, type CostCall, type LogTurn } from "@beep/core";
-import { trimSteps, type Step } from "./chat.ts";
+import { byDay, dayOf, isDayId, isTurnId, legacyTurn, mergeTurns, type CallGist, type CostCall, type LogTurn, type Task } from "@beep/core";
+import { replyText, rounds, trimSteps, type Step } from "./chat.ts";
 
 // shortcut: borrows Squiggle's relay and GitHub App (it already allows kealjones.com); give Beep its own
 // App and relay if it should show its own name on the GitHub sign-in page.
@@ -34,7 +34,7 @@ export interface Repo {
   branch: string;
 }
 /** The packet store as the page keeps it: one entry per message, keyed by its turn ID ("<day>#<index>" before the turn log). */
-export type Packets = Record<string, { text: string; tokens: number; prefetch?: Step[]; steps?: Step[]; model?: string; raw?: number; calls?: CostCall[]; context?: number }>;
+export type Packets = Record<string, { text: string; tokens: number; prefetch?: Step[]; steps?: Step[]; model?: string; raw?: number; calls?: CostCall[]; context?: number; log?: CallGist[]; task?: Task }>;
 
 /** The packet always opens with the history notice; a packet of that line alone found nothing. */
 import { packetEmpty } from "@beep/core";
@@ -284,6 +284,8 @@ export function changedFiles(log: readonly LogTurn[], packets: Packets, synced: 
       ...(p?.prefetch?.length ? { prefetch: full[`${t.id}:prefetch`] ?? p.prefetch } : {}),
       steps: full[t.id] ?? p?.steps ?? [],
       ...(p?.calls ? { calls: p.calls, context: p.context } : {}),
+      ...(p?.log?.length ? { log: p.log } : {}),
+      ...(p?.task ? { task: p.task } : {}),
     };
     files[turnPath(t)] = JSON.stringify(record, null, 2) + "\n";
   }
@@ -295,19 +297,26 @@ function dayMarkdown(day: string, turns: LogTurn[], packets: Packets): string {
     const ticks = "`".repeat(Math.max(3, ...[...text.matchAll(/`+/g)].map((m) => m[0].length + 1)));
     return `${ticks}text\n${text}\n${ticks}`;
   };
+  const calls = (steps: Step[]) => {
+    const text = steps.map((x) => (x.output === undefined ? callLine(x) : `${callLine(x)}\n${x.output}`)).join("\n\n");
+    out.push(`<details><summary>${steps.length} tool ${steps.length === 1 ? "call" : "calls"}</summary>`, "", fence(text), "", "</details>", "");
+  };
   const out = [`# ${day}`, ""];
   for (const t of turns) {
-    out.push(`**${t.role === "user" ? "You" : "Beep"}**`, "", t.content, "");
     const p = packets[t.role === "user" ? t.id : (t.re ?? "")];
+    // Like the chat: what Beep said between tool calls, each with the calls after it, then the reply.
+    const said = t.role === "assistant" && p?.steps?.some((x) => x.text) ? rounds(p.steps) : undefined;
+    for (const r of said ?? []) {
+      if (r.text) out.push("**Beep**", "", r.text, "");
+      calls(r.steps);
+    }
+    out.push(`**${t.role === "user" ? "You" : "Beep"}**`, "", said ? replyText(t.content, p!.steps!) : t.content, "");
     if (p && t.role === "user") {
       // The packet block, then each call made for the model before it saw the message, like the answer's tool calls.
       const calls = (p.prefetch ?? []).map((x) => `${x.tool} ${JSON.stringify(x.input ?? {})}\n${x.output ?? ""}`).join("\n\n");
       out.push(`<details><summary>${packetLabel(p)}${p.model ? ` · ${p.model}` : ""}</summary>`, "", fence(p.text), ...(calls ? ["", fence(calls)] : []), "", "</details>", "");
     }
-    if (p?.steps?.length && t.role === "assistant") {
-      const steps = p.steps.map((x) => (x.output === undefined ? callLine(x) : `${callLine(x)}\n${x.output}`)).join("\n\n");
-      out.push(`<details><summary>${p.steps.length} tool ${p.steps.length === 1 ? "call" : "calls"}</summary>`, "", fence(steps), "", "</details>", "");
-    }
+    if (p?.steps?.length && t.role === "assistant" && !said) calls(p.steps);
   }
   return out.join("\n");
 }
@@ -367,9 +376,9 @@ const PULLED_KEY = "beep:github-pulled";
 export const skipTurns = (env: Env, keys: string[]) => write(env, SKIP_KEY, [...new Set([...(read<string[]>(env, SKIP_KEY) ?? []), ...keys])]);
 
 /** What an exchange's file holds besides its turns. */
-interface Saved { model?: string; packet?: string; packetTokens?: number; rawTurns?: number; prefetch?: Step[]; steps?: Step[]; calls?: CostCall[]; context?: number }
+interface Saved { model?: string; packet?: string; packetTokens?: number; rawTurns?: number; prefetch?: Step[]; steps?: Step[]; calls?: CostCall[]; context?: number; log?: CallGist[]; task?: Task }
 /** A turn file from before the log: one day's exchange n, by position. */
-interface OldSaved extends Saved { day: string; turn: number; message: string; answer?: string }
+interface OldSaved extends Saved { day: string; turn: number; message: string; topics?: unknown[]; answer?: string }
 
 const isTurn = (t: unknown): t is LogTurn => {
   const x = t as LogTurn;
@@ -379,9 +388,10 @@ const isTurn = (t: unknown): t is LogTurn => {
 /**
  * Brings in turns saved from another browser (the phone, say), merging them into `log` and `packets` in place by ID: a
  * turn this browser already has is skipped, every other one is added. Returns how many turns came in. Call it before
- * `sync`. `keepFull` gets each pulled exchange's whole tool record; the packets keep trimmed copies.
+ * `sync`. `keepFull` gets each pulled exchange's whole tool record; the packets keep trimmed copies. `files` gets other
+ * JSON files the caller keeps in the repo (path → what to do with the parsed file), like the note marks.
  */
-export async function pull(env: Env, log: LogTurn[], packets: Packets, canMerge = () => true, keepFull?: (key: string, steps: Step[]) => void): Promise<number> {
+export async function pull(env: Env, log: LogTurn[], packets: Packets, canMerge = () => true, keepFull?: (key: string, steps: Step[]) => void, files: Record<string, (json: unknown) => void> = {}): Promise<number> {
   const repo = savedRepo(env);
   if (!repo) return 0;
   const base = `/repos/${repo.owner}/${repo.name}`;
@@ -394,6 +404,8 @@ export async function pull(env: Env, log: LogTurn[], packets: Packets, canMerge 
   }
   if (read<string>(env, PULLED_KEY) === head) return 0;
   const { tree } = await gh(env, `${base}/git/trees/${head}?recursive=1`);
+  const blobJson = async (sha: string) => JSON.parse(new TextDecoder().decode(Uint8Array.from(atob((await gh(env, `${base}/git/blobs/${sha}`)).content.replace(/\s/g, "")), (c) => c.charCodeAt(0))));
+  for (const f of tree as { path: string; sha: string; type: string }[]) if (f.type === "blob" && Object.hasOwn(files, f.path)) files[f.path]!(await blobJson(f.sha).catch(() => null));
   const skip = new Set(read<string[]>(env, SKIP_KEY) ?? []);
   // A deleted day's old-format folder is never fetched.
   const skipFolders = new Set([...skip].filter(isDayId).map((d) => `turns/${slug(d)}/`));
@@ -410,10 +422,10 @@ export async function pull(env: Env, log: LogTurn[], packets: Packets, canMerge 
   const fetched: unknown[] = [];
   // shortcut: one request per turn file, 20 at a time; a first pull of a long chat is hundreds of requests (GitHub allows 5,000 an hour).
   for (let i = 0; i < wanted.length; i += 20)
-    fetched.push(...(await Promise.all(wanted.slice(i, i + 20).map(async (f) => JSON.parse(new TextDecoder().decode(Uint8Array.from(atob((await gh(env, `${base}/git/blobs/${f.sha}`)).content.replace(/\s/g, "")), (c) => c.charCodeAt(0))))))));
+    fetched.push(...(await Promise.all(wanted.slice(i, i + 20).map((f) => blobJson(f.sha)))));
   // A turn started while this was fetching: merge next time, so nothing moves under it.
   if (!canMerge()) return 0;
-  const files: { turns: LogTurn[]; saved: Saved }[] = [];
+  const exchanges: { turns: LogTurn[]; saved: Saved }[] = [];
   for (const file of fetched) {
     let turns: LogTurn[];
     const saved = file as Saved & Partial<OldSaved> & { turns?: unknown[] };
@@ -424,23 +436,24 @@ export async function pull(env: Env, log: LogTurn[], packets: Packets, canMerge 
       // Mapped by the migration's rule, so it lands on the ID the browser that wrote it gave it. Undated days are refused.
       if (!isDayId(saved.day) || typeof saved.message !== "string" || skip.has(saved.day!)) continue;
       const i = (Number(saved.turn) - 1) * 2;
-      const message = legacyTurn(saved.day!, i, "user", saved.message);
+      const topics = Array.isArray(saved.topics) ? saved.topics.filter((x): x is string => typeof x === "string") : undefined;
+      const message = legacyTurn(saved.day!, i, "user", saved.message, saved.day, topics);
       turns = saved.answer === undefined ? [message] : [message, { ...legacyTurn(saved.day!, i + 1, "assistant", saved.answer), re: message.id }];
     }
     synced.add(turns[0]!.id); // The repo has it, so a sync never sends it again.
-    if (!skip.has(turns[0]!.id)) files.push({ turns, saved });
+    if (!skip.has(turns[0]!.id)) exchanges.push({ turns, saved });
   }
-  const { added, twins } = mergeTurns(log, files.flatMap((f) => f.turns));
+  const { added, twins } = mergeTurns(log, exchanges.flatMap((f) => f.turns));
   // An old exchange this browser already has at another position: the repo has that one too.
   for (const twin of twins.values()) synced.add(twin);
   const fresh = new Set(added.map((t) => t.id));
-  for (const { turns, saved } of files) {
+  for (const { turns, saved } of exchanges) {
     const id = turns[0]!.id;
     if (!fresh.has(id)) continue;
     if (saved.steps?.length) keepFull?.(id, saved.steps);
     if (saved.prefetch?.length) keepFull?.(`${id}:prefetch`, saved.prefetch);
     if (saved.packet !== undefined)
-      packets[id] ??= { text: saved.packet, tokens: saved.packetTokens ?? 0, model: saved.model, raw: saved.rawTurns, ...(saved.prefetch?.length ? { prefetch: trimSteps(saved.prefetch) } : {}), ...(saved.steps?.length ? { steps: trimSteps(saved.steps) } : {}), ...(saved.calls ? { calls: saved.calls, context: saved.context } : {}) };
+      packets[id] ??= { text: saved.packet, tokens: saved.packetTokens ?? 0, model: saved.model, raw: saved.rawTurns, ...(saved.prefetch?.length ? { prefetch: trimSteps(saved.prefetch) } : {}), ...(saved.steps?.length ? { steps: trimSteps(saved.steps) } : {}), ...(saved.calls ? { calls: saved.calls, context: saved.context } : {}), ...(saved.log?.length ? { log: saved.log } : {}), ...(saved.task ? { task: saved.task } : {}) };
   }
   write(env, SYNCED_KEY, [...synced]);
   write(env, PULLED_KEY, head);

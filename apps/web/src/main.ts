@@ -1,27 +1,43 @@
 // The page: a texting-style chat, a settings dialog, and a sidebar for topics and your data.
 
-import { byDay, compareCost, dayOf, MINUTE, priceOf, sessionsOf, type CostTurn, type LogTurn } from "@beep/core";
-import { dayLabel, MODELS, PROFILE, sendTurn, trimSteps, type Ask, type Attachment, type Step } from "./chat.ts";
+import { byDay, compareCost, dayOf, MINUTE, priceOf, searchResults, sessionsOf, topicTree, trackLoops, turnKeys, WELCOME, type CostTurn, type LogTurn, type LoopMarks, type LoopState, type TopicArea, type TopicMark, type TopicThread, type TurnRef } from "@beep/core";
+import { ATTACHED, dayLabel, MODELS, packetRecord, PROFILE, replyText, rounds, sendTurn, trimSteps, type Ask, type Attachment, type Step } from "./chat.ts";
+import { hostOf, presetById, PRESETS, profileOf, providerOf } from "./presets.ts";
+import { downloadLocal, hasWebGPU, localFile, localStatus, NO_WEBGPU, sizeOf } from "./local.ts";
 import * as Files from "./files.ts";
 import * as P from "./permissions.ts";
 import * as T from "./threads.ts";
-import { extractRules } from "@beep/core";
+import { extractRules, importHooks, isHook, jobHeadline, Jobs, removeHook, saidIn, type Hook, type Job } from "@beep/core";
 import * as Voice from "./voice.ts";
 import * as GH from "./github.ts";
 import * as Store from "./store.ts";
+import * as R from "./remembered.ts";
 import { clearFiles, FILES_KEY, homeFiles, replaceHome, warmShell } from "./tools.ts";
-import { dayName, topics } from "./topics.ts";
+import { badge, cleanTopics, dayName, digHits, lastSentAt, markSession, markThread, rememberWildcard, threadPage, topicSettings, visibleTopics, welcomeFor, welcomeHours } from "./topics.ts";
 import { loadEmbedder } from "./embedder.ts";
-import type { Embed } from "@beep/core";
+import * as Sounds from "./sounds.ts";
+import { renderMarkdown } from "./markdown.ts";
+import { embedModelOf, profileFor, PROFILES, type Embed } from "@beep/core";
+import { REAL_NODE_KEY, realNodeState, setRealNode, startIsolation } from "./isolation.ts";
+
+// Settings → Real Node: isolates the page (or undoes it) first, since that may mean a reload.
+const isolating = startIsolation();
 
 // The evals' embedding veto runs here too. Loading starts now; a send waits for it, and a failed load is retried next send.
-let embedReady: Promise<Embed | undefined> | null = null;
-const embedder = () =>
-  (embedReady ??= loadEmbedder(PROFILE).catch((err) => {
-    embedReady = null;
-    throw new Error(`Couldn't load the search model: ${err instanceof Error ? err.message : err}`);
-  }));
-embedder().catch(() => {});
+const embedReady = new Map<string, Promise<Embed | undefined>>();
+const embedder = () => {
+  const profile = currentProfile();
+  const name = embedModelOf(profile) ?? "";
+  let ready = embedReady.get(name);
+  if (!ready)
+    embedReady.set(name, (ready = loadEmbedder(profile).catch((err) => {
+      embedReady.delete(name);
+      throw new Error(`Couldn't load the search model: ${err instanceof Error ? err.message : err}`);
+    })));
+  return ready;
+};
+// The sidebar merges look-alike topic names with it once it's here, so opening the sidebar never waits.
+let embedLoaded: Embed | undefined;
 // The shell's code loads now, while this deploy's files are still there, not on the first bash call hours later.
 setTimeout(warmShell, 1500);
 
@@ -89,8 +105,12 @@ const logOpened = Store.openLog(Files.logDb, localStorage).then(({ log, ready, e
   chatLog.push(...log);
   logReady = ready;
   if (error) setStatus(error);
-  // Side threads saved before the turn log point at old keys and have turns without IDs.
+  // Side threads saved before the turn log point at old keys and have turns without IDs. Note and loop taps move to IDs too.
   Store.migrateThreads(chatLog, threads);
+  R.rekeyMarks(chatLog, noteMarks);
+  saveMarks();
+  Store.rekeyLoopMarks(chatLog, loopMarks);
+  localStorage.setItem("beep:loop-marks", JSON.stringify(loopMarks));
 }).catch((e) => setStatus(`Couldn't open the chat: ${e instanceof Error ? e.message : e}`));
 // Packets from before they moved to IndexedDB come from localStorage once; loadPackets merges them in and clears it.
 const packets: Packets = load("beep:packets", {});
@@ -108,17 +128,68 @@ const packetsLoaded = logOpened
     saveChat();
     renderLog();
   });
+// Background jobs: core's Jobs registry, its records in IndexedDB. Sends wait for the load, so no job starts before the
+// saved ones are in. A failed load never saves over the stored records: this page's jobs still run, but aren't saved or
+// synced, and ids carry on from the last one this browser gave out.
+const jobs = new Jobs([], jobChanged);
+jobs.lastId = Number(localStorage.getItem("beep:job-id")) || 0;
+let jobsReady = false;
+const jobsLoaded = logOpened
+  .then(() => Files.loadJobs<Job[]>())
+  .then(
+    (saved) => {
+      jobs.adopt(saved ?? []);
+      // Records placed after a message under its old "<day>#<index>" key move to its turn ID.
+      const ids = Store.legacyIds(chatLog);
+      for (const j of jobs.list) if (j.after) j.after = ids.get(j.after) ?? j.after;
+      jobsReady = true;
+    },
+    () => setStatus("Couldn't read background jobs from this browser's storage. New ones still run, but aren't saved until a reload can read the old ones."),
+  )
+  .finally(() => {
+    saveJobs();
+    placeJobs(); // Jobs a reload cut off get their record now.
+    renderJobs();
+    renderLog();
+  });
+function saveJobs() {
+  if (jobsReady) Files.saveJobs(jobs.list).catch(() => setStatus("Couldn't save background jobs to this browser's storage."));
+}
 const perms: P.Permissions = { ...P.DEFAULT_PERMISSIONS, ...load<Partial<P.Permissions>>("beep:permissions", {}) };
 // shortcut: undone rules live in this browser only; sync them with the chat if undo on one device should hold on all.
 const mutedRules: string[] = load("beep:muted-rules", []);
 const saveMuted = () => localStorage.setItem("beep:muted-rules", JSON.stringify(mutedRules));
+/** Remembered notes the user removed (or put back); synced to GitHub beside the chat (remembered.ts). */
+const noteMarks: R.NoteMarks = load("beep:note-marks", {});
+const saveMarks = () => localStorage.setItem("beep:note-marks", JSON.stringify(noteMarks));
+/** The remembered notes the packet gets: the main chat's and the side threads', minus the removed ones. */
+const keptNotes = () => R.rememberedNotes(chatLog, packets, threads, noteMarks);
+// shortcut: like undone rules, "keep it", "start fresh" and "reopen" taps live in this browser only.
+const loopMarks: Required<LoopMarks> = { kept: [], fresh: [], reopened: [], ...load<LoopMarks>("beep:loop-marks", {}) };
+/** Every offer's state, from core's trackLoops (side threads aren't part of it), for the sidebar and the chips under replies. */
+let loopState: LoopState[] = [];
+/** The turn ID of a loop's TurnRef, in the sessions loopState was walked on. */
+let loopTurn: (ref: TurnRef) => string = () => "";
+let loopsFor = "";
+/** Reruns the walk only when the chat or the taps changed since the last time. */
+const refreshLoops = () => {
+  const key = `${chatLog.length}|${chatLog.at(-1)?.id}|${JSON.stringify(loopMarks)}`;
+  if (key === loopsFor) return;
+  const sessions = sessionsOf(chatLog);
+  loopState = trackLoops(sessions, undefined, undefined, loopMarks).loops;
+  loopTurn = turnKeys(sessions);
+  loopsFor = key;
+};
+// shortcut: like undone rules, topics marked done or reopened in the sidebar live in this browser only.
+let topicMarks: TopicMark[] = load("beep:topic-marks", []);
 const savePerms = () => localStorage.setItem("beep:permissions", JSON.stringify(perms));
+/** Hooks made from the user's rules (add_hook), kept with the chat: here, in the export, and in the GitHub repo as hooks.json. */
+const hooks: Hook[] = load<unknown[]>("beep:hooks", []).filter(isHook);
+const saveHooks = () => localStorage.setItem("beep:hooks", JSON.stringify(hooks));
 const spendLog: P.Spend[] = load<P.Spend[]>("beep:spend", []).filter((s) => Date.now() - s.at < 3_600_000);
 const spend = { log: spendLog, record: (s: P.Spend) => (spendLog.push(s), localStorage.setItem("beep:spend", JSON.stringify(spendLog)), renderSpent()) };
 /** Attached files not in the GitHub repo yet, path → base64. shortcut: kept for this page only; a reload before a save leaves them out of the repo (they stay in this browser). */
 const unsavedFiles: Record<string, string> = {};
-/** The marker a saved turn carries for its files (see attachedNote). */
-const ATTACHED = /\n\n\[Attached: [^\]]*\]$/;
 /** The first of `keys` IndexedDB has something under: a turn's things sit under its ID, or its old key from before the turn log. */
 async function loadFirst<T>(load: (key: string) => Promise<T | undefined>, keys: string[]): Promise<T | undefined> {
   for (const k of keys) {
@@ -130,21 +201,158 @@ async function loadFirst<T>(load: (key: string) => Promise<T | undefined>, keys:
 
 // ---------- Settings ----------
 
-keyInput.value = localStorage.getItem("beep:key") ?? "";
-keyInput.addEventListener("input", () => localStorage.setItem("beep:key", keyInput.value.trim()));
-for (const m of MODELS) modelSelect.add(new Option(m, m));
-modelSelect.value = localStorage.getItem("beep:model") ?? MODELS[0]!;
-modelSelect.addEventListener("change", () => localStorage.setItem("beep:model", modelSelect.value));
+// Provider, key, base URL and model. Each provider keeps its own key, URL and model in this browser; Claude's keep their old names.
+const providerSelect = $<HTMLSelectElement>("provider");
+const baseInput = $<HTMLInputElement>("base-url");
+const modelName = $<HTMLInputElement>("model-name");
+const profileSelect = $<HTMLSelectElement>("profile");
 const rawSelect = $<HTMLSelectElement>("raw-turns");
-for (let n = 0; n <= PROFILE.rawTurns; n++) rawSelect.append(new Option(n === PROFILE.rawTurns ? `${n} (default)` : String(n), String(n)));
-rawSelect.value = localStorage.getItem("beep:raw-turns") ?? String(PROFILE.rawTurns);
+for (const p of PRESETS) providerSelect.add(new Option(p.name, p.id));
+providerSelect.value = presetById(localStorage.getItem("beep:provider")).id;
+const preset = () => presetById(providerSelect.value);
+const slot = (what: "key" | "model" | "base") => (preset().id === "anthropic" ? `beep:${what}` : `beep:${what}:${preset().id}`);
+const modelValue = () => (preset().models.length ? modelSelect.value : modelName.value.trim());
+const currentProfile = () => profileOf(profileSelect.value, modelValue());
+/** What the model call needs, as sendTurn takes it. */
+const connection = () => ({ apiKey: keyInput.value.trim(), model: modelValue(), provider: providerOf(preset(), keyInput.value.trim(), baseInput.value.trim(), modelValue(), currentProfile().name), profile: currentProfile() });
+/** Whether the on-device model's file is all in this browser; undefined until checked (a send then says if it isn't). */
+let localReady: boolean | undefined;
+/** What's still missing before a message can go, or "" when nothing is. */
+const missing = () =>
+  preset().kind === "local"
+    ? !hasWebGPU() ? NO_WEBGPU : localReady === false ? `Download ${localFile(modelValue()).name} in Settings first.` : ""
+    : !keyInput.value.trim() ? `Add your ${preset().keyLabel} in Settings first.` : preset().kind === "openai" && !hostOf(baseInput.value.trim()) ? "Add the provider's base URL in Settings first." : !modelValue() ? "Add a model in Settings first." : "";
+
+function showProvider() {
+  const p = preset();
+  keyInput.value = localStorage.getItem(slot("key")) ?? "";
+  keyInput.placeholder = p.keyPlaceholder;
+  $("key-label").textContent = p.keyLabel;
+  baseInput.value = localStorage.getItem(slot("base")) ?? p.baseUrl;
+  baseInput.placeholder = p.id === "cloudflare" ? "https://<relay>.workers.dev/client/v4/accounts/<account id>/ai/v1" : "https://example.com/v1";
+  $("base-row").hidden = p.kind !== "openai";
+  $("key-field").hidden = $("key-hint").hidden = p.kind === "local";
+  $("local-row").hidden = p.kind !== "local";
+  const note = $("provider-note");
+  note.replaceChildren(p.note);
+  const link = (href: string, text: string) => Object.assign(document.createElement("a"), { href, target: "_blank", rel: "noopener", textContent: text });
+  if (p.setupUrl) note.append(" ", link(p.setupUrl, "Set up the relay"), ".");
+  if (p.keyUrl) note.append(" ", link(p.keyUrl, "Get a key"), ".");
+  const saved = localStorage.getItem(slot("model"));
+  modelSelect.replaceChildren(...p.models.map((m) => new Option(m, m)));
+  modelSelect.value = saved && p.models.includes(saved) ? saved : (p.models[0] ?? "");
+  modelName.value = saved ?? "";
+  modelSelect.hidden = !p.models.length;
+  modelName.hidden = !!p.models.length;
+  showKeyHint();
+  showProfile();
+  if (p.kind === "local") void showLocal();
+}
+/** The on-device model's download: its size before anything downloads, a button, and progress. */
+const localButton = $<HTMLButtonElement>("local-download");
+const localProgress = $<HTMLProgressElement>("local-progress");
+let downloading = false;
+async function showLocal() {
+  const m = localFile(modelValue());
+  const status = $("local-status");
+  localButton.hidden = true;
+  if (!hasWebGPU()) return void status.replaceChildren(NO_WEBGPU);
+  if (downloading) return;
+  status.textContent = "Checking this browser for the model…";
+  const have = await localStatus(m).catch(() => null);
+  if (downloading) return;
+  localReady = have?.complete;
+  if (have?.complete) return void (status.textContent = `${m.name} is downloaded. It loads onto the GPU with your first message, which takes a few seconds.`);
+  status.textContent = `${m.name} is a ${sizeOf(m.bytes)} download, once; it stays in this browser.${have?.stored ? ` ${sizeOf(have.stored)} is already here, so it picks up from there.` : ""}${have ? "" : " (Couldn't check this browser's storage.)"}`;
+  localButton.textContent = have?.stored ? "Finish download" : `Download ${sizeOf(m.bytes)}`;
+  localButton.hidden = false;
+}
+localButton.addEventListener("click", async () => {
+  const m = localFile(modelValue());
+  downloading = true;
+  localButton.hidden = true;
+  localProgress.hidden = false;
+  try {
+    await downloadLocal(m, (done, total) => {
+      localProgress.value = done / total;
+      $("local-status").textContent = `Downloading ${m.name}: ${sizeOf(done)} of ${sizeOf(total)}. Keep this page open.`;
+    });
+    downloading = false;
+  } catch (err) {
+    downloading = false;
+    localProgress.hidden = true;
+    await showLocal();
+    $("local-status").textContent = `The download stopped: ${err instanceof Error ? err.message : err}. ${$("local-status").textContent}`;
+    return;
+  }
+  localProgress.hidden = true;
+  await showLocal();
+});
+const showKeyHint = () => {
+  const host = preset().kind === "anthropic" ? "api.anthropic.com" : hostOf(baseInput.value.trim());
+  $("key-hint").textContent = `Stays in this browser and goes only to ${host || "the base URL above"}.`;
+};
+/** The profile picker, with what Auto means for this model, and the raw-turn choices up to the profile's default. */
+function showProfile() {
+  const choice = localStorage.getItem("beep:profile") ?? "auto";
+  profileSelect.replaceChildren(
+    new Option(`Auto (${profileFor(modelValue()).name === "claude" ? "long" : "small"} for this model)`, "auto"),
+    new Option("Long (claude)", PROFILES.claude.name),
+    new Option("Small (small-local, about 3K tokens)", PROFILES.smallLocal.name),
+  );
+  profileSelect.value = choice;
+  const top = currentProfile().rawTurns;
+  const saved = Number(localStorage.getItem("beep:raw-turns") ?? top);
+  rawSelect.replaceChildren(...Array.from({ length: top + 1 }, (_, n) => new Option(n === top ? `${n} (default)` : String(n), String(n))));
+  rawSelect.value = String(saved <= top ? saved : top);
+  // Loading starts as soon as the profile is known (#27); the sidebar's topic merging (#28) uses it once it's here.
+  embedder().then((e) => {
+    embedLoaded = e;
+    if (app.classList.contains("side-open")) renderSidebar();
+  }, () => {});
+}
+providerSelect.addEventListener("change", () => (localStorage.setItem("beep:provider", providerSelect.value), showProvider()));
+keyInput.addEventListener("input", () => localStorage.setItem(slot("key"), keyInput.value.trim()));
+baseInput.addEventListener("input", () => (localStorage.setItem(slot("base"), baseInput.value.trim()), showKeyHint()));
+modelSelect.addEventListener("change", () => (localStorage.setItem(slot("model"), modelSelect.value), showProfile()));
+modelName.addEventListener("change", () => (localStorage.setItem(slot("model"), modelName.value.trim()), showProfile()));
+// A new profile starts from its own raw-turn default.
+profileSelect.addEventListener("change", () => (localStorage.setItem("beep:profile", profileSelect.value), localStorage.removeItem("beep:raw-turns"), showProfile()));
 rawSelect.addEventListener("change", () => localStorage.setItem("beep:raw-turns", rawSelect.value));
+// The reviewer gate: off unless turned on here, since it costs extra calls.
+const reviewSelect = $<HTMLSelectElement>("review");
+reviewSelect.append(new Option("Off", ""), new Option("On", "on"));
+reviewSelect.value = localStorage.getItem("beep:review") ?? "";
+reviewSelect.addEventListener("change", () => localStorage.setItem("beep:review", reviewSelect.value));
+
+// When topics go quiet and get archived (core's topicTree), counted in days since a topic last came up.
+for (const [id, days, fallback] of [["topic-quiet", [3, 7, 14], topicSettings(localStorage).quietDays], ["topic-archive", [14, 30, 60, 90], topicSettings(localStorage).archiveDays]] as const) {
+  const sel = $<HTMLSelectElement>(id);
+  for (const n of new Set([...days, fallback])) sel.append(new Option(`${n} days`, String(n)));
+  sel.value = String(fallback);
+  sel.addEventListener("change", () => {
+    localStorage.setItem(`beep:${id}`, sel.value);
+    if (app.classList.contains("side-open")) renderSidebar();
+  });
+}
+
+// The welcome back: hours since the last message before the next one gets a catch-up note (core's welcomeBack).
+{
+  const sel = $<HTMLSelectElement>("welcome-hours");
+  const saved = welcomeHours(localStorage);
+  for (const n of new Set([4, WELCOME.gapHours, 12, 24, saved])) if (n) sel.append(new Option(`${n} hours${n === WELCOME.gapHours ? " (default)" : ""}`, String(n)));
+  sel.append(new Option("Never", "0"));
+  sel.value = String(saved);
+  sel.addEventListener("change", () => localStorage.setItem("beep:welcome-hours", sel.value));
+}
+
+showProvider();
 
 // Permissions: a preset, per-tool and per-site overrides, and the hourly spending cap.
 const RULES: Record<P.Rule, string> = { allow: "Allow", ask: "Ask", deny: "Block" };
-const ruleSelect = (value: string, withDefault: boolean) => {
+const ruleSelect = (value: string, withDefault: boolean, defaultLabel = "Like the preset") => {
   const sel = document.createElement("select");
-  if (withDefault) sel.add(new Option("Like the preset", ""));
+  if (withDefault) sel.add(new Option(defaultLabel, ""));
   for (const [v, label] of Object.entries(RULES)) sel.add(new Option(label, v));
   sel.value = value;
   return sel;
@@ -167,7 +375,7 @@ function renderSpent() {
 function renderRules() {
   $("tool-rules").replaceChildren(...Object.entries(P.TOOL_NAMES).map(([tool, name]) => {
     const row = el("label", "rule-row");
-    const sel = ruleSelect(perms.tools[tool] ?? "", true);
+    const sel = ruleSelect(perms.tools[tool] ?? "", true, P.READS_HISTORY.includes(tool) ? "Like Search past chats" : undefined);
     sel.addEventListener("change", () => {
       if (sel.value) perms.tools[tool] = sel.value as P.Rule;
       else delete perms.tools[tool];
@@ -208,6 +416,21 @@ $("site-add").addEventListener("click", () => {
   renderRules();
 });
 
+/** "Always allow": saves the rule, so it's not asked again. A GitHub write remembers only its own grant (one repo + branch or action). */
+/** "Always allow": saves the rule (core's shared remember, #19) and says what it now allows. */
+function remember(ask: Ask): string {
+  const what = P.remember(perms, ask);
+  savePerms();
+  renderRules();
+  return what;
+}
+/** An ask's Allow, Always allow (unless it asks every time) and Don't. */
+const askButtons = (ask: Ask, choose: (ok: boolean, always?: boolean) => void) => [
+  action("Allow", () => choose(true), true),
+  ...(ask.fresh ? [] : [action(ask.site ? `Always allow ${ask.site}` : "Always allow", () => choose(true, true))]),
+  action("Don't", () => choose(false)),
+];
+
 /** Shows an ask as a card in a chat log and waits for a tap. "Always" saves the rule, so it's not asked again. A cancelled turn counts as "Don't". */
 const approver = (where: HTMLElement, signal?: AbortSignal) => (ask: Ask) =>
   new Promise<boolean>((resolve) => {
@@ -217,21 +440,12 @@ const approver = (where: HTMLElement, signal?: AbortSignal) => (ask: Ask) =>
     if (ask.detail) card.append(el("pre", "", ask.detail));
     const acts = el("div", "acts");
     const choose = (ok: boolean, always = false) => {
-      if (always) {
-        // A GitHub write remembers only its own grant (one repo + branch or action), never the whole rule.
-        if (ask.grant) perms.grants = [...new Set([...(perms.grants ?? []), ask.grant])];
-        else if (ask.site) perms.sites[ask.site] = "allow";
-        else perms.tools[ask.tool] = "allow";
-        savePerms();
-        renderRules();
-      }
-      acts.replaceWith(el("div", "done", ok ? (always ? `Allowed, and won't ask again for ${ask.grant ?? ask.site ?? P.TOOL_NAMES[ask.tool] ?? ask.tool}.` : "Allowed.") : "Not allowed."));
+      const what = always ? remember(ask) : "";
+      acts.replaceWith(el("div", "done", ok ? (always ? `Allowed, and won't ask again for ${what}.` : "Allowed.") : "Not allowed."));
       resolve(ok);
     };
-    const yes = action("Allow", () => choose(true), true);
-    acts.append(yes);
-    if (!ask.fresh) acts.append(action(ask.site ? `Always allow ${ask.site}` : "Always allow", () => choose(true, true)));
-    acts.append(action("Don't", () => choose(false)));
+    const [yes, ...rest] = askButtons(ask, choose);
+    acts.append(yes!, ...rest);
     card.append(acts);
     row.append(card);
     where.append(row);
@@ -245,6 +459,22 @@ $("show-key").addEventListener("click", (e) => {
   (e.currentTarget as HTMLElement).textContent = show ? "Hide" : "Show";
   (e.currentTarget as HTMLElement).setAttribute("aria-pressed", String(show));
 });
+// Real Node: the checkbox saves at once; the page follows after a reload.
+const realNodeBox = $<HTMLInputElement>("real-node");
+const realNodeReload = $<HTMLButtonElement>("real-node-reload");
+const showRealNode = () => {
+  $("real-node-state").textContent = realNodeState();
+  // Shown when the page doesn't match the setting yet.
+  realNodeReload.hidden = realNodeBox.checked === Boolean(globalThis.crossOriginIsolated);
+};
+realNodeBox.checked = localStorage.getItem(REAL_NODE_KEY) === "on";
+realNodeBox.addEventListener("change", () => {
+  setRealNode(realNodeBox.checked);
+  showRealNode();
+});
+realNodeReload.addEventListener("click", () => location.reload());
+void isolating.then(showRealNode);
+
 $("open-settings").addEventListener("click", () => settings.showModal());
 settings.addEventListener("close", () => {
   keyInput.type = "password";
@@ -449,7 +679,7 @@ function signOut() {
 
 // One sync at a time; each one sends whatever is new by then.
 // Waits for the saved packets, so a startup pull or sync never works from a half-loaded set.
-let ghQueue: Promise<unknown> = packetsLoaded; // which waits for the log
+let ghQueue: Promise<unknown> = Promise.all([packetsLoaded, jobsLoaded]); // which wait for the log
 /** Threads with each turn's whole tool records in place of the trimmed copies they keep here. */
 async function withFullSteps(list: T.Thread[]): Promise<T.Thread[]> {
   return Promise.all(
@@ -474,13 +704,30 @@ function saveToGitHub(loud = false) {
       // Side threads go up whole as one file whenever they've changed since the last save.
       // Changes are spotted on the trimmed copy kept here; what goes up carries the whole tool records.
       const threadsJson = JSON.stringify(threads, null, 2);
+      const hooksJson = JSON.stringify(hooks, null, 2);
+      if (hooksJson !== (localStorage.getItem("beep:hooks-saved") ?? "[]")) sending["hooks.json"] = Files.toBase64(new TextEncoder().encode(hooksJson + "\n"));
       if (threads.length && threadsJson !== localStorage.getItem("beep:threads-saved")) sending["threads.json"] = Files.toBase64(new TextEncoder().encode(JSON.stringify(await withFullSteps(threads), null, 2) + "\n"));
-      // Turns saved from another browser come in first, so this save never writes over them.
-      if (!replying() && (await GH.pull(ghEnv, chatLog, packets, () => !replying(), (k, s) => void Files.saveSteps(k, s).catch(() => {})))) {
+      // Background jobs' records go up the same way, whole, as one file.
+      const jobsJson = JSON.stringify(jobs.list, null, 2);
+      const jobsMark = hash(jobsJson); // A hash, not the list: localStorage has no room for a second copy.
+      if (jobsReady && jobs.list.length && jobsMark !== localStorage.getItem("beep:jobs-saved")) sending["jobs.json"] = Files.toBase64(new TextEncoder().encode(jobsJson + "\n"));
+      // Turns saved from another browser come in first, so this save never writes over them. Note marks merge too.
+      const marksBefore = JSON.stringify(noteMarks);
+      const pulling = !replying();
+      const pulled = pulling && (await GH.pull(ghEnv, chatLog, packets, () => !replying(), (k, s) => void Files.saveSteps(k, s).catch(() => {}), { [R.MARKS_FILE]: (json) => R.mergeMarks(noteMarks, json as R.NoteMarks) }));
+      // Marks another device saved under old "<day>#<index>" keys move to turn IDs.
+      R.rekeyMarks(chatLog, noteMarks);
+      const marksJson = JSON.stringify(noteMarks);
+      if (marksJson !== marksBefore) saveMarks();
+      if (pulled || marksJson !== marksBefore) {
         saveChat();
         renderLog();
         renderSidebar();
       }
+      // The marks go up whole once they've changed, and only after a pull merged in another device's; a skipped pull
+      // leaves them for the next save.
+      const marksOut = R.marksUpload(noteMarks, localStorage.getItem("beep:note-marks-saved"), pulling);
+      if (marksOut) sending[R.MARKS_FILE] = Files.toBase64(new TextEncoder().encode(JSON.stringify(noteMarks, null, 2) + "\n"));
       const full: Record<string, Step[]> = {};
       for (const t of GH.unsyncedTurns(ghEnv, chatLog)) {
         for (const suffix of ["", ":prefetch"]) {
@@ -491,6 +738,9 @@ function saveToGitHub(loud = false) {
       await GH.sync(ghEnv, chatLog, packets, new Date(), sending, full);
       for (const k of Object.keys(sending)) delete unsavedFiles[k];
       if (sending["threads.json"]) localStorage.setItem("beep:threads-saved", threadsJson);
+      if (marksOut) localStorage.setItem("beep:note-marks-saved", marksOut);
+      if (sending["hooks.json"]) localStorage.setItem("beep:hooks-saved", hooksJson);
+      if (sending["jobs.json"]) localStorage.setItem("beep:jobs-saved", jobsMark);
       ghSaved = new Date();
       renderGitHub();
     } catch (err) {
@@ -516,9 +766,9 @@ $("open-side").addEventListener("click", () => setSidebar(!app.classList.contain
 $("close-side").addEventListener("click", () => setSidebar(false));
 scrim.addEventListener("click", () => setSidebar(false));
 
-for (const tab of ["topics", "data"]) {
+for (const tab of ["topics", "loops", "data"]) {
   $(`tab-${tab}`).addEventListener("click", () => {
-    for (const t of ["topics", "data"]) {
+    for (const t of ["topics", "loops", "data"]) {
       $(`tab-${t}`).setAttribute("aria-selected", String(t === tab));
       $(`panel-${t}`).hidden = t !== tab;
     }
@@ -526,20 +776,31 @@ for (const tab of ["topics", "data"]) {
 }
 
 function renderSidebar() {
-  // Topics
-  const chips = $("topics");
-  const found = topics(sessionsOf(chatLog));
-  chips.replaceChildren(...found.map(({ word, count }) => {
-    const b = btn("", word);
-    b.append(el("span", "", String(count)));
-    b.addEventListener("click", () => {
-      search.value = word;
-      renderResults();
-    });
-    return b;
-  }));
-  if (!found.length) chips.append(el("p", "hint", "Topics show up here once you've chatted a bit."));
+  renderTopics();
   renderResults();
+  renderLoops();
+
+  // Remembered notes, newest first: each opens the message it came from, and the bin removes it.
+  const notes = keptNotes().reverse();
+  $("notes").replaceChildren(...notes.map((n) => {
+    const li = el("li");
+    const go = btn("go", `${n.topic}: ${n.value}`);
+    go.append(el("small", "", ` · ${n.date ?? ""}`));
+    // A side thread's note opens its thread, since its turns have no row in the main chat.
+    const thread = n.thread && threads.find((t) => t.id === n.thread);
+    go.addEventListener("click", () => {
+      if (!thread) return jumpTo(n.id);
+      if (narrow.matches) setSidebar(false);
+      showThread(thread);
+    });
+    const del = btn("icon");
+    del.setAttribute("aria-label", `Remove the note ${n.topic}`);
+    del.innerHTML = BIN;
+    del.addEventListener("click", () => markNote(n.key, true));
+    li.append(go, del);
+    return li;
+  }));
+  if (!notes.length) $("notes").append(el("li", "hint", "When you ask Beep to remember something, it shows up here."));
 
   // Data
   // shortcut: counts the log and the shell's saved files, not packets or the shell's clones in IndexedDB; add navigator.storage.estimate() if that matters.
@@ -555,7 +816,7 @@ function renderSidebar() {
     go.addEventListener("click", () => jumpTo(turns[0]!.id));
     const del = btn("icon");
     del.setAttribute("aria-label", `Delete ${dayName(day)}`);
-    del.innerHTML = `<svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>`;
+    del.innerHTML = BIN;
     del.addEventListener("click", () => {
       if (!confirm(`Delete everything from ${dayName(day)}? This can't be undone.`)) return;
       forget(turns);
@@ -575,6 +836,187 @@ function forget(turns: LogTurn[]) {
   GH.skipTurns(ghEnv, [...gone, ...turns.filter((t) => t.legacy).map(dayOf)]);
   chatLog.splice(0, chatLog.length, ...chatLog.filter((t) => !gone.has(t.id)));
   for (const t of turns) delete packets[t.id];
+}
+
+const BIN = `<svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>`;
+
+/** Removes a remembered note from later packets, or puts it back, everywhere it shows. */
+function markNote(key: string, removed: boolean) {
+  noteMarks[key] = { removed, at: Date.now() };
+  saveMarks();
+  for (const chip of document.querySelectorAll<HTMLElement>(".note-chip")) if (chip.dataset.note === key) chip.dispatchEvent(new Event("redraw"));
+  renderSidebar();
+  saveToGitHub();
+}
+
+/** Open loops, newest first; archived, taken-up and turned-down ones only behind the toggle, each with a way back. */
+function renderLoops() {
+  refreshLoops();
+  const row = (l: LoopState) => {
+    const li = el("li");
+    const go = btn("go", l.text);
+    const said = l.mentions.length ? ` · brought up ${l.mentions.length === 1 ? "once" : "twice"}` : "";
+    const state = l.status === "taken" ? " · taken up" : l.status === "declined" ? " · turned down" : l.status === "archived" && l.fresh ? " · starting fresh" : "";
+    go.append(el("small", "", ` · ${l.date ? dayName(l.date) : "earlier"}${said}${state}`));
+    go.addEventListener("click", () => jumpTo(loopTurn(l.from)));
+    li.append(go);
+    if (l.status === "archived") {
+      // Bringing it back also ends "start fresh": only archived offers are kept out of the packet.
+      const back = btn("replies", l.fresh ? "Bring back, stop starting fresh" : "Bring back");
+      back.addEventListener("click", () => toggleMark("kept", l.key));
+      li.append(back);
+    } else if (l.closedAt && l.status !== "open") {
+      const reopen = btn("replies", "Reopen");
+      reopen.addEventListener("click", () => toggleMark("reopened", `${l.key}@${loopTurn(l.closedAt!)}`));
+      li.append(reopen);
+    }
+    return li;
+  };
+  const open = loopState.filter((l) => l.status === "open").reverse();
+  const archived = loopState.filter((l) => l.status !== "open").reverse();
+  $("loops").replaceChildren(...open.map(row));
+  if (!open.length) $("loops").append(el("p", "hint", "Offers you haven't answered yet show up here."));
+  $("archived-count").textContent = String(archived.length);
+  $("archived").hidden = !$<HTMLInputElement>("show-archived-loops").checked;
+  $("archived").replaceChildren(...archived.map(row));
+}
+$("show-archived-loops").addEventListener("change", renderLoops);
+
+/** Flips a "keep it", "start fresh" or "reopen" tap, which the next packet and the sidebar go by. */
+function toggleMark(list: "kept" | "fresh" | "reopened", key: string) {
+  const i = loopMarks[list].indexOf(key);
+  if (i >= 0) loopMarks[list].splice(i, 1);
+  else loopMarks[list].push(key);
+  localStorage.setItem("beep:loop-marks", JSON.stringify(loopMarks));
+  refreshLoops();
+  if (app.classList.contains("side-open")) renderLoops();
+}
+
+/** A tap under a reply that brought a loop back: "keep it" on a last call, "start fresh" on a recap of an archived one. */
+function loopChip(l: LoopState, list: "kept" | "fresh") {
+  const chip = btn("replies");
+  const what = l.text.length > 48 ? `${l.text.slice(0, 47).trimEnd()}…` : l.text;
+  const show = () =>
+    (chip.textContent = list === "kept" ? (loopMarks.kept.includes(l.key) ? `Kept: ${what} · Undo` : `Keep it: ${what}`) : loopMarks.fresh.includes(l.key) ? `Starting fresh on: ${what} · Undo` : `Start fresh on: ${what}`);
+  chip.addEventListener("click", () => {
+    toggleMark(list, l.key);
+    show();
+  });
+  show();
+  return chip;
+}
+
+// Topics: areas with their threads nested under them, newest first, each with its state. Archived ones show only with
+// the toggle on. Tapping a thread opens its status page and tapping an area lists its threads with their status lines;
+// Done archives a thread at once, Reopen makes it active again.
+$("show-archived").addEventListener("change", () => renderTopics());
+/** The status page open in the sidebar, by area and thread id; null for the tree. */
+let topicPage: { area: string; thread?: string } | null = null;
+const openPage = (page: typeof topicPage) => {
+  topicPage = page;
+  renderTopics();
+};
+const topicSessions = () => [...sessionsOf(chatLog), ...T.threadSessions(threads)];
+const currentTree = (sessions = topicSessions()) => topicTree(sessions, { embed: embedLoaded, marks: topicMarks, now: Date.now(), settings: topicSettings(localStorage) });
+
+function renderTopics() {
+  const box = $("topics");
+  const pageBox = $("topic-page");
+  const showArchived = $<HTMLInputElement>("show-archived");
+  const sessions = topicSessions();
+  const tree = currentTree(sessions);
+  const area = topicPage && tree.areas.find((a) => a.id === topicPage!.area);
+  const thread = area && topicPage?.thread !== undefined ? area.threads.find((t) => t.id === topicPage!.thread) : undefined;
+  if (area && (topicPage?.thread === undefined || thread)) {
+    box.hidden = true;
+    pageBox.hidden = false;
+    pageBox.replaceChildren(...(thread ? threadPageNodes(area, thread, sessions) : areaPageNodes(area, showArchived.checked)));
+    return;
+  }
+  topicPage = null;
+  box.hidden = false;
+  pageBox.hidden = true;
+  const shown = visibleTopics(tree, showArchived.checked);
+  box.replaceChildren(...shown.map(({ area, threads: list }) => {
+    const div = el("div", "area");
+    const head = el("div", "area-head");
+    const open = btn("", area.name);
+    open.addEventListener("click", () => openPage({ area: area.id }));
+    head.append(open, el("span", `badge ${area.state}`, area.state));
+    const ul = el("ul");
+    for (const t of list) ul.append(threadRow(area, t, false));
+    div.append(head, ul);
+    return div;
+  }));
+  if (!shown.length) box.append(el("p", "hint", tree.areas.length ? "Nothing active. Show archived to see older topics." : "Topics show up here once you've chatted a bit."));
+}
+
+/** A thread in a list: its name (opens its status page), its status line when asked, its badge, and Done or Reopen. */
+function threadRow(area: TopicArea, t: TopicThread, withStatus: boolean) {
+  const li = el("li");
+  const name = btn("name", t.name);
+  name.append(el("small", "", String(t.turns.length)));
+  if (withStatus) name.append(el("span", "status", t.status ?? "No status yet"));
+  name.addEventListener("click", () => openPage({ area: area.id, thread: t.id }));
+  const mark = btn("mark", t.done ? "Reopen" : "Done");
+  mark.setAttribute("aria-label", `${t.done ? "Reopen" : "Mark done"}: ${area.name} / ${t.name}`);
+  mark.addEventListener("click", () => {
+    const now = new Date();
+    topicMarks = markThread(topicMarks, area, t, !t.done, now.getTime(), markSession(sessionsOf(chatLog), now));
+    localStorage.setItem("beep:topic-marks", JSON.stringify(topicMarks));
+    renderTopics();
+  });
+  li.append(name, el("span", `badge ${badge(t)}`, badge(t)), mark);
+  return li;
+}
+
+const backButton = (text: string, to: typeof topicPage) => {
+  const b = btn("back", `← ${text}`);
+  b.addEventListener("click", () => openPage(to));
+  return b;
+};
+
+/** A list of tappable lines, each jumping to the turn it came from. */
+function jumpList(items: { key: string; day?: string; text: string }[], empty: string) {
+  const list = el("ol", "results");
+  if (!items.length) list.append(el("li", "hint", empty));
+  for (const item of items) {
+    const b = btn();
+    if (item.day) b.append(el("small", "", item.day));
+    b.append(el("span", "", item.text));
+    b.addEventListener("click", () => jumpAny(item.key));
+    const li = el("li");
+    li.append(b);
+    list.append(li);
+  }
+  return list;
+}
+
+function areaPageNodes(area: TopicArea, showArchived: boolean): Node[] {
+  const head = el("h3", "", area.name);
+  head.append(" ", el("span", `badge ${area.state}`, area.state));
+  const ul = el("ul");
+  for (const t of area.threads.filter((t) => showArchived || t.state !== "archived")) ul.append(threadRow(area, t, true));
+  const hidden = showArchived ? 0 : area.threads.filter((t) => t.state === "archived").length;
+  return [backButton("Topics", null), head, ul, ...(hidden ? [el("p", "hint", `${hidden} archived. Show archived to see ${hidden === 1 ? "it" : "them"}.`)] : [])];
+}
+
+function threadPageNodes(area: TopicArea, thread: TopicThread, sessions: ReturnType<typeof topicSessions>): Node[] {
+  const page = threadPage(area, thread, sessions);
+  const head = el("h3", "", page.title);
+  head.append(" ", el("span", `badge ${badge(thread)}`, badge(thread)));
+  const left = page.leftOff;
+  return [
+    backButton(area.name, { area: area.id }),
+    head,
+    el("p", "now", page.status ?? "No status yet. The next reply on this thread writes one."),
+    el("h4", "", "Where you left off"),
+    jumpList(left ? [{ key: left.key, day: left.day, text: `You: ${left.you}${left.reply ? `\nBeep: ${left.reply}` : ""}` }] : [], "Nothing yet."),
+    el("h4", "", "Unsettled"),
+    jumpList(page.unsettled, "Nothing open."),
+    el("h4", "", "Status lines"),
+    jumpList(page.timeline, "None yet."),
+  ];
 }
 
 /** Beep's real bill since the meter started, next to a classic chat that resends everything, at both cache lifetimes. */
@@ -612,31 +1054,52 @@ const stat = (value: string | number, label: string) => {
   return d;
 };
 
+// Dig mode: core's searchResults, the search the packet and search_history run, over everything (side threads and
+// archived topics included), with more hits than the tool returns.
+const DIG_RESULTS = 20;
+$("dig").addEventListener("click", () => {
+  const box = $("dig-box");
+  box.hidden = !box.hidden;
+  $("dig").setAttribute("aria-expanded", String(!box.hidden));
+  if (box.hidden) search.value = "";
+  else search.focus();
+  renderResults();
+});
+
 function renderResults() {
-  const q = search.value.trim().toLowerCase();
+  const q = search.value.trim();
   const list = $("results");
   list.replaceChildren();
   if (!q) return;
-  const hits: { key: string; day: string; text: string }[] = [];
-  for (const t of chatLog) if (t.content.toLowerCase().includes(q)) hits.push({ key: t.id, day: `${dayName(dayOf(t))} · ${t.role === "user" ? "you" : "Beep"}`, text: t.content });
-  if (!hits.length) list.append(el("li", "hint", "Nothing yet."));
-  for (const h of hits.slice(-30).reverse()) {
-    const b = btn();
-    b.append(el("small", "", h.day), snippet(h.text, q));
-    b.addEventListener("click", () => jumpTo(h.key));
+  const sessions = topicSessions();
+  const hits = digHits(searchResults(sessions, q, { ...PROFILE, searchResults: DIG_RESULTS }, embedLoaded), q, currentTree(sessions), sessions);
+  if (!hits.length) list.append(el("li", "hint", "Nothing found."));
+  for (const h of hits) {
+    const b = btn(h.weak ? "weak" : "");
+    b.append(el("small", "", [h.day, ...h.threads].join(" · ")));
+    const text = el("span", "", h.snippet.before);
+    if (h.snippet.match) text.append(el("mark", "", h.snippet.match), h.snippet.after);
+    b.append(text);
+    b.addEventListener("click", () => jumpAny(h.key));
     const li = el("li");
     li.append(b);
     list.append(li);
   }
 }
-search.addEventListener("input", renderResults);
+let digTimer: ReturnType<typeof setTimeout> | undefined;
+search.addEventListener("input", () => {
+  clearTimeout(digTimer);
+  digTimer = setTimeout(renderResults, 200);
+});
 
-function snippet(text: string, q: string) {
-  const at = text.toLowerCase().indexOf(q);
-  const start = Math.max(0, at - 40);
-  const span = el("span", "", (start ? "…" : "") + text.slice(start, at));
-  span.append(el("mark", "", text.slice(at, at + q.length)), text.slice(at + q.length, at + q.length + 60) + (at + q.length + 60 < text.length ? "…" : ""));
-  return span;
+/** Jumps to a turn: in the main chat, or opens the side thread it's in. */
+function jumpAny(key: string) {
+  // Keys are turn IDs; a key in "<session id>#<index>" form is a turn without one (a side thread's wrap-up line).
+  const sessionId = key.slice(0, key.lastIndexOf("#"));
+  const side = threads.find((t) => t.turns.some((x) => x.id === key) || T.threadSessionId(t) === sessionId);
+  if (!side) return jumpTo(key);
+  if (narrow.matches) setSidebar(false);
+  showThread(side);
 }
 
 function jumpTo(key: string) {
@@ -650,7 +1113,7 @@ function jumpTo(key: string) {
 
 $("export").addEventListener("click", async () => {
   const files = await homeFiles().catch(() => ({}));
-  const blob = new Blob([JSON.stringify({ log: chatLog, packets, files }, null, 2)], { type: "application/json" });
+  const blob = new Blob([JSON.stringify({ log: chatLog, packets, files, noteMarks, hooks }, null, 2)], { type: "application/json" });
   const a = el("a") as HTMLAnchorElement;
   a.href = URL.createObjectURL(blob);
   a.download = `beep-${new Date().toISOString().slice(0, 10)}.json`;
@@ -666,15 +1129,26 @@ $<HTMLInputElement>("import").addEventListener("change", async (e) => {
   try {
     const data = JSON.parse(await file.text());
     // Only the shapes the chat reads get in (a log, or an export from before it); anything else is refused.
+    if (data && typeof data === "object" && Array.isArray(data.history)) cleanTopics(data.history);
     const imported = Store.asLog(data ?? {});
     if (!imported) throw new Error("That file isn't a Beep export (or it has a day without a date).");
-    if (chatLog.length && !confirm("Replace the chat in this browser with the imported one?")) return;
+    cleanTopics([{ id: "", turns: imported }]); // a log's topics too, so bad data can't reach topicTree
+    // Its hooks come in turned off, and the prompt says how many, so none starts running unnoticed.
+    const incoming = importHooks(data.hooks, sessionsOf(imported));
+    const note = incoming.length ? ` It brings ${incoming.length} ${incoming.length === 1 ? "hook" : "hooks"} from your rules, turned off: turn each on under its message.` : "";
+    if ((chatLog.length || incoming.length) && !confirm(`${chatLog.length ? "Replace the chat in this browser with the imported one?" : "Import this chat?"}${note}`)) return;
     chatLog.splice(0, chatLog.length, ...imported);
     for (const k of Object.keys(packets)) delete packets[k];
     Object.assign(packets, typeof data.packets === "object" && data.packets ? data.packets : {});
     Store.rekey(chatLog, packets);
+    for (const k of Object.keys(noteMarks)) delete noteMarks[k];
+    R.mergeMarks(noteMarks, typeof data.noteMarks === "object" && data.noteMarks ? data.noteMarks : {});
+    R.rekeyMarks(chatLog, noteMarks);
+    saveMarks();
     const files = data.files && typeof data.files === "object" ? Object.entries(data.files).filter(([p, c]) => p.startsWith("/home/") && typeof c === "string") : [];
     await replaceHome(Object.fromEntries(files) as Record<string, string>);
+    hooks.splice(0, hooks.length, ...incoming);
+    saveHooks();
     saveChat();
     saveToGitHub();
     renderLog();
@@ -688,9 +1162,14 @@ $("clear").addEventListener("click", async () => {
   if (!confirm("Delete the whole chat and its files (and the shell's git clones) from this browser? This can't be undone. Export first if you want a copy.")) return;
   await logOpened;
   forget([...chatLog]);
+  jobs.clear();
+  saveJobs();
+  renderJobs();
   localStorage.removeItem(FILES_KEY);
   await clearFiles().catch((e) => alert(`The shell's files couldn't be deleted: ${e?.message ?? e}`));
   for (const k of Object.keys(packets)) delete packets[k];
+  hooks.length = 0;
+  saveHooks();
   saveChat();
   renderLog();
   renderSidebar();
@@ -707,15 +1186,19 @@ function el(tag: string, className = "", text = "") {
 
 const btn = (className = "", text = "") => Object.assign(el("button", className, text), { type: "button" }) as HTMLButtonElement;
 
-/** Plain text with **bold** and `code`, built as DOM so nothing in a message can inject markup. */
+/** Message markdown as DOM. markdown.ts keeps raw HTML off, so nothing in a message can inject markup. */
 function richText(text: string) {
-  const frag = document.createDocumentFragment();
-  for (const part of text.split(/(\*\*[^*\n]+\*\*|`[^`\n]+`)/)) {
-    if (part.startsWith("**") && part.endsWith("**") && part.length > 4) frag.append(el("strong", "", part.slice(2, -2)));
-    else if (part.startsWith("`") && part.endsWith("`") && part.length > 2) frag.append(el("code", "", part.slice(1, -1)));
-    else if (part) frag.append(part);
-  }
-  return frag;
+  const template = document.createElement("template");
+  template.innerHTML = renderMarkdown(text);
+  return template.content;
+}
+
+/** A sent message waiting on its reply, rendered like the saved bubble it turns into. */
+function pendingBubble(message: string) {
+  const bubble = el("div", "bubble last");
+  if (message) bubble.append(richText(message));
+  else bubble.textContent = "(attached)";
+  return bubble;
 }
 
 let lastDay = "";
@@ -732,13 +1215,17 @@ function addTurn(turn: LogTurn, animate: boolean) {
   }
   // Consecutive bubbles from one side group like a text thread: only the last keeps its tail.
   if (lastRow?.classList.contains(role)) lastRow.querySelector(".bubble")?.classList.remove("last");
+  const packet = packets[role === "user" ? turn.id : (turn.re ?? "")];
+  // What the model said between tool calls comes first, a bubble each with the calls after it, then the reply.
+  const steps = role === "assistant" ? packet?.steps : undefined;
+  const said = steps?.some((s) => s.text) ? rounds(steps) : undefined;
+  for (const r of said ?? []) log.append(roundRow(r).row);
   const row = el("div", `row ${role}`);
   row.dataset.key = turn.id;
   const bubble = el("div", `bubble last${animate ? "" : " still"}`);
-  bubble.append(richText(content.replace(ATTACHED, "")));
+  bubble.append(richText((said ? replyText(content, steps!) : content).replace(ATTACHED, "")));
   row.append(bubble);
   if (ATTACHED.test(content)) showSavedFiles(row, Store.storeKeys(turn));
-  const packet = packets[role === "user" ? turn.id : (turn.re ?? "")];
   if (packet && role === "user") {
     const empty = "Nothing older matched, so no packet went to the model, only this session's latest turns and your message.";
     const parts = peek(`<path d="M21 16V8l-9-5-9 5v8l9 5 9-5zM3.3 7L12 12l8.7-5M12 22V12"/>`, GH.packetLabel(packet), packet.text || (packet.prefetch?.length ? "" : empty));
@@ -751,9 +1238,18 @@ function addTurn(turn: LogTurn, animate: boolean) {
       row.append(chip, ...(packet.text ? [box] : []), calls);
     } else row.append(...parts);
   }
-  if (packet?.steps?.length && role === "assistant") row.append(...toolCalls(packet.steps).parts);
+  if (steps?.length && !said) row.append(...toolCalls(steps).parts);
+  // Only the note's key matters for its chip, so its place in a session is left out.
+  if (role === "assistant") for (const n of R.notesFromSteps(steps, turn.re ?? "", "", 0, "")) row.append(noteChip(n));
   // A rule the packet will pin from now on says so under the message, with undo, so a stray "always" can't stick unseen.
   if (role === "user") for (const rule of extractRules(content)) row.append(ruleChip(rule));
+  if (role === "user") row.append(...hookChips(content));
+  if (role === "assistant")
+    for (const l of loopState) {
+      const here = (at: TurnRef) => loopTurn(at) === turn.id;
+      if (l.mentions.some((m) => m.lastCall && here(m.at))) row.append(loopChip(l, "kept"));
+      if (l.circled.some(here)) row.append(loopChip(l, "fresh"));
+    }
   const branches = threads.filter((t) => t.parent === row.dataset.key && t.turns.length);
   for (const t of branches) {
     const chip = btn("replies", `${t.turns.length / 2} ${t.turns.length === 2 ? "reply" : "replies"} · ${t.title}`);
@@ -766,6 +1262,21 @@ function addTurn(turn: LogTurn, animate: boolean) {
     log.append(recordCard(t));
     lastRow = null;
   }
+  for (const j of jobs.list.filter((j) => j.after === row.dataset.key)) {
+    log.append(jobCard(j));
+    lastRow = null;
+  }
+}
+
+/** "Remembered “topic: value” · Remove" under the reply that saved it, so a note never sticks unseen. */
+function noteChip(n: R.SavedNote) {
+  const chip = btn("replies note-chip");
+  chip.dataset.note = n.key;
+  const show = () => (chip.textContent = noteMarks[n.key]?.removed ? `Removed “${n.topic}: ${n.value}” from notes · Put it back` : `Remembered “${n.topic}: ${n.value}” · Remove`);
+  chip.addEventListener("click", () => markNote(n.key, !noteMarks[n.key]?.removed));
+  chip.addEventListener("redraw", show);
+  show();
+  return chip;
 }
 
 function ruleChip(rule: string) {
@@ -780,6 +1291,26 @@ function ruleChip(rule: string) {
   });
   show();
   return chip;
+}
+
+/** The hooks made from a rule in this message: what each runs, one tap to turn it off (or back on), one to remove it. */
+function hookChips(content: string) {
+  return hooks.filter((h) => saidIn(h.rule, content)).map((h) => {
+    const wrap = el("div", "hook");
+    const toggle = btn("replies");
+    const remove = btn("replies", "Remove");
+    const show = () => (toggle.textContent = `${h.off ? "Hook off" : "Hook"}: ${h.when} ${h.match}, runs ${h.run}${h.scope === "everywhere" ? "" : ` in ${h.scope}`} · ${h.off ? "Turn on" : "Turn off"}`);
+    const changed = () => (saveHooks(), saveToGitHub());
+    toggle.addEventListener("click", () => ((h.off ? delete h.off : (h.off = true)), changed(), show()));
+    remove.addEventListener("click", () => {
+      removeHook(hooks, h);
+      changed();
+      wrap.remove();
+    });
+    show();
+    wrap.append(toggle, remove);
+    return wrap;
+  });
 }
 
 /** The part of a call's input its one-line label leaves out: a long command or code, whole. */
@@ -831,6 +1362,47 @@ function toolCalls(steps: readonly Step[]) {
   return { parts: [chip, list], update };
 }
 
+/** One thing the model said between tool calls, as its own bubble, with the chip for the calls after it. */
+function roundRow(r: { text?: string; steps: readonly Step[] }, animate = false) {
+  const row = el("div", "row assistant");
+  if (r.text) {
+    const bubble = el("div", `bubble${animate ? "" : " still"}`);
+    bubble.append(richText(r.text));
+    row.append(bubble);
+  }
+  const calls = toolCalls(r.steps);
+  row.append(...calls.parts);
+  return { row, update: calls.update };
+}
+
+/**
+ * A running turn's tool calls, under `anchor` (the typing bubble) like a finished reply's. Once the model says
+ * something between calls, each thing it says shows above as its own bubble with the calls after it, as the finished
+ * turn will show them.
+ */
+function liveTurn(anchor: HTMLElement) {
+  const lead = toolCalls([]);
+  anchor.append(...lead.parts);
+  const shown: { row: HTMLElement; update: (steps: readonly Step[]) => void }[] = [];
+  const update = (steps: readonly Step[]) => {
+    const groups = rounds(steps);
+    groups.forEach((g, i) => {
+      if (groups.length === 1 && !g.text) return lead.update(g.steps);
+      if (!shown[i]) {
+        // The calls made before it said anything move up into their own row, above its first bubble.
+        if (!g.text) {
+          const row = el("div", "row assistant");
+          row.append(...lead.parts);
+          shown[i] = { row, update: lead.update };
+        } else shown[i] = roundRow(g, true);
+        anchor.before(shown[i]!.row);
+      }
+      shown[i]!.update(g.steps);
+    });
+  };
+  return { update, remove: () => shown.forEach((s) => s.row.remove()) };
+}
+
 /** A small chip under a bubble that opens a monospace box. */
 function peek(icon: string, label: string, text: string) {
   const chip = btn("packet-chip");
@@ -856,7 +1428,10 @@ function renderLog() {
     empty.append(el("div", "avatar", "B"), el("h1", "", "One chat, forever"), el("p", "", "Text like you would a friend. Every reply gets a fresh packet of what matters from everything you've said, and you can peek at it under each message."));
     log.append(empty);
   }
+  refreshLoops();
   for (const t of chatLog) addTurn(t, false);
+  // Jobs that ended during the reply still on its way: at the bottom until that reply is saved.
+  for (const j of jobs.list.filter((j) => j.status !== "running" && !j.after)) log.append(jobCard(j));
   log.scrollTop = log.scrollHeight;
 }
 
@@ -890,6 +1465,106 @@ const sync = () => {
   input.style.height = "auto";
   input.style.height = `${input.scrollHeight}px`;
 };
+
+// ---------- Background jobs ----------
+
+/** A short fingerprint of a text (FNV-1a), to tell whether it changed since the last save. */
+const hash = (text: string) => {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
+  return (h >>> 0).toString(36) + text.length.toString(36);
+};
+const latestKey = () => {
+  return chatLog.at(-1)?.id;
+};
+/** Ended jobs with no place yet show after the latest message, and move there for good. */
+function placeJobs() {
+  const key = latestKey();
+  for (const j of jobs.list) {
+    if (j.status === "running" || j.after || !key) continue;
+    j.after = key;
+    log.querySelector(`[data-job="${j.id}"]`)?.remove();
+    log.append(jobCard(j));
+  }
+}
+
+/** A job started, ended or was stopped. Its record is posted where it came from; the model sees it with the next message. */
+function jobChanged(job: Job) {
+  if (job.status === "running") localStorage.setItem("beep:job-id", job.id);
+  else {
+    if (job.thread) job.threadAt = threads.find((t) => t.id === job.thread)?.turns.length ?? 0;
+    // During a reply the record waits at the bottom, and takes its place once that reply is saved.
+    if (replying()) log.append(jobCard(job));
+    else placeJobs();
+    if (job.thread && openThread?.id === job.thread) threadLog.append(jobCard(job)), (threadLog.scrollTop = threadLog.scrollHeight);
+    log.scrollTop = log.scrollHeight;
+    saveToGitHub();
+  }
+  saveJobs();
+  renderJobs();
+}
+
+/** A finished job's record: what ran, how it ended, and its output behind a tap. */
+function jobCard(job: Job) {
+  const card = el("details", "record job");
+  card.dataset.job = job.id;
+  const summary = el("summary");
+  const thread = job.thread && threads.find((t) => t.id === job.thread);
+  summary.append(el("b", "", jobHeadline(job) + (thread ? ` · side thread “${thread.title}”` : "")), el("code", "", `$ ${job.command}`));
+  card.classList.toggle("error", job.status !== "done");
+  card.append(summary, el("pre", "", job.output?.trim() || "(no output)"));
+  return card;
+}
+
+/**
+ * A job's ask (a GitHub write from its command) waits here, not in a chat log, since a redraw of the log or a switch of
+ * side thread would take a card there away. It shows on the job's row until answered, or until the job stops or times out.
+ */
+const jobAsks = new Map<string, { ask: Ask; answer: (ok: boolean, always?: boolean) => void }>();
+function approveJob(jobId: string, ask: Ask, signal: AbortSignal) {
+  return new Promise<boolean>((resolve) => {
+    if (signal.aborted) return resolve(false);
+    const answer = (ok: boolean, always = false) => {
+      if (!jobAsks.has(jobId)) return;
+      jobAsks.delete(jobId);
+      signal.removeEventListener("abort", no);
+      if (ok && always) remember(ask);
+      resolve(ok);
+      renderJobs();
+    };
+    const no = () => answer(false);
+    signal.addEventListener("abort", no, { once: true });
+    jobAsks.set(jobId, { ask, answer });
+    renderJobs();
+  });
+}
+
+/** The running jobs over each composer, each with a stop button and any ask it's waiting on. */
+function renderJobs() {
+  const running = jobs.running();
+  for (const box of [$("jobs"), $("thread-jobs")]) {
+    box.hidden = !running.length;
+    box.replaceChildren(
+      ...running.map((j) => {
+        const row = el("div", "job");
+        const stop = action("Stop", () => jobs.stop(j.id));
+        stop.setAttribute("aria-label", `Stop job ${j.id}`);
+        row.append(el("span", "spinner"), el("code", "", `Job ${j.id}: $ ${j.command}`), stop);
+        const pending = jobAsks.get(j.id);
+        if (!pending) return row;
+        const card = el("div", "approval");
+        card.append(el("b", "", `Job ${j.id}: ${pending.ask.label}`));
+        if (pending.ask.detail) card.append(el("pre", "", pending.ask.detail));
+        const acts = el("div", "acts");
+        acts.append(...askButtons(pending.ask, pending.answer));
+        card.append(acts);
+        const wrap = el("div", "job-ask");
+        wrap.append(row, card);
+        return wrap;
+      }),
+    );
+  }
+}
 
 /**
  * Sends run one after another, so the box never blocks: a message sent during a reply shows right away and goes out
@@ -932,29 +1607,49 @@ form.addEventListener("submit", (event) => {
 async function ask(message: string, voice = false, signal?: AbortSignal): Promise<string | null> {
   const files = voice ? [] : mainFiles.files.slice();
   if (!message && !files.length) return null;
-  const apiKey = keyInput.value.trim();
-  if (!apiKey) {
-    setStatus("Add your Anthropic API key in Settings first.");
+  if (missing()) {
+    setStatus(missing());
     settings.showModal();
     return null;
   }
+  Sounds.beepIfNew(() => JSON.stringify([chatLog, message]));
+  const conn = connection();
   setStatus("");
   if (!voice) input.value = "";
   sync();
   // The message shows right away like a sent text; it's only saved once the reply is back.
   if (!voice) mainFiles.clear();
   const pending = el("div", "row user pending");
-  pending.append(el("div", "bubble last", message || "(attached)"));
+  pending.append(pendingBubble(message));
   if (files.length) pending.append(fileStrip(files));
   log.querySelector(".empty")?.remove();
   log.append(pending);
   log.scrollTop = log.scrollHeight;
   // A cancelled turn (a call heard more words before the reply came) leaves no bubble; the call sends it again whole.
   signal?.addEventListener("abort", () => pending.remove(), { once: true });
-  return mainLane.run(() => reply(message, files, voice, apiKey, pending, signal));
+  return awakeWhile(() => mainLane.run(() => reply(message, files, voice, conn, pending, signal)));
 }
 
-async function reply(message: string, files: Attachment[], voice: boolean, apiKey: string, pending: HTMLElement, signal?: AbortSignal): Promise<string | null> {
+/** Keeps the screen on from send until the reply is back (or fails), so the phone doesn't sleep while waiting. */
+async function awakeWhile<R>(work: () => Promise<R>): Promise<R> {
+  const done = new AbortController();
+  Voice.keepAwake(done.signal);
+  try {
+    return await work();
+  } finally {
+    done.abort();
+  }
+}
+
+/** The welcome back's settings for this message: the gap setting, when the last message went out, and last time's wildcard. */
+async function welcomeOptions() {
+  const gapHours = welcomeHours(localStorage);
+  if (!gapHours) return undefined;
+  await packetsLoaded; // the last message's time is in the saved packets, and in last-sent since side threads count too
+  return welcomeFor(gapHours, lastSentAt(localStorage, packets), localStorage.getItem("beep:welcome-wildcard"));
+}
+
+async function reply(message: string, files: Attachment[], voice: boolean, conn: ReturnType<typeof connection>, pending: HTMLElement, signal?: AbortSignal): Promise<string | null> {
   await logOpened;
   if (signal?.aborted) return null;
   if (mainLane.state.failed) {
@@ -967,41 +1662,58 @@ async function reply(message: string, files: Attachment[], voice: boolean, apiKe
   // A reply that just landed goes above this message, which waited below it.
   log.append(pending);
   showTyping(true);
+  // Tool calls show live under the typing bubble, counting up as each starts, and what it says between them shows
+  // above as bubbles; the header just says typing.
+  const live = liveTurn(log.querySelector<HTMLElement>(".typing-row")!);
   try {
-    // Tool calls show live under the typing bubble, counting up as each starts; the header just says typing.
-    const live = toolCalls([]);
-    log.querySelector(".typing-row")?.append(...live.parts);
     const onStep = (steps: readonly Step[]) => {
       const pinned = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
       live.update(steps);
       if (pinned) log.scrollTop = log.scrollHeight;
     };
-    const model = modelSelect.value;
+    const model = conn.model;
     const today = dayLabel(new Date());
+    await jobsLoaded;
+    // The last reply's calls and any plan it left waiting, so "continue" picks up instead of starting over.
+    const lastAsked = chatLog.findLast((t) => t.role === "user");
+    const before = lastAsked ? packets[lastAsked.id] : undefined;
     const result = await sendTurn(chatLog, message, {
-      apiKey, model, voice, rawTurns: Number(rawSelect.value), onStep, embed: await embedder(),
+      ...conn, voice, rawTurns: Number(rawSelect.value), onStep, embed: await embedder(), review: reviewSelect.value === "on",
+      lastCalls: before?.log, lastTask: before?.task,
       permissions: perms, approve: approver(log, signal), spend,
       extraSessions: T.threadSessions(threads), note: T.threadsNote(threads, today),
-      attachments: files, mutedRules, signal,
+      attachments: files, mutedRules, notes: keptNotes(), loops: loopMarks, signal, hooks, saveHooks, jobs, approveJob,
+      topicMarks, topicSettings: topicSettings(localStorage), welcome: await welcomeOptions(),
     });
+    saveJobs(); // The results it carried are marked seen now.
+    // So the next welcome back brings a different older thread, or the same one again after one without.
+    rememberWildcard(localStorage, result.welcome);
+    localStorage.setItem("beep:last-sent", String(Date.now()));
     const id = result.message.id;
     if (files.length) await keepFiles(result.message, files);
     // Whole tool records go to IndexedDB (and from there to GitHub); this browser's packets keep trimmed copies.
     if (result.steps.length) await Files.saveSteps(id, result.steps).catch(() => {});
     if (result.prefetch.length) await Files.saveSteps(`${id}:prefetch`, result.prefetch).catch(() => {});
-    packets[id] = { text: result.packet, tokens: result.packetTokens, model, raw: result.rawTurns, ...(result.prefetch.length ? { prefetch: trimSteps(result.prefetch) } : {}), ...(result.steps.length ? { steps: trimSteps(result.steps) } : {}), calls: result.calls, context: result.context };
+    packets[id] = packetRecord(result, model);
     saveChat();
     if (!voice) saveToGitHub(); // A call saves once the reply has been spoken.
     pending.remove();
+    live.remove();
     showTyping(false);
+    refreshLoops();
     addTurn(result.message, false);
     addTurn(result.reply, true);
+    placeJobs();
+    saveJobs();
     log.scrollTop = log.scrollHeight;
     if (app.classList.contains("side-open")) renderSidebar();
-    return result.answer;
+    // A call reads the reply aloud, not what was said between tool calls.
+    return replyText(result.answer, result.steps);
   } catch (err) {
     pending.remove();
+    live.remove();
     showTyping(false);
+    placeJobs();
     if (signal?.aborted) return null;
     // Put the message and its files back so nothing is lost.
     mainLane.state.failed = true;
@@ -1119,9 +1831,13 @@ function showThread(t: T.Thread) {
   threadPresence.textContent = t.wrap ? "wrapped up" : t.title || "off one message";
   threadLog.replaceChildren();
   const parent = el("div", "parent");
-  parent.append(el("b", "", t.parentRole === "user" ? "You said" : "Beep said"), t.parentText);
+  const quote = el("div", "quote");
+  quote.append(richText(t.parentText));
+  parent.append(el("b", "", t.parentRole === "user" ? "You said" : "Beep said"), quote);
   threadLog.append(parent);
-  t.turns.forEach((turn, i) => addThreadTurn(t, i, false));
+  const records = (n: number) => jobs.list.filter((j) => j.thread === t.id && j.status !== "running" && j.threadAt === n).map(jobCard);
+  threadLog.append(...records(0));
+  t.turns.forEach((turn, i) => (addThreadTurn(t, i, false), threadLog.append(...records(i + 1))));
   if (t.wrap) threadLog.append(recordCard(t, false));
   threadLog.scrollTop = threadLog.scrollHeight;
   threadSync();
@@ -1130,13 +1846,17 @@ function showThread(t: T.Thread) {
 
 function addThreadTurn(t: T.Thread, i: number, animate: boolean) {
   const turn = t.turns[i]!;
+  const steps = turn.re ? t.steps?.[turn.re] : undefined;
+  const said = steps?.some((s) => s.text) ? rounds(steps) : undefined;
+  for (const r of said ?? []) threadLog.append(roundRow(r).row);
   const row = el("div", `row ${turn.role}`);
   const bubble = el("div", `bubble last${animate ? "" : " still"}`);
-  bubble.append(richText(turn.content.replace(ATTACHED, "")));
+  bubble.append(richText((said ? replyText(turn.content, steps!) : turn.content).replace(ATTACHED, "")));
   row.append(bubble);
   if (ATTACHED.test(turn.content)) showSavedFiles(row, Store.storeKeys(turn));
-  const steps = turn.re ? t.steps?.[turn.re] : undefined;
-  if (steps?.length) row.append(...toolCalls(steps).parts);
+  if (steps?.length && !said) row.append(...toolCalls(steps).parts);
+  for (const n of R.notesFromSteps(steps, turn.re ?? "", T.threadSessionId(t), i - 1, t.day)) row.append(noteChip(n));
+  if (turn.role === "user") row.append(...hookChips(turn.content));
   threadLog.append(row);
 }
 
@@ -1152,23 +1872,23 @@ threadForm.addEventListener("submit", async (event) => {
   const message = threadInput.value.trim();
   const files = threadFiles.files.slice();
   if (!t || (!message && !files.length)) return;
-  const apiKey = keyInput.value.trim();
-  if (!apiKey) return settings.showModal();
+  if (missing()) return settings.showModal();
+  const conn = connection();
   threadBusy = true;
   threadStatus.textContent = "";
   threadInput.value = "";
   threadFiles.clear();
   threadSync();
   const pending = el("div", "row user pending");
-  pending.append(el("div", "bubble last", message || "(attached)"));
+  pending.append(pendingBubble(message));
   if (files.length) pending.append(fileStrip(files));
   threadLog.append(pending);
   threadLog.scrollTop = threadLog.scrollHeight;
-  await threadLane.run(() => threadReply(t, message, files, apiKey, pending));
+  await awakeWhile(() => threadLane.run(() => threadReply(t, message, files, conn, pending)));
 });
 
 const threadLane = lane();
-async function threadReply(t: T.Thread, message: string, files: Attachment[], apiKey: string, pending: HTMLElement) {
+async function threadReply(t: T.Thread, message: string, files: Attachment[], conn: ReturnType<typeof connection>, pending: HTMLElement) {
   await logOpened;
   const shown = () => openThread === t;
   if (threadLane.state.failed) {
@@ -1176,17 +1896,23 @@ async function threadReply(t: T.Thread, message: string, files: Attachment[], ap
     if (shown()) putBack(threadInput, message), threadFiles.restore([...threadFiles.files, ...files]);
     return;
   }
-  // Tool calls show live under the message while Beep works, the same list the finished reply keeps.
-  const live = toolCalls([]);
+  // Tool calls show live under the message while Beep works, the same list and bubbles the finished reply keeps.
   const liveRow = el("div", "row assistant");
-  liveRow.append(...live.parts);
+  const live = liveTurn(liveRow);
   if (shown()) threadLog.append(pending, liveRow), (threadPresence.textContent = "typing…");
   try {
     const wasWrapped = !!t.wrap;
+    await jobsLoaded;
+    const began = Date.now();
     const { steps, message: sent } = await T.sendThreadTurn(t, chatLog, threads, message, {
-      apiKey, model: modelSelect.value, permissions: perms, approve: approver(threadLog), spend, attachments: files, mutedRules, embed: await embedder(),
-      onStep: (steps) => live.update(steps),
+      ...conn, permissions: perms, approve: approver(threadLog), spend, attachments: files, mutedRules, notes: keptNotes(), loops: loopMarks, embed: await embedder(), review: reviewSelect.value === "on", hooks, saveHooks,
+      topicMarks, topicSettings: topicSettings(localStorage),
+      onStep: (steps) => live.update(steps), jobs, approveJob,
     });
+    localStorage.setItem("beep:last-sent", String(Date.now())); // a side thread counts as talking, for the welcome back
+    // Jobs that ended while this reply was on its way show after it.
+    for (const j of jobs.list) if (j.thread === t.id && j.ended && j.ended >= began) j.threadAt = t.turns.length;
+    saveJobs();
     if (steps.length) await Files.saveSteps(sent.id, steps).catch(() => {});
     if (!threads.includes(t)) threads.push(t);
     if (files.length) {
@@ -1195,18 +1921,21 @@ async function threadReply(t: T.Thread, message: string, files: Attachment[], ap
     }
     saveThreads();
     pending.remove();
+    live.remove();
     liveRow.remove();
     // The person may have opened another thread while this one waited; its log isn't on screen then.
     if (shown() && wasWrapped) showThread(t);
     else if (shown()) {
       addThreadTurn(t, t.turns.length - 2, false);
       addThreadTurn(t, t.turns.length - 1, true);
+      for (const j of jobs.list.filter((j) => j.thread === t.id && j.threadAt === t.turns.length)) threadLog.querySelector(`[data-job="${j.id}"]`)?.remove(), threadLog.append(jobCard(j));
     }
     if (shown()) (threadPresence.textContent = t.title), (threadLog.scrollTop = threadLog.scrollHeight);
     renderLog();
   } catch (err) {
     threadLane.state.failed = true;
     pending.remove();
+    live.remove();
     liveRow.remove();
     if (shown()) {
       putBack(threadInput, message);
@@ -1223,14 +1952,13 @@ async function threadReply(t: T.Thread, message: string, files: Attachment[], ap
 threadWrap.addEventListener("click", async () => {
   const t = openThread;
   if (!t?.turns.length || threadBusy) return;
-  const apiKey = keyInput.value.trim();
-  if (!apiKey) return settings.showModal();
+  if (missing()) return settings.showModal();
   threadBusy = true;
   threadSync();
   threadPresence.textContent = "wrapping up…";
   try {
     const after = chatLog.at(-1)?.id ?? t.parent;
-    await T.wrapUp(t, after, { apiKey, model: modelSelect.value, permissions: perms, spend });
+    await T.wrapUp(t, after, { ...connection(), permissions: perms, spend });
     saveThreads();
     renderLog();
     showThread(t);
@@ -1266,6 +1994,7 @@ function choice(id: string, options: Record<string, string>, fallback: string) {
 const voiceSelect = choice("voice", Voice.VOICES, "af_heart");
 const speedSelect = choice("speed", { "0.85": "Slower", "1": "Normal", "1.2": "Faster", "1.4": "Fastest" }, "1");
 const pauseSelect = choice("pause", { "0.6": "Shorter", "1": "Normal", "1.6": "Longer" }, "1");
+choice("sounds", { "1": "Soft", "2.5": "Louder", "0": "Off" }, "1"); // sounds.ts reads it from localStorage
 const vocabInput = $<HTMLTextAreaElement>("vocab");
 vocabInput.value = localStorage.getItem("beep:vocab") ?? "";
 vocabInput.addEventListener("input", () => localStorage.setItem("beep:vocab", vocabInput.value));
@@ -1322,11 +2051,16 @@ const reader = $("reader");
 const readerState = $("reader-state");
 const readerPause = $<HTMLButtonElement>("reader-pause");
 let menuText = "";
+let menuSource = "";
 let menuRow: HTMLElement | null = null;
 let reading: Voice.Reader | null = null;
 function openMenu(bubble: HTMLElement, x: number, y: number) {
+  // Read-aloud takes the rendered text; Copy and "Branch from here" take the markdown source, so links and code survive.
   menuText = bubble.innerText;
   menuRow = bubble.closest<HTMLElement>(".row");
+  menuSource = (menuRow?.dataset.key && T.turnText(chatLog, menuRow.dataset.key)) ?? menuText;
+  // What was said between tool calls isn't a turn of its own, so there's nothing to branch from.
+  menu.querySelector<HTMLElement>('[data-act="branch"]')!.hidden = !menuRow?.dataset.key;
   menu.hidden = false;
   menu.style.left = `${Math.max(8, Math.min(x, innerWidth - menu.offsetWidth - 8))}px`;
   menu.style.top = `${Math.max(8, Math.min(y, innerHeight - menu.offsetHeight - 8))}px`;
@@ -1358,9 +2092,9 @@ menu.addEventListener("click", (e) => {
   if (act === "branch" && menuRow?.dataset.key) {
     const key = menuRow.dataset.key;
     // Opens an existing open branch off this message, or starts a new one (kept once its first reply is back).
-    showThread(threads.find((t) => t.parent === key && !t.wrap) ?? T.newThread(key, menuRow.classList.contains("user") ? "user" : "assistant", menuText));
+    showThread(threads.find((t) => t.parent === key && !t.wrap) ?? T.newThread(key, menuRow.classList.contains("user") ? "user" : "assistant", menuSource));
   }
-  if (act === "copy") void navigator.clipboard.writeText(menuText);
+  if (act === "copy") void navigator.clipboard.writeText(menuSource);
   if (act === "read") {
     if (hangUp) endCall();
     reading = Voice.readAloud(menuText, voiceSelect.value, Number(speedSelect.value), (s) => {
@@ -1379,8 +2113,8 @@ $("reader-stop").addEventListener("click", () => reading?.stop());
 
 callButton.addEventListener("click", () => {
   if (hangUp) return endCall();
-  if (!keyInput.value.trim()) {
-    setStatus("Add your Anthropic API key in Settings first.");
+  if (missing()) {
+    setStatus(missing());
     return settings.showModal();
   }
   // Pulses while getting ready; turns red once it's really listening.
@@ -1424,7 +2158,23 @@ for (const f of document.querySelectorAll<HTMLElement>(".composer")) {
   down.innerHTML = '<svg viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6" /></svg>';
   down.addEventListener("click", () => box.scrollTo({ top: box.scrollHeight, behavior: "smooth" }));
   const check = () => (down.hidden = box.scrollHeight - box.scrollTop - box.clientHeight < 80);
-  box.addEventListener("scroll", check, { passive: true });
+  // Rotating the phone (or the toolbar or keyboard changing the height) reflows the log, and the browser keeps the old
+  // scrollTop, which lands far above the newest message. Remember whether the log was at the bottom before the size
+  // changed, and put it back there after. Scroll events fired by the resize itself don't count as the person scrolling.
+  let atEnd = true;
+  let size = `${box.clientWidth}x${box.clientHeight}`;
+  box.addEventListener("scroll", () => {
+    if (`${box.clientWidth}x${box.clientHeight}` === size) atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+    check();
+  }, { passive: true });
+  const pin = () => {
+    size = `${box.clientWidth}x${box.clientHeight}`;
+    if (!atEnd) return;
+    box.scrollTop = box.scrollHeight;
+    requestAnimationFrame(() => (box.scrollTop = box.scrollHeight)); // Safari settles the layout a frame later
+  };
+  new ResizeObserver(pin).observe(box);
+  visualViewport?.addEventListener("resize", pin);
   new MutationObserver(check).observe(box, { childList: true, subtree: true, characterData: true });
   f.prepend(down);
 }
@@ -1437,5 +2187,5 @@ if (GH.signedIn(ghEnv) && !GH.savedRepo(ghEnv)) setUpRepo();
 saveToGitHub(); // Anything a failed save left behind, after pulling what other browsers saved.
 document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && saveToGitHub());
 setSidebar(!narrow.matches && !!localStorage.getItem("beep:sidebar"));
-if (!keyInput.value) settings.showModal();
+if (missing()) settings.showModal();
 else input.focus();

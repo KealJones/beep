@@ -53,6 +53,8 @@ Other caveats: held-out has few should-be-empty exact-name prompts (5). Dev scor
 
 The first dev run, with the resolver as it was, scored 92.0% signature hits, an 11.1% wrong-line rate (8 of 72 named lines) and 89.7% empty on should-be-empty (3 of 29 got code). Five fixes, each from a dev miss: only top-level statements define (code inside the symbols test's template string had been indexed as a second `buildPacket`, `Profile`, `Bm25.search` and `HISTORY_NOTICE`); `const x = require(...)` is a binding, not a definition; a word let in only by call parens can't name a method (`add()`, `search()`, `lookup()` in generic questions), which also turns the `add()` pointer prompt into an empty miss; a kind word must fit ("question type" no longer points at `question()` helpers); and a backticked SHOUTED name isn't dropped as an English word (`DATA`). Held-out was run once, after the fixes. The v1 tables above are unchanged by them. The two picomatch held-out misses are the property-assigned functions, which a regex over declarations doesn't see: empty, not wrong.
 
+2026-12-01: the definitions now come back inside a `search_files` call, which also brings the places that best match the rest of the message. On dev every hit, pointer and empty column is unchanged; the call's mean size on prompts that name a symbol went from 159 to 634 tokens on claude (6 places, 1,500-token ceiling) and from 134 to 377 on small-local (3 places, 500), measured as the scorer's packet tokens with and without files, on main and on this change. Held-out wasn't rerun.
+
 A signature counts as a hit only when its first line is the gold span's first source line, read from the source itself; adding that check moved no number on dev or held-out.
 
 What held-out does and doesn't show:

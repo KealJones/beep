@@ -15,7 +15,12 @@ export interface LogTurn {
   re?: string;
   /** Only on a migrated turn: the key it had before, "<day>#<index>" (or "<side thread id>#<index>"). */
   legacy?: string;
+  /** On a user turn: what the reply model said it was about, as `area / thread` names (topics.ts). Set once, with the reply. */
+  topics?: string[];
 }
+
+/** A turn as saved before the log: role and content, and on a user turn the topics its reply named. */
+type OldTurn = { role: LogTurn["role"]; content: string; topics?: string[] };
 
 /** A message 30 minutes or more after the turn before it starts a new session. */
 export const SESSION_GAP = 30 * 60_000;
@@ -56,18 +61,26 @@ const EARLIEST_ZONE = 14 * 3_600_000;
  * `index` milliseconds, which sorts before any real turn written that local day. The tag is hashed from scope, role
  * and content, so every browser migrating the same turn gets the same ID. Throws on a day id with no date.
  */
-export function legacyTurn(day: string, index: number, role: LogTurn["role"], content: string, scope = day): LogTurn {
+export function legacyTurn(day: string, index: number, role: LogTurn["role"], content: string, scope = day, topics?: string[]): LogTurn {
   const m = day.match(DAY);
   if (!m) throw new Error(`"${day}" isn't a dated day id.`);
   const at = new Date(Date.UTC(+m[1]!, +m[2]! - 1, +m[3]!) - EARLIEST_ZONE + index);
-  return { id: turnId(at, hashTag(`${scope}\u0000${role}\u0000${content}`)), at: at.toISOString(), role, content, legacy: `${scope}#${index}` };
+  // Topics aren't hashed: they were added to a saved turn after the fact, and its ID mustn't depend on them.
+  return { id: turnId(at, hashTag(`${scope}\u0000${role}\u0000${content}`)), at: at.toISOString(), role, content, legacy: `${scope}#${index}`, ...(topics?.length ? { topics } : {}) };
+}
+
+/** The day a migrated turn's stand-in time stands for, like "2026/11/27 (Fri)"; undefined for a turn that wasn't migrated. */
+export function legacyDay(t: Pick<LogTurn, "at" | "legacy">): string | undefined {
+  if (!t.legacy) return undefined;
+  const d = new Date(Date.parse(t.at) + EARLIEST_ZONE);
+  return `${d.getUTCFullYear()}/${pad(d.getUTCMonth() + 1)}/${pad(d.getUTCDate())} (${WEEKDAYS[d.getUTCDay()]})`;
 }
 
 /** Turns from an old session (a day, or a side thread), with each reply linked to the message before it. */
-export function legacyTurns(day: string, turns: readonly { role: LogTurn["role"]; content: string }[], scope = day): LogTurn[] {
+export function legacyTurns(day: string, turns: readonly OldTurn[], scope = day): LogTurn[] {
   const out: LogTurn[] = [];
   turns.forEach((t, i) => {
-    const turn = legacyTurn(day, i, t.role, t.content, scope);
+    const turn = legacyTurn(day, i, t.role, t.content, scope, Array.isArray(t.topics) ? t.topics : undefined);
     const prev = out.at(-1);
     if (t.role === "assistant" && prev?.role === "user") turn.re = prev.id;
     out.push(turn);
@@ -76,7 +89,7 @@ export function legacyTurns(day: string, turns: readonly { role: LogTurn["role"]
 }
 
 /** History saved as one session per calendar day (the format before the log), as a log. Deterministic; throws on an undated day. */
-export const migrateDays = (days: readonly { id: string; turns: readonly { role: LogTurn["role"]; content: string }[] }[]): LogTurn[] =>
+export const migrateDays = (days: readonly { id: string; turns: readonly OldTurn[] }[]): LogTurn[] =>
   orderLog(days.flatMap((s) => legacyTurns(s.id, s.turns)));
 
 /** The log's order: by `at`, then ID, with each reply right after the message it answers. Returns a new array. */
@@ -160,7 +173,7 @@ export function sessionsOf(log: readonly LogTurn[], gap = SESSION_GAP): Session[
   for (const t of log) {
     const starts = !prev || (!t.re && Date.parse(t.at) - Date.parse(prev.at) >= gap);
     if (starts) out.push({ id: t.id, date: oldDay(t) ?? timeLabel(new Date(t.at)), turns: [] });
-    out.at(-1)!.turns.push({ role: t.role, content: t.content, id: t.id, at: t.at });
+    out.at(-1)!.turns.push({ role: t.role, content: t.content, id: t.id, at: t.at, ...(t.topics ? { topics: t.topics } : {}) });
     prev = t;
   }
   return out;

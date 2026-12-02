@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { migrateDays, newTurn, type LogTurn } from "@beep/core";
+import { Jobs, JOBS_PREFETCH_ID, migrateDays, newTurn, STATUS_NOTE, TOPICS_NOTE, type LogTurn } from "@beep/core";
 import { sendTurn } from "../src/chat.ts";
-import { newThread, sendThreadTurn, threadSessions, threadsNote, wrapUp } from "../src/threads.ts";
+import { newThread, sendThreadTurn, threadSessions, threadsNote, turnText, wrapUp } from "../src/threads.ts";
+import { PINNED_SYSTEM } from "./pinned.ts";
 
 function fakeApi(...answers: string[]) {
   const bodies: any[] = [];
@@ -25,10 +26,19 @@ test("a thread hangs off its message, keeps its own turns, and searches the main
   const api = fakeApi("Sage or olive.", "Olive it is.");
   await sendThreadTurn(t, history, [t], "What was the garage door code again?", { apiKey: "k", model: "m", now, fetch: api.fetch });
   const first = api.bodies[0];
-  assert.match(first.system[0].text, /side thread[\s\S]*sage green would suit it/);
-  assert.match(first.system[0].text, /Just before it in the main chat:\nuser: Should I repaint the garage\?\nThat message/, "the turn it answered comes along");
-  // The packet's search comes back as a search_history call after the message.
-  assert.match(first.messages.at(-1).content[0].content, /garage door code is 4417/);
+  // Byte for byte what a thread sent before the system prompt moved to core, the turn it answered included.
+  assert.equal(
+    first.system[0].text,
+    `${PINNED_SYSTEM}\n\nThis is a side thread the user branched off one message in the main chat, to talk about it on its own. ` +
+      `Just before it in the main chat:\nuser: Should I repaint the garage?\n` +
+      `That message (yours):\n"""\nSure, sage green would suit it.\n"""\n` +
+      "Stay on it. Use your tools here to act on what you two decide. When the user wraps up, a short record of this thread goes back to the main chat." +
+      `\n\nToday is ${day}.\n\n${TOPICS_NOTE} ${STATUS_NOTE}`,
+  );
+  // The packet's search finds the main chat, inside the packet block ahead of the message.
+  assert.match(first.messages[0].content, /^<packet>[\s\S]*garage door code is 4417[\s\S]*<\/packet>$/);
+  assert.deepEqual(first.messages.at(-1), { role: "user", content: "What was the garage door code again?" });
+  assert.ok(!JSON.stringify(first.messages).includes("tool_use"));
   assert.equal(t.title, "What was the garage door code again?");
 
   await sendThreadTurn(t, history, [t], "Let's do olive.", { apiKey: "k", model: "m", now, fetch: api.fetch });
@@ -41,6 +51,22 @@ test("a thread hangs off its message, keeps its own turns, and searches the main
   assert.equal(t.turns[1]!.re, t.turns[0]!.id);
   assert.ok(!JSON.stringify(api.bodies[1].messages).includes(t.turns[0]!.id));
   assert.equal(history.length, 4, "the main chat is untouched");
+});
+
+test("Copy and Branch from here take a message's markdown source, not its rendered text", async () => {
+  const reply = "Here's [the PR](https://github.com/KealJones/beep/pull/33):\n\n```\nnpm test\n```\n\n- one\n- two";
+  const history = migrateDays([{ id: day, turns: [{ role: "user", content: "Where's the PR?\n\n[Attached: shot.png]" }, { role: "assistant", content: reply }] }]);
+  const [asked, answered] = history as [LogTurn, LogTurn];
+  assert.equal(turnText(history, answered.id), reply);
+  assert.equal(turnText(history, asked.id), "Where's the PR?", "the attached-files note isn't part of the message");
+  assert.equal(turnText(history, "20260101-000000000-zzzz"), undefined);
+
+  // Branching off it sends the model the link and the code block whole.
+  const t = newThread(answered.id, "assistant", turnText(history, answered.id)!, now);
+  const api = fakeApi("Sure.");
+  await sendThreadTurn(t, history, [t], "Is it merged?", { apiKey: "k", model: "m", now, fetch: api.fetch });
+  assert.match(api.bodies[0].system[0].text, /\[the PR\]\(https:\/\/github\.com\/KealJones\/beep\/pull\/33\)/);
+  assert.match(api.bodies[0].system[0].text, /```\nnpm test\n```\n\n- one\n- two/);
 });
 
 test("open threads ride on the main chat's packet as loose ends, wrapped ones as records", async () => {
@@ -65,6 +91,18 @@ test("open threads ride on the main chat's packet as loose ends, wrapped ones as
   assert.match(r.packet, /Garage colors/);
 });
 
+test("a thread's reply loses its topics line, the names go on its user turn, and its turns go out as role and content", async () => {
+  const t = newThread(`${day}#1`, "assistant", "Sure.", now);
+  const api = fakeApi("Olive.\n<topics>home / garage paint</topics>", "Done.");
+  const first = await sendThreadTurn(t, [], [t], "Which green?", { apiKey: "k", model: "m", now, fetch: api.fetch });
+  assert.equal(first.answer, "Olive.");
+  assert.deepEqual(t.turns.map(({ role, content, topics, re }) => ({ role, content, ...(topics ? { topics } : {}), ...(re ? { re } : {}) })), [{ role: "user", content: "Which green?", topics: ["home / garage paint"] }, { role: "assistant", content: "Olive.", re: t.turns[0]!.id }]);
+  // In the main chat's search the turn carries its own day, so its topics count from when it was said.
+  assert.deepEqual(threadSessions([t])[0]!.turns[0], { role: "user", content: "Which green?", id: t.turns[0]!.id, date: day, topics: ["home / garage paint"] });
+  await sendThreadTurn(t, [], [t], "ok", { apiKey: "k", model: "m", now, fetch: api.fetch });
+  assert.ok(api.bodies[1].messages.every((m: object) => !("topics" in m)));
+});
+
 test("talking again in a wrapped thread reopens it", async () => {
   const t = newThread(`${day}#0`, "user", "x", now);
   t.title = "x";
@@ -86,4 +124,31 @@ test("attachments go to the model as image and document blocks, and the saved tu
     { type: "text", text: "what is this?" },
   ]);
   assert.equal(history[0]!.content, "what is this?\n\n[Attached: cat.jpg, menu.pdf]");
+});
+
+test("a side thread's turn gets its own jobs' results as a job_status call, and marks them seen there only", async () => {
+  const t = newThread(`${day}#0`, "user", "Clone the big repo?", now);
+  const jobs = new Jobs([]);
+  jobs.at(t.id).start("git clone big/repo", async () => ({ output: "Cloned.", exitCode: 0 }));
+  jobs.at().start("echo main", async () => ({ output: "main", exitCode: 0 }));
+  await new Promise((r) => setTimeout(r, 5));
+  const api = fakeApi("It cloned fine.");
+  await sendThreadTurn(t, [], [t], "did it work?", { apiKey: "k", model: "m", now, fetch: api.fetch, jobs });
+  const result = api.bodies[0].messages.at(-1).content.at(-1);
+  assert.equal(result.tool_use_id, JOBS_PREFETCH_ID);
+  assert.match(result.content, /job 1 finished \(exit 0\)[^\n]*: git clone big\/repo\n {2}Output:\n {2}Cloned\.$/);
+  assert.doesNotMatch(result.content, /echo main/, "the main chat's own job isn't the thread's");
+  assert.deepEqual(jobs.at(t.id).report().ids, []);
+  assert.deepEqual(jobs.at().report().ids, ["1", "2"], "the main chat hasn't seen either");
+});
+
+test("a thread stays on its topic: unanswered offers from the main chat aren't brought up there", async () => {
+  const history = migrateDays([
+    { id: "2026/11/20 (Fri)", turns: [{ role: "user", content: "the shard upload keeps failing" }, { role: "assistant", content: "It's the 64 MB limit. Should I write a script that splits the files?" }] },
+    { id: day, turns: [{ role: "user", content: "Should I repaint the garage?" }, { role: "assistant", content: "Sure, sage green would suit it." }] },
+  ]);
+  const t = newThread(history[3]!.id, "assistant", history[3]!.content, now);
+  const api = fakeApi("Olive.");
+  await sendThreadTurn(t, history, [t], "which green paint brands hold up outdoors", { apiKey: "k", model: "m", now, fetch: api.fetch });
+  assert.doesNotMatch(JSON.stringify(api.bodies[0].messages), /never answered|splits the files/);
 });
