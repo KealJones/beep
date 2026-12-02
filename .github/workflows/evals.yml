@@ -40,9 +40,9 @@ on:
         type: string
         default: claude-opus-5-5
       set:
-        description: Question set. longmemeval (split and limit apply) or locomo (LoCoMo conv-26, 152 questions, as in the MemoryTax paper)
+        description: Question set. longmemeval (split and limit apply), locomo (LoCoMo conv-26, 152 questions, as in the MemoryTax paper) or locomo-pi (the same questions answered by the Pi coding agent, evals/pi; reader, judge and max_cost apply)
         type: choice
-        options: [longmemeval, locomo]
+        options: [longmemeval, locomo, locomo-pi]
         default: longmemeval
       no_tools:
         description: No search tool for any arm (full context as the MemoryTax paper ran it)
@@ -84,10 +84,32 @@ jobs:
       - name: Fetch embedders (checked by sha256)
         run: evals/scripts/fetch-embedders.sh
       - name: Fetch LoCoMo (checked by sha256)
-        if: inputs.set == 'locomo'
+        if: inputs.set != 'longmemeval'
         run: evals/scripts/fetch-locomo.sh
 
+      # locomo-pi: Pi 1.1.0, the version the MemoryTax paper ran, on the same 152 questions (evals/pi/run.mjs).
+      - name: Install Pi
+        if: inputs.set == 'locomo-pi'
+        run: npm install -g "@earendil-works/pi-coding-agent@1.1.0" && pi --version
+      - name: Check the Pi harness (free)
+        if: inputs.set == 'locomo-pi'
+        run: node --test evals/pi/test/run.test.mjs
+      - name: Run Pi
+        if: inputs.set == 'locomo-pi'
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          MAX_COST: ${{ inputs.max_cost }}
+          READER: ${{ inputs.reader }}
+        run: node evals/pi/run.mjs --limit 152 --concurrency 4 --max-cost "$MAX_COST" --model "$READER" --out evals/runs/actions
+      - name: Judge Pi
+        if: inputs.set == 'locomo-pi' && !cancelled()
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          JUDGE: ${{ inputs.judge }}
+        run: node --experimental-strip-types --no-warnings evals/pi/judge.ts --judge "$JUDGE" --out evals/runs/actions
+
       - name: Run
+        if: inputs.set != 'locomo-pi'
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           PROFILE: ${{ inputs.profile }}
