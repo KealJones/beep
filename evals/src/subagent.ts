@@ -34,29 +34,43 @@ export class SubagentModel implements ModelClient {
       throw new Pending(`waiting on ${key}`);
     }
     const text = readFileSync(answer, "utf8").trim();
-    const usage = { input: estimateTokens(prompt), output: estimateTokens(text) };
-    // A tool call comes back as one <tool_call>{"name": ..., "input": {...}}</tool_call> line, the way render asks.
-    const call = canCall(req) ? /<tool_call>\s*(\{[\s\S]*\})\s*<\/tool_call>/.exec(text) : null;
-    if (call) {
-      const { name, input } = JSON.parse(call[1]!) as { name: string; input: Record<string, unknown> };
-      const id = `toolu_${key.slice(-12)}`;
-      return { text: "", toolCalls: [{ id, name, input }], content: [{ type: "tool_use", id, name, input }], usage, latencyMs: 0 };
-    }
     // Estimated, not billed: a subagent's real usage includes its own system prompt.
-    return { text, toolCalls: [], content: [{ type: "text", text }], usage, latencyMs: 0 };
+    return replyFrom(req, text, `toolu_${key.slice(-12)}`, { input: estimateTokens(prompt), output: estimateTokens(text) }, 0);
   }
+}
+
+/**
+ * A reply written as plain text into a ModelResponse: a tool call comes back as one
+ * <tool_call>{"name": ..., "input": {...}}</tool_call> line, the way render asks; anything else is the answer.
+ */
+export function replyFrom(req: ModelRequest, text: string, id: string, usage: ModelResponse["usage"], latencyMs: number): ModelResponse {
+  const call = canCall(req) ? /<tool_call>\s*(\{[\s\S]*\})\s*<\/tool_call>/.exec(text) : null;
+  if (call) {
+    const { name, input } = JSON.parse(call[1]!) as { name: string; input: Record<string, unknown> };
+    return { text: "", toolCalls: [{ id, name, input }], content: [{ type: "tool_use", id, name, input }], usage, latencyMs };
+  }
+  return { text, toolCalls: [], content: [{ type: "text", text }], usage, latencyMs };
 }
 
 const canCall = (req: ModelRequest) => !!req.tools?.length && req.toolChoice !== "none";
 
 /** The request as one plain document a subagent reads: the system prompt, the tools it may call, then each message. */
-function render(req: ModelRequest): string {
-  const body = req.messages.map((m) => `[${m.role}]\n${typeof m.content === "string" ? m.content : m.content.map(block).join("\n\n")}`).join("\n\n");
+export function render(req: ModelRequest): string {
+  return `[system]\n${renderSystem(req)}\n\n${renderMessages(req)}\n`;
+}
+
+/** The system prompt plus the tools it may call, with the <tool_call> line protocol (claude-cli sends this as its system prompt). */
+export function renderSystem(req: ModelRequest): string {
   // Same bytes as before when there's nothing to call, so answers written for tool-free prompts still match.
   const tools = canCall(req)
     ? `\n\n[tools]\nYou may call one of these tools instead of answering. To call one, reply with only this line: <tool_call>{"name": "<tool name>", "input": {<arguments>}}</tool_call>\n\n${req.tools!.map((t) => `${t.name}: ${t.description ?? ""}\nInput schema: ${JSON.stringify(t.input_schema)}`).join("\n\n")}`
     : "";
-  return `[system]\n${req.system}${tools}\n\n${body}\n`;
+  return `${req.system}${tools}`;
+}
+
+/** Each message as `[role]` and its text, tool calls and results as plain lines. */
+export function renderMessages(req: ModelRequest): string {
+  return req.messages.map((m) => `[${m.role}]\n${typeof m.content === "string" ? m.content : m.content.map(block).join("\n\n")}`).join("\n\n");
 }
 
 /** Tool calls as plain lines (the packet's prefetched lookups), so a subagent reads them as a transcript, not JSON. */

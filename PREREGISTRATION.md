@@ -1,0 +1,86 @@
+# Preregistration: Beep against Claude Opus 5.5's own memory pieces
+
+Written before any headline run. The commit that adds this file is the timestamp. Any change after that goes in [Deviations](#deviations), dated, with the reason.
+
+- **Beep under test:** the commit on `main` that is current when the first BEAM run starts, recorded here before it starts: `<commit, filled in at freeze>`. Nothing in `packages/core` changes after that until every run below is done.
+- **Model:** Claude Opus 5.5 (`claude-opus-5-5`) for every arm, same effort setting, fast mode off, answers capped at the same output tokens.
+- **How it runs:** every arm runs through Claude Code's CLI (`claude -p`) on a Claude plan, not on API credits. Beep's arms go through the eval harness with `--backend claude-cli`; the Claude Code arms through `evals/beam/session.ts`. See [evals/README.md](evals/README.md#beam-on-a-claude-plan).
+- **Recorded at freeze:** the Claude Code version (`claude --version`): `<filled in at freeze>`; the model ID each arm ran on: `<filled in at freeze>`; the BEAM dataset revision (`evals/data/beam/meta.json`): `<filled in at freeze>`.
+
+## Hypotheses
+
+- **H1 (accuracy, non-inferiority).** On BEAM-500K, Beep as shipped (arm D) is no more than **M points** less accurate than the strongest Claude Code arm, compaction plus search (`cc-search`). M is set below once the question count is chosen.
+- **H2 (cost).** Beep's cost per correct answer is lower than every Claude Code arm (`cc-autocompact`, `cc-automemory`, `cc-search`) and than full context (A). This holds both with every input token priced as a cache miss and with every input token priced as a cache hit.
+- **H3 (growth).** As the history grows from BEAM-100K to 500K to 1M, Beep's input tokens per question stay roughly flat (slope under 10% of full context's slope), while full context grows with the history.
+- **Exploratory, not tested:** how much the search tool adds (D against D0); what the registers add (D against C1 and C2); where each arm's evidence came from (a summary, the raw turns, a search or the packet).
+
+## Design
+
+| Arm | Gets each question | Notes |
+| --- | --- | --- |
+| 0. Closed book | The question only | Measures answers the model knew without the history |
+| A. Full context | The whole history | The harness's `full` arm. Cached and uncached both reported |
+| `cc-autocompact` | Claude Code's session with the history, compacted by Claude Code's default auto-compaction | No tools. Default window, so on Opus 5.5 it compacts near 400K tokens: a BEAM-100K conversation never compacts |
+| `cc-automemory` | The same, with Claude Code's auto memory on during ingestion and questions | Gets Read, Write and Edit, the tools auto memory writes with, confined to a memory folder of its own |
+| `cc-search` | `cc-autocompact`'s session plus Beep's `search_history` tool over an MCP server | The strongest baseline so far |
+| C1. Hybrid RAG at the packet's size | BM25 plus embeddings, no registers, same search tool | Ablation of the builder |
+| C2. Hybrid RAG filled to 8K | The same, filled to Beep's budget | Ablation; beat the packet on held-out recall |
+| D. Beep as shipped | The claude profile on the frozen commit | The arm under test |
+| D0. Beep, packet only | The same packet, no tools | Ablation |
+
+The API's compaction endpoint (`compact-2026-01-12`) isn't tested. It may be run as a cross-check on one conversation, reported apart.
+
+**Grid:** history size (BEAM-100K, 500K, 1M) × memory strategy (the arms above). 500K is the primary cell; 100K and 1M are for H3.
+
+**Ingestion:** the same for every Claude Code arm. One Claude Code session per conversation, one message per BEAM session in order (that session's turns as a transcript with its date), with a short acknowledgement as the reply, under one fixed system prompt. Compaction fires wherever Claude Code's threshold falls, and the log records where each one lands. `cc-search` asks on `cc-autocompact`'s session, since the only difference is a tool added at question time. Beep's ingestion is indexing only, with no model calls: its time and memory are reported, and it has no token cost.
+
+**Questions:** each one runs on its own fork of the same post-history state (`--resume --fork-session`), so earlier answers can't leak into later ones. Asking all of a conversation's questions in one live thread is reported as a second mode, not the primary result.
+
+## Data
+
+- **BEAM** ([arXiv 2510.27246](https://arxiv.org/abs/2510.27246), [dataset](https://huggingface.co/datasets/Mohammadta/BEAM), CC BY-SA 4.0), splits 100K, 500K and 1M (20, 35 and 35 conversations). Conversations are drawn by seed `20261202` from each tier, and their IDs are listed here before any run: `<filled in at freeze>`. Every conversation that is drawn is reported.
+- Each conversation is measured with the API's token counter first. A 1M conversation over 950K is replaced by the next ID in the seeded order, and the replacement is noted here.
+- **Not used for any claim:** LongMemEval_S held-out, because it was used to decide on PR #53 (embedding recall); LoCoMo, whose earlier runs count as pilots. Both are reported as pilot results with that label.
+
+## Measures
+
+- **Primary:** accuracy under BEAM's own rubric (nugget scores 1, 0.5, 0), averaged per question.
+- **Secondary:**
+  - Cost per correct answer, three ways: all cache hit, all cache miss, and at list prices for the tokens as Claude Code reported them (cache reads and writes as reported). Nothing is billed per token: the runs use a Claude plan, so cost is computed from the reported tokens, and Claude Code's own estimate (`total_cost_usd`) is reported beside it. Compaction calls are counted, since Claude Code's per-model usage includes them.
+  - Input, output, cache-read and cache-write tokens.
+  - Tool calls, model calls, compactions, and compactions that returned no summary.
+  - Latency at p50 and p95.
+  - Accuracy per BEAM ability, including abstention.
+
+## Judging
+
+Claude Sonnet 5.5 is the judge, not the answering model, through `claude -p` like the rest. It reads BEAM's own judge prompt, one rubric item at a time. It is blind to which arm wrote each answer, and answers are shown in random order. Its known weakness: it is the same model family as the reader. To check it, 50 answers drawn by seed get hand-labeled and the agreement is reported as Cohen's kappa. If a non-Anthropic judge becomes available, it regrades everything and both are reported.
+
+## Analysis
+
+- Differences between arms come from a paired bootstrap over questions: 10,000 resamples and a 95% interval. McNemar's test is reported on answers scored fully correct.
+- **H1 holds** if the lower end of the interval for D minus `cc-search` is above −M.
+- **H2 holds** if D's cost per correct answer is below every Claude Code arm's and full context's under both pricings, with the bootstrap interval on the ratio excluding 1.
+- **H3 holds** if Beep's fitted slope of input tokens against history size is under 10% of full context's.
+- No run is stopped early because of how it's going, and no run is dropped. Every run that started is in the report.
+
+## Sample size and budget
+
+At about 90% accuracy, 100 paired questions give an interval on the difference of roughly ±7 to 8 points, 300 give about ±4, and 700 give about ±3. M and the question count are set together:
+
+- Option A: 5 BEAM-500K conversations (about 100 questions), M = 10. Roughly $100 at list prices with caching.
+- Option B: 15 conversations (about 300 questions), M = 5. Roughly $300.
+
+`<choice filled in at freeze>`. These are list prices for comparison, not spending: the runs use the plan's usage limits instead. A dry run prints the exact plan and its token estimate first, and one BEAM-100K pilot conversation shows how much of the weekly limit a conversation takes before the rest start. Variance between runs is measured on BEAM-100K: two conversations, run three times. The headline cells run once, and that is stated in the report.
+
+## Tuning and disclosure
+
+Beep's settings were tuned on LongMemEval dev over many iterations. The baselines run at the defaults Claude Code documents, plus what's needed for them to run at all in a script (a fixed system prompt, no tools but the ones each arm is about, and no CLAUDE.md). That gap in tuning effort is a known limitation and is stated as one. Nothing is tuned on BEAM.
+
+## Data release
+
+Benchmark runs are published with code, configs, per-question logs and token usage, with one command to rerun them and the cost of a full rerun. Private chats from the real-chat replays are never published.
+
+## Deviations
+
+None yet.

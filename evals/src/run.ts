@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { runArm, type ArmConfig, type ArmName, type ArmResult } from "./arms.ts";
 import { judge } from "./judge.ts";
 import type { Question } from "./longmemeval.ts";
+import { promptTokens } from "@beep/core";
 import { BilledError, costOf, isOutage } from "./model.ts";
 
 export interface Answer extends ArmResult {
@@ -13,6 +14,8 @@ export interface Answer extends ArmResult {
   arm: ArmName;
   repeat: number;
   pass: boolean;
+  /** BEAM's nugget score, 0 to 1 (rubric items at 1, 0.5 or 0, averaged); accuracy averages it. Absent: pass is 1 or 0. */
+  score?: number;
   judgeReply: string;
   error?: string;
   /** The API failed (rate limit, overload, server error, lost connection): left out of accuracy, counted apart. */
@@ -61,8 +64,8 @@ async function answerOne(q: Question, arm: ArmName, repeat: number, opts: RunOpt
     if (!result.answer.trim()) return { ...base, ...result, pass: false, judgeReply: "", error: "Empty answer: the reader returned no text." };
     if (opts.judged === false) return { ...base, ...result, pass: false, judgeReply: "(not judged)" };
     const verdict = await judge(opts.model, opts.judgeModel, q, result.answer);
-    result.calls.push({ purpose: "judge", model: opts.judgeModel, ...verdict.usage, cost: costOf(opts.judgeModel, verdict.usage), latencyMs: verdict.latencyMs });
-    return { ...base, ...result, pass: verdict.pass, judgeReply: verdict.reply };
+    result.calls.push({ purpose: "judge", model: opts.judgeModel, ...verdict.usage, cost: verdict.cost ?? costOf(opts.judgeModel, verdict.usage), ...(verdict.reportedCost !== undefined ? { reportedCost: verdict.reportedCost } : {}), latencyMs: verdict.latencyMs });
+    return { ...base, ...result, pass: verdict.pass, ...(verdict.score !== undefined ? { score: verdict.score } : {}), judgeReply: verdict.reply };
   } catch (err) {
     // A failed call counts as a wrong answer, unless the API itself failed (an outage), which is left out of
     // accuracy instead, since outages hit the arms with the biggest prompts hardest. The error is kept either way.
@@ -116,7 +119,7 @@ export function summarize(answers: Answer[], arms: ArmName[]): ArmSummary[] {
     for (const a of scored) {
       const t = (byType[a.type] ??= { n: 0, accuracy: 0 });
       t.n++;
-      t.accuracy += a.pass ? 1 : 0;
+      t.accuracy += scoreOf(a);
     }
     for (const t of Object.values(byType)) t.accuracy /= t.n;
     const ownCost = sum((a) => a.calls.reduce((c, x) => c + x.cost, 0));
@@ -126,11 +129,12 @@ export function summarize(answers: Answer[], arms: ArmName[]): ArmSummary[] {
     return {
       arm,
       questions: mine.length,
-      accuracy: scored.filter((a) => a.pass).length / n,
+      accuracy: sum(scoreOf) / n,
       ci: bootstrap(perQuestion(scored)),
       byType,
-      readerInputTokens: sum((a) => reader(a).reduce((c, x) => c + x.input, 0)) / n,
-      summarizerInputTokens: sum((a) => a.calls.filter((c) => c.purpose === "summarizer").reduce((c, x) => c + x.input, 0)) / n,
+      // The whole prompt, cache reads and writes included (only claude-cli reports them; the API runs uncached).
+      readerInputTokens: sum((a) => reader(a).reduce((c, x) => c + promptTokens(x), 0)) / n,
+      summarizerInputTokens: sum((a) => a.calls.filter((c) => c.purpose === "summarizer").reduce((c, x) => c + promptTokens(x), 0)) / n,
       contextTokens: ok.reduce((acc, a) => acc + a.contextTokens, 0) / (ok.length || 1),
       costPerQuestion: (ownCost - judgeCost) / n,
       judgeCostPerQuestion: judgeCost / n,
@@ -200,7 +204,7 @@ function perQuestion(answers: Answer[]): Map<string, number> {
   const tally = new Map<string, { pass: number; n: number }>();
   for (const a of answers) {
     const t = tally.get(a.questionId) ?? { pass: 0, n: 0 };
-    t.pass += a.pass ? 1 : 0;
+    t.pass += scoreOf(a);
     t.n++;
     tally.set(a.questionId, t);
   }
@@ -225,6 +229,9 @@ export function bootstrap(values: Map<string, number>, draws = 2000): [number, n
   }).sort((x, y) => x - y);
   return [means[Math.floor(draws * 0.025)]!, means[Math.ceil(draws * 0.975) - 1]!];
 }
+
+/** What an answer scores: BEAM's nugget score when the judge gave one, else pass or fail. */
+export const scoreOf = (a: Pick<Answer, "pass" | "score">) => a.score ?? (a.pass ? 1 : 0);
 
 const pct = (x: number) => `${(x * 100).toFixed(1)}%`;
 const signed = (x: number) => `${x >= 0 ? "+" : ""}${(x * 100).toFixed(1)}`;

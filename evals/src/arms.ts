@@ -6,7 +6,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { messagePrompt, NO_WEB_NOTE, RECALL_HINT, runTurn, sessionTime, splitTopics, systemPrompt, topicSystem, turnLookups, estimateTokens, HISTORY_NOTICE, type Msg, type Profile, type Provider, type ReplyBlock, type Session, type ToolDef, type TurnLookups } from "@beep/core";
 import { embedderFor } from "./embedder.ts";
 import type { Question } from "./longmemeval.ts";
-import { BilledError, costOf, type ModelClient, type ModelRequest } from "./model.ts";
+import { BilledError, costOf, type ModelClient, type ModelRequest, type ModelResponse } from "./model.ts";
 import { emptyDisk, READER_TOOLS, runReaderTool } from "./tools.ts";
 
 export type ArmName = "full" | "compaction" | "compaction-search" | "packet" | "packet-tools" | "packet-notrust" | "packet-norules" | "packet-noabout" | "packet-notools" | "bare";
@@ -43,7 +43,13 @@ export interface Call {
   model: string;
   input: number;
   output: number;
+  /** Cache tokens, when the backend reports them (claude-cli). `input` is then the uncached part. */
+  cacheRead?: number;
+  cacheWrite?: number;
+  cacheWrite1h?: number;
   cost: number;
+  /** The backend's own cost estimate (Claude Code's total_cost_usd), beside the list price in `cost`. */
+  reportedCost?: number;
   /** A shared compaction summary another arm already paid for: in this arm's own cost, not again in the run's total. */
   reused?: boolean;
   latencyMs: number;
@@ -244,11 +250,11 @@ async function readerLoop(cfg: ArmConfig, calls: Call[], messages: Anthropic.Mes
 }
 
 async function call(cfg: ArmConfig, calls: Call[], req: ModelRequest) {
-  const record = (usage: { input: number; output: number }, latencyMs: number) =>
-    calls.push({ purpose: req.purpose, model: req.model, ...usage, cost: costOf(req.model, usage), latencyMs });
+  const record = (usage: ModelResponse["usage"], latencyMs: number, cost = costOf(req.model, usage), reportedCost?: number) =>
+    calls.push({ purpose: req.purpose, model: req.model, ...usage, cost, ...(reportedCost !== undefined ? { reportedCost } : {}), latencyMs });
   try {
     const res = await cfg.model.complete({ ...req, seed: cfg.seed });
-    record(res.usage, res.latencyMs);
+    record(res.usage, res.latencyMs, res.cost, res.reportedCost);
     return res;
   } catch (err) {
     // A cut-off or refused answer is still billed.

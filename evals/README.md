@@ -156,6 +156,7 @@ npm run cli -- eval run --limit 12 --no-tools --arms packet,bare   # on a Claude
 npm run cli -- eval recall --set bad-query                # free: does every bad-query case still miss, and stay findable?
 npm run cli -- eval estimate --set bad-query              # free: what a real bad-query run would cost
 npm run cli -- eval estimate --set real-chats --chats evals/sets/real-chats/fixture   # free: the real-chat runner on the synthetic fixture
+python3 evals/scripts/prep-beam.py 100K                   # BEAM-100K into evals/data/beam/; see BEAM on a Claude plan
 npm test                                                  # unit tests for the core and the harness
 ```
 
@@ -167,9 +168,10 @@ The dev slice is the 50 question ids in [slices/longmemeval-s-dev50.json](slices
 
 The loader sorts each question's chats by date before anything else sees them, since the benchmark's file order isn't time order for 211 of 500 questions and a real chat log always is; every arm gets the same order. Some benchmark chats are dated after the question's own date (76 questions); that's the benchmark's data and is the same for every arm.
 
-### Two ways to answer
+### Ways to answer
 
 - **On a Claude plan (`--backend subagent`, the default):** each reader and judge prompt is written to `pending/` in the run's folder (default `evals/results/smoke/<profile>/`). A subagent answers each one from that file alone into `answers/` under the same name, and the same command run again picks the answers up: first the readers, then the judge, then the summary. Use it for iteration. It needs `--no-tools`, since a file can't run a search, and refuses to start without it. Its `pending/` prompts hold the gold answers, so git ignores them. Token counts are estimates of the prompt alone, and cost and latency don't compare with API runs.
+- **Through Claude Code on a Claude plan (`--backend claude-cli`):** each reader, summarizer and judge call is one `claude -p` run, with no tools of Claude Code's own and the request rendered the way the subagent backend renders it (system prompt, then the tools with the `<tool_call>` line protocol, then the messages on stdin). Token counts are what Claude Code reports, cache reads and writes included; cost columns price them at list prices, and Claude Code's own estimate is in the header. Nothing is billed per token. See [BEAM on a Claude plan](#beam-on-a-claude-plan).
 - **On the API (`--backend api`):** needs `ANTHROPIC_API_KEY` and refuses to start if the estimate passes `--max-cost` (default $5). During the run it stops starting new answers once real spending reaches the same cap; answers already running finish, so it can go over by a few, and the summary says so if it stopped early. Use it for headline numbers.
 
 ### LFM3 1.7B as the reader (free, local)
@@ -255,6 +257,53 @@ npm run cli -- eval run --set real-chats --chats evals/data/chats --backend api 
 - **Replay.** The chat up to `at`, grouped into one session per day (UTC) with the question's day as the current session, so its latest turns ride along raw, as the web chat keeps an endless chat. Questions asked at the same point of a chat share one compaction summary.
 - **Arms.** `packet`, `compaction` and `full` by default; any with `--arms`. Answers, prompts and summaries go to `evals/runs/` (git-ignored), and the estimate only prints; only the committed synthetic fixture's estimate is written to `evals/results/`.
 - **Cost.** On the [synthetic fixture padded to 250K tokens](results/real-chats-fixture-estimate-claude-250k.md) (a picked chat passed 200K by definition): compaction about $0.18 per point in a chat that questions are asked at (one summary of the whole chat), the full chat $0.08 to $0.32 per question (160K tokens, Haiku's long-prompt price, more if it searches), the packet under $0.002, and the judge about $0.004 per answer. 20 chats with 5 questions each at the end would land between about $13 and $37, most of it the full arm; `--arms packet,compaction` takes it under $5.
+
+### BEAM on a Claude plan
+
+The BEAM head-to-head in [PREREGISTRATION.md](../PREREGISTRATION.md), run on a Claude Max plan through Claude Code's CLI instead of API credits. Beep's arms run through this harness with `--set beam --backend claude-cli`; Claude Code's own memory pieces run through [beam/session.ts](beam/session.ts). Both use `claude -p` on the plan's login, so each run uses up the plan's usage limits, not money. The cost columns are list prices for the tokens Claude Code reports, so cost per correct answer still compares.
+
+**On your own machine, step by step:**
+
+1. **Install and log in.** Install Claude Code ([setup](https://code.claude.com/docs/en/setup)), run `claude` once and log in with the Max plan (`/login`). `claude --version` goes in the preregistration at freeze. Every call here leaves `ANTHROPIC_API_KEY` out of the child's environment, so a key in your shell is never used. Then, in the repo, `npm ci`.
+2. **Prep the data.** `python3 evals/scripts/prep-beam.py` downloads all three splits (100K, 500K, 1M; the 100K file is about 13 MB, the others much larger) into `evals/data/beam/` (git-ignored) and records the dataset revision in `meta.json`. `python3 evals/scripts/prep-beam.py 100K` does one split. Optional: `evals/scripts/fetch-embedders.sh`, so packets and the search tool use the profile's embedding gate as in the app.
+3. **Dry run (free).** Prints every command it would run and a token estimate per conversation, and runs nothing:
+
+   ```
+   node --experimental-strip-types evals/beam/session.ts --split 100K --limit 1 --judge claude-sonnet-5-5 --dry-run
+   npm run cli -- eval estimate --set beam --split 100K --limit 1 --arms packet,packet-notools --reader claude-opus-5-5 --judge claude-sonnet-5-5
+   ```
+
+   `--limit n` takes the first n conversations in the order seeded with 20261202 (both print it); `--conversations 10,9` names them instead.
+4. **Pilot: one BEAM-100K conversation.** Note the plan's usage (`/usage` in Claude Code, or claude.ai's usage settings), run both, then look again:
+
+   ```
+   node --experimental-strip-types evals/beam/session.ts --split 100K --limit 1 --judge claude-sonnet-5-5 --out evals/runs/beam-pilot-cc
+   npm run cli -- eval run --set beam --split 100K --limit 1 --backend claude-cli --reader claude-opus-5-5 --judge claude-sonnet-5-5 --arms packet,packet-notools --out evals/runs/beam-pilot-beep
+   ```
+
+   The difference is what one conversation costs of the weekly limit. Each run writes `answers.jsonl` and `summary.md` to its `--out`. If the plan's limit or login stops a session run, it says so and keeps everything; the same command picks up where it stopped. (The harness run has no resume: rerun it whole.)
+5. **The full run.** The same two commands with `--split 500K --limit <n>` (the preregistered cell), then `100K` and `1M` for the growth check. Add `--concurrency 2` to the harness run to answer two at a time.
+
+**The Claude Code arms** (`--arms`, default all three):
+
+| Arm | What it is |
+| --- | --- |
+| `cc-autocompact` | Claude Code's default auto-compaction, no tools. On Opus 5.5 the default window compacts near 400K tokens (model-config docs, "Default auto-compact thresholds"), so a BEAM-100K conversation never compacts. `--autocompact <auto or tokens>` passes Claude Code's own `--autocompact` flag to try another window |
+| `cc-automemory` | Auto memory on: `CLAUDE_CODE_DISABLE_AUTO_MEMORY=0` forces it on ([env-vars](https://code.claude.com/docs/en/env-vars)), `autoMemoryDirectory` points it at a folder of the run's own ([settings reference](https://code.claude.com/docs/en/settings-reference#automemorydirectory)), and it gets Read, Write and Edit with edits accepted only inside that folder (`--permission-mode acceptEdits --add-dir`). Each question gets its own copy of the folder, so one question's notes can't reach the next |
+| `cc-search` | `cc-autocompact`'s ingested session, plus Beep's `search_history` at question time: a stdio MCP server ([beam/search-mcp.ts](beam/search-mcp.ts)) running core's lookup over that conversation with the claude profile, passed with `--mcp-config` and allowed with `--allowedTools mcp__beep__search_history` |
+
+How each conversation runs:
+
+- **Ingest.** One session per conversation (per arm group: `cc-search` shares `cc-autocompact`'s), started with `--session-id <uuid>` and continued with `--resume <uuid>`, one message per BEAM session: the day's turns as a transcript with its date, asking for a one-sentence acknowledgement. Every call gets the same fixed system prompt (`--system-prompt-file`, the file form of `--system-prompt`, since argv has a size limit), runs in an empty temp folder outside the repo with `--strict-mcp-config`, and loads no CLAUDE.md (`CLAUDE_CODE_DISABLE_CLAUDE_MDS=1`, or `claudeMdExcludes` for `cc-automemory`, since the variable also turns auto memory off). Each step's usage, list cost, Claude Code's estimate and compactions go to `<out>/<conversation>/<group>/ingest.jsonl`.
+- **Compactions** are counted two ways: `compact_boundary` events in the step's `--output-format stream-json --verbose` output (the SDK's `SDKCompactBoundaryMessage`), and `compact_boundary` records (or compact summaries) in the session's JSONL file.
+- **Questions.** `--resume <uuid> --fork-session --output-format json` per question, so no question sees another. Each asks "Today is <the last session's day>." and the question, the day Beep's reader gets in its system prompt. Answers are capped at the claude profile's 4,000 output tokens (`CLAUDE_CODE_MAX_OUTPUT_TOKENS`, questions only, so compaction summaries aren't cut).
+- **Costs.** Claude Code carries a session's totals across `--resume` and `--fork-session` (agent-sdk/cost-tracking, "Accumulate costs across multiple calls", since 2.1.277), so each step's share is its result less the totals before it. Token counts come from `modelUsage`, which includes compaction calls.
+- **Judge.** BEAM's own judge prompt, word for word, one call per rubric item through `claude -p` (`--judge none` skips it).
+- **`--prefill-under <tokens>` (experimental).** Writes the first BEAM sessions straight into the session file (`~/.claude/projects/<cwd with non-alphanumerics as ->/<uuid>.jsonl`, or under `CLAUDE_CONFIG_DIR`) as user and assistant records, with a fixed "Got it." for each acknowledgement, up to that many estimated tokens, then feeds the rest live. It saves one model call per prefilled session. Keep it under the compaction threshold (about 367K on auto). Run `--check-prefill` first: one call that resumes a hand-written two-chat session and asks for a fact planted in it, and says whether this Claude Code version read it.
+
+**Checked here, and not.** Tested with a fake `claude` on PATH ([test/fixtures/fake-claude](test/fixtures/fake-claude)): the commands, forks, cost accounting, compaction counting, resume after a stop, the MCP server, BEAM's judge and the loader. One real `claude -p` call was made while building this, on a machine that wasn't logged in, so only the error shape is real. Not yet checked against a real Claude Code: whether a hand-written session file is read (`--check-prefill` answers that), that compaction shows up as `compact_boundary` in the session file, and whether auto memory writes anything under a replaced system prompt (`ingested.json` records `memoryFiles`; zero means `cc-automemory` had nothing of its own to read).
+
+**Scoring.** BEAM's judge prompt (`unified_llm_judge_base_prompt` from [their repo](https://github.com/mohammadtavakoli78/BEAM), commit b2da22e, `src/prompts.py`), one call per rubric item, each 1, 0.5 or 0, averaged per question: their `llm_judge_score`. Accuracy columns average that score, and `pass` means every rubric item scored 1. Differences from theirs: their judge is GPT-4.1-mini at temperature 0 and gets no system prompt; here it's a Claude model with a one-line system prompt. Their report scores event ordering by Kendall tau-b after an LLM matches the items; here event ordering is scored by its rubric like the rest. The prompt mentions a QUESTION it never fills in, in theirs and here.
 
 ## Data stays out of git
 

@@ -53,7 +53,7 @@ Flaws: _S fits in a modern window, so critics call it a context test more than a
 | Tests | 10 abilities: abstention, contradiction resolution, event ordering, information extraction, instruction following, knowledge update, multi-hop, preference following, summarization, temporal reasoning |
 | Size | 100 conversations, 100K to 10M tokens. 2,000 questions (20 per conversation, 2 per ability). Ingest once, ask 20 |
 | Get it | CC BY-SA 4.0. HF `Mohammadta/BEAM` (10M split not in the viewer). Code: [mohammadtavakoli78/BEAM](https://github.com/mohammadtavakoli78/BEAM). [Paper](https://arxiv.org/abs/2510.27246) |
-| Scoring | Nugget-based, 0 / 0.5 / 1 per nugget from an LLM judge; event ordering by Kendall tau-b. Judge model not confirmed |
+| Scoring | Nugget-based, 0 / 0.5 / 1 per rubric item from an LLM judge (`unified_llm_judge_base_prompt` in their `src/prompts.py`), averaged; event ordering by Kendall tau-b. Judge: GPT-4.1-mini at temperature 0 (`src/llm.py`, commit b2da22e) |
 | Paper baselines | Best long-context 0.280 at 100K, 0.133 at 10M. The paper's LIGHT system 0.358 / 0.266 (Llama-4-Maverick) |
 
 | System | 100K | 500K | 1M | 10M | Source |
@@ -113,4 +113,4 @@ No public benchmark tests deterministic reference resolution: "multiply it by 32
 
 ## Not verified
 
-BEAM's judge model; the judge for ConvoMem's main scores; exact LoCoMo QA counts (secondary sources); whether StateMemBench is released; Supermemory and Mem0 run details; an Exabase BEAM claim whose page wouldn't load. Facts on the skipped benchmarks come from earlier knowledge, not a fresh read.
+The judge for ConvoMem's main scores; exact LoCoMo QA counts (secondary sources); whether StateMemBench is released; Supermemory and Mem0 run details; an Exabase BEAM claim whose page wouldn't load. Facts on the skipped benchmarks come from earlier knowledge, not a fresh read.
