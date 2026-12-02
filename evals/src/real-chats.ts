@@ -3,12 +3,12 @@
 //   <dir>/picked/*.json          whole chats picked by evals/loop/pick-chats.ts (the ones that passed the window)
 //   <dir>/pain/candidates.jsonl  moments found by evals/loop/pain-mine.ts ("you forgot", "actually it's the 24th")
 //   <dir>/questions.jsonl        hand-written questions, when there are any: {"chat", "at", "question", "answer"}
-// Each question replays its chat up to turn `at` and asks at that point, with the chat's turns grouped into one session
-// per day and the question's day as the current session, the way the web chat keeps an endless chat.
+// Each question replays its chat up to turn `at` and asks at that point, the way the web chat keeps an endless chat: the
+// turns as a turn log, split into sessions at 30-minute gaps (core's sessionsOf), asked at the time of turn `at`.
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { dayLabel as coreDayLabel, estimateTokens, type Session } from "@beep/core";
+import { dayLabel as coreDayLabel, estimateTokens, sessionsOf, timeLabel, turnId, type LogTurn, type Session } from "@beep/core";
 import type { ExportTurn } from "./exports.ts";
 import type { Question } from "./longmemeval.ts";
 
@@ -61,7 +61,6 @@ const jsonl = <T>(path: string): T[] =>
 export const loadHandWritten = (dir: string) => jsonl<HandQuestion>(join(dir, "questions.jsonl"));
 export const loadCandidates = (dir: string) => jsonl<PainCandidate>(join(dir, "pain", "candidates.jsonl"));
 
-const pad = (n: number) => String(n).padStart(2, "0");
 /** core's day label, the web chat's, in UTC so a replay is the same on every machine. */
 export const dayLabel = (d: Date) => coreDayLabel(d, true);
 
@@ -71,26 +70,32 @@ function times(chat: PickedChat): Date[] {
   return chat.turns.map((t) => (last = t.time ? new Date(t.time) : last));
 }
 
-/** The chat up to turn `at`, one session per day, and the question's day, which is the current session. */
-export function replay(chat: PickedChat, at: number): { sessions: Session[]; current: string; date: string } {
+/**
+ * The chat up to turn `at` as the web chat's sessions (a turn log split at 30-minute gaps), and when the question is
+ * asked: the time of turn `at`. The packet arm passes that as `now`, so the current session is picked as in the app.
+ * IDs are the turns' times with their index as the tag. Dates are in local time, as the web chat shows them, so the
+ * packet arm sends what the app would on this machine.
+ */
+export function replay(chat: PickedChat, at: number): { sessions: Session[]; asked: string; date: string } {
   const when = times(chat);
-  const sessions: Session[] = [];
+  const log: LogTurn[] = [];
   for (const [i, t] of chat.turns.slice(0, at).entries()) {
-    const day = dayLabel(when[i]!);
-    if (sessions.at(-1)?.id !== day) sessions.push({ id: day, date: day, turns: [] });
-    sessions.at(-1)!.turns.push({ role: t.role, content: t.content });
+    const prev = log.at(-1);
+    const re = t.role === "assistant" && prev?.role === "user" ? { re: prev.id } : {};
+    log.push({ id: turnId(when[i]!, (i % 36 ** 4).toString(36).padStart(4, "0")), at: when[i]!.toISOString(), role: t.role, content: t.content, ...re });
   }
+  const sessions = sessionsOf(log);
   const asked = when[Math.min(at, chat.turns.length - 1)] ?? new Date(chat.created || 0);
-  return { sessions, current: dayLabel(asked), date: `${dayLabel(asked)} ${pad(asked.getUTCHours())}:${pad(asked.getUTCMinutes())}` };
+  return { sessions, asked: asked.toISOString(), date: timeLabel(asked) };
 }
 
 function question(chat: PickedChat, key: string, id: string, at: number, ask: string, answer: string, evidence: number[] = []): Question {
-  const { sessions, current, date } = replay(chat, at);
+  const { sessions, asked, date } = replay(chat, at);
   // Evidence turns as session#turn keys, so packet recall works the same as on LongMemEval.
   const keys: string[] = [];
   let n = 0;
   for (const s of sessions) for (const [j] of s.turns.entries()) if (evidence.includes(n++)) keys.push(`${s.id}#${j}`);
-  return { id: `${key}@${at}:${id}`, historyKey: `${key}@${at}`, type: "real-chat", question: ask, date, answer, abstention: false, sessions, current, evidence: { sessions: [...new Set(keys.map((k) => k.split("#")[0]!))], turns: keys } };
+  return { id: `${key}@${at}:${id}`, historyKey: `${key}@${at}`, type: "real-chat", question: ask, date, answer, abstention: false, sessions, asked, evidence: { sessions: [...new Set(keys.map((k) => k.split("#")[0]!))], turns: keys } };
 }
 
 /** Hand-written questions, the headline set. */

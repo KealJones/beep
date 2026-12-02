@@ -1,7 +1,7 @@
 // One chat turn: build the packet from history, send it to the model, and add both turns to history.
 // No DOM here, so the test can run it in Node with a fake fetch.
 
-import { anthropicProvider, dayLabel as coreDayLabel, estimateTokens, hooksIn, messagePrompt, NO_WEB_NOTE, parseHook, PROFILES, REMEMBER_TOOL, REVIEW_MODEL, reviewNote, reviewRequest, REVISE_NOTE, ruleSources, runTurn, splitTopics, systemPrompt, type CallGist, type CostCall, type Embed, type Hook, type Jobs, type LoopMarks, type Msg, type Note, type Profile, type Provider, type ReplyBlock, type Session, type Task, type TopicMark, type TopicSettings, type TurnError, type Welcome, type WelcomeOptions } from "@beep/core";
+import { anthropicProvider, dayLabel as coreDayLabel, estimateTokens, hooksIn, messagePrompt, newTurn, NO_WEB_NOTE, orderLog, parseHook, PROFILES, REMEMBER_TOOL, REVIEW_MODEL, reviewNote, reviewRequest, REVISE_NOTE, ruleSources, runTurn, sessionsOf, splitTopics, systemPrompt, type CallGist, type CostCall, type Embed, type Hook, type Jobs, type Ledger, type LogTurn, type Msg, type Note, type Profile, type Provider, type ReplyBlock, type Session, type Task, type TopicMark, type TopicSettings, type TurnError, type Welcome, type WelcomeOptions } from "@beep/core";
 import { bashRule, costOf, usageOf, decide, DEFAULT_PERMISSIONS, githubRule, offeredTools, siteOf, spentLastHour, type Permissions, type Spend, type Usage } from "./permissions.ts";
 import { fileIndex, filesLabel, gapList, runTool, saveOutput, toolDefs, type ToolContext, type ToolRun } from "./tools.ts";
 import * as Telemetry from "./telemetry.ts";
@@ -33,7 +33,7 @@ export const VOICE_NOTE =
 
 export const MODELS = ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"];
 
-/** One session per local day, so retrieved history carries a date. The format sorts as text, like core expects. */
+/** The local day, like "2026/11/30 (Mon)": the system prompt's "Today is", and the chat's day headers. Sessions come from the turn log's 30-minute gaps. */
 export const dayLabel = (now: Date): string => coreDayLabel(now);
 
 export interface TurnOptions {
@@ -54,7 +54,7 @@ export interface TurnOptions {
   disk?: ToolContext["disk"];
   /** On a voice call the reply is read aloud, so the model is asked to keep it short and speakable. */
   voice?: boolean;
-  /** How many of today's latest turns go word for word; the packet searches everything else. */
+  /** How many of the current session's latest turns go word for word; the packet searches everything else. */
   rawTurns?: number;
   /** How the packet's lookups are sent; the profile's (the block) when left out. "tools" is the `packet-tools` ablation, not what the app runs. */
   packetAs?: Profile["packetAs"];
@@ -78,8 +78,8 @@ export interface TurnOptions {
   mutedRules?: string[];
   /** Notes the remember tool saved and the user kept (remembered.ts); the packet shows them like the rule noter's. */
   notes?: Note[];
-  /** Open loops the user tapped "keep it" or "start fresh" on (core's trackLoops). */
-  loops?: LoopMarks;
+  /** The chat's offers ledger, taps included (core's loops.ts). The turn catches it up in place; save it after. Built from the log when left out. */
+  offers?: Ledger;
   /** Cancels the turn: the call throws and history is left as it was. Background jobs it started keep running. */
   signal?: AbortSignal;
   /** The reviewer gate (Settings, off by default): a cheaper model checks the reply before it's shown (reviewTurn). */
@@ -178,11 +178,11 @@ export interface TurnResult {
   /** The tool calls made for the model before it saw the message: tool, input and result, like the answer's steps. */
   prefetch: Step[];
   packetTokens: number;
-  /** Today's latest turns, sent word for word after the packet. */
+  /** The current session's latest turns, sent word for word after the packet. */
   rawTurns: number;
-  /** Where the new user turn sits, for keying the packet. */
-  sessionId: string;
-  turn: number;
+  /** The two turns added to the log: the message (its ID keys the packet) and the reply. */
+  message: LogTurn;
+  reply: LogTurn;
   steps: Step[];
   /** Each API call the turn made, for the cost meter. */
   calls: CostCall[];
@@ -196,14 +196,14 @@ export interface TurnResult {
   task?: Task;
 }
 
-/** Sends one message. Only changes `history` once the answer is back, so a failed call loses nothing. */
-export async function sendTurn(history: Session[], message: string, opts: TurnOptions): Promise<TurnResult> {
+/** Sends one message. Only adds to `log` once the answer is back, so a failed call loses nothing. */
+export async function sendTurn(log: LogTurn[], message: string, opts: TurnOptions): Promise<TurnResult> {
   // Anonymous reports (telemetry.ts): which provider and model, how long, how many tools; never the message or reply.
   const about = { provider: opts.provider?.name ?? "Anthropic", model: opts.model, voice: Boolean(opts.voice) };
   const started = Date.now();
   const idle = Telemetry.doing(`turn on ${about.provider} ${about.model}`);
   try {
-    const result = await turnOnce(history, message, opts);
+    const result = await turnOnce(log, message, opts);
     Telemetry.track("turn", { ...about, ms: Date.now() - started, tools: result.steps.length, attachments: opts.attachments?.length ?? 0 });
     return result;
   } catch (err) {
@@ -214,34 +214,39 @@ export async function sendTurn(history: Session[], message: string, opts: TurnOp
   }
 }
 
-async function turnOnce(history: Session[], message: string, opts: TurnOptions): Promise<TurnResult> {
-  const today = dayLabel(opts.now ?? new Date());
+async function turnOnce(log: LogTurn[], message: string, opts: TurnOptions): Promise<TurnResult> {
+  const now = opts.now ?? new Date();
+  const today = dayLabel(now);
   // Always a packet, even on a short chat (the profile's switchAt would send it whole), since seeing it is the point.
   const profile = turnProfile(opts, opts.rawTurns);
+  const history = sessionsOf(log);
   const searchable = opts.extraSessions?.length ? [...history, ...opts.extraSessions] : history;
   // core's systemPrompt, the code the evals run, describing the tools the turn defines.
   const system = systemPrompt({ tools: turnTools(opts), today, notes: [...providerNotes(opts), ...(opts.voice ? [VOICE_NOTE] : [])] });
-  // core's messagePrompt, the code the evals run: a packet that found nothing older isn't sent at all.
+  // core's messagePrompt, the code the evals run: it picks the current session from `now` (30-minute gaps), and a
+  // packet that found nothing older isn't sent at all.
   const desk = opts.jobs?.at("main");
-  const topics = { marks: opts.topicMarks, settings: opts.topicSettings, now: (opts.now ?? new Date()).getTime(), welcome: opts.welcome };
-  const { packet, block, prefetched, tokens, prompt, search, registers, resolve, welcome } = messagePrompt({ system, history: searchable, message, profile, currentSessionId: today, embed: opts.embed, note: opts.note, jobs: desk?.report().text, mutedRules: opts.mutedRules, loops: opts.loops, notes: opts.notes, files: await fileIndex(opts.disk, opts.store), topics, lastCalls: opts.lastCalls });
+  const topics = { marks: opts.topicMarks, settings: opts.topicSettings, now: now.getTime(), welcome: opts.welcome };
+  const { packet, block, prefetched, tokens, prompt, search, read, registers, resolve, welcome } = messagePrompt({ system, history: searchable, message, profile, now, embed: opts.embed, note: opts.note, jobs: desk?.report().text, mutedRules: opts.mutedRules, offers: opts.offers, notes: opts.notes, files: await fileIndex(opts.disk, opts.store), topics, lastCalls: opts.lastCalls });
   const messages: unknown[] = [...prompt.messages];
   withAttachments(messages, opts.attachments);
-  const toolCtx: ToolContext = { history: searchable, profile, store: opts.store, disk: opts.disk, fetch: opts.toolFetch ?? opts.fetch, embed: opts.embed, notes: opts.notes, search, registers, resolve, said: ruleSources(history.flatMap((s) => s.turns), message), jobs: desk };
+  const toolCtx: ToolContext = { history: searchable, profile, store: opts.store, disk: opts.disk, fetch: opts.toolFetch ?? opts.fetch, embed: opts.embed, notes: opts.notes, search, read, registers, resolve, said: ruleSources(history.flatMap((s) => s.turns), message), jobs: desk };
   // The reviewer's revision pass (#23) starts from the turn's first context, prefetched calls included.
   const first = [...messages, ...prompt.prefetch];
   const run = await reviewTurn(await runModel(prompt.system, messages, opts, toolCtx, true, { prefetch: prompt.prefetch, request: message }), { rules: packet.rules, message, system: prompt.system, messages: first, opts, toolCtx });
-  const { steps, calls, log, task } = run;
+  const { steps, calls, log: gists, task } = run;
   // The hidden topics line comes off before the reply is shown, saved, synced or read aloud; its names go on the user turn.
   const { reply: answer, topics: named } = splitTopics(run.answer);
   // What stood in for the history: the packet and the turns sent raw (the cost meter takes these out for a classic chat).
   const context = tokens + packet.recentTurns.reduce((n, t) => n + estimateTokens(t.content), 0);
 
-  let session = history.find((s) => s.id === today);
-  if (!session) history.push((session = { id: today, date: today, turns: [] }));
-  session.turns.push({ role: "user", content: message + attachedNote(opts.attachments), ...(named && { topics: named }) }, { role: "assistant", content: answer });
+  // The message is written as sent, the reply as it finished; the reply's topic names go on the message.
+  const sent = newTurn("user", message + attachedNote(opts.attachments), now);
+  if (named) sent.topics = named;
+  const reply = newTurn("assistant", answer, opts.now ?? new Date(), sent.id);
+  log.splice(0, log.length, ...orderLog([...log, sent, reply]));
   desk?.done();
-  return { answer, packet: block, prefetch: prefetchSteps(prefetched), packetTokens: tokens, rawTurns: packet.recentTurns.length, sessionId: today, turn: session.turns.length - 2, steps, calls, context, log, ...(task ? { task } : {}), ...(welcome ? { welcome } : {}) };
+  return { answer, packet: block, prefetch: prefetchSteps(prefetched), packetTokens: tokens, rawTurns: packet.recentTurns.length, message: sent, reply, steps, calls, context, log: gists, ...(task ? { task } : {}), ...(welcome ? { welcome } : {}) };
 }
 
 /** What a turn saves beside its two history turns (one entry of github.ts' Packets): its packet, model and tool calls, outputs trimmed. */
@@ -590,7 +595,7 @@ export function serverResult(content: unknown): Pick<Step, "output" | "isError">
 function startLabel(b: Pick<ReplyBlock, "name" | "input"> & { type?: string }): string {
   const input = b.input ?? {};
   if (b.name === "bash") return `$ ${String(input.command ?? "").replace(/\s+/g, " ").slice(0, 80)}${input.background === true ? " (background)" : ""}`;
-  if (b.name === "search_history") return `searching past chats for “${input.query ?? ""}”`;
+  if (b.name === "search_history") return input.around || input.from ? `reading past chats ${input.around ? `around ${input.around}` : `from ${input.from}`}` : `searching past chats for “${input.query ?? ""}”`;
   if (b.name === REMEMBER_TOOL.name) return `saving a note: ${input.topic ?? ""}`;
   if (b.name === "recall") return `recalling ${gapList(input.gaps)}`;
   if (b.name === "add_hook") return "adding a hook";

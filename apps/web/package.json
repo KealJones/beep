@@ -9,7 +9,8 @@
     "./github": "./src/github.ts",
     "./embedder": "./src/embedder.ts",
     "./workspace": "./src/workspace.ts",
-    "./tools": "./src/tools.ts"
+    "./tools": "./src/tools.ts",
+    "./store": "./src/store.ts"
   },
   "scripts": {
     "dev": "vite",

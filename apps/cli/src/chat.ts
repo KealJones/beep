@@ -2,8 +2,11 @@
 // runModel), so the profile, packet, prompt, tools and permission rules are the web app's; only the screen differs.
 //
 // Everything lives in one folder (~/.beep, or --dir), in the web app's shapes:
-//   history.json, packets.json   what the browser keeps under beep:history and beep:packets
-//   days/, turns/                what its GitHub sync commits (each turn's whole packet and tool records), and synced.json
+//   log.json, packets.json       the turn log and packets, keyed by turn ID, as the browser keeps them in IndexedDB
+//   offers.json                  the offers ledger (core's loops.ts), caught up after every turn
+//                                (a history.json of per-day sessions from before the log moves in, kept as history.json.migrated)
+//   days/, turns/                what its GitHub sync commits (each exchange's whole packet and tool records), and
+//                                synced.json, the IDs of messages already written there
 //   home/, repos/                the shell's /home and /repos
 //   permissions.json, spend.json, muted-rules.json, store.json   the browser's beep:permissions, beep:spend, beep:muted-rules, the rest
 //   models/                      the search model, fetched once from Hugging Face and checked against core's pins
@@ -16,10 +19,11 @@ import readline from "node:readline/promises";
 import { parseArgs } from "node:util";
 import * as git from "isomorphic-git";
 import http from "isomorphic-git/http/node";
-import { EMBED_FILES, type Embed, type Session } from "@beep/core";
+import { EMBED_FILES, isTurnId, mergeTurns, migrateDays, orderLog, rebuildLedger, updateLedger, type Embed, type LogTurn, type Session } from "@beep/core";
 import { MODELS, packetRecord, PROFILE, sendTurn, type Ask, type Step, type TurnResult } from "@beep/web/chat";
 import { DEFAULT_PERMISSIONS, PRESETS, remember, type Permissions, type Preset, type Spend } from "@beep/web/permissions";
 import { changedFiles, packetLabel, type Packets } from "@beep/web/github";
+import { isLedger, rekey } from "@beep/web/store";
 import { loadEmbedder } from "@beep/web/embedder";
 import type { Disk } from "@beep/web/workspace";
 import { guardedFetch } from "./fetch.ts";
@@ -104,14 +108,14 @@ export async function chat(argv: string[], io: ChatIO = {}): Promise<number> {
   async function run(dir: string, apiKey: string, args: { once?: string; model?: string; ask?: string; packet?: boolean }): Promise<number> {
     const file = (name: string) => path.join(dir, name);
     // A file that's there but can't be read stops everything here, before anything is written over it.
-    const history = readJson<Session[]>(file("history.json"), []);
-    const packets = readJson<Packets>(file("packets.json"), {});
-    const synced = readJson<Record<string, number>>(file("synced.json"), {});
+    const { log, packets, synced } = openFolder(file);
     // A deep copy: "always allow" adds to perms.tools, which a shallow copy would share with DEFAULT_PERMISSIONS.
     const perms: Permissions = { ...structuredClone(DEFAULT_PERMISSIONS), ...readJson<Partial<Permissions>>(file("permissions.json"), {}) };
     const spendLog = readJson<Spend[]>(file("spend.json"), []).filter((s) => Date.now() - s.at < 3_600_000);
     const mutedRules = readJson<string[]>(file("muted-rules.json"), []);
     const store = fileStore(file("store.json"));
+    const savedOffers = readJson<object>(file("offers.json"), {});
+    const offers = isLedger(savedOffers) ? savedOffers : rebuildLedger(log);
     // --ask is for this run only; what gets saved is the "always allow" answers.
     const savedPreset = perms.preset;
     if (args.ask) perms.preset = args.ask as Preset;
@@ -180,8 +184,8 @@ export async function chat(argv: string[], io: ChatIO = {}): Promise<number> {
       let result: TurnResult;
       try {
         const embed = await embedder();
-        result = await sendTurn(history, message, {
-          apiKey, model, now: io.now?.(), fetch: doFetch, toolFetch, store, disk, embed, permissions: perms, approve, spend, mutedRules, signal: running.signal,
+        result = await sendTurn(log, message, {
+          apiKey, model, now: io.now?.(), fetch: doFetch, toolFetch, store, disk, embed, permissions: perms, approve, spend, mutedRules, offers, signal: running.signal,
           // Each tool call shows once it's done, so long turns show their progress.
           onStep: (steps) => steps.filter((s) => !s.running && s.output !== undefined).forEach(show),
         });
@@ -194,16 +198,17 @@ export async function chat(argv: string[], io: ChatIO = {}): Promise<number> {
       result.steps.forEach(show);
 
       // Saved the way the web chat saves a turn: trimmed copies in packets.json, whole records in turns/.
-      const key = `${result.sessionId}#${result.turn}`;
+      const key = result.message.id;
       packets[key] = packetRecord(result, model);
-      writeJson(file("history.json"), history);
+      writeJson(file("log.json"), log);
       writeJson(file("packets.json"), packets);
-      for (const [name, text] of Object.entries(changedFiles(history, packets, synced, { [key]: result.steps, [`${key}:prefetch`]: result.prefetch }))) {
+      writeJson(file("offers.json"), updateLedger(offers, log));
+      for (const [name, text] of Object.entries(changedFiles(log, packets, synced, { [key]: result.steps, [`${key}:prefetch`]: result.prefetch }))) {
         fs.mkdirSync(path.dirname(file(name)), { recursive: true });
         fs.writeFileSync(file(name), text);
       }
-      for (const s of history) synced[s.id] = s.turns.length;
-      writeJson(file("synced.json"), synced);
+      for (const t of log) if (t.role === "user") synced.add(t.id);
+      writeJson(file("synced.json"), [...synced]);
 
       say(`  ${packetLabel(packets[key]!)}`, "dim");
       if (args.packet) {
@@ -217,8 +222,7 @@ export async function chat(argv: string[], io: ChatIO = {}): Promise<number> {
     try {
       if (args.once !== undefined) return (await turn(args.once)) ? 0 : 1;
       embedder().catch(() => {});
-      const turns = history.reduce((n, s) => n + s.turns.length, 0);
-      say(`Beep · ${model} · ${turns} turns in ${dir} · tools: ${PRESETS[perms.preset].toLowerCase()} · /exit or Ctrl-D to quit`, "dim");
+      say(`Beep · ${model} · ${log.length} turns in ${dir} · tools: ${PRESETS[perms.preset].toLowerCase()} · /exit or Ctrl-D to quit`, "dim");
       for (;;) {
         const line = await question(tty ? "› " : "");
         if (line === null || line.trim() === "/exit" || line.trim() === "/quit") break;
@@ -234,6 +238,45 @@ export async function chat(argv: string[], io: ChatIO = {}): Promise<number> {
 /** One line for a tool call: the whole command for bash, the label otherwise. */
 const stepLine = (s: Step) => (s.tool === "bash" && typeof s.input?.command === "string" ? `$ ${s.input.command.replace(/\s+/g, " ")}` : s.label) + (s.isError ? "  [error]" : "");
 const indent = (text: string) => text.split("\n").map((l) => `    ${l}`).join("\n");
+
+/**
+ * The folder's turn log, packets and synced IDs. A history.json of per-day sessions (from before the turn log) moves
+ * into the log by core's migration, and is then kept as history.json.migrated; packets and synced counts kept under
+ * its old `<day>#<index>` keys move to the turn IDs. Anything unreadable throws before anything is written.
+ */
+export function openFolder(file: (name: string) => string): { log: LogTurn[]; packets: Packets; synced: Set<string> } {
+  const saved = readJson<LogTurn[]>(file("log.json"), []);
+  if (!saved.every((t) => isTurnId(t?.id) && typeof t.at === "string" && (t.role === "user" || t.role === "assistant") && typeof t.content === "string"))
+    throw new Error(`Couldn't read ${file("log.json")}: a turn without an ID, time, role or text. Fix it or move it away; nothing was changed.`);
+  const log = orderLog(saved);
+  const packets = readJson<Packets>(file("packets.json"), {});
+  const old = fs.existsSync(file("history.json")) ? readJson<Session[]>(file("history.json"), []) : undefined;
+  if (old) {
+    try {
+      mergeTurns(log, migrateDays(old));
+    } catch (e) {
+      throw new Error(`Couldn't read ${file("history.json")}: ${(e as Error).message} Fix it or move it away; nothing was changed.`);
+    }
+  }
+  rekey(log, packets);
+  const syncedRaw = readJson<string[] | Record<string, number>>(file("synced.json"), []);
+  // Old per-day counts: the first `count` turns of each day were written.
+  const synced = new Set(
+    Array.isArray(syncedRaw)
+      ? syncedRaw
+      : log.flatMap((t) => {
+          const at = t.legacy?.lastIndexOf("#") ?? -1;
+          return t.role === "user" && t.legacy && Number(t.legacy.slice(at + 1)) < (syncedRaw[t.legacy.slice(0, at)] ?? 0) ? [t.id] : [];
+        }),
+  );
+  if (old || !Array.isArray(syncedRaw)) {
+    writeJson(file("log.json"), log);
+    writeJson(file("packets.json"), packets);
+    writeJson(file("synced.json"), [...synced]);
+    if (old) fs.renameSync(file("history.json"), file("history.json.migrated"));
+  }
+  return { log, packets, synced };
+}
 
 /** The file's JSON; `fallback` only when there's no file. Anything else unreadable throws, so nothing gets written over it. */
 export function readJson<T>(file: string, fallback: T): T {

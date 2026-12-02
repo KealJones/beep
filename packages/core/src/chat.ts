@@ -1,10 +1,13 @@
-// The minimal chat shape the packet builder reads.
-// This is not the append-only log format: that gets designed and reviewed by hand before code depends on it.
-// Any log can be turned into this shape, so the builder doesn't care where history lives.
+// The minimal chat shape the packet builder reads. The web chat stores a turn log (log.ts) and derives these
+// sessions from it with sessionsOf; the evals load benchmark sessions straight into this shape.
 
 export interface Turn {
   role: "user" | "assistant";
   content: string;
+  /** The turn's permanent ID, when it came from the turn log. */
+  id?: string;
+  /** When it was written (ISO 8601), when the source knows. Only a session with times can be the current one. */
+  at?: string;
   /** On a user turn: what the reply model said it was about, as `area / thread` names (topics.ts). */
   topics?: string[];
   /** The turn's own day, like "2026/11/30 (Mon)", where its session's date doesn't say: side-thread turns carry it. */

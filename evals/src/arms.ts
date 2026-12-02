@@ -74,6 +74,12 @@ export const SUMMARY_NOTE = (canSearch: boolean, recallHint = false) =>
 
 /** The question's day ("2023/05/30 (Tue)", its time dropped), as the web chat names today (#30). */
 export const today = (q: Question) => q.date.replace(/ \d{1,2}:\d{2}$/, "");
+/** When the question is asked, for the app's current-session rule: `asked`, else its date ("2023/05/30 (Tue) 23:40") read as UTC. */
+export const askedAt = (q: Pick<Question, "date" | "asked">) => {
+  if (q.asked) return new Date(q.asked);
+  const m = q.date.match(/^(\d{4})\/(\d{2})\/(\d{2})\D+(\d{2}):(\d{2})/);
+  return m ? new Date(Date.UTC(+m[1]!, +m[2]! - 1, +m[3]!, +m[4]!, +m[5]!)) : undefined;
+};
 
 /**
  * The reader's first message for an arm, exactly as sent. Compaction needs the model, so it isn't here. `lookups` are the
@@ -97,7 +103,9 @@ export function firstMessages(
       // The topic list is judged at the question's date, as the app judges it at the time of the message. The welcome
       // back runs as in the app, timing the gap from the newest session's date (the app passes its last message's time).
       // A real chat's question (#30) is asked in its own session, so that session's latest turns go word for word.
-      const lookups = messagePrompt({ system: "", history: q.sessions, message: q.question, profile, currentSessionId: q.current, embed: embedderFor(profile), topics: { now: sessionTime({ id: q.date }), welcome: {} } });
+      // `now` runs the app's current-session rule; LongMemEval's turns carry no times, so no chat is current and each
+      // question opens a new one.
+      const lookups = messagePrompt({ system: "", history: q.sessions, message: q.question, profile, currentSessionId: q.current, now: askedAt(q), embed: embedderFor(profile), topics: { now: sessionTime({ id: q.date }), welcome: {} } });
       const { tokens, prompt } = lookups;
       // `prefetch`: how many of the messages at the end are the prefetched calls, which runTurn gets apart, as in the app,
       // so a fresh context can leave them out when they don't fit.

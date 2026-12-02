@@ -23,6 +23,8 @@ export interface Question {
   historyKey?: string;
   /** The session the question is asked in, when it's asked mid-chat (real chats): its latest turns ride along raw, as in the app. */
   current?: string;
+  /** When it's asked, to the millisecond (real chats: the time of the turn it stands in for). Else `date` is read as the time. */
+  asked?: string;
   evidence: { sessions: string[]; turns: string[] };
 }
 
