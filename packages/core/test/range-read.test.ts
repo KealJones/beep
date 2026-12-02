@@ -77,3 +77,25 @@ test("turns without IDs (the evals' benchmark chats) get opaque names, never the
   assert.ok(found.includes(`[${key}]`));
   assert.match(readTurns(bench, { around: key, before: 1, after: 0 }, 1000), /user \[t[0-9a-z]+\]: I adopted a cat named Luna\.\nassistant \[t[0-9a-z]+\]: Congrats on Luna!$/);
 });
+
+test("from and to take days: a day alone reads that day, a span reads every day in it", () => {
+  const days: Session[] = ["2026/11/29 (Sun)", "2026/11/30 (Mon)", "2026/12/01 (Tue) 09:15", "2026/12/02 (Wed)"].map((date, i) => ({
+    id: `s${i}`,
+    date,
+    turns: [
+      { role: "user" as const, content: `question ${i}`, id: `q${i}` },
+      { role: "assistant" as const, content: `answer ${i}`, id: `a${i}` },
+    ],
+  }));
+  const one = readTurns(days, { from: "2026-12-01" }, 1000);
+  assert.match(one, /user \[q2\]: question 2\nassistant \[a2\]: answer 2/);
+  assert.ok(!one.includes("question 1") && !one.includes("question 3"), one);
+  const span = readTurns(days, { from: "2026/11/30", to: "2026/12/01" }, 1000);
+  assert.ok(span.includes("[q1]") && span.includes("[a2]") && !span.includes("[q0]") && !span.includes("[q3]"), span);
+  // A day with no chat starts at the next day that has one; a span with none says so.
+  assert.ok(readTurns(days, { from: "2026/11/01", to: "2026/11/29" }, 1000).includes("[q0]"));
+  assert.match(readTurns(days, { from: "2026/12/05" }, 1000), /^No turns on 2026\/12\/05/);
+  // A turn ID and a day mix.
+  assert.ok(readTurns(days, { from: "a1", to: "2026/12/01" }, 1000).startsWith("### 2026/11/30 (Mon)\nassistant [a1]"));
+  assert.deepEqual(rangeOf({ from: "2026/12/01" }), { around: undefined, before: undefined, after: undefined, from: "2026/12/01", to: undefined });
+});

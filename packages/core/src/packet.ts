@@ -522,13 +522,23 @@ export function passageKey(sessionId: string, index: number, turn?: { id?: strin
   return `t${h.toString(36)}`;
 }
 
-/** A range read: turns around one (`around`, with `before` and `after`, 3 each by default), or `from` one `to` another. */
+/**
+ * A range read: turns around one (`around`, with `before` and `after`, 3 each by default), or `from` one `to` another.
+ * `from` and `to` also take a day ("2026/12/01" or "2026-12-01"): from a day starts at its first turn, to a day ends at
+ * its last, and a day given alone reads that whole day. That reaches a stretch of chat no words would find.
+ */
 export interface TurnRange {
   around?: string;
   before?: number;
   after?: number;
   from?: string;
   to?: string;
+}
+
+/** The day a date string names, as "YYYY/MM/DD" so days sort as text; undefined when it names none. */
+export function dayOf(text?: string): string | undefined {
+  const m = text?.match(/^\s*(\d{4})[/-](\d{1,2})[/-](\d{1,2})/);
+  return m ? `${m[1]}/${m[2]!.padStart(2, "0")}/${m[3]!.padStart(2, "0")}` : undefined;
 }
 
 /** The range a search_history call asks for, if it names a turn. */
@@ -548,8 +558,18 @@ export const searchBudget = (profile: Pick<Profile, "searchResults" | "segmentTo
  * A turn is named as passages name it (passageKey).
  */
 export function readTurns(history: Session[], range: TurnRange, budget: number): string {
-  const all = history.flatMap((s) => s.turns.map((t, i) => ({ s, t, key: passageKey(s.id, i, t) })));
+  const all = history.flatMap((s) => s.turns.map((t, i) => ({ s, t, key: passageKey(s.id, i, t), day: dayOf(t.date ?? s.date) })));
   const at = (key?: string) => (key === undefined ? -1 : all.findIndex((x) => x.key === key));
+  // A day in from or to becomes the turn IDs it names, then reads like any from/to read.
+  const fromDay = range.around ? undefined : dayOf(range.from);
+  const toDay = range.around ? undefined : (dayOf(range.to) ?? (fromDay && !range.to ? fromDay : undefined));
+  if (fromDay || toDay) {
+    const first = fromDay ? all.findIndex((x) => x.day !== undefined && x.day >= fromDay) : at(range.from);
+    let last = range.to ? at(range.to) : all.length - 1;
+    if (toDay) last = all.findLastIndex((x) => x.day !== undefined && x.day <= toDay);
+    if (first < 0 || last < first) return `No turns ${range.to ? `from ${range.from} to ${range.to}` : `on ${range.from}`} in past chats.`;
+    return readTurns(history, { from: all[first]!.key, to: all[last]!.key }, budget);
+  }
   const anchor = at(range.around ?? range.from);
   if (anchor < 0) return `No turn ${range.around ?? range.from} in past chats.`;
   const MAX = 50;

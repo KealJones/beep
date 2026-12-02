@@ -58,7 +58,7 @@ export const SEARCH_TOOL = {
   name: "search_history",
   description:
     "Search all past chats with the user. Returns the best-matching passages with their dates; every turn shows its ID in brackets. " +
-    "To read the chat word for word instead, give a turn ID: `around` it (with `before` and `after`, how many turns each side, 3 by default), or `from` one ID `to` another. A long read is cut to one search's size and says where to read on.",
+    "To read the chat word for word instead, give a turn ID: `around` it (with `before` and `after`, how many turns each side, 3 by default), or `from` one ID `to` another. `from` and `to` also take a day like 2026/12/01, and a day alone reads that whole day. A long read is cut to one search's size and says where to read on.",
   input_schema: {
     type: "object" as const,
     properties: {
@@ -66,8 +66,8 @@ export const SEARCH_TOOL = {
       around: { type: "string", description: "A turn ID to read around, word for word" },
       before: { type: "number", description: "With around: turns before it" },
       after: { type: "number", description: "With around: turns after it" },
-      from: { type: "string", description: "A turn ID to read from, word for word" },
-      to: { type: "string", description: "With from: the turn ID to read to" },
+      from: { type: "string", description: "A turn ID or a day (2026/12/01) to read from, word for word; a day alone reads that day" },
+      to: { type: "string", description: "With from: the turn ID or day to read to" },
     },
   },
 };
