@@ -75,7 +75,7 @@ export interface Profile {
   embedSim?: "segment" | "maxsim";
   /** Embedding veto: a unit the gate kept stays out when its cosine to the message is under this. 0 or absent: off. */
   embedFloor?: number;
-  /** About-you lines (about.ts): user sentences the intent classifier reads as facts, preferences, events or corrections, matched to the message (needs `embed`). Absent: off. */
+  /** About-you lines (about.ts): user sentences the intent classifier reads as facts, preferences, events, ongoing things or corrections, matched to the message (needs `embed`). Absent: off. */
   about?: { tokens: number; minP: number; minCover?: number; expand?: { floor: number; k: number } };
   /** How many of the model's own latest answers in this chat go in the registers. */
   recentAnswers: number;
@@ -168,7 +168,8 @@ export const PROFILES = {
     embedModel: "potion-base-8M",
     embedSim: "maxsim",
     embedFloor: 0.2,
-    // evals/loop/about.ts on dev: about-you lines reached 39 of 47 questions' evidence (37 without), for about 220 tokens.
+    // evals/loop/about.ts on dev: about-you lines reached 38 of 47 questions' evidence (37 without), temporal 11 of 13
+    // (10 without), for about 260 tokens.
     about: { tokens: 600, minP: 0.5, minCover: 0.08, expand: { floor: 0.6, k: 5 } },
     rawTurns: 6,
     // Small units beat whole exchanges at every budget on the dev slice (evals/results). 400 keeps a short
@@ -229,7 +230,8 @@ export const PROFILES = {
     embedModel: "potion-base-8M",
     embedSim: "maxsim",
     embedFloor: 0.25,
-    about: { tokens: 200, minP: 0.5, minCover: 0.08, expand: { floor: 0.6, k: 5 } },
+    // About-you lines are off here: on dev they cost a whole unit's worth of the 2,500 budget and reached nothing new
+    // (evals/loop/about.ts, small-local: all-evidence 31 → 30 of 47, evidence reached 31 → 31).
     rawTurns: 2,
     segmentTokens: 400,
     // Ungated, every cap that kept its recall gain added wrong pieces (P06). Behind the tally gate it holds recall with

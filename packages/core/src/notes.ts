@@ -151,8 +151,9 @@ export function rememberNote(input: Record<string, unknown>, from: TurnRef, date
 
 /** What the remember tool returns to the model. */
 /**
- * The remember tool's answer. A note the user already has (same value, or the same topic with the same value
- * newest) isn't saved twice: the call comes back flagged so nothing is stored, and says why.
+ * The remember tool's answer. A note whose topic already holds that value as its newest isn't saved twice: the call
+ * comes back flagged so nothing is stored, and says why. Going back to an older value, or the same value under another
+ * topic, saves as usual.
  */
 export function rememberResult(input: Record<string, unknown>, known: readonly Note[] = []): { output: string; isError: boolean } {
   const note = rememberNote(input, { sessionId: "", turn: 0 });
@@ -160,7 +161,7 @@ export function rememberResult(input: Record<string, unknown>, known: readonly N
   const same = (a: string, b: string) => a.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim() === b.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
   const group = groupNotes([...known, note]).find((g) => g.notes.includes(note));
   const newestBefore = group?.notes.find((n) => n !== note);
-  if (known.some((n) => same(n.value, note.value)) || (newestBefore && same(newestBefore.value, note.value)))
+  if (newestBefore && same(newestBefore.value, note.value))
     return { output: `Already noted: ${note.topic}: ${note.value}. Nothing new saved.`, isError: true };
   return { output: `Saved: ${note.topic}: ${note.value}`, isError: false };
 }

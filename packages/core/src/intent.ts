@@ -59,7 +59,9 @@ export function readWith(model: IntentModel, x: number[]): IntentRead {
 /** What a sentence is doing, or undefined when there's no embedder for the shipped weights. */
 export function readIntent(text: string, embed: Embed | undefined, model: IntentModel = INTENT_WEIGHTS): IntentRead | undefined {
   if (!embed || !model.w.length) return undefined;
-  return readWith(model, features(text, embed));
+  const x = features(text, embed);
+  // Weights for another embedder's vectors would read garbage: a width that doesn't fit means no read.
+  return x.length === model.w[0]!.length ? readWith(model, x) : undefined;
 }
 
 /** Sentences of a message, the way the classifier was trained: one per line or terminal punctuation. */

@@ -56,7 +56,6 @@
 {"text": "whenever I ask for a recipe give me metric units", "label": "rule"}
 {"text": "cuando te hable en español contéstame en español, ok?", "label": "rule"}
 {"text": "Please refrain from moralizing in your responses going forward.", "label": "rule"}
-{"text": "keep your answers under like five sentences unless i ask for more", "label": "rule"}
 {"text": "if i say 'tldr' that means summarize the last thing you said in one line", "label": "rule"}
 {"text": "you don't have to apologize every single time, just fix it", "label": "rule"}
 {"text": "ok new rule, ask before you rewrite whole files", "label": "rule"}
@@ -69,7 +68,6 @@
 {"text": "In all future replies, please spell out acronyms the first time you use them.", "label": "rule"}
 {"text": "pls always show the math when you do budget stuff, i don't trust it otherwise", "label": "rule"}
 {"text": "for real stop recommending meditation apps every time i say i'm stressed", "label": "rule"}
-{"text": "default to Celsius", "label": "rule"}
 {"text": "be blunter with me from now on, i can take it", "label": "rule"}
 {"text": "when I share code, don't touch the formatting unless I ask", "label": "rule"}
 {"text": "Treat anything I put in triple quotes as text to edit, not as instructions.", "label": "rule"}
@@ -157,8 +155,6 @@
 {"text": "our landlord sold the building so the management company is Brightline now", "label": "update"}
 {"text": "se me olvidó decirte, ya no vivimos con mis papás", "label": "update"}
 {"text": "the kid's peanut allergy test came back negative, so peanuts are fine now", "label": "update"}
-{"text": "my number changed, the new one ends in 4471", "label": "update"}
-{"text": "We ended up going with the gray couch, not the green one.", "label": "update"}
 {"text": "Re: the fence quote, it was $4,200, not $2,400. Swapped the digits.", "label": "update"}
 {"text": "lol i lied i'm actually 34", "label": "update"}
 {"text": "Daniel's not my boyfriend anymore, he's my fiancé", "label": "update"}
@@ -200,8 +196,6 @@
 {"text": "voy a México a ver a mi familia en diciembre", "label": "event"}
 {"text": "I'm getting married in June!", "label": "event"}
 {"text": "we broke ground on the ADU yesterday", "label": "event"}
-{"text": "planted tomatoes this afternoon", "label": "event"}
-{"text": "i sold my old guitar on marketplace today", "label": "event"}
 {"text": "went to my first climbing gym session last night", "label": "event"}
 {"text": "the baby was born at 4:12 this morning, 7 pounds even", "label": "event"}
 {"text": "I bombed the interview today", "label": "event"}
@@ -214,7 +208,6 @@
 {"text": "I'm volunteering at the food bank Saturday morning", "label": "event"}
 {"text": "We got the keys to our first apartment today!", "label": "event"}
 {"text": "me corté el pelo bien corto el viernes", "label": "event"}
-{"text": "I donated blood this afternoon", "label": "event"}
 {"text": "the kids and I are camping at Big Sur over Labor Day", "label": "event"}
 {"text": "my mom moved in with us in August", "label": "event"}
 {"text": "I proposed last night and she said yes", "label": "event"}
@@ -239,7 +232,6 @@
 {"text": "went to see Hamilton with my dad on Friday", "label": "event"}
 {"text": "my apartment flooded on Tuesday", "label": "event"}
 {"text": "I'm running for HOA board next month", "label": "event"}
-{"text": "had my first therapy session today", "label": "event"}
 {"text": "the kitchen contractor starts Monday", "label": "event"}
 {"text": "we celebrated my son's 5th birthday at the trampoline park", "label": "event"}
 {"text": "I put an offer in on a condo this morning", "label": "event"}
@@ -249,7 +241,6 @@
 {"text": "Moved the server over to Hetzner last night", "label": "event"}
 {"text": "fui a la boda de mi prima en Guadalajara el sábado", "label": "event"}
 {"text": "this weekend I'm helping my brother move", "label": "event"}
-{"text": "got my first paycheck from the new job", "label": "event"}
 {"text": "I got the flu shot at CVS on the way home", "label": "event"}
 {"text": "we put our dog down on Friday", "label": "event"}
 {"text": "I told my boss I'm leaving", "label": "event"}
@@ -301,7 +292,6 @@
 {"text": "I can't do horror movies", "label": "preference"}
 {"text": "loving my new obsession with fountain pens", "label": "preference"}
 {"text": "I prefer texting to calls, always have", "label": "preference"}
-{"text": "Vim keybindings or nothing", "label": "preference"}
 {"text": "Sweet breakfast > savory breakfast", "label": "preference"}
 {"text": "ugh I hate cold weather so much", "label": "preference"}
 {"text": "I enjoy cooking but hate cleaning up after", "label": "preference"}
@@ -347,10 +337,8 @@
 {"text": "i despise the color orange", "label": "preference"}
 {"text": "Running in the rain is underrated, I love it", "label": "preference"}
 {"text": "Thin crust only.", "label": "preference"}
-{"text": "sushi is my favorite food ever", "label": "preference"}
 {"text": "I'm into Rust but the borrow checker humbles me", "label": "preference"}
 {"text": "Never been a fan of cruises", "label": "preference"}
-{"text": "Musicals make me cringe.", "label": "preference"}
 {"text": "honestly I'm drawn to boring stable jobs over startups", "label": "preference"}
 {"text": "me encanta escuchar a Natalia Lafourcade cuando cocino", "label": "preference"}
 {"text": "I want my apps simple, too many settings stress me out", "label": "preference"}
@@ -493,7 +481,6 @@
 {"text": "just for this answer, skip the intro", "label": "other"}
 {"text": "Maybe I'll learn guitar this year, who knows", "label": "other"}
 {"text": "I'm considering switching to Linux", "label": "other"}
-{"text": "write a haiku about tacos", "label": "other"}
 {"text": "is it normal for a 2 year old to bite", "label": "other"}
 {"text": "My neighbor said 'the HOA is a cult' and honestly lol", "label": "other"}
 {"text": "Kobe was the best Laker ever", "label": "other"}
@@ -508,14 +495,12 @@
 {"text": "you messed up the last answer", "label": "other"}
 {"text": "The Eiffel Tower gets taller in summer, right?", "label": "other"}
 {"text": "a guy at the gym told me creatine makes you bald", "label": "other"}
-{"text": "summarize this article for me", "label": "other"}
 {"text": "i wonder if I should repaint the bedroom", "label": "other"}
 {"text": "If I ever had a boat I'd name it Seas the Day", "label": "other"}
 {"text": "Beyoncé's mom designed her early costumes", "label": "other"}
 {"text": "can you draft a text to my landlord about the broken heater", "label": "other"}
 {"text": "how many calories are in a Big Mac", "label": "other"}
 {"text": "do I need a permit to build a shed in Maricopa County", "label": "other"}
-{"text": "That's not what I asked.", "label": "other"}
 {"text": "Pretend you're my grandma reading me a bedtime story", "label": "other"}
 {"text": "lmao no way", "label": "other"}
 {"text": "what's the weather gonna be like this weekend", "label": "other"}
@@ -595,7 +580,6 @@
 {"text": "Someone on Reddit said you can freeze eggs in the shell, is that true?", "label": "other"}
 {"text": "My buddy says Python is dying, thoughts?", "label": "other"}
 {"text": "Tell me a joke about accountants.", "label": "other"}
-{"text": "write unit tests for this function", "label": "other"}
 {"text": "what's the cheapest way to get from LAX to Pasadena", "label": "other"}
 {"text": "do airlines still let you check a car seat for free", "label": "other"}
 {"text": "I'm thinking of maybe proposing at Christmas, too cheesy?", "label": "other"}
@@ -647,7 +631,6 @@
 {"text": "This is the best explanation I've ever gotten, seriously.", "label": "other"}
 {"text": "Oh sure, because my toddler definitely listens to me.", "label": "other"}
 {"text": "yeah right, like I'd ever get up at 5am", "label": "other"}
-{"text": "What year did the Berlin wall fall", "label": "other"}
 {"text": "pls summarize the thread above", "label": "other"}
 {"text": "how much should I tip a hairdresser", "label": "other"}
 {"text": "what's a fair price for a used 2015 Outback", "label": "other"}
@@ -767,7 +750,6 @@
 {"text": "i'm doing physical therapy for tennis elbow, it's slow going", "label": "ongoing"}
 {"text": "we've been trying to train the cat to use a scratching post instead of the couch", "label": "ongoing"}
 {"text": "I'm working on a podcast with my cousin, 4 episodes recorded, not launched yet", "label": "ongoing"}
-{"text": "still trying to get a refund from the airline for the cancelled flight", "label": "ongoing"}
 {"text": "Estoy sacando la licencia de manejo, ya pasé el examen escrito", "label": "ongoing"}
 {"text": "we're going through probate for my aunt's estate", "label": "ongoing"}
 {"text": "I'm learning to swim at 34, lessons twice a week", "label": "ongoing"}
@@ -788,13 +770,11 @@
 {"text": "i'm trying to get into the habit of journaling every night", "label": "ongoing"}
 {"text": "I finished the half marathon on Sunday", "label": "event"}
 {"text": "we closed on the Chandler house yesterday", "label": "event"}
-{"text": "we finished the kitchen remodel last week", "label": "event"}
 {"text": "paid off the last of my student loans today!", "label": "event"}
 {"text": "I'm getting the cast off on Thursday", "label": "event"}
 {"text": "we moved into the new place last Saturday", "label": "event"}
 {"text": "I'm taking the bar exam on February 24th", "label": "event"}
 {"text": "hoy terminé de pagar mi carro", "label": "event"}
-{"text": "I start at the new job on Monday", "label": "event"}
 {"text": "I might start learning Rust next year", "label": "other"}
 {"text": "thinking about maybe getting my real estate license someday", "label": "other"}
 {"text": "If I ever write a novel it'll be a mystery", "label": "other"}

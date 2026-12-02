@@ -34,6 +34,7 @@ export interface AboutOptions {
 }
 
 export const ABOUT_KINDS: readonly Intent[] = ["fact", "preference", "event", "ongoing", "update"];
+const SPEAKER = /^([A-Z][\w.'-]*(?: [A-Z][\w.'-]*)?): /;
 /** One line stays one line: a sentence longer than this is cut, keeping its opening. */
 const MAX_WORDS = 40;
 
@@ -71,9 +72,11 @@ export function aboutLines(history: Session[], embed: Embed, minP: number, skip:
   for (const session of history)
     session.turns.forEach((turn, t) => {
       if (turn.role !== "user" || skip({ sessionId: session.id, turn: t })) return;
+      // A turn that opens with a name ("Caroline: ...", a transcript of several people) keeps it on every line.
+      const who = SPEAKER.exec(turn.content)?.[1];
       for (const text of sentencesFor(turn.content)) {
-        const r = readSentence(text, embed, minP);
-        if (r) out.push({ text, label: r.label, p: r.p, date: session.date, from: { sessionId: session.id, turn: t } });
+        const r = readSentence(who && text.startsWith(`${who}:`) ? text.slice(who.length + 1).trim() : text, embed, minP);
+        if (r) out.push({ text: who && !text.startsWith(`${who}:`) ? `${who}: ${text}` : text, label: r.label, p: r.p, date: session.date, from: { sessionId: session.id, turn: t } });
       }
     });
   return out;
@@ -87,6 +90,23 @@ export function closeWords(terms: string[], vocab: Iterable<string>, embed: Embe
     const v = embed(t);
     const near = words.map((w) => [w, cosine(v, embed(w))] as const).filter(([, s]) => s >= floor).sort((a, b) => b[1] - a[1]).slice(0, k);
     for (const [w, s] of near) out.set(w, Math.max(out.get(w) ?? 0, s));
+  }
+  return out;
+}
+
+/**
+ * closeWords over the words as written, then back to the index's stems: Porter's "sibl" means nothing to the
+ * embedder, "siblings" does.
+ */
+function closeStems(message: string, lines: AboutLine[], embed: Embed, o: { floor: number; k: number }, stemmer?: Stemmer): Map<string, number> {
+  const surface = (text: string) => text.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w && contentWords(w, stemmer).length);
+  const stemOf = (w: string) => contentWords(w, stemmer)[0]!;
+  const near = closeWords([...new Set(surface(message))], new Set(lines.flatMap((l) => surface(l.text))), embed, o);
+  const out = new Map<string, number>();
+  const asked = new Set(surface(message).map(stemOf));
+  for (const [w, s] of near) {
+    const stem = stemOf(w);
+    if (!asked.has(stem)) out.set(stem, Math.max(out.get(stem) ?? 0, s));
   }
   return out;
 }
@@ -106,7 +126,7 @@ export function pickAbout(history: Session[], message: string, embed: Embed, o: 
   for (const l of lines) index.add(l, contentWords(l.text, o.stemmer));
   const terms = [...new Set(contentWords(message, o.stemmer))];
   if (!terms.length) return [];
-  const extra = o.expand ? closeWords(terms, index.vocab(), embed, o.expand) : undefined;
+  const extra = o.expand ? closeStems(message, lines, embed, o.expand, o.stemmer) : undefined;
   const picked: AboutLine[] = [];
   let left = o.tokens;
   const ceiling = index.ceiling(terms);

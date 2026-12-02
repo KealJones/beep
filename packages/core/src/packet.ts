@@ -175,11 +175,6 @@ export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(i
   const symbols = code ? lookupSymbols(message, code, { blockTokens: 0, packetTokens: budget - estimateTokens(`\n\n${CODE}\n`), shape: "signature" }) : undefined;
   const codeLines = symbols?.text ? ["", CODE, symbols.text] : [];
   budget -= estimateTokens(codeLines.join("\n"));
-  // What the user has said about themselves (about.ts): short dated lines, ahead of whole chats so a counting or
-  // "which came first" question sees every piece. Same gate as the rest: small talk and a bare "go" pull nothing.
-  const about = gateOpen && embed && profile.about ? pickAbout(history, resolution.query, embed, { ...profile.about, tokens: Math.min(profile.about.tokens, budget - estimateTokens(`\n\n${ABOUT}`)), stemmer: profile.stemmer, skip: isRecent }) : [];
-  const aboutLines = about.length ? ["", ABOUT, ...about.map(aboutLine)] : [];
-  budget -= estimateTokens(aboutLines.join("\n"));
   const chosen: { segment: Segment; hit: Hit<Segment>; confidence: number; medium: boolean; p: number; sim?: number }[] = [];
   const pointed: { segment: Segment; hit: Hit<Segment>; confidence: number; query: string; line: string }[] = [];
   // A pointer is only worth its line when the reader can open it.
@@ -187,6 +182,7 @@ export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(i
   let idfOf = (_: string) => 0;
   const noteLines: string[] = [];
   const shownNotes: Note[] = [];
+  let about: AboutLine[] = [];
 
   if (gateOpen) {
     const seen = new Set<string>();
@@ -199,6 +195,13 @@ export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(i
     // The absolute bar asks whether history holds anything strong enough to answer at all. It judges the best unit
     // only: per unit, it cut the weaker second piece multi-session questions need (P02 dev sweep).
     const found = hits.some((h) => h.score >= profile.minScore);
+    // What the user has said about themselves (about.ts): short dated lines, ahead of whole chats so a counting or
+    // "which came first" question sees every piece. Behind the same bar as the notes, so they can't fill a packet that
+    // should be empty ("good morning!" sharing a word with an old line).
+    if (found && embed && profile.about) {
+      about = pickAbout(history, resolution.query, embed, { ...profile.about, tokens: Math.min(profile.about.tokens, budget - estimateTokens(`\n\n${ABOUT}\n`)), stemmer: profile.stemmer, skip: isRecent });
+      if (about.length) budget -= estimateTokens(["", "", ABOUT, ...about.map(aboutLine)].join("\n"));
+    }
     // Interest notes come in only behind the same bar, and only when they cover enough of the message's weight,
     // so a note can never turn a should-be-empty packet into a non-empty one on its own.
     if (found && profile.noteCoverage > 0) {
@@ -292,7 +295,7 @@ export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(i
   chosen.sort((a, b) => order(history, a.segment).localeCompare(order(history, b.segment)));
   pointed.sort((a, b) => order(history, a.segment).localeCompare(order(history, b.segment)));
   const body = chosen.map((c) => renderSegment(c.segment, registers, c.confidence, c.hit.matched, history));
-  const headLines = [...head, ...codeLines, ...(noteLines.length ? ["", NOTES, ...noteLines] : []), ...aboutLines];
+  const headLines = [...head, ...codeLines, ...(noteLines.length ? ["", NOTES, ...noteLines] : []), ...(about.length ? ["", ABOUT, ...about.map(aboutLine)] : [])];
   const text = [
     ...headLines,
     ...(body.length ? ["", RETRIEVED, ...body] : []),

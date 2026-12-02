@@ -108,10 +108,14 @@ test("a remembered note on another topic doesn't drop the same turn's rule note,
 
 test("remember doesn't save a note the user already has", () => {
   const known = [rememberNote({ topic: "coffee order", value: "oat milk flat white" }, { sessionId: "a", turn: 1 }, "2026/11/01")!];
-  assert.equal(rememberResult({ topic: "coffee", value: "Oat milk flat-white" }, known).isError, true);
-  assert.match(rememberResult({ topic: "coffee", value: "oat milk flat white" }, known).output, /Already noted/);
+  assert.equal(rememberResult({ topic: "coffee order", value: "Oat milk flat-white" }, known).isError, true);
+  assert.match(rememberResult({ topic: "my coffee order", value: "oat milk flat white" }, known).output, /Already noted/);
   assert.equal(rememberResult({ topic: "coffee order", value: "black, no sugar" }, known).isError, false);
   assert.equal(rememberResult({ topic: "dog", value: "Biscuit" }).isError, false);
+  // Back to an older value, or the same value under another topic, still saves.
+  const both = [...known, rememberNote({ topic: "coffee order", value: "black coffee" }, { sessionId: "a", turn: 3 }, "2026/11/20")!];
+  assert.equal(rememberResult({ topic: "coffee order", value: "oat milk flat white" }, both).isError, false);
+  assert.equal(rememberResult({ topic: "dog's name", value: "oat milk flat white" }, known).isError, false);
 });
 
 test("a long unbroken token (pasted base64) doesn't hang the interest notes", () => {
