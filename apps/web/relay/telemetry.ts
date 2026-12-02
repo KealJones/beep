@@ -1,12 +1,11 @@
 // A Cloudflare Worker that keeps the web chat's anonymous crash and usage reports (src/telemetry.ts) in a D1 table.
 // It stores the event as sent plus the time it arrived; no IP address, no cookies, no headers.
 //
-// Deploy it to your own Cloudflare account, from apps/web/relay/telemetry:
-//   npx wrangler d1 create beep-telemetry          (paste the database_id it prints into wrangler.toml)
-//   npx wrangler d1 execute beep-telemetry --remote --file schema.sql
-//   npx wrangler deploy
-// Then set the repo variable TELEMETRY_URL to https://beep-telemetry.<your subdomain>.workers.dev/e, and the Pages
-// build sends reports there. Read them with SQL, e.g.:
+// Deployed as beep-telemetry on kealjones' Cloudflare (D1 database beep-telemetry). To deploy your own, from
+// apps/web/relay/telemetry: `npx wrangler d1 create beep-telemetry` (put its id in wrangler.toml),
+// `npx wrangler d1 execute beep-telemetry --remote --file schema.sql`, `npx wrangler deploy`, then point
+// VITE_TELEMETRY_URL in .github/workflows/pages.yml and pr-preview.yml at https://beep-telemetry.<subdomain>.workers.dev/e.
+// Read them with SQL, e.g.:
 //   npx wrangler d1 execute beep-telemetry --remote --command "SELECT event, json_extract(data,'$.shape'), count(*) FROM events GROUP BY 1, 2 ORDER BY 3 DESC"
 
 interface D1 {

@@ -32,6 +32,9 @@ jobs:
         if: github.event.action != 'closed'
       - run: npm run build -w @beep/web
         if: github.event.action != 'closed'
+        env:
+          # Previews report too, marked preview: true, so a PR can be QA'd (apps/web/relay/telemetry.ts).
+          VITE_TELEMETRY_URL: https://beep-telemetry.kealjones.workers.dev/e
       - name: Publish or remove the preview
         uses: rossjrw/pr-preview-action@v1
         with:

@@ -29,7 +29,7 @@ jobs:
       - run: npm run build -w @beep/web
         env:
           # Where anonymous crash and usage reports go (apps/web/relay/telemetry.ts); unset, the build sends none.
-          VITE_TELEMETRY_URL: ${{ vars.TELEMETRY_URL }}
+          VITE_TELEMETRY_URL: https://beep-telemetry.kealjones.workers.dev/e
       - name: Publish to gh-pages
         uses: JamesIves/github-pages-deploy-action@v4
         with:

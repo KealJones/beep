@@ -115,6 +115,7 @@ function device() {
     mobile: /Mobi|iPhone|iPad|Android/.test(ua),
     memoryGB: (globalThis.navigator as { deviceMemory?: number } | undefined)?.deviceMemory,
     isolated: Boolean(globalThis.crossOriginIsolated),
+    preview: /\/pr-preview\//.test(globalThis.location?.pathname ?? ""),
   };
 }
 

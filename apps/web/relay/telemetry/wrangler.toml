@@ -5,4 +5,4 @@ compatibility_date = "2026-11-30"
 [[d1_databases]]
 binding = "DB"
 database_name = "beep-telemetry"
-database_id = "paste the id from `npx wrangler d1 create beep-telemetry`"
+database_id = "3902b144-4d37-4491-828a-2a14d15369c8"
