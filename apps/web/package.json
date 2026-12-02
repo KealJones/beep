@@ -3,6 +3,14 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
+  "exports": {
+    "./chat": "./src/chat.ts",
+    "./permissions": "./src/permissions.ts",
+    "./github": "./src/github.ts",
+    "./embedder": "./src/embedder.ts",
+    "./workspace": "./src/workspace.ts",
+    "./tools": "./src/tools.ts"
+  },
   "scripts": {
     "dev": "vite",
     "build": "vite build",
@@ -11,9 +19,11 @@
   "dependencies": {
     "@beep/core": "0.0.0",
     "@isomorphic-git/lightning-fs": "4.10.3",
+    "@webcontainer/api": "1.6.4",
     "buffer": "6.0.3",
     "isomorphic-git": "1.44.5",
     "just-bash": "3.6.0",
+    "markdown-it": "15.0.3",
     "phonemizer": "^1.2.1"
   },
   "devDependencies": {

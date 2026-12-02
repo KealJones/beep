@@ -27,7 +27,13 @@ export const PRESETS: Record<Preset, string> = {
 
 export const TOOL_NAMES: Record<string, string> = {
   bash: "Shell (files in this browser)",
-  search_history: "Search past chats",
+  search_history: "Search past chats (and recall)",
+  read_registers: "Read rules, open offers and corrections from past chats",
+  resolve_reference: "Check what a follow-up like \"go\" points at",
+  search_files: "Search your files (/home and /repos)",
+  remember: "Save notes about you",
+  add_hook: "Turn your rules into hooks (asks every time)",
+  job_status: "Check background jobs",
   web_search: "Web search",
   web_fetch: "Read web pages",
   github_write: "Push to GitHub (not agent/ branches), merge PRs, GitHub API writes",
@@ -48,25 +54,68 @@ export function siteRule(p: Permissions, host: string | null): Rule | undefined 
   return undefined;
 }
 
-/** Shell commands that delete or overwrite files. Appending (>>) and writing to /tmp or /dev/null don't count. */
+/**
+ * Package installs, which download code and run its install scripts (in real Node's container): npm/pnpm/yarn install,
+ * ci, add, update, dlx, a bare `yarn`, and npx or npm exec told to fetch a package (-y, --yes, -p, --package before
+ * the package's name). Erring toward asking: `npm test -- --grep install` asks too.
+ */
+export const INSTALLS =
+  /\b(npm|pnpm|yarn)\b[^;&|\n]*?\s(install|i|ci|add|update|upgrade|up|rebuild|dlx)(?=\s|$|[;&|)])|\byarn\s*($|[;&|)])|\b(npx|pnpx|npm\s+(exec|x))(\s+-\S+)*?\s+(-y|--yes|-p|--package)(?=[\s=]|$)/;
+
+/** Shell commands that delete or overwrite files, or install packages. Appending (>>) and writing to /tmp or /dev/null don't count. */
 export function risky(tool: string, input: Record<string, unknown>): boolean {
   if (tool !== "bash") return false;
   const cmd = String(input.command ?? "");
-  return /\b(rm|rmdir|mv|truncate|shred)\b|\bsed\s+(-\w*\s+)*-i|(^|[^>&\d])>(?![>&])\s*(?!\/tmp\/|\/dev\/null)\S/.test(cmd);
+  return /\b(rm|rmdir|mv|truncate|shred)\b|\bsed\s+(-\w*\s+)*-i|(^|[^>&\d])>(?![>&])\s*(?!\/tmp\/|\/dev\/null)\S/.test(cmd) || INSTALLS.test(cmd);
 }
+
+/** Tools that read past chats the way search_history does: with no rule of their own, they follow its rule. */
+export const READS_HISTORY = ["read_registers", "resolve_reference"];
+/**
+ * Tools whose effect lasts beyond the turn: a GitHub write, and a remember note (synced, and shown in later packets as
+ * what the user said, so text from a page or a file must not plant one unseen). They ask under every preset, until
+ * the user sets the tool to Allow ("Always allow" on its ask, or in Settings).
+ */
+export const PERSISTS = ["github_write", "remember"];
 
 /** Whether one tool call may run, must be asked about, or is refused. */
 export function decide(p: Permissions, tool: string, input: Record<string, unknown> = {}): Rule {
+  // recall is several past-chat searches in one call, so search_history's rule covers it.
+  if (tool === "recall") tool = "search_history";
+  if (READS_HISTORY.includes(tool) && !p.tools[tool]) return decide(p, "search_history");
   const site = tool === "web_fetch" ? siteRule(p, siteOf(String(input.url ?? ""))) : undefined;
   if (site === "deny" || p.tools[tool] === "deny") return "deny";
+  // What lasts past the turn asks under every preset: a hook runs on its own in later chats.
+  if (tool === "add_hook") return "ask";
+  if (tool === "job_status") return "allow"; // Only reports what the chat already shows.
   if (site) return site;
   if (p.tools[tool]) return p.tools[tool]!;
-  // Like Squiggle's push policy: what can't be undone on GitHub asks under every preset, until "Always allow"
+  // Like Squiggle's push policy: what lasts beyond the turn asks under every preset, until "Always allow"
   // (githubRule lets "Do whatever" push branches other than main/master).
-  if (tool === "github_write") return "ask";
+  if (PERSISTS.includes(tool)) return "ask";
   if (p.preset === "auto") return "allow";
   if (p.preset === "ask") return "ask";
   return risky(tool, input) ? "ask" : "allow";
+}
+
+/**
+ * "Always allow" on an ask: a GitHub write remembers only its own grant (one repo + branch or action), a web page its
+ * site, anything else its tool. Returns what it now allows, for the confirmation.
+ */
+export function remember(p: Permissions, ask: { tool: string; site?: string; grant?: string }): string {
+  if (ask.grant) p.grants = [...new Set([...(p.grants ?? []), ask.grant])];
+  else if (ask.site) p.sites[ask.site] = "allow";
+  else p.tools[ask.tool] = "allow";
+  return ask.grant ?? ask.site ?? TOOL_NAMES[ask.tool] ?? ask.tool;
+}
+
+/**
+ * A bash call together with the hooks it may fire: the strictest of the rule for the command and the rule for each
+ * hook's command as if it were typed on its own, so a hook never runs anything the user would have been asked about.
+ */
+export function bashRule(p: Permissions, command: string, hooks: readonly { run: string }[] = []): Rule {
+  const rules = [command, ...hooks.map((h) => h.run)].map((c) => decide(p, "bash", { command: c }));
+  return rules.includes("deny") ? "deny" : rules.includes("ask") ? "ask" : "allow";
 }
 
 /** Pushes to these always ask, even under "Do whatever": the default branches, and gh-pages, which deploys a live site. */

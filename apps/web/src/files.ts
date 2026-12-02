@@ -65,6 +65,10 @@ export const clearFiles = () => run("readwrite", (s) => s.clear());
 export const savePackets = (packets: object) => run("readwrite", (s) => s.put(packets, "packets:all"));
 export const loadPackets = <T>() => run<T | undefined>("readonly", (s) => s.get("packets:all"));
 
+// Background jobs' records, the whole list as one value, for the same reason.
+export const saveJobs = (jobs: object) => run("readwrite", (s) => s.put(jobs, "jobs:all"));
+export const loadJobs = <T>() => run<T | undefined>("readonly", (s) => s.get("jobs:all"));
+
 // Whole tool records ("steps:<key>"): localStorage keeps trimmed copies, GitHub gets these.
 export const saveSteps = (key: string, steps: Step[]) => run("readwrite", (s) => s.put(steps, `steps:${key}`));
 export const loadSteps = (key: string) => run<Step[] | undefined>("readonly", (s) => s.get(`steps:${key}`));

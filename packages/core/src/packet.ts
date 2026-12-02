@@ -4,7 +4,7 @@
 import type { Session, Turn, TurnRef } from "./chat.ts";
 import { Bm25, type Hit } from "./bm25.ts";
 import { buildRegisters, isAck, isSmallTalk, refKey, type Registers } from "./registers.ts";
-import { resolve, type Resolution } from "./resolver.ts";
+import { resolve, type LoopsInView, type Resolution } from "./resolver.ts";
 import { segmentKey, splitIntoSegments, type KeyDenoise, type Segment } from "./segments.ts";
 import { extractNotes, groupNotes, groupWords, renderGroup, type Note } from "./notes.ts";
 import type { PointerPick, Profile } from "./profiles.ts";
@@ -12,7 +12,9 @@ import { isTallyQuestion, SEG_GATE, tallySearch } from "./tally.ts";
 import { unitProbability } from "./gate.ts";
 import { contentWords, estimateTokens, type Stemmer } from "./text.ts";
 import { lookupSymbols, type SymbolIndex, type SymbolItem } from "./symbols.ts";
+import { aboutLine, pickAbout, type AboutLine } from "./about.ts";
 import { cosine, type Embed } from "./embed.ts";
+import { loopLines, maskTurns, trackLoops, type LoopMarks, type LoopsDue } from "./loops.ts";
 
 export interface BuildPacketInput {
   history: Session[];
@@ -29,6 +31,13 @@ export interface BuildPacketInput {
   mutedRules?: string[];
   /** A text embedder (embed.ts), for profiles that also judge units by cosine (profile.embedSim). Optional. */
   embed?: Embed;
+  /** Notes the remember tool saved (notes.ts rememberNote). They go through the same section and bar as rule notes. */
+  notes?: Note[];
+  /**
+   * The user's taps on open loops (loops.ts): "keep it" and "start fresh". `quiet` leaves out the lines that bring loops
+   * back, for a side thread, which stays on its one topic; archived material the user started fresh on stays hidden.
+   */
+  loops?: LoopMarks & { quiet?: boolean };
 }
 
 /** One retrieved unit of history in the packet, with the labels the model sees. */
@@ -60,6 +69,8 @@ export interface Packet {
   resolution: Resolution;
   retrieved: boolean;
   segments: PacketSegment[];
+  /** The about-you lines in the packet (about.ts, profile.about). */
+  about: AboutLine[];
   /** Units shown as one-line pointers, not whole (profile.pointerGate). */
   pointers: PacketPointer[];
   /** Interest notes shown, newest value of each topic first. Their source turns stay reachable by search. */
@@ -68,19 +79,45 @@ export interface Packet {
   code: SymbolItem[];
   /** Standing rules shown, word for word, so a front end can echo them and offer undo (mutedRules). */
   rules: string[];
+  /** Open loops this packet brings back or recaps, and archived turns it keeps out (loops.ts). */
+  loops: LoopsDue;
 }
 
 /** Mentions the search tool only when the model has one, so no arm is told about a tool it can't use. */
-export const HISTORY_NOTICE = (since: string, canSearch = true) =>
-  `Earlier chat history${since ? ` (since ${since})` : ""} was left out to fit.${canSearch ? " The search_history tool can reach all of it." : ""}`;
+export const HISTORY_NOTICE = (since: string, canSearch = true, recallHint = false) =>
+  `Earlier chat history${since ? ` (since ${since})` : ""} was left out to fit.${canSearch ? ` The search_history tool can reach all of it.${recallHint ? ` ${RECALL_HINT}` : ""}` : ""}`;
+/** When to call the recall tool, said in the history notice when the profile's recallHint is on. */
+export const RECALL_HINT = "If you need things from it that you don't have, call recall once with a list of everything you're missing, before you answer.";
 export const TRUST_NOTE = (canSearch = true) =>
   `This packet is a best guess at what's relevant. Don't rely on anything in it that looks wrong${canSearch ? "; use the tools instead" : ""}.`;
 
-export function buildPacket({ history, message, profile, currentSessionId, code, embed, mutedRules = [] }: BuildPacketInput): Packet {
-  const current = history.find((s) => s.id === currentSessionId);
+/**
+ * What the packet builder reads for one message before it searches: the turns riding along raw, the registers as this
+ * turn sees them, and the open offers "go" and "do all that" can take up. The packet and the lookup tools (lookups.ts)
+ * both start from this, so a tool's answer matches what the packet shows.
+ */
+export interface TurnView {
+  current?: Session;
+  /** Where the raw turns start in the current session. */
+  recentStart: number;
+  recentTurns: Turn[];
+  registers: Registers;
+  loops: LoopsInView;
+  /** Open loops this turn brings back or recaps, and archived turns it keeps out (loops.ts). */
+  due: LoopsDue;
+  /** The history with the turns of archived offers the user started fresh on masked out (the rest of their units kept). */
+  history: Session[];
+}
+
+export function turnView({ history: full, message, profile, currentSessionId, mutedRules = [], loops: marks = {} }: BuildPacketInput): TurnView {
+  const current = full.find((s) => s.id === currentSessionId);
   const recentStart = current ? topicStart(current.turns, Math.max(0, current.turns.length - profile.rawTurns), profile.topicTokens ?? 0, profile.stemmer) : 0;
   const recentTurns = current ? current.turns.slice(recentStart) : [];
-  const registers = buildRegisters(history, profile.recentAnswers);
+  const registers = buildRegisters(full, profile.recentAnswers);
+  const tracked = trackLoops(full, message, currentSessionId, marks, registers).due;
+  const due: LoopsDue = marks.quiet ? { mention: [], lastCall: [], circled: [], hidden: tracked.hidden } : tracked;
+  // Archived offers the user started fresh on: their two turns are masked from here on, the rest of their units kept.
+  const history = maskTurns(full, due.hidden);
   const isRecent = (ref: TurnRef) => ref.sessionId === current?.id && ref.turn >= recentStart;
   // "It" points at something just said, so only results from the recent turns count.
   registers.results = registers.results.filter((r) => isRecent(r.from));
@@ -91,22 +128,44 @@ export function buildPacket({ history, message, profile, currentSessionId, code,
   const sessionLoops = registers.openLoops.filter((l) => l.from.sessionId === current?.id);
   const newest = sessionLoops.at(-1);
   const loops = { all: sessionLoops, latest: newest && isRecent(newest.from) ? sessionLoops.filter((l) => l.from.turn === newest.from.turn) : [] };
-  const resolution = resolve(message, recentTurns, registers, loops, current?.turns ?? []);
+  return { current, recentStart, recentTurns, registers, loops, due, history };
+}
+
+/** What the resolver makes of a message in this turn's view. */
+export const resolveIn = (view: TurnView, message: string): Resolution => resolve(message, view.recentTurns, view.registers, view.loops, view.current?.turns ?? []);
+
+/** The packet's line for a resolution, the same one the resolve_reference tool gives. None when there was nothing to resolve. */
+export function resolutionLine(resolution: Resolution): string | undefined {
+  if (resolution.status === "resolved") return `Reference resolved: ${resolution.reason}.`;
+  if (resolution.status === "unsure") return `Reference unclear: ${resolution.reason}. Check before assuming.`;
+  return undefined;
+}
+
+/** A standing rule as the packet lists it. */
+export const ruleLine = (history: Session[], r: { text: string; from: TurnRef }) => `- "${r.text}" (${label(history, r.from)})`;
+
+/** @param view this turn's view, when the caller already built it (messagePrompt does, to share it with the tools). */
+export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(input)): Packet {
+  const { message, profile, code, embed, notes = [] } = input;
+  const { current, recentStart, recentTurns, registers, due, history } = view;
+  const isRecent = (ref: TurnRef) => ref.sessionId === current?.id && ref.turn >= recentStart;
+  const resolution = resolveIn(view, message);
 
   const canSearch = profile.maxToolRounds > 0;
   const hasOlder = recentStart > 0 || history.some((s) => s.id !== current?.id && s.turns.length);
-  const head: string[] = [HISTORY_NOTICE(earliestDate(history), canSearch)];
+  const head: string[] = [HISTORY_NOTICE(earliestDate(history), canSearch, profile.recallHint)];
   if (profile.trustNote) head.push(TRUST_NOTE(canSearch));
   if (profile.standingRules !== false && registers.rules.length) {
     head.push("", "Standing rules from the user, word for word:");
-    for (const r of registers.rules) head.push(`- "${r.text}" (${label(history, r.from)})`);
+    for (const r of registers.rules) head.push(ruleLine(history, r));
   }
-  if (resolution.status === "resolved") head.push("", `Reference resolved: ${resolution.reason}.`);
-  if (resolution.status === "unsure") head.push("", `Reference unclear: ${resolution.reason}. Check before assuming.`);
+  const resolved = resolutionLine(resolution);
+  if (resolved) head.push("", resolved);
   if (registers.recentAnswers.length) {
-    head.push("", "Your latest answers, so you stay consistent:");
+    head.push("", RECENT_ANSWERS);
     for (const a of registers.recentAnswers) head.push(`- ${a.text}`);
   }
+  head.push(...loopLines(due));
 
   // "Thanks!!", "lol" and a "go" with nothing on offer need no lookup.
   const gateOpen = !profile.gate || resolution.status !== "none" || (contentWords(message).length > 0 && !isAck(message) && !isSmallTalk(message));
@@ -123,6 +182,7 @@ export function buildPacket({ history, message, profile, currentSessionId, code,
   let idfOf = (_: string) => 0;
   const noteLines: string[] = [];
   const shownNotes: Note[] = [];
+  let about: AboutLine[] = [];
 
   if (gateOpen) {
     const seen = new Set<string>();
@@ -135,12 +195,19 @@ export function buildPacket({ history, message, profile, currentSessionId, code,
     // The absolute bar asks whether history holds anything strong enough to answer at all. It judges the best unit
     // only: per unit, it cut the weaker second piece multi-session questions need (P02 dev sweep).
     const found = hits.some((h) => h.score >= profile.minScore);
+    // What the user has said about themselves (about.ts): short dated lines, ahead of whole chats so a counting or
+    // "which came first" question sees every piece. Behind the same bar as the notes, so they can't fill a packet that
+    // should be empty ("good morning!" sharing a word with an old line).
+    if (found && embed && profile.about) {
+      about = pickAbout(history, resolution.query, embed, { ...profile.about, tokens: Math.min(profile.about.tokens, budget - estimateTokens(`\n\n${ABOUT}\n`)), stemmer: profile.stemmer, skip: isRecent });
+      if (about.length) budget -= estimateTokens(["", "", ABOUT, ...about.map(aboutLine)].join("\n"));
+    }
     // Interest notes come in only behind the same bar, and only when they cover enough of the message's weight,
     // so a note can never turn a should-be-empty packet into a non-empty one on its own.
     if (found && profile.noteCoverage > 0) {
       const words = [...new Set(contentWords(resolution.query, profile.stemmer))];
       const total = words.reduce((a, w) => a + idf(w), 0);
-      const groups = groupNotes(extractNotes(history, isRecent))
+      const groups = groupNotes(extractNotes(history, isRecent, notes))
         .map((g) => ({ g, hit: words.filter((w) => groupWords(g, profile.stemmer).has(w)) }))
         // One shared word is chance ("good morning!" fully covered by "morning walks in the park"), so it takes two.
         .filter(({ hit }) => hit.length >= MIN_NOTE_WORDS)
@@ -228,12 +295,12 @@ export function buildPacket({ history, message, profile, currentSessionId, code,
   chosen.sort((a, b) => order(history, a.segment).localeCompare(order(history, b.segment)));
   pointed.sort((a, b) => order(history, a.segment).localeCompare(order(history, b.segment)));
   const body = chosen.map((c) => renderSegment(c.segment, registers, c.confidence, c.hit.matched, history));
-  const headLines = [...head, ...codeLines, ...(noteLines.length ? ["", NOTES, ...noteLines] : [])];
+  const headLines = [...head, ...codeLines, ...(noteLines.length ? ["", NOTES, ...noteLines] : []), ...(about.length ? ["", ABOUT, ...about.map(aboutLine)] : [])];
   const text = [
     ...headLines,
     ...(body.length ? ["", RETRIEVED, ...body] : []),
     ...(pointed.length ? ["", POINTERS, ...pointed.map((p) => p.line)] : []),
-    ...(gateOpen && profile.notFound && hasOlder && !body.length && !pointed.length && !noteLines.length && !codeLines.length ? notFoundLine(message) : []),
+    ...(gateOpen && profile.notFound && hasOlder && !body.length && !pointed.length && !noteLines.length && !codeLines.length && !about.length ? notFoundLine(message) : []),
   ].join("\n");
   const shown = ({ segment, hit, confidence }: Pick<(typeof chosen)[number], "segment" | "hit" | "confidence">): PacketSegment => ({
     sessionId: segment.sessionId,
@@ -254,8 +321,10 @@ export function buildPacket({ history, message, profile, currentSessionId, code,
     segments: chosen.map(shown),
     pointers: pointed.map((p) => ({ ...shown(p), query: p.query })),
     notes: shownNotes,
+    about,
     code: symbols?.items ?? [],
     rules: profile.standingRules !== false ? registers.rules.map((r) => r.text) : [],
+    loops: due,
   };
 }
 
@@ -387,15 +456,19 @@ export function searchHistory(history: Session[], query: string, profile: Profil
     .join("\n\n");
 }
 
-/** Turns the model already has word for word this turn: a session's turns from `from` on, left out of search_history. */
+/**
+ * Turns left out of search_history this turn: a session's turns from `from` on, which the model already has word for
+ * word, and `hide`, archived offers the user chose to start fresh on (loops.ts), whose turns are masked, not their whole units.
+ */
 export interface SearchSkip {
-  sessionId: string;
-  from: number;
+  sessionId?: string;
+  from?: number;
+  hide?: TurnRef[];
 }
 
 /** The units search_history returns, best first, with their marks. */
 export function searchResults(history: Session[], query: string, profile: Profile, embed?: Embed, skip?: SearchSkip): SearchResult[] {
-  const { hits } = searchUnits(history, query, profile.segmentTokens, skip?.sessionId, skip?.from ?? 0, profile.stemmer, profile.gateKey);
+  const { hits } = searchUnits(maskTurns(history, skip?.hide ?? []), query, profile.segmentTokens, skip?.sessionId, skip?.from ?? 0, profile.stemmer, profile.gateKey);
   return markResults(hits, profile, embed && profile.embedSim ? unitSimilarity(embed, query, profile.embedSim) : undefined);
 }
 
@@ -430,8 +503,10 @@ function fuse<T>(...lists: Hit<T>[][]): Hit<T>[] {
 }
 
 const RETRIEVED = "Retrieved history, oldest first:";
+export const RECENT_ANSWERS = "Your latest answers, so you stay consistent:";
 const CODE = "Code the message names, from the workspace's symbol index (read the file before editing):";
-export const NOTES = "Notes on what the user said they like, newest value first:";
+export const ABOUT = "What the user has said about themselves that bears on this message, by date (their words; newer can replace older):";
+export const NOTES = "Notes on what the user said they like or asked you to remember, newest value first:";
 // shortcut: a fixed cap; make it per profile once a reader run shows how many notes help.
 const MAX_NOTE_GROUPS = 3;
 const MIN_NOTE_WORDS = 2;
@@ -512,7 +587,7 @@ function topicStart(turns: Turn[], start: number, maxTokens: number, stemmer: St
   return start;
 }
 
-function label(history: Session[], ref: TurnRef): string {
+export function label(history: Session[], ref: TurnRef): string {
   const date = history.find((s) => s.id === ref.sessionId)?.date;
   return date ? `said ${date}` : `chat ${ref.sessionId}`;
 }

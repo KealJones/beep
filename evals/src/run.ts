@@ -28,6 +28,8 @@ export interface RunOptions extends ArmConfig {
   repeats?: number;
   /** Stop starting new answers once this many dollars are spent. Answers already running finish, so it can go over by a few. */
   maxCost?: number;
+  /** False: answers are kept but not judged (`--judge-backend none`), so a pipeline check costs nothing. */
+  judged?: boolean;
 }
 
 export async function runEval(questions: Question[], opts: RunOptions): Promise<Answer[]> {
@@ -57,6 +59,7 @@ async function answerOne(q: Question, arm: ArmName, repeat: number, opts: RunOpt
   try {
     result = await runArm(arm, q, { ...opts, seed: repeat });
     if (!result.answer.trim()) return { ...base, ...result, pass: false, judgeReply: "", error: "Empty answer: the reader returned no text." };
+    if (opts.judged === false) return { ...base, ...result, pass: false, judgeReply: "(not judged)" };
     const verdict = await judge(opts.model, opts.judgeModel, q, result.answer);
     result.calls.push({ purpose: "judge", model: opts.judgeModel, ...verdict.usage, cost: costOf(opts.judgeModel, verdict.usage), latencyMs: verdict.latencyMs });
     return { ...base, ...result, pass: verdict.pass, judgeReply: verdict.reply };
@@ -69,7 +72,7 @@ async function answerOne(q: Question, arm: ArmName, repeat: number, opts: RunOpt
       return { ...base, ...result, pass: false, judgeReply: "", error: String(err), ...(isOutage(err) ? { outage: true } : {}) };
     }
     const calls = (err as { calls?: Answer["calls"] }).calls ?? [];
-    return { ...base, answer: "", calls, contextTokens: 0, toolCalls: 0, pass: false, judgeReply: "", error: String(err), ...(isOutage(err) ? { outage: true } : {}) };
+    return { ...base, answer: "", calls, contextTokens: 0, toolCalls: 0, queries: [], pass: false, judgeReply: "", error: String(err), ...(isOutage(err) ? { outage: true } : {}) };
   }
 }
 

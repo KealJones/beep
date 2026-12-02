@@ -1,23 +1,32 @@
 // `beep eval <command>`: recall, estimate, run. See evals/README.md.
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { Bm25, buildPacket, contentWords, estimateTokens, PROFILES, profileByName, searchHistory, splitIntoSegments, type Profile, type Segment } from "@beep/core";
-import { ARMS, DEFAULT_ARMS, firstMessages, SEARCH_TOOL, SYSTEM, type ArmName } from "./arms.ts";
+import { Bm25, buildPacket, contentWords, estimateTokens, PROFILES, profileByName, recall, searchHistory, splitIntoSegments, type Profile, type Segment } from "@beep/core";
+import { ARMS, DEFAULT_ARMS, firstMessages, readerSystem, type ArmName } from "./arms.ts";
+import { READER_TOOLS } from "./tools.ts";
 import { recallChart, type Series } from "./chart.ts";
 import { EstimatingModel } from "./estimate.ts";
 import { heldOutSplit, loadLongMemEval, stratifiedSlice, type Question } from "./longmemeval.ts";
+import { loadLocomo, loadLocomoAll } from "./locomo.ts";
 import { AnthropicModel, PRICES } from "./model.ts";
 import { packetRecall, readableRecall } from "./recall.ts";
 import { embedderFor } from "./embedder.ts";
-import { bootstrap, runEval, summarize, summaryTable, writeSummary, type RunOptions } from "./run.ts";
+import { bootstrap, runEval, summarize, summaryTable, writeSummary, type Answer, type RunOptions } from "./run.ts";
+import { badQueryQuestions, badQueryTable, checkCases, loadCases, type CaseCheck } from "./bad-query.ts";
+import { clozeQuestions, draftQuestions, handQuestions, loadCandidates, loadHandWritten, loadPicked, padChat } from "./real-chats.ts";
 import { SubagentModel } from "./subagent.ts";
+import { DEFAULT_MODEL, DEFAULT_URL, LFM3_GGUF, LOCAL_APIS, localReader, type LocalApi } from "./local.ts";
 
 const ROOT = new URL("../..", import.meta.url).pathname;
 const DATA = join(ROOT, "evals/data/longmemeval/longmemeval_s_cleaned.json");
 const SLICE = join(ROOT, "evals/slices/longmemeval-s-dev50.json");
+const HELD_OUT_SLICE = join(ROOT, "evals/slices/longmemeval-s-heldout100.json");
+const BAD_QUERY = join(ROOT, "evals/sets/bad-query/cases.json");
+const SETS = ["longmemeval", "bad-query", "real-chats", "locomo", "locomo-all"];
 const RESULTS = join(ROOT, "evals/results");
+const LOCOMO = join(ROOT, "evals/data/locomo/locomo10.json");
 const PROFILE_NAMES = Object.values(PROFILES).map((p) => p.name);
 const COST_CAVEATS = "Cost caveats: Haiku 5.5 bills prompts over 100K tokens at 5x, which every full-history call crosses; prompt caching isn't modeled, though in a long chat a cached history costs about a tenth; each question pays for its own compaction summaries, which a real chat spreads over many turns.";
 const SWEEP = [1000, 1500, 2000, 2500, 3000, 4000, 6000, 8000];
@@ -25,44 +34,66 @@ const SWEEP = [1000, 1500, 2000, 2500, 3000, 4000, 6000, 8000];
 const usage = `Usage: beep eval <command> [options]
 
 Commands:
-  recall     Free check: is each question's evidence in the packet? No model calls.
+  recall     Free check: is each question's evidence in the packet? No model calls. With --set bad-query, checks
+             that every case's prefetched query misses its evidence and the original question finds it.
   estimate   Dry run of the arms with a stand-in model, to price a real run.
-  run        Answer and judge the dev slice. --backend subagent (default) runs on a Claude plan through
-             subagents; --backend api uses ANTHROPIC_API_KEY and stops if the estimate passes --max-cost.
+  run        Answer and judge the set's questions. --backend subagent (default) runs on a Claude plan through
+             subagents; --backend api uses ANTHROPIC_API_KEY and stops if the estimate passes --max-cost;
+             --backend local runs LFM3 1.7B on llama.cpp, Ollama or LM Studio as the reader (free; the judge is
+             the API unless --judge-backend none).
 
 Options:
+  --set <name>         longmemeval (default), bad-query (dev questions reworded so the packet's prefetched search
+                       misses; api backend only), real-chats (needs --chats) or locomo (LoCoMo conv-26's 152
+                       questions as the MemoryTax paper ran them; evals/scripts/fetch-locomo.sh) or locomo-all
+                       (all ten LoCoMo conversations as one ~244K-token history; --limit picks a fixed spread, default 100)
+  --chats <dir>        real-chats: the unzipped private chats (picked/*.json, pain/candidates.jsonl, questions.jsonl)
+  --questions <kind>   real-chats: hand (questions.jsonl, the default when it exists) or cloze (built from the chats)
+  --draft              real-chats: write questions.draft.jsonl, stubs from the pain-mined moments to hand-write
+  --pad-to <tokens>    real-chats: pad each chat with filler to this size first, to price a run on the synthetic fixture
   --profile <name>     Model profile: ${PROFILE_NAMES.join(", ")} (recall runs all of them by default; others default to claude)
   --data <path>        LongMemEval_S file (default evals/data/longmemeval/longmemeval_s_cleaned.json)
   --arms <list>        Arms for estimate/run (default ${DEFAULT_ARMS.join(",")}; also ${ARMS.filter((a) => !DEFAULT_ARMS.includes(a)).join(",")})
   --reader <model>     Reader model (default claude-haiku-5-5)
   --judge <model>      Judge model (default claude-opus-5-5)
-  --split <name>       dev (default, the 50 tuning questions) or held-out (the rest minus any that share evidence with dev: 437, for headline numbers)
+  --split <name>       dev (default, the 50 tuning questions) or held-out (the rest minus any that share evidence with dev and the 100 the held-out recall check saw: 337, for headline numbers)
   --limit <n>          A smaller stratified pick of the split
   --repeats <n>        Run every question n times; intervals then cover run-to-run noise (default 1)
-  --backend <name>     subagent (default) or api
-  --no-tools           No search tool for any arm (the subagent backend needs this)
+  --backend <name>     subagent (default), api, or local
+  --local-api <name>   With --backend local: ${LOCAL_APIS.join(", ")} (default llamacpp)
+  --local-url <url>    The server (default ${Object.entries(DEFAULT_URL).map(([k, v]) => `${v} for ${k}`).join(", ")})
+  --local-model <name> The model's name in Ollama or LM Studio (default ${DEFAULT_MODEL}; llama.cpp ignores it)
+  --judge-backend <b>  api (default: the judge on ANTHROPIC_API_KEY) or none (keep the answers, judge nothing, spend nothing)
+  --no-tools           No search tool for any arm (the subagent backend can now answer with tool calls too)
   --out <dir>          Where a run writes its prompts, answers and summary
   --max-cost <usd>     Refuse an API run whose estimate is higher, and stop starting new answers once a run has spent it (default 5)`;
 
+const OPTIONS = {
+  profile: { type: "string" },
+  data: { type: "string", default: DATA },
+  set: { type: "string", default: "longmemeval" },
+  chats: { type: "string" },
+  questions: { type: "string" },
+  draft: { type: "boolean", default: false },
+  "pad-to": { type: "string" },
+  arms: { type: "string" },
+  reader: { type: "string", default: "claude-haiku-5-5" },
+  judge: { type: "string", default: "claude-opus-5-5" },
+  split: { type: "string", default: "dev" },
+  limit: { type: "string" },
+  repeats: { type: "string", default: "1" },
+  backend: { type: "string", default: "subagent" },
+  "local-api": { type: "string", default: "llamacpp" },
+  "local-url": { type: "string" },
+  "local-model": { type: "string", default: DEFAULT_MODEL },
+  "judge-backend": { type: "string", default: "api" },
+  "no-tools": { type: "boolean", default: false },
+  out: { type: "string" },
+  "max-cost": { type: "string", default: "5" },
+} as const;
+
 export async function main(argv: string[]): Promise<number> {
-  const { values, positionals } = parseArgs({
-    args: argv,
-    allowPositionals: true,
-    options: {
-      profile: { type: "string" },
-      data: { type: "string", default: DATA },
-      arms: { type: "string", default: DEFAULT_ARMS.join(",") },
-      reader: { type: "string", default: "claude-haiku-5-5" },
-      judge: { type: "string", default: "claude-opus-5-5" },
-      split: { type: "string", default: "dev" },
-      limit: { type: "string" },
-      repeats: { type: "string", default: "1" },
-      backend: { type: "string", default: "subagent" },
-      "no-tools": { type: "boolean", default: false },
-      out: { type: "string" },
-      "max-cost": { type: "string", default: "5" },
-    },
-  });
+  const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: OPTIONS });
   const command = positionals[0];
   if (!command || !["recall", "estimate", "run"].includes(command)) {
     console.log(usage);
@@ -72,6 +103,47 @@ export async function main(argv: string[]): Promise<number> {
   if (values.profile && !picked) {
     console.error(`No profile named ${values.profile}. Profiles: ${PROFILE_NAMES.join(", ")}`);
     return 1;
+  }
+  if (!SETS.includes(values.set)) {
+    console.error(`Unknown set ${values.set}: use ${SETS.join(", ")}.`);
+    return 1;
+  }
+  if (values.set !== "longmemeval" && (values.split !== "dev" || (values.limit && values.set !== "locomo-all"))) {
+    console.error(`--split and --limit are for the longmemeval set; ${values.set} has its own questions.`);
+    return 1;
+  }
+  if (values.set === "bad-query" && values["no-tools"]) {
+    console.error("The bad-query set measures whether the reader searches again, so it can't run with --no-tools. Nothing was run.");
+    return 1;
+  }
+  if (values.set === "real-chats") return realChats(command, values, picked);
+  if (values.set === "locomo-all") {
+    if (!existsSync(LOCOMO)) {
+      console.error(`No LoCoMo data at ${LOCOMO}. Run evals/scripts/fetch-locomo.sh first.`);
+      return 1;
+    }
+    if (command === "recall") {
+      console.error("Recall is a LongMemEval tuning check; run eval run or estimate on locomo-all.");
+      return 1;
+    }
+    // A fixed spread of the 1,540 questions: ordered by a hash of the id, so every run (and every arm) gets the same ones.
+    const all = loadLocomoAll(LOCOMO);
+    const hash = (id: string) => [...id].reduce((h, c) => Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0, 2166136261);
+    const n = values.limit ? Number(values.limit) : 100;
+    const picked2 = [...all].sort((a, b) => hash(a.id) - hash(b.id)).slice(0, n);
+    return armsCommand(command, values, picked, picked2, { name: `LoCoMo, all 10 conversations as one history (${picked2.length} of 1,540 questions)`, arms: ["packet", "compaction"], estimateFile: () => undefined, subagentOut: (p) => join(RESULTS, "smoke", p) });
+  }
+  if (values.set === "locomo") {
+    if (!existsSync(LOCOMO)) {
+      console.error(`No LoCoMo data at ${LOCOMO}. Run evals/scripts/fetch-locomo.sh first.`);
+      return 1;
+    }
+    if (command === "recall") {
+      console.error("Recall is a LongMemEval tuning check; run eval run or estimate on locomo.");
+      return 1;
+    }
+    // Scored once, never tuned on: the settings are whatever the profile ships.
+    return armsCommand(command, values, picked, loadLocomo(LOCOMO), { name: "LoCoMo conv-26 (152 questions, as in MemoryTax)", arms: ["packet", "full"], estimateFile: () => undefined, subagentOut: (p) => join(RESULTS, "smoke", p) });
   }
   if (!existsSync(values.data)) {
     console.error(`No LongMemEval data at ${values.data}. Run evals/scripts/fetch-longmemeval.sh first.`);
@@ -88,12 +160,13 @@ export async function main(argv: string[]): Promise<number> {
     return 1;
   }
   const all = loadLongMemEval(values.data);
+  if (values.set === "bad-query") return badQuery(command, values, picked, all);
   let dev = devSlice(all);
   if (values.split === "held-out") {
     // Held-out shares no evidence with dev (siblings and identical chats are grouped), so tuning on dev can't leak into it.
-    const { heldOut, excluded } = heldOutSplit(all, dev);
-    console.error(`Held-out: ${heldOut.length} questions; ${excluded} more share evidence with dev and are left out.`);
-    dev = heldOut;
+    const { questions, excluded, seen } = headlineHeldOut(all, dev);
+    console.error(`Held-out: ${questions.length} questions; ${excluded} more share evidence with dev and ${seen} were seen by the held-out recall check, all left out.`);
+    dev = questions;
   }
   // A stratified pick, so a short run isn't all one easy question type.
   if (values.limit) {
@@ -118,15 +191,48 @@ export async function main(argv: string[]): Promise<number> {
     return 0;
   }
 
-  const chosen = picked ?? PROFILES.claude;
+  return armsCommand(command, values, picked, dev, {
+    name: `LongMemEval_S ${values.split}`,
+    arms: DEFAULT_ARMS,
+    // Only the full dev slice is the committed estimate; other splits and picks just print.
+    estimateFile: (p) => (values.split === "dev" && !values.limit && values.repeats === "1" ? join(RESULTS, `longmemeval-s-dev50-estimate-${p}.md`) : undefined),
+    subagentOut: (p) => join(RESULTS, "smoke", p),
+  });
+}
+
+type Values = ReturnType<typeof parseArgs<{ options: typeof OPTIONS; allowPositionals: true }>>["values"];
+
+interface SetRun {
+  /** What the questions are, for report headers. */
+  name: string;
+  /** Arms run when --arms isn't given. */
+  arms: ArmName[];
+  /** Where estimate writes its report, by profile name; undefined prints only. */
+  estimateFile: (profile: string) => string | undefined;
+  /** Where the subagent backend writes by default; undefined refuses that backend. */
+  subagentOut?: (profile: string) => string;
+  /** More summary below the arms table, from the answers. */
+  extra?: (answers: Answer[], profile: Profile) => string;
+}
+
+/** estimate and run, the same for every set: the arms, the cost check, the backends and the summary. */
+async function armsCommand(command: string, values: Values, picked: Profile | undefined, dev: Question[], set: SetRun): Promise<number> {
+  const local = values.backend === "local";
+  // The app runs LFM3 on the small-local profile (Auto picks it by the model's size).
+  const chosen = picked ?? (local ? PROFILES.smallLocal : PROFILES.claude);
   // Every arm gets the same tools, so turning them off turns them off for all.
   const profile: Profile = values["no-tools"] ? { ...chosen, maxToolRounds: 0 } : chosen;
   const tools = profile.maxToolRounds ? `up to ${profile.maxToolRounds} searches per arm` : "no tools for any arm";
-  const arms = values.arms.split(",") as ArmName[];
+  const arms = (values.arms?.split(",") ?? set.arms) as ArmName[];
   const repeats = Number(values.repeats);
   const unknown = arms.filter((a) => !ARMS.includes(a));
   // An unpriced model would make every estimate $0 and slip past --max-cost, so it stops here.
-  const unpriced = [values.reader, values.judge].filter((m) => !PRICES[m]);
+  const judged = values["judge-backend"] !== "none";
+  if (!["api", "none"].includes(values["judge-backend"])) {
+    console.error(`Unknown judge backend ${values["judge-backend"]}: use api or none.`);
+    return 1;
+  }
+  const unpriced = [...(local ? [] : [values.reader]), ...(judged ? [values.judge] : [])].filter((m) => !PRICES[m]);
   if (unpriced.length) {
     console.error(`No price for ${unpriced.join(" or ")}: add it to PRICES in evals/src/model.ts. Nothing was run.`);
     return 1;
@@ -135,8 +241,22 @@ export async function main(argv: string[]): Promise<number> {
     console.error(unknown.length ? `Unknown arm ${unknown.join(", ")}: use ${ARMS.join(", ")}.` : `--repeats must be a whole number of 1 or more.`);
     return 1;
   }
-  const base = { arms, reader: values.reader, judgeModel: values.judge, profile, concurrency: 4, repeats };
-  const estimate = summarize(await runEval(dev, { ...base, model: new EstimatingModel(true) }), arms);
+  if (local) {
+    // The arms that run the reader in the app's window. `full` and compaction are goal posts with more than 6K of
+    // history (and compaction would need LFM3 as its summarizer), so they stay on the API.
+    const off = arms.filter((a) => !a.startsWith("packet") && a !== "bare");
+    if (off.length) {
+      console.error(`--backend local runs packet, its variants and bare, not ${off.join(", ")}. Nothing was run.`);
+      return 1;
+    }
+    if (!LOCAL_APIS.includes(values["local-api"] as LocalApi)) {
+      console.error(`Unknown local API ${values["local-api"]}: use ${LOCAL_APIS.join(", ")}.`);
+      return 1;
+    }
+  }
+  const base = { arms, reader: local ? "lfm3-1.7b" : values.reader, judgeModel: values.judge, profile, concurrency: 4, repeats };
+  // A local reader costs nothing, so it's estimated as Haiku only to size the judge's prompts; only the judge's share counts.
+  const estimate = summarize(await runEval(dev, { ...base, ...(local ? { reader: "claude-haiku-5-5" } : {}), model: new EstimatingModel(true) }), arms);
   const estimatedTotal = estimate.reduce((a, r) => a + r.totalCost, 0);
   const estimateErrors = estimate.reduce((a, r) => a + r.errors, 0);
   if (estimateErrors) {
@@ -149,25 +269,25 @@ export async function main(argv: string[]): Promise<number> {
     const floor = summarize(await runEval(dev, { ...base, model: new EstimatingModel(false) }), arms);
     const floorTotal = floor.reduce((a, r) => a + r.totalCost, 0);
     const report = [
-      `# Cost estimate: ${dev.length} LongMemEval_S ${values.split} questions × ${repeats} run(s), ${profile.name} profile`,
+      `# Cost estimate: ${dev.length} ${set.name} questions × ${repeats} run(s), ${profile.name} profile`,
       `Reader ${values.reader}, judge ${values.judge}. Token counts are estimates (about 3.5 characters per token). A real run lands between the two tables: readers search when they need to, not always or never. The --max-cost check uses the ceiling. ${COST_CAVEATS}`,
       `## Ceiling: every arm that can search uses every search it's allowed. Total **$${estimatedTotal.toFixed(2)}**`,
       summaryTable(estimate, false),
       `## Floor: no arm searches. Total **$${floorTotal.toFixed(2)}**`,
       summaryTable(floor, false),
     ].join("\n\n");
-    // Only the full dev slice is the committed estimate; other splits and picks just print.
-    if (values.split === "dev" && !values.limit && repeats === 1) writeFileSync(join(RESULTS, `longmemeval-s-dev50-estimate-${profile.name}.md`), `${report}\n`);
+    const file = set.estimateFile(profile.name);
+    if (file) writeFileSync(file, `${report}\n`);
     console.log(report);
     return 0;
   }
 
   if (values.backend === "subagent") {
-    if (profile.maxToolRounds > 0) {
-      console.error("The subagent backend can't run the search tool. Add --no-tools. Nothing was run.");
+    if (!set.subagentOut) {
+      console.error(`The ${set.name} set needs the search tool, so it runs on --backend api only. Nothing was run.`);
       return 1;
     }
-    const outDir = values.out ?? join(RESULTS, "smoke", profile.name);
+    const outDir = values.out ?? set.subagentOut(profile.name);
     const model = new SubagentModel(outDir);
     const answers = await runEval(dev, { ...base, model, concurrency: 1 });
     const waiting = answers.filter((a) => a.error?.includes("Pending")).length;
@@ -180,15 +300,16 @@ export async function main(argv: string[]): Promise<number> {
     writeSummary(
       outDir,
       rows,
-      `# Smoke run: ${dev.length} LongMemEval_S ${values.split} questions, ${profile.name} profile\n\nBackend: subagents on a Claude plan, reader ${values.reader}, judge ${values.judge}, ${tools}. Token counts are estimates of the prompt alone. Cost and latency are not comparable with API runs, and this sample is small.`,
+      `# Smoke run: ${dev.length} ${set.name} questions, ${profile.name} profile\n\nBackend: subagents on a Claude plan, reader ${values.reader}, judge ${values.judge}, ${tools}. Token counts are estimates of the prompt alone. Cost and latency are not comparable with API runs, and this sample is small.`,
       true,
       answers,
     );
     console.log(summaryTable(rows));
     return 0;
   }
+  if (local) return runLocal(dev, base, { api: values["local-api"] as LocalApi, url: values["local-url"], model: values["local-model"], judged, maxCost: values["max-cost"], out: values.out, split: values.split, judgeEstimate: estimate.reduce((a, r) => a + r.judgeCostPerQuestion * r.questions, 0) });
   if (values.backend !== "api") {
-    console.error(`Unknown backend ${values.backend}: use subagent or api.`);
+    console.error(`Unknown backend ${values.backend}: use subagent, api or local.`);
     return 1;
   }
   if (!process.env.ANTHROPIC_API_KEY) {
@@ -214,13 +335,160 @@ export async function main(argv: string[]): Promise<number> {
   writeSummary(
     outDir,
     rows,
-    `# LongMemEval_S ${values.split} run: ${dev.length} questions × ${values.repeats} run(s), ${profile.name} profile\n\nBackend: Anthropic API. Reader ${values.reader}, judge ${values.judge} reading LongMemEval's own judge prompts, ${tools}. ${COST_CAVEATS}${stopped}`,
+    `# ${set.name} run: ${dev.length} questions × ${values.repeats} run(s), ${profile.name} profile\n\nBackend: Anthropic API. Reader ${values.reader}, judge ${values.judge} reading LongMemEval's own judge prompts, ${tools}. ${COST_CAVEATS}${stopped}${set.extra ? `\n\n${set.extra(answers, profile)}` : ""}`,
     true,
     answers,
   );
   console.log(summaryTable(rows));
   console.error(`Answers and summary in ${outDir}`);
   return 0;
+}
+
+/**
+ * LFM3 1.7B as the reader on a local server, through core's localProvider as in the app; the judge on the API or none.
+ * One answer at a time, since the server runs one model, as Tilde does.
+ */
+async function runLocal(
+  dev: Question[],
+  base: Omit<RunOptions, "model">,
+  o: { api: LocalApi; url?: string; model: string; judged: boolean; maxCost: string; out?: string; split: string; judgeEstimate: number },
+): Promise<number> {
+  const maxCost = Number(o.maxCost);
+  if (o.judged) {
+    if (!process.env.ANTHROPIC_API_KEY) {
+      console.error("ANTHROPIC_API_KEY isn't set, so the judge can't run. Add --judge-backend none to keep the answers without judging.");
+      return 1;
+    }
+    if (!Number.isFinite(maxCost) || maxCost < 0) {
+      console.error(`--max-cost must be a number of dollars, like 0.5. Got "${o.maxCost}". Nothing was run.`);
+      return 1;
+    }
+    if (o.judgeEstimate > maxCost) {
+      console.error(`The judge is estimated at $${o.judgeEstimate.toFixed(2)}, over --max-cost $${maxCost}. Nothing was run.`);
+      return 1;
+    }
+  }
+  const url = o.url ?? DEFAULT_URL[o.api];
+  const outDir = o.out ?? join(ROOT, "evals/runs", `lfm3-${o.api}-${new Date().toISOString().replace(/[:.]/g, "-")}`);
+  console.error(`Reader: ${LFM3_GGUF.name} on ${o.api} at ${url}. Judge: ${o.judged ? base.judgeModel : "none"}. Writing to ${outDir}`);
+  const opts: RunOptions = {
+    ...base,
+    provider: localReader({ api: o.api, url, model: o.model }),
+    model: o.judged ? new AnthropicModel() : new EstimatingModel(false),
+    judged: o.judged,
+    concurrency: 1,
+    outDir,
+    ...(o.judged ? { maxCost } : {}),
+  };
+  const answers = await runEval(dev, opts);
+  const rows = summarize(answers, base.arms);
+  const seconds = base.arms.map((arm) => {
+    const mine = answers.filter((a) => a.arm === arm);
+    const s = mine.reduce((t, a) => t + a.calls.filter((c) => c.purpose === "reader").reduce((x, c) => x + c.latencyMs, 0), 0) / 1000 / (mine.length || 1);
+    const chains = mine.reduce((t, a) => t + (a.chains ?? 0), 0);
+    return `${arm} ${s.toFixed(1)} s an answer, ${chains} fresh ${chains === 1 ? "context" : "contexts"}`;
+  });
+  const planned = dev.length * base.arms.length * (base.repeats ?? 1);
+  const stopped = answers.length < planned ? ` **Stopped at the --max-cost cap after ${answers.length} of ${planned} answers; trust only the paired tables.**` : "";
+  writeSummary(
+    outDir,
+    rows,
+    `# LongMemEval_S ${o.split} run: ${dev.length} questions × ${base.repeats ?? 1} run(s), ${base.profile.name} profile, LFM3 1.7B reader
+
+Reader: ${LFM3_GGUF.name} (${LFM3_GGUF.file}, the app's file) through core's localProvider on ${o.api}, ${base.profile.maxToolRounds ? `up to ${base.profile.maxToolRounds} searches per context` : "no tools"}. Reader time: ${seconds.join("; ")}. ${o.judged ? `Judge ${base.judgeModel} reading LongMemEval's own judge prompts.` : "**Not judged** (--judge-backend none): the answers are in answers.jsonl."}${stopped}`,
+    o.judged,
+    answers,
+  );
+  console.log(summaryTable(rows, o.judged));
+  console.error(`Answers and summary in ${outDir}`);
+  return 0;
+}
+
+/** The bad-query set: checked free before anything else, so a paid run never starts on a case that doesn't test anything. */
+async function badQuery(command: string, values: Values, picked: Profile | undefined, all: Question[]): Promise<number> {
+  const profile = picked ?? PROFILES.claude;
+  const questions = badQueryQuestions(devSlice(all), loadCases(BAD_QUERY));
+  const checks = checkCases(questions, profile);
+  const failing = checks.filter((c) => c.kind !== "original" && !(c.misses && c.findable));
+  const report = checkReport(checks, profile.name);
+  if (command === "recall") {
+    writeFileSync(join(RESULTS, `bad-query-check-${profile.name}.md`), report);
+    console.log(report);
+    return failing.length ? 1 : 0;
+  }
+  if (failing.length) {
+    console.error(`${failing.length} bad-query cases fail the free check (${failing.map((c) => c.id).join(", ")}): see \`beep eval recall --set bad-query\`. Nothing was run.`);
+    return 1;
+  }
+  return armsCommand(command, values, picked, questions, {
+    name: "bad-query",
+    arms: ["packet"],
+    estimateFile: (p) => (values.repeats === "1" ? join(RESULTS, `bad-query-estimate-${p}.md`) : undefined),
+    extra: (answers, p) => `## Bad-query: did the reader search again?\n\n${badQueryTable(answers, questions, p)}`,
+  });
+}
+
+function checkReport(checks: CaseCheck[], profile: string): string {
+  const cases = checks.filter((c) => c.kind !== "original");
+  const ok = cases.filter((c) => c.misses && c.findable).length;
+  return [
+    `# Bad-query set: free check, ${profile} profile`,
+    "",
+    `${ok} of ${cases.length} cases pass: the prefetched search_history call (the app's own query for the message) leaves out every piece of the evidence, and the original question run through the same search brings all of it back. A run refuses to start until every case passes. Controls (the original questions) are listed for reference.`,
+    "",
+    "| Case | Kind | Prefetched query | Evidence left out of everything sent | Original question finds it |",
+    "| --- | --- | --- | --- | --- |",
+    ...checks.map((c) => `| ${c.id} | ${c.kind} | ${c.prefetchQuery.replaceAll("|", "\\|")} | ${c.misses ? "yes" : "no"} | ${c.findable ? "yes" : "no"} |`),
+    "",
+  ].join("\n");
+}
+
+/** The real-chat set, from a local folder of the private chats (or the committed synthetic fixture). Never writes them into the repo. */
+async function realChats(command: string, values: Values, picked: Profile | undefined): Promise<number> {
+  if (!values.chats) {
+    console.error("--set real-chats needs --chats <dir>: the unzipped kealjones/beep-eval-chats folder, or evals/sets/real-chats/fixture.");
+    return 1;
+  }
+  const loaded = loadPicked(values.chats);
+  if (values.draft) {
+    const drafts = draftQuestions(loaded, loadCandidates(values.chats));
+    writeFileSync(join(values.chats, "questions.draft.jsonl"), drafts.map((d) => JSON.stringify(d)).join("\n") + "\n");
+    console.log(`${drafts.length} stubs in ${join(values.chats, "questions.draft.jsonl")}. Fill in question and answer, drop the rest, and save as questions.jsonl.`);
+    return 0;
+  }
+  const pad = Number(values["pad-to"] ?? 0);
+  if (!Number.isFinite(pad) || pad < 0) {
+    console.error("--pad-to must be a number of tokens.");
+    return 1;
+  }
+  const chats = pad ? new Map([...loaded].map(([k, c]) => [k, padChat(c, pad)])) : loaded;
+  const shift = (key: string) => (chats.get(key)?.turns.length ?? 0) - (loaded.get(key)?.turns.length ?? 0);
+  const written = loadHandWritten(values.chats);
+  const kind = values.questions ?? (written.length ? "hand" : "cloze");
+  if (!["hand", "cloze"].includes(kind) || (kind === "hand" && !written.length)) {
+    console.error(kind === "hand" ? `No questions.jsonl in ${values.chats}: write some (--draft helps), or use --questions cloze.` : `Unknown --questions ${kind}: use hand or cloze.`);
+    return 1;
+  }
+  const questions = kind === "hand" ? handQuestions(chats, written.map((w) => ({ ...w, at: w.at === undefined ? undefined : w.at + shift(w.chat) }))) : clozeQuestions(chats);
+  if (!questions.length) {
+    console.error("No questions came out of these chats.");
+    return 1;
+  }
+  console.error(`${questions.length} ${kind} questions from ${chats.size} chats${pad ? `, each padded to ${pad} tokens with filler` : ""}.`);
+  if (command === "recall") {
+    const profile = picked ?? PROFILES.claude;
+    const runs = recallRuns(questions.filter((q) => q.evidence.turns.length), profile);
+    console.log(`${runs.length} questions with labeled evidence, ${profile.name} profile: all evidence in packet ${pct(mean(runs.map((r) => (r.complete ? 1 : 0))))}, mean packet tokens ${fmt(mean(runs.map((r) => r.tokens)))}.`);
+    return 0;
+  }
+  // Only the committed synthetic fixture's estimate is written into the repo; anything from real chats only prints.
+  const fixture = resolve(values.chats).startsWith(join(ROOT, "evals/sets/"));
+  return armsCommand(command, values, picked, questions, {
+    name: `real-chat (${kind}${pad ? `, each chat padded with filler to ${fmt(pad)} tokens` : ""})`,
+    arms: ["packet", "compaction", "full"],
+    estimateFile: (p) => (fixture && values.repeats === "1" ? join(RESULTS, `real-chats-fixture-estimate-${p}${pad ? `-${pad / 1000}k` : ""}.md`) : undefined),
+    subagentOut: (p) => join(ROOT, "evals/runs", `real-chats-${p}`),
+  });
 }
 
 /** The fixed dev slice. Its question ids are committed, so it never moves even if the picking code changes. */
@@ -236,7 +504,30 @@ export function devSlice(all: Question[]): Question[] {
   return ids.map((id) => byId.get(id)!).filter(Boolean);
 }
 
-interface RecallRun {
+/**
+ * The held-out recall slice, picked by a rule fixed before any run: 100 questions from the held-out pool (heldOutSplit
+ * against the dev slice), stratified by type with seed 20261130. Its ids are committed like dev's. It's for the one-time
+ * check in evals/loop/held-out-check.ts; the other 337 held-out questions stay unseen for headline runs.
+ */
+export function heldOutSlice(all: Question[], dev: Question[]): Question[] {
+  if (!existsSync(HELD_OUT_SLICE)) {
+    const { dev: picked } = stratifiedSlice(heldOutSplit(all, dev).heldOut, 100, 20261130);
+    const note = "100 LongMemEval_S held-out questions: the held-out pool (everything outside dev that shares no evidence with it), stratified by type with seed 20261130. Rule fixed before any run. Never tune on these.";
+    writeFileSync(HELD_OUT_SLICE, JSON.stringify({ note, seed: 20261130, ids: picked.map((q) => q.id) }, null, 2) + "\n");
+  }
+  const ids: string[] = JSON.parse(readFileSync(HELD_OUT_SLICE, "utf8")).ids;
+  const byId = new Map(all.map((q) => [q.id, q]));
+  return ids.map((id) => byId.get(id)!).filter(Boolean);
+}
+
+/** The held-out split for headline runs: no evidence shared with dev, and none of the 100 the held-out recall check (2026-11-30) saw. */
+export function headlineHeldOut(all: Question[], dev: Question[]): { questions: Question[]; excluded: number; seen: number } {
+  const { heldOut, excluded } = heldOutSplit(all, dev);
+  const seen = new Set(heldOutSlice(all, dev).map((q) => q.id));
+  return { questions: heldOut.filter((q) => !seen.has(q.id)), excluded, seen: seen.size };
+}
+
+export interface RecallRun {
   q: Question;
   tokens: number;
   sessionRecall: number;
@@ -248,9 +539,9 @@ interface RecallRun {
 }
 
 // Every LongMemEval_S history (about 140K tokens) is past both profiles' switch points, so the packet always runs.
-function recallRuns(questions: Question[], profile: Profile): RecallRun[] {
+export function recallRuns(questions: Question[], profile: Profile): RecallRun[] {
   return questions.map((q) => {
-    const packet = buildPacket({ history: q.sessions, message: q.question, profile, embed: embedderFor(profile) });
+    const packet = buildPacket({ history: q.sessions, message: q.question, profile, currentSessionId: q.current, embed: embedderFor(profile) });
     const readable = profile.pointerGate > 0 ? readableRecall(q, packet, profile) : undefined;
     return { q, tokens: packet.tokens, readable, ...packetRecall(q, packet, profile.segmentTokens) };
   });
@@ -260,7 +551,7 @@ function recallRuns(questions: Question[], profile: Profile): RecallRun[] {
  * The plain-retrieval baseline: BM25 over all words, the same units, top hits until the same ceiling.
  * Same stemmer as the profile, so the comparison isolates the builder. No user-word ranking, cutoff, dedupe, registers or notices. Tokens count the unit text alone, which flatters it slightly.
  */
-function bm25Runs(questions: Question[], profile: Profile): RecallRun[] {
+export function bm25Runs(questions: Question[], profile: Profile): RecallRun[] {
   return questions.map((q) => {
     const index = new Bm25<Segment>();
     for (const s of q.sessions) for (const seg of splitIntoSegments(s, profile.segmentTokens)) index.add(seg, contentWords(seg.turns.map((t) => t.content).join("\n"), profile.stemmer));
@@ -280,14 +571,20 @@ function bm25Runs(questions: Question[], profile: Profile): RecallRun[] {
   });
 }
 
-/** The reader's real input: system prompt, tool definition, packet and question, plus one search if it runs one. */
+/**
+ * The reader's real input: system prompt, tool definitions, packet and question, plus one lookup round if it runs one:
+ * the larger of a search_history call and a recall with as many gaps as it takes (one search's units, split), each on the question.
+ */
 function readerInput(q: Question, profile: Profile): { first: number; withSearch: number } {
-  const { messages } = firstMessages("packet", q, profile);
+  const { messages, lookups } = firstMessages("packet", q, profile);
   const text = messages.map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content))).join("\n");
-  const tool = profile.maxToolRounds > 0 ? JSON.stringify(SEARCH_TOOL) : "";
-  const first = estimateTokens(SYSTEM + tool + text);
-  const search = profile.maxToolRounds > 0 ? estimateTokens(searchHistory(q.sessions, q.question, profile, embedderFor(profile))) + 50 : 0;
-  return { first, withSearch: first + search };
+  const tools = profile.maxToolRounds > 0 ? READER_TOOLS : [];
+  const first = estimateTokens(readerSystem(q, tools, profile) + (tools.length ? JSON.stringify(tools) : "") + text);
+  if (profile.maxToolRounds <= 0) return { first, withSearch: first };
+  const find = lookups?.search ?? ((query: string, limit = profile.searchResults) => searchHistory(q.sessions, query, { ...profile, searchResults: limit }, embedderFor(profile)));
+  const gaps = Array.from({ length: Math.max(1, profile.searchResults) }, () => q.question);
+  const lookup = Math.max(estimateTokens(find(q.question)), estimateTokens(recall(find, gaps, profile.searchResults)));
+  return { first, withSearch: first + lookup + 50 };
 }
 
 function recallReport(dev: Question[], profiles: Profile[]): { report: string; chart: string } {
@@ -410,9 +707,9 @@ function recallReport(dev: Question[], profiles: Profile[]): { report: string; c
     "",
     "## What the reader takes in per question",
     "",
-    "System prompt, search tool definition, packet and question; then the same plus one search result. Room for the answer is kept out of the window.",
+    "System prompt, tool definitions, packet and question; then the same plus one search result. Room for the answer is kept out of the window.",
     "",
-    "| Profile | Context window | First call, mean | First call, largest | With one search, mean | With one search, largest | Fits with room to answer |",
+    "| Profile | Context window | First call, mean | First call, largest | With one lookup, mean | With one lookup, largest | Fits with room to answer |",
     "| --- | --- | --- | --- | --- | --- | --- |",
     ...input,
     "",

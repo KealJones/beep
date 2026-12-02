@@ -21,6 +21,7 @@ import { parseArgs } from "node:util";
 import { buildPacket, estimateTokens, PROFILES, profileByName, type Packet, type PacketSegment, type Profile, type Session } from "@beep/core";
 import { evidenceGroups, loadLongMemEval, type Question } from "../src/longmemeval.ts";
 import { embedderFor } from "../src/embedder.ts";
+import { NOTES } from "../../packages/core/src/packet.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "../..");
 export const DATA = join(ROOT, "evals/data/longmemeval/longmemeval_s_cleaned.json");
@@ -29,7 +30,6 @@ export const TIER1 = join(ROOT, "evals/sets/should-be-empty/tier1.json");
 export const TIER1_TIME = join(ROOT, "evals/sets/should-be-empty/tier1-time.json");
 export const FIXTURE = join(ROOT, "evals/sets/should-be-empty/fixture-haystack.json");
 const RETRIEVED = "Retrieved history, oldest first:";
-const NOTES = "Notes on what the user said they like, newest value first:";
 const POINTERS = "Maybe related, not shown (search_history with the quoted words opens one):";
 
 export type TierName = "tier1-off-history" | "tier1t-time-phrases" | "tier2-cross-history" | "tier3-evidence-ablated" | "tier4-abstention" | "answerable";

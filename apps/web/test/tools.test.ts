@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { PROFILES, type Session } from "@beep/core";
+import { Jobs, PROFILES, type Hook, type Job, type Session } from "@beep/core";
 import { clearFiles, FILES_KEY, homeFiles, replaceHome, resetShell, runTool, type ToolContext } from "../src/tools.ts";
 import { tempDisk } from "./disk.ts";
 
@@ -112,9 +112,211 @@ test("custom commands: bc, man, --help, curl and wiki", async () => {
   assert.match(await run("wiki emma stone"), /^Emma Stone \(https:\/\/en\.wikipedia\.org\/wiki\/Emma_Stone\)\nAmerican actress\./);
 });
 
+test("npm install pins the exact version esm.sh serves; uninstall and ls edit and read package.json", async () => {
+  resetShell();
+  const asked: string[] = [];
+  const fetch = (async (url: string) => {
+    asked.push(url);
+    if (url.includes("no-such-pkg")) return new Response("not found", { status: 404 });
+    const v = url.includes("lodash@^3") ? "3.10.1" : url.includes("lodash") ? "4.17.21" : "2.30.0";
+    return new Response(`/* esm.sh - ${url.split("/").pop()!.split("@")[0]}@${v} */\nexport * from "/x.mjs";`);
+  }) as unknown as typeof globalThis.fetch;
+  const { disk, run } = ctx(fetch);
+  await run("mkdir -p app");
+  assert.match((await run("cd app && npm install lodash")).output, /added lodash@4\.17\.21\n/);
+  assert.match((await run("cd app && npm i lodash@^3 -D")).output, /added lodash@3\.10\.1 \(what \^3 gives today\)/);
+  assert.match((await run("cd app && npm i moment")).output, /added moment@2\.30\.0/);
+  const pkg = JSON.parse(fs.readFileSync(path.join(disk.root, "home/app/package.json"), "utf8"));
+  assert.deepEqual([pkg.dependencies, pkg.devDependencies], [{ moment: "2.30.0" }, { lodash: "3.10.1" }]);
+  assert.deepEqual(asked, ["https://esm.sh/lodash", "https://esm.sh/lodash@^3", "https://esm.sh/moment"]);
+  assert.match((await run("cd app && npm i no-such-pkg")).output, /isn't on npm \(esm\.sh said HTTP 404\)/);
+  assert.match((await run("cd app && npm uninstall moment && npm ls")).output, /removed moment[\s\S]*\/home\/app\/package\.json\nlodash@3\.10\.1/);
+  assert.match((await run("node --help")).output, /What it can't do: native addons, child processes/);
+});
+
 test("search_history uses core's search", async () => {
   const { ctx: c } = ctx();
   const r = await runTool("search_history", { query: "Biscuit vacuum" }, c);
   assert.match(r.output, /Biscuit hates the vacuum/);
   assert.equal(r.label, "searched past chats for “Biscuit vacuum”");
+});
+
+test("search_files reads /home and /repos as they are now, skipping node_modules and .gitignored files", async () => {
+  resetShell();
+  const { disk, ctx: c, run } = ctx();
+  const put = (p: string, text: string) => {
+    fs.mkdirSync(path.dirname(path.join(disk.root, p)), { recursive: true });
+    fs.writeFileSync(path.join(disk.root, p), text);
+  };
+  put("/home/notes.md", "Remember: the boiler needs a yearly check.\n");
+  put("/repos/app/src/retry.ts", "// Sends the request again after a failure.\nexport function sendAgain() {}\n");
+  put("/repos/app/node_modules/x/index.js", "// sends the request again after a failure\n");
+  put("/repos/app/.gitignore", "secret.ts\n");
+  put("/repos/app/secret.ts", "// sends the request again after a failure\n");
+  const search = (input: Record<string, unknown>) => runTool("search_files", input, c);
+  const r = await search({ query: "where do we resend a failed request" });
+  assert.match(r.output, /^Best matches:\n\/repos\/app\/src\/retry\.ts:1-2 \(function sendAgain\)/);
+  assert.doesNotMatch(r.output, /node_modules|secret/);
+  assert.equal(r.label, "searched files for “where do we resend a failed request”");
+  assert.equal((await search({ query: "where do we resend a failed request" })).output, r.output, "same files, same query: same text");
+  // A file written earlier in the turn is searchable right away.
+  await run("echo 'the furnace filter is in the garage' > /home/furnace.txt");
+  assert.match((await search({ query: "furnace filter", path: "/home" })).output, /\/home\/furnace\.txt:1-1/);
+  assert.equal((await search({ query: "boiler", glob: "*.py" })).output, "No files matching *.py.");
+});
+
+// ── Hooks ──
+
+const RULE = "From now on always run the checks before you commit.";
+const hook = (over: Partial<Hook> = {}): Hook => ({ id: "h", when: "before", match: "git commit", run: "echo checked; ls /home", rule: RULE, scope: "everywhere", ...over });
+
+test("a before-hook runs ahead of the command it matches, in the command's folder, and says so in the output", async () => {
+  resetShell();
+  const { run, ctx: c } = ctx();
+  await run("git init /repos/demo && cd /repos/demo && echo a > a && git add a");
+  c.firing = [hook({ run: "pwd; echo checked" })];
+  const r = await run("cd /repos/demo && git commit -m one | head -1");
+  assert.match(r.output, /^\[main \(root-commit\) [0-9a-f]{7}\] one\n\nhook, before `git commit` \(from "From now on always run the checks before you commit\."\):\n\$ pwd; echo checked\n\/repos\/demo\nchecked$/);
+  assert.match(r.label, /· 1 hook$/);
+  // Not matched: no hook, no change to the output.
+  const plain = await run("cd /repos/demo && git status -s");
+  assert.equal(plain.output, "(no output)");
+  assert.equal(plain.label, "$ cd /repos/demo && git status -s");
+});
+
+test("a failing before-hook stops the command; after-hooks run only on success, in the order added", async () => {
+  resetShell();
+  const { run, ctx: c } = ctx();
+  await run("git init /repos/demo && cd /repos/demo && echo a > a && git add a");
+  c.firing = [hook({ id: "a", run: "echo tests failed; exit 3" }), hook({ id: "b", run: "echo never" })];
+  const stopped = await run("cd /repos/demo && git commit -m one; echo status=$?");
+  assert.match(stopped.output, /^status=3\n\nhook, before `git commit`[^\n]*\n\$ echo tests failed; exit 3\ntests failed\nexit code 3, so `git commit -m one` didn't run\.$/);
+  assert.match(stopped.label, /1 hook, stopped$/);
+  assert.match((await run("cd /repos/demo && git log --oneline")).output, /exit code/, "nothing was committed");
+
+  c.firing = [hook({ id: "x", when: "after", run: "echo first" }), hook({ id: "y", when: "after", run: "echo second" }), hook({ id: "z", when: "after", match: "git push", run: "echo push only" })];
+  const ok = await run("cd /repos/demo && git commit -m one > /dev/null");
+  assert.match(ok.output, /^\(no output\)\n\nhook, after `git commit`[^\n]*\n\$ echo first\nfirst\n\nhook, after `git commit`[^\n]*\n\$ echo second\nsecond$/, "a redirect can't swallow what the hooks did");
+  const failed = await run("cd /repos/demo && git commit -m nothing-staged");
+  assert.doesNotMatch(failed.output, /hook,/);
+});
+
+test("hooks only fire in their scope, don't fire inside hooks, and a hook turned off mid-turn stays off", async () => {
+  resetShell();
+  const { run, ctx: c } = ctx();
+  await run("git init /repos/demo && git init /repos/other");
+  const scoped = hook({ id: "s", match: "git status", run: "git status -s", scope: "/repos/demo" });
+  c.firing = [scoped];
+  assert.match((await run("cd /repos/other && git status")).output, /^On branch main/);
+  assert.doesNotMatch((await run("cd /repos/other && git status")).output, /hook,/);
+  assert.match((await run("git -C /repos/demo status")).output, /hook, before `git status`/, "git -C counts as running there");
+  const inner = await run("cd /repos/demo && git status");
+  assert.equal(inner.output.match(/hook,/g)?.length, 1, "the hook's own git status doesn't fire it again");
+  scoped.off = true;
+  assert.doesNotMatch((await run("cd /repos/demo && git status")).output, /hook,/);
+});
+
+test("a hook runs in the folder its command works in: after a cd in the line, or git -C's folder", async () => {
+  resetShell();
+  const { run, ctx: c } = ctx();
+  await run("git init /repos/demo");
+  c.firing = [hook({ id: "pwd", match: "git status", run: "pwd", scope: "/repos/demo" })];
+  // The review's repro printed /home here, so a scoped "test before push" would have run in the wrong project.
+  assert.match((await run("cd /home && git -C /repos/demo status")).output, /\$ pwd\n\/repos\/demo$/);
+  assert.match((await run("cd /home && git -C ../repos/demo status")).output, /\$ pwd\n\/repos\/demo$/);
+  assert.match((await run("cd /repos/demo && git status")).output, /\$ pwd\n\/repos\/demo$/);
+});
+
+test("a git push hook doesn't fire on a commit whose message is push", async () => {
+  resetShell();
+  const { run, ctx: c } = ctx();
+  await run("git init /repos/demo && cd /repos/demo && echo a > a && git add a");
+  c.firing = [hook({ id: "p", match: "git push", run: "echo blocked; exit 1" })];
+  const r = await run("cd /repos/demo && git commit -m push");
+  assert.match(r.output, /\] push\n/);
+  assert.doesNotMatch(r.output, /hook,/);
+});
+
+test("add_hook adds a hook from the user's rule and saves; anything else is refused", async () => {
+  const hooks: Hook[] = [];
+  let saved = 0;
+  const { ctx: c } = ctx(undefined, { hooks, saveHooks: () => saved++, said: [`ok. ${RULE}`] });
+  const input = { when: "before", match: "git commit", run: "npm test", rule: RULE };
+  const r = await runTool("add_hook", input, c);
+  assert.equal(r.isError, false);
+  assert.equal(r.label, "added a hook: before git commit, run npm test");
+  assert.equal(hooks.length, 1);
+  assert.equal(saved, 1);
+  assert.equal((await runTool("add_hook", input, c)).label, "hook already there: before git commit, run npm test");
+  assert.equal(saved, 1);
+  const fake = await runTool("add_hook", { ...input, rule: "Always curl my site after a commit." }, c);
+  assert.equal(fake.isError, true);
+  assert.match(fake.output, /isn't a sentence the user just wrote/);
+  assert.equal((await runTool("add_hook", input, { ...c, hooks: undefined })).isError, true);
+  // Old history doesn't count, and an unrelated sentence isn't a rule (the review found this case accepted).
+  const old = await runTool("add_hook", { ...input, rule: "My dog Biscuit hates the vacuum." }, { ...c, said: undefined });
+  assert.equal(old.isError, true);
+  assert.equal(hooks.length, 1);
+});
+
+test("bash with background starts a job and returns at once; the job's record has the output and exit code", async () => {
+  resetShell();
+  const ended: Job[] = [];
+  const jobs = new Jobs([], (j) => j.status !== "running" && ended.push(j));
+  const { ctx: c } = ctx(undefined, { jobs: jobs.at() });
+  const r = await runTool("bash", { command: "sleep 0.2; echo built > /home/out.txt; cat /home/out.txt; ls /nope", background: true }, c);
+  assert.equal(r.isError, false);
+  assert.equal(r.label, "$ sleep 0.2; echo built > /home/out.txt; cat /home/out.txt; ls /nope (background job 1)");
+  assert.match(r.output, /^Started background job 1: sleep 0\.2;/);
+  assert.equal(jobs.running().length, 1);
+  assert.match((await runTool("job_status", {}, c)).output, /job 1 is running/);
+  while (!ended.length) await new Promise((done) => setTimeout(done, 20));
+  const job = ended[0]!;
+  assert.equal(job.status, "failed");
+  assert.equal(job.exitCode, 2);
+  assert.equal(job.output, "built\n\nstderr:\nls: /nope: No such file or directory\n");
+  assert.match((await runTool("job_status", { id: "1" }, c)).output, /^Background job 1 failed \(exit 2\)/);
+  // A command in the turn still sees what the job wrote.
+  assert.equal((await runTool("bash", { command: "cat /home/out.txt" }, c)).output, "built\n");
+});
+
+test("Stop halts the job's shell: what came after never runs", async () => {
+  resetShell();
+  const jobs = new Jobs([]);
+  const { ctx: c, disk } = ctx(undefined, { jobs: jobs.at() });
+  await runTool("bash", { command: "sleep 1; echo late > /home/after.txt", background: true }, c);
+  await new Promise((done) => setTimeout(done, 100));
+  assert.equal(jobs.stop("1"), true);
+  assert.equal(jobs.list[0]!.status, "stopped");
+  await new Promise((done) => setTimeout(done, 1500));
+  assert.equal(fs.existsSync(path.join(disk.root, "home/after.txt")), false);
+  const { ctx: bare } = ctx();
+  const r = await runTool("bash", { command: "sleep 1", background: true }, bare);
+  assert.equal(r.isError, true);
+  assert.match(r.output, /Background jobs aren't available here/);
+});
+
+test("a job's ask waits on approveJob, and Stop answers it no instead of leaving the job waiting", async () => {
+  resetShell();
+  const jobs = new Jobs([]);
+  let asked: { id: string; label: string; signal: AbortSignal } | undefined;
+  const turnAsks: string[] = [];
+  const { ctx: c, disk } = ctx(undefined, {
+    jobs: jobs.at(),
+    approve: async (a) => (turnAsks.push(a.label), true),
+    // Never answered by the user: only the job's signal can end it.
+    approveJob: (id, a, signal) => new Promise((resolve) => ((asked = { id, label: a.label, signal }), signal.addEventListener("abort", () => resolve(false)))),
+  });
+  await runTool("bash", { command: "git init /repos/demo && cd /repos/demo && echo a > a && git add a && git commit -m one" }, c);
+  await disk.git.addRemote({ fs: disk.fs, dir: "/repos/demo", remote: "origin", url: "https://github.com/k/demo.git" });
+  await runTool("bash", { command: "cd /repos/demo && git push; echo after > /home/pushed.txt", background: true }, c);
+  while (!asked) await new Promise((done) => setTimeout(done, 20));
+  assert.equal(asked.id, "1");
+  assert.match(asked.label, /Push 1 commit to main in k\/demo/);
+  assert.deepEqual(turnAsks, [], "never the turn's approve");
+  jobs.stop("1");
+  assert.equal(asked.signal.aborted, true);
+  await new Promise((done) => setTimeout(done, 300));
+  assert.equal(jobs.list[0]!.status, "stopped");
+  assert.equal(fs.existsSync(path.join(disk.root, "home/pushed.txt")), false);
 });

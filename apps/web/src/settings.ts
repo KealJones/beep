@@ -3,7 +3,7 @@
 // come back on other devices, merged per setting by when each last changed. Any setting can be kept to this device.
 // Keys and tokens never sync and are never printed. No DOM, so it tests in Node.
 
-import { PROFILES } from "@beep/core";
+import { PROFILES, TOPIC_SETTINGS, WELCOME } from "@beep/core";
 import * as P from "./permissions.ts";
 import { VOICES } from "./voice.ts";
 
@@ -30,15 +30,35 @@ export interface Def {
   integer?: boolean;
   /** Where an older version kept it, and how to read it from there. */
   legacy?: { key: string; read?: (raw: string) => unknown };
+  /** Set: a change from the shell asks the user every time, with this as the reason (refused with no one to ask). */
+  asks?: string;
 }
 
 const fromPerms = (field: keyof P.Permissions) => ({ key: "beep:permissions", read: (raw: string) => (JSON.parse(raw) as Partial<P.Permissions>)[field] });
 const RULE_VALUES = ["allow", "ask", "deny"] as const;
 
+/** presets.ts's providers (it can't be imported here: it imports chat.ts, which imports this). settings.test.ts checks they match. */
+export const PROVIDERS: Record<string, string> = { anthropic: "Claude (Anthropic)", groq: "Groq", gemini: "Gemini", openrouter: "OpenRouter", cloudflare: "Cloudflare Workers AI", local: "On this device (LFM3)", custom: "Other OpenAI-compatible" };
+/** The providers with a base URL to fill in (OpenAI-compatible). */
+const OPENAI = ["groq", "gemini", "openrouter", "cloudflare", "custom"];
+
+/** The setting that holds a provider's key, base URL or model. Claude's keep the names they had before providers. */
+export const providerSetting = (id: string, what: "key" | "model" | "base") =>
+  id === "anthropic" && what !== "base" ? (what === "key" ? "anthropic-key" : "model") : `${what === "base" ? "base-url" : what}:${id}`;
+
 export const SETTINGS: Def[] = [
+  { name: "provider", kind: "choice", label: "Provider", description: "Who runs the model. Each provider has its own key, base URL and model.", default: "anthropic", choices: PROVIDERS, sync: true, legacy: { key: "beep:provider" } },
   { name: "anthropic-key", kind: "secret", label: "Anthropic API key", description: "Your Anthropic API key. Stays in this browser and goes only to api.anthropic.com.", default: "", sync: false, legacy: { key: "beep:key" } },
   { name: "model", kind: "choice", label: "Model", description: "The Claude model that answers.", default: MODELS[0]!, choices: Object.fromEntries(MODELS.map((m) => [m, m])), sync: true, legacy: { key: "beep:model" } },
   { name: "raw-turns", kind: "number", label: "Recent turns sent word for word", description: "How many of today's latest turns go word for word; the packet searches everything else, so 0 tests the packet alone.", default: PROFILES.claude.rawTurns, min: 0, max: PROFILES.claude.rawTurns, integer: true, sync: true, legacy: { key: "beep:raw-turns" } },
+  ...OPENAI.map((id): Def => ({ name: providerSetting(id, "key"), kind: "secret", label: `${PROVIDERS[id]} key`, description: `Your ${PROVIDERS[id]} key. Stays in this browser and goes only to that provider's base URL.`, default: "", sync: false, legacy: { key: `beep:key:${id}` } })),
+  ...OPENAI.map((id): Def => ({ name: providerSetting(id, "base"), kind: "text", label: `${PROVIDERS[id]} base URL`, description: `Where ${PROVIDERS[id]} calls go, with its key. Empty: the provider's usual URL.`, default: "", sync: true, legacy: { key: `beep:base:${id}` }, asks: "sends that provider's key to the new address" })),
+  ...[...OPENAI, "local"].map((id): Def => ({ name: providerSetting(id, "model"), kind: "text", label: `${PROVIDERS[id]} model`, description: `The ${PROVIDERS[id]} model that answers. Empty: the provider's first suggestion.`, default: "", sync: true, legacy: { key: `beep:model:${id}` } })),
+  { name: "profile", kind: "choice", label: "Profile", description: "How much context the model gets: auto goes by the model; claude is the long profile, small-local about 3K tokens.", default: "auto", choices: { auto: "Auto", [PROFILES.claude.name]: "Long", [PROFILES.smallLocal.name]: "Small" }, sync: true, legacy: { key: "beep:profile" } },
+  { name: "review", kind: "boolean", label: "Check replies before showing them", description: "A cheaper model checks each reply against your standing rules before it's shown. Costs extra calls.", default: false, sync: true, legacy: { key: "beep:review", read: (raw) => raw === "on" } },
+  { name: "topic-quiet", kind: "number", label: "Topics go quiet after (days)", description: "Days since a topic last came up before the sidebar fades it.", default: TOPIC_SETTINGS.quietDays, min: 1, integer: true, sync: true, legacy: { key: "beep:topic-quiet" } },
+  { name: "topic-archive", kind: "number", label: "Topics archived after (days)", description: "Days since a topic last came up before it's archived.", default: TOPIC_SETTINGS.archiveDays, min: 1, integer: true, sync: true, legacy: { key: "beep:topic-archive" } },
+  { name: "welcome-hours", kind: "number", label: "Welcome back after (hours)", description: "Hours since your last message before the next one gets a catch-up note; 0 is never.", default: WELCOME.gapHours, min: 0, sync: true, legacy: { key: "beep:welcome-hours" } },
   { name: "preset", kind: "choice", label: "What it does without asking", description: "ask: ask before every tool call. risky: ask only before deleting or overwriting files. auto: never ask.", default: P.DEFAULT_PERMISSIONS.preset, choices: P.PRESETS, sync: true, legacy: fromPerms("preset") },
   { name: "spend-cap", kind: "number", label: "Spending cap, dollars an hour", description: "Dollars of API use per rolling hour. Turns stop at the cap, whatever the preset.", default: P.DEFAULT_PERMISSIONS.capPerHour, min: 0, sync: true, legacy: fromPerms("capPerHour") },
   { name: "tool-rules", kind: "rules", label: "Per-tool rules", description: `allow, ask or deny for one tool, over the preset. Tools: ${Object.keys(P.TOOL_NAMES).join(", ")}.`, default: {}, rules: RULE_VALUES, sync: true, legacy: fromPerms("tools") },
@@ -315,17 +335,17 @@ export class Settings {
   }
 
   /**
-   * Takes in settings.json from the repo. A synced setting changed there more recently than here takes that value
+   * Takes in settings.json from the repo (its text, or already parsed). A synced setting changed there more recently than here takes that value
    * (or its default, for a reset); ties keep this device's. Returns the names that changed.
    */
-  merge(text: string): string[] {
+  merge(input: unknown): string[] {
     let doc: Doc;
     try {
-      doc = JSON.parse(text);
+      doc = (typeof input === "string" ? JSON.parse(input) : input) as Doc;
     } catch {
       return [];
     }
-    if (!doc || typeof doc.settings !== "object") return [];
+    if (!doc || typeof doc.settings !== "object" || !doc.settings) return [];
     this.saved.remote = doc;
     const changed: string[] = [];
     for (const [name, entry] of Object.entries(doc.settings)) {
@@ -381,8 +401,8 @@ export const CONFIG_HELP = `beep config: this app's settings, the same ones Sett
   beep config device <name> on|off    on: keep it to this device; off: sync it to the user's other devices
 Lists and maps take JSON: beep config set muted-rules '["a rule"]'. One entry of a map: beep config set tool-rules.bash ask
 (reset tool-rules.bash removes it). Text takes \\n for a new line. Keys are never shown and can't be set here.
-A change that loosens permissions (a looser preset, a tool or site allowed, a GitHub write always allowed) or raises
-the spending cap asks the user first. Change a setting only when the user asks.
+A change that loosens permissions (a looser preset, a tool or site allowed, a GitHub write always allowed), raises
+the spending cap or moves a base URL asks the user first. Change a setting only when the user asks.
 
 Settings:
 ${SETTINGS.map((d) => `  ${d.name.padEnd(14)} ${d.kind === "choice" ? Object.keys(d.choices!).join("|") : d.kind}, default ${show(d, d.default)}${d.sync ? "" : ", this device by default"}\n      ${d.description}`).join("\n")}`;
@@ -444,6 +464,11 @@ export async function runConfig(argv: string[], s: Settings, approve?: ApproveSe
     }
   } catch (e) {
     return err((e as Error).message);
+  }
+  if (def.asks && !same(next ?? def.default, s.get(name))) {
+    const label = `Change ${name} to ${show(def, next ?? def.default)}?`;
+    if (!approve) return err(`Not changed: this ${def.asks}, which needs the user's OK, and there's no one to ask here.`);
+    if (!(await approve({ label, detail: `This ${def.asks}.` }))) return err(`Not changed: the user said no (this ${def.asks}).`);
   }
   if (PERMISSION_SETTINGS[name]) {
     const why = P.loosens(permissionsOf(s), permissionsOf(s, { name, value: next }));

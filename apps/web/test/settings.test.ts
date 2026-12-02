@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { PROFILES } from "@beep/core";
 import * as GH from "../src/github.ts";
 import * as P from "../src/permissions.ts";
-import { FILE, permissionsOf, runConfig, Settings, STORE_KEY, type Doc } from "../src/settings.ts";
+import { FILE, permissionsOf, providerSetting, PROVIDERS, runConfig, Settings, STORE_KEY, type Doc } from "../src/settings.ts";
 import { runTool, type ToolContext } from "../src/tools.ts";
 import { tempDisk } from "./disk.ts";
 
@@ -277,7 +277,7 @@ test("a pull reads settings.json when it changed, and a sync of settings alone s
   env.store.setItem(GH.AUTH_KEY, JSON.stringify({ access_token: "tok" }));
   env.store.setItem(GH.REPO_KEY, JSON.stringify({ owner: "KealJones", name: "chats", branch: "main" }));
   const { s } = device();
-  const take = { [FILE]: (t: string) => void s.merge(t) };
+  const take = { [FILE]: (j: unknown) => void s.merge(j) };
   await GH.pull(env, [], {}, () => true, undefined, take);
   assert.equal(s.get("model"), "claude-haiku-5-5");
   // A new commit that didn't touch settings.json doesn't fetch it again.
@@ -290,4 +290,29 @@ test("a pull reads settings.json when it changed, and a sync of settings alone s
   const out = s.outgoing()!;
   await GH.sync(env, [], {}, new Date(), { [FILE]: Buffer.from(out).toString("base64") });
   assert.equal(calls.find((c) => c.url.endsWith("/git/commits") && c.body?.message)!.body!.message, "Update settings.json");
+});
+
+test("provider, profile, review, topic and welcome settings move in; provider keys stay hidden; a base URL change asks", async () => {
+  const { PRESETS } = await import("../src/presets.ts");
+  assert.deepEqual(Object.keys(PROVIDERS), PRESETS.map((p) => p.id));
+  const { store, s } = device({
+    "beep:provider": "groq", "beep:key:groq": "gsk_secret", "beep:base:custom": "https://my.server/v1", "beep:model:groq": "llama-3.1-8b-instant",
+    "beep:profile": "small-local", "beep:review": "on", "beep:topic-quiet": "3", "beep:welcome-hours": "0",
+  });
+  assert.deepEqual([s.get("provider"), s.get(providerSetting("groq", "key")), s.get("base-url:custom"), s.get("model:groq"), s.get("profile"), s.get("review"), s.get("topic-quiet"), s.get("welcome-hours")],
+    ["groq", "gsk_secret", "https://my.server/v1", "llama-3.1-8b-instant", "small-local", true, 3, 0]);
+  assert.deepEqual([providerSetting("anthropic", "key"), providerSetting("anthropic", "model"), providerSetting("groq", "base")], ["anthropic-key", "model", "base-url:groq"]);
+  assert.deepEqual([...store.m.keys()], [STORE_KEY]);
+  const ls = (await runConfig(["ls"], s)).stdout;
+  assert.match(ls, /key:groq +\(set, hidden\) +this device \(secret\)/);
+  assert.doesNotMatch(ls, /gsk_secret/);
+  assert.ok(!JSON.stringify(JSON.parse(s.outgoing()!)).includes("gsk_secret"));
+  assert.match((await runConfig(["set", "key:groq", "gsk_other"], s)).stderr, /paste it in Settings/);
+  // A base URL is where the key goes, so moving it asks every time, and nothing asks for other provider settings.
+  assert.match((await runConfig(["set", "base-url:groq", "https://evil.example/v1"], s)).stderr, /sends that provider's key to the new address/);
+  const asks: string[] = [];
+  assert.equal((await runConfig(["set", "base-url:groq", "https://evil.example/v1"], s, async (a) => (asks.push(a.label), false))).exitCode, 1);
+  assert.equal(s.get("base-url:groq"), "");
+  assert.equal((await runConfig(["set", "provider", "gemini"], s, async (a) => (asks.push(a.label), false))).exitCode, 0);
+  assert.equal(asks.length, 1);
 });
