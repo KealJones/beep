@@ -35,12 +35,12 @@ export class SubagentModel implements ModelClient {
     }
     const text = readFileSync(answer, "utf8").trim();
     const usage = { input: estimateTokens(prompt), output: estimateTokens(text) };
-    // A tool call comes back as one <tool_call>{"name": ..., "input": {...}}</tool_call> line, the way render asks.
-    const call = canCall(req) ? /<tool_call>\s*(\{[\s\S]*\})\s*<\/tool_call>/.exec(text) : null;
-    if (call) {
-      const { name, input } = JSON.parse(call[1]!) as { name: string; input: Record<string, unknown> };
-      const id = `toolu_${key.slice(-12)}`;
-      return { text: "", toolCalls: [{ id, name, input }], content: [{ type: "tool_use", id, name, input }], usage, latencyMs: 0 };
+    // Each tool call is a <tool_call>{"name": ..., "input": {...}}</tool_call> line, the way render asks; text around them is the reply's text.
+    const calls = canCall(req) ? [...text.matchAll(/<tool_call>\s*(\{[\s\S]*?\})\s*<\/tool_call>/g)] : [];
+    if (calls.length) {
+      const toolCalls = calls.map((m, i) => ({ id: `toolu_${key.slice(-12)}${i ? `_${i}` : ""}`, ...(JSON.parse(m[1]!) as { name: string; input: Record<string, unknown> }) }));
+      const said = text.replace(/<tool_call>\s*\{[\s\S]*?\}\s*<\/tool_call>/g, "").trim();
+      return { text: said, toolCalls, content: [...(said ? [{ type: "text" as const, text: said }] : []), ...toolCalls.map((c) => ({ type: "tool_use" as const, ...c }))], usage, latencyMs: 0 };
     }
     // Estimated, not billed: a subagent's real usage includes its own system prompt.
     return { text, toolCalls: [], content: [{ type: "text", text }], usage, latencyMs: 0 };
@@ -54,7 +54,7 @@ function render(req: ModelRequest): string {
   const body = req.messages.map((m) => `[${m.role}]\n${typeof m.content === "string" ? m.content : m.content.map(block).join("\n\n")}`).join("\n\n");
   // Same bytes as before when there's nothing to call, so answers written for tool-free prompts still match.
   const tools = canCall(req)
-    ? `\n\n[tools]\nYou may call one of these tools instead of answering. To call one, reply with only this line: <tool_call>{"name": "<tool name>", "input": {<arguments>}}</tool_call>\n\n${req.tools!.map((t) => `${t.name}: ${t.description ?? ""}\nInput schema: ${JSON.stringify(t.input_schema)}`).join("\n\n")}`
+    ? `\n\n[tools]\nYou may call these tools. Each call is one line: <tool_call>{"name": "<tool name>", "input": {<arguments>}}</tool_call>. A response can hold several calls, with your reply text around them.\n\n${req.tools!.map((t) => `${t.name}: ${t.description ?? ""}\nInput schema: ${JSON.stringify(t.input_schema)}`).join("\n\n")}`
     : "";
   return `[system]\n${req.system}${tools}\n\n${body}\n`;
 }

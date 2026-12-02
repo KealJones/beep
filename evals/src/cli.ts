@@ -24,7 +24,7 @@ const DATA = join(ROOT, "evals/data/longmemeval/longmemeval_s_cleaned.json");
 const SLICE = join(ROOT, "evals/slices/longmemeval-s-dev50.json");
 const HELD_OUT_SLICE = join(ROOT, "evals/slices/longmemeval-s-heldout100.json");
 const BAD_QUERY = join(ROOT, "evals/sets/bad-query/cases.json");
-const SETS = ["longmemeval", "bad-query", "real-chats", "locomo", "locomo-all"];
+const SETS = ["longmemeval", "bad-query", "real-chats", "locomo", "locomo-all", "offers"];
 const RESULTS = join(ROOT, "evals/results");
 const LOCOMO = join(ROOT, "evals/data/locomo/locomo10.json");
 const PROFILE_NAMES = Object.values(PROFILES).map((p) => p.name);
@@ -47,6 +47,8 @@ Options:
                        misses; api backend only), real-chats (needs --chats) or locomo (LoCoMo conv-26's 152
                        questions as the MemoryTax paper ran them; evals/scripts/fetch-locomo.sh) or locomo-all
                        (all ten LoCoMo conversations as one ~244K-token history; --limit picks a fixed spread, default 100)
+                       or offers (run only: scripted chats through the web chat's turn, scored on the offers ledger
+                       they end with; --backend subagent, api or local)
   --chats <dir>        real-chats: the unzipped private chats (picked/*.json, pain/candidates.jsonl, questions.jsonl)
   --questions <kind>   real-chats: hand (questions.jsonl, the default when it exists) or cloze (built from the chats)
   --draft              real-chats: write questions.draft.jsonl, stubs from the pain-mined moments to hand-write
@@ -117,6 +119,7 @@ export async function main(argv: string[]): Promise<number> {
     return 1;
   }
   if (values.set === "real-chats") return realChats(command, values, picked);
+  if (values.set === "offers") return offersCommand(command, values, picked);
   if (values.set === "locomo-all") {
     if (!existsSync(LOCOMO)) {
       console.error(`No LoCoMo data at ${LOCOMO}. Run evals/scripts/fetch-locomo.sh first.`);
@@ -734,4 +737,41 @@ const fmt = (x: number) => Math.round(x).toLocaleString("en-US");
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   process.exitCode = await main(process.argv.slice(2));
+}
+
+/** `run --set offers`: the offers eval (offers.ts) on a backend. */
+async function offersCommand(command: string, values: Values, picked: Profile | undefined): Promise<number> {
+  if (command !== "run") {
+    console.error("The offers set only runs (it needs real model replies). Nothing was run.");
+    return 1;
+  }
+  const { offersEval, clientProvider } = await import("./offers.ts");
+  const profile = picked ?? PROFILES.claude;
+  const backend = values.backend;
+  const runs = join(ROOT, "evals/runs", `offers-${profile.name}-${backend}`);
+  const summary = { profile, backend, out: runs };
+  if (backend === "subagent") {
+    const model = new SubagentModel(runs);
+    const code = await offersEval({ ...summary, reader: `subagent (keyed ${values.reader})`, pendingDir: runs, provider: (state) => clientProvider(model, values.reader, state) });
+    if (code === 0) writeFileSync(join(RESULTS, `offers-${profile.name}-subagent.md`), readFileSync(join(runs, "summary.md"), "utf8"));
+    return code;
+  }
+  if (backend === "api") {
+    if (!process.env.ANTHROPIC_API_KEY) {
+      console.error("ANTHROPIC_API_KEY isn't set. Nothing was run.");
+      return 1;
+    }
+    const model = new AnthropicModel();
+    const code = await offersEval({ ...summary, reader: values.reader, provider: (state) => clientProvider(model, values.reader, state) });
+    if (code === 0) writeFileSync(join(RESULTS, `offers-${profile.name}-api.md`), readFileSync(join(runs, "summary.md"), "utf8"));
+    return code;
+  }
+  if (backend === "local") {
+    const provider = localReader({ api: values["local-api"] as LocalApi, url: values["local-url"], model: values["local-model"] });
+    const code = await offersEval({ ...summary, reader: LFM3_GGUF.name, provider: () => provider });
+    if (code === 0) writeFileSync(join(RESULTS, `offers-${profile.name}-local.md`), readFileSync(join(runs, "summary.md"), "utf8"));
+    return code;
+  }
+  console.error(`Unknown backend ${backend}: use subagent, api or local.`);
+  return 1;
 }
