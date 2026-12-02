@@ -75,6 +75,8 @@ export interface Profile {
   embedSim?: "segment" | "maxsim";
   /** Embedding veto: a unit the gate kept stays out when its cosine to the message is under this. 0 or absent: off. */
   embedFloor?: number;
+  /** Search also counts index words this close in meaning to a query word (needs `embed`): floor cosine, k per word. Absent: off. */
+  expandWords?: { floor: number; k: number };
   /** How many of the model's own latest answers in this chat go in the registers. */
   recentAnswers: number;
   /** Whether a per-turn gate can skip retrieval for messages that need none, like "thanks". */

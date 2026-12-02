@@ -182,7 +182,7 @@ export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(i
 
   if (gateOpen) {
     const seen = new Set<string>();
-    const { hits, idf } = searchUnits(history, resolution.query, profile.segmentTokens, current?.id, recentStart, profile.stemmer, profile.gateKey);
+    const { hits, idf } = searchUnits(history, resolution.query, profile.segmentTokens, current?.id, recentStart, profile.stemmer, profile.gateKey, expandOf(profile, embed));
     idfOf = idf;
     // Embedding gate: the message's cosine to a unit (whole, or its best turn) vetoes units under embedFloor and, when the
     // weights carry one more entry than the search's features, is one more unit-gate feature.
@@ -334,12 +334,34 @@ export function pickPointers(units: { rank: number; p: number; sim?: number }[],
   return new Set([...units].sort((a, b) => key(a) - key(b) || a.rank - b.rank).slice(0, Math.max(0, cap)).map((u) => u.rank));
 }
 
+export interface Expand {
+  embed: Embed;
+  /** Lowest word-to-word cosine that counts as close. */
+  floor: number;
+  /** Most close words per query word. */
+  k: number;
+}
+
+/** For each query word, the index words a static embedder puts closest to it (at floor or above), weighted by cosine. */
+export function closeWords(terms: string[], vocab: Iterable<string>, { embed, floor, k }: Expand): Map<string, number> {
+  const words = [...vocab].filter((w) => !terms.includes(w));
+  const out = new Map<string, number>();
+  for (const t of terms) {
+    const v = embed(t);
+    const near = words.map((w) => [w, cosine(v, embed(w))] as const).filter(([, s]) => s >= floor).sort((a, b) => b[1] - a[1]).slice(0, k);
+    for (const [w, s] of near) out.set(w, Math.max(out.get(w) ?? 0, s));
+  }
+  return out;
+}
+
+const expandOf = (profile: Profile, embed?: Embed): Expand | undefined => (embed && profile.expandWords ? { embed, ...profile.expandWords } : undefined);
+
 /**
  * Units ranked by fusing two BM25 rankings. Confidence is the unit's best score as a share of the top score
  * in either ranking, so it says how close a unit comes to the best match. Score is its best score as a share of
  * the most any unit could score on the query: absolute, so a weak best match shows as weak. Features feed the unit gate (gate.ts).
  */
-export function searchUnits(history: Session[], query: string, segmentTokens: number, currentId?: string, recentStart = 0, stemmer: Stemmer = "suffix", gateKey: KeyDenoise = "") {
+export function searchUnits(history: Session[], query: string, segmentTokens: number, currentId?: string, recentStart = 0, stemmer: Stemmer = "suffix", gateKey: KeyDenoise = "", expand?: Expand) {
   // Each unit is indexed two ways, all its words and the user's words alone, then the rankings are fused.
   const all = new Bm25<Segment>();
   const user = new Bm25<Segment>();
@@ -360,9 +382,11 @@ export function searchUnits(history: Session[], query: string, segmentTokens: nu
   }
   const words = contentWords(query, stemmer);
   const terms = [...new Set(words)];
-  const lists = [all.search(words), user.search(words)];
+  // Words close in meaning to the query's ("siblings" → brother, sister) count too, at their cosine (profile.expandWords).
+  const extra = expand ? closeWords(terms, all.vocab(), expand) : undefined;
+  const lists = [all.search(words, Infinity, extra), user.search(words, Infinity, extra)];
   const ceilings = [key.ceiling(words), user.ceiling(words)];
-  const keyHits = key === all ? undefined : new Map(key.search(words).map((h) => [h.item, h]));
+  const keyHits = key === all ? undefined : new Map(key.search(words, Infinity, extra).map((h) => [h.item, h]));
   // "+matched" also takes the matched-share features from the denoised key (plus the user index).
   const userMatched = new Map(lists[1]!.map((h) => [h.item, h.matched]));
   const gateMatched = (hit: Hit<Segment>) =>
@@ -456,7 +480,7 @@ export interface SearchSkip {
 
 /** The units search_history returns, best first, with their marks. */
 export function searchResults(history: Session[], query: string, profile: Profile, embed?: Embed, skip?: SearchSkip): SearchResult[] {
-  const { hits } = searchUnits(maskTurns(history, skip?.hide ?? []), query, profile.segmentTokens, skip?.sessionId, skip?.from ?? 0, profile.stemmer, profile.gateKey);
+  const { hits } = searchUnits(maskTurns(history, skip?.hide ?? []), query, profile.segmentTokens, skip?.sessionId, skip?.from ?? 0, profile.stemmer, profile.gateKey, expandOf(profile, embed));
   return markResults(hits, profile, embed && profile.embedSim ? unitSimilarity(embed, query, profile.embedSim) : undefined);
 }
 
