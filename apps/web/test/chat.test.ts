@@ -111,7 +111,7 @@ test("the reply's hidden topics line is taken off, saved on the user turn, and i
   assert.deepEqual(kept(history[2]!), { role: "user", content: "fixed it" }, "no line, no names");
   // A thread marked done in the sidebar leaves the list.
   const marked = fakeApi("ok");
-  await sendTurn(history, "anything else?", { apiKey: "k", model: "m", now: minute(2), fetch: marked.fetch, topicMarks: [{ topic: "tilde / kernel crash", done: true, at: minute(1).getTime(), sessionId: history[0]!.id, turns: 4 }] });
+  await sendTurn(history, "anything else?", { apiKey: "k", model: "m", now: minute(2), fetch: marked.fetch, topicMarks: [{ topic: "tilde / kernel crash", done: true, at: minute(1).getTime(), turn: history[3]!.id }] });
   assert.match(JSON.parse(String(marked.calls[0]!.init.body)).messages[0].content, /Other areas: tilde/);
 });
 

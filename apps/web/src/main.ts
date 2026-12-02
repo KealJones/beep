@@ -13,7 +13,7 @@ import * as GH from "./github.ts";
 import * as Store from "./store.ts";
 import * as R from "./remembered.ts";
 import { clearFiles, FILES_KEY, homeFiles, replaceHome, warmShell } from "./tools.ts";
-import { badge, cleanTopics, dayName, digHits, lastSentAt, markSession, markThread, rememberWildcard, threadPage, topicSettings, visibleTopics, welcomeFor, welcomeHours } from "./topics.ts";
+import { badge, cleanTopics, dayName, digHits, lastSentAt, markThread, rekeyTopicMarks, rememberWildcard, threadPage, topicSettings, visibleTopics, welcomeFor, welcomeHours } from "./topics.ts";
 import { loadEmbedder } from "./embedder.ts";
 import * as Sounds from "./sounds.ts";
 import { renderMarkdown } from "./markdown.ts";
@@ -109,6 +109,9 @@ const logOpened = Store.openLog(Files.logDb, localStorage).then(({ log, ready, e
   Store.migrateThreads(chatLog, threads);
   R.rekeyMarks(chatLog, noteMarks);
   saveMarks();
+  // Topic marks saved with a session and its length move to the turn they stood at.
+  rekeyTopicMarks(sessionsOf(chatLog), topicMarks);
+  localStorage.setItem("beep:topic-marks", JSON.stringify(topicMarks));
 }).catch((e) => setStatus(`Couldn't open the chat: ${e instanceof Error ? e.message : e}`));
 // Packets from before they moved to IndexedDB come from localStorage once; loadPackets merges them in and clears it.
 const packets: Packets = load("beep:packets", {});
@@ -992,7 +995,7 @@ function threadRow(area: TopicArea, t: TopicThread, withStatus: boolean) {
   mark.setAttribute("aria-label", `${t.done ? "Reopen" : "Mark done"}: ${area.name} / ${t.name}`);
   mark.addEventListener("click", () => {
     const now = new Date();
-    topicMarks = markThread(topicMarks, area, t, !t.done, now.getTime(), markSession(sessionsOf(chatLog), now));
+    topicMarks = markThread(topicMarks, area, t, !t.done, now.getTime(), chatLog.at(-1)?.id);
     localStorage.setItem("beep:topic-marks", JSON.stringify(topicMarks));
     renderTopics();
   });

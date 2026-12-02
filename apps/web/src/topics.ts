@@ -2,7 +2,7 @@
 // done and reopen marks, which live in this browser. A thread opens as a status page; dig mode lists core's history
 // search hits. No DOM here, so it tests in Node.
 
-import { currentSession, loopStates, rebuildLedger, refKey, SESSION_GAP, TOPIC_SETTINGS, turnKeys, WELCOME, type LoopState, type SearchResult, type Session, type TopicArea, type TopicMark, type TopicSettings, type TopicThread, type TopicTree } from "@beep/core";
+import { loopStates, rebuildLedger, refKey, TOPIC_SETTINGS, turnKeys, WELCOME, type LoopState, type SearchResult, type Session, type TopicArea, type TopicMark, type TopicSettings, type TopicThread, type TopicTree } from "@beep/core";
 
 /** What the sidebar shows: archived areas and threads only with the toggle on. */
 export function visibleTopics(tree: TopicTree, showArchived: boolean): { area: TopicArea; threads: TopicThread[] }[] {
@@ -15,21 +15,23 @@ export function visibleTopics(tree: TopicTree, showArchived: boolean): { area: T
 export const badge = (t: Pick<TopicThread, "state" | "done">) => (t.done ? "done" : t.state);
 
 /**
- * The marks with this thread marked done (or reopened), replacing any earlier mark on it. `session` is the current
- * session and its length, so a mention later in it still counts as after the mark.
+ * The marks with this thread marked done (or reopened), replacing any earlier mark on it. `turn` is the chat's last
+ * turn ID, so a mention in any turn written after it counts as after the mark.
  */
-export function markThread(marks: TopicMark[], area: TopicArea, thread: TopicThread, done: boolean, at: number, session?: { id: string; turns: number }): TopicMark[] {
+export function markThread(marks: TopicMark[], area: TopicArea, thread: TopicThread, done: boolean, at: number, turn?: string): TopicMark[] {
   const names = new Set(area.names.flatMap((a) => thread.names.map((t) => `${a} / ${t}`)));
-  return [...marks.filter((m) => !names.has(m.topic)), { topic: `${area.name} / ${thread.name}`, done, at, ...(session && { sessionId: session.id, turns: session.turns }) }];
+  return [...marks.filter((m) => !names.has(m.topic)), { topic: `${area.name} / ${thread.name}`, done, at, ...(turn && { turn }) }];
 }
 
-/**
- * The live session as a mark records it: its id and length now, so a mention later in it counts as after the mark.
- * After a 30-minute break there's none: the next message starts a new session, and its turns' times say they're after.
- */
-export function markSession(history: Session[], now: Date): { id: string; turns: number } | undefined {
-  const live = currentSession(history, now);
-  return live && live.idle < SESSION_GAP ? { id: live.session.id, turns: live.session.turns.length } : undefined;
+/** Marks saved with their session's id and length (before turn IDs): the turn they stood at, by ID, in place. */
+export function rekeyTopicMarks(sessions: Session[], marks: (TopicMark & { sessionId?: string; turns?: number })[]) {
+  for (const m of marks) {
+    if (m.sessionId === undefined) continue;
+    const id = sessions.find((s) => s.id === m.sessionId)?.turns[(m.turns ?? 0) - 1]?.id;
+    if (id) m.turn = id;
+    delete m.sessionId;
+    delete m.turns;
+  }
 }
 
 /** The day a session is shown under: its date (a day id, or a turn-log session's start), else its id. */

@@ -129,3 +129,13 @@ test("an old exchange an old build moved to another position is the same exchang
   assert.equal(twins.get(moved[4]!.id), log[2]!.id);
   assert.deepEqual(log.map((t) => t.content), ["a", "1", "b", "2", "phone", "3"]);
 });
+
+test("a turn's voice mark rides along through ordering and merging, and a store that reads the log accepts it", () => {
+  const [asked, reply] = exchange("2026-11-30T10:00:00.000Z", "call me back", "Sure.");
+  asked!.voice = true;
+  reply!.voice = true;
+  const log: LogTurn[] = [];
+  mergeTurns(log, orderLog([reply!, asked!]));
+  assert.deepEqual(log.map((t) => t.voice), [true, true]);
+  assert.deepEqual(JSON.parse(JSON.stringify(log))[0].voice, true);
+});

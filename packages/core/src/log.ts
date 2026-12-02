@@ -17,6 +17,8 @@ export interface LogTurn {
   legacy?: string;
   /** On a user turn: what the reply model said it was about, as `area / thread` names (topics.ts). Set once, with the reply. */
   topics?: string[];
+  /** Said in a voice call (dictated, or read aloud for a reply). Absent means typed. Set when the turn is written. */
+  voice?: boolean;
 }
 
 /** A turn as saved before the log: role and content, and on a user turn the topics its reply named. */
