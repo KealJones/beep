@@ -1,24 +1,33 @@
 // The model's tools, after Squiggle's (github.com/KealJones/squiggle, app/src/tools/bash.js): one `bash` tool on
 // just-bash (a bash interpreter in TypeScript), with custom commands for what a shell in a browser can't do on its
-// own. Plus search_history (core's search, the one the packet uses) and Anthropic's own web search and fetch.
+// own. Plus core's lookups (search_history, recall, read_registers, resolve_reference: the ones the packet uses),
+// search_files (core's file search over /home and /repos), remember (core's interest notes) and Anthropic's own web
+// search and fetch.
 //
 // Files (workspace.ts): /home and /repos (git clones) are kept in this browser (IndexedDB) between chats; /tmp and
 // the rest live for the page. git and gh are Squiggle's (gitcli.js, ghcli.js) on isomorphic-git and Beep's GitHub sign-in.
 
-import { CODE_TOOL, findCode, languageOf, NO_CODE, SEARCH_TOOL, searchHistory, SymbolIndex, type Embed, type Profile, type Session } from "@beep/core";
+import { type Note, addHook, canHook, commandDir, FileIndexCache, firingHooks, hookCommand, jobStarted, jobStatus, recall, REMEMBER_TOOL, rememberResult, runLookup, searchFiles, searchHistory, type FileIndex, type FileSearchInput, type Embed, type Hook, type JobDesk, type Profile, type Session, type TurnLookups } from "@beep/core";
 import { calculate } from "./calc.ts";
+import { SNAP_LIMITS } from "./nodefs.ts";
+import { drive, WORKER_SRC, type Job, type OnFs } from "./runner.ts";
+import * as T from "./toolchain/commands.ts";
 import * as GH from "./github.ts";
 import { runGit } from "./gitcli.js";
 import { runGh } from "./ghcli.js";
 import * as ops from "./gitops.ts";
+import { browserRealNode, FALLBACK, NODE_LINE, NODE_PROGRAMS, RUN_TIMEOUT_MS, type RealNode } from "./isolation.ts";
+import type { ShellFs } from "./realnode.ts";
 import { followLinks, normalize, openDisk, resolve, WorkspaceFs, written, type Disk } from "./workspace.ts";
 
 /** Where /home used to be kept (a path → text map in localStorage). Read once to move the files to the disk, then removed. */
 export const FILES_KEY = "beep:files";
 
-export const BASH_DESCRIPTION =
-  "Run bash: pipes, cat, ls, grep, sed, awk, find, jq, the usual tools. Files: /home (kept in this browser), /repos (git clones), /tmp. " +
-  "Custom commands: git, gh, curl, wiki, node, bc (`man` lists them, `<command> --help` explains one).";
+// The tool definitions live in core, so the evals offer the same ones.
+export { BASH_DESCRIPTION, toolDefs } from "@beep/core";
+
+/** How long a background job may run; a command in the turn gets a minute. */
+export const JOB_LIMIT_MS = 30 * 60_000;
 
 export const HELP: Record<string, string> = {
   all: `Custom commands here (each has --help):
@@ -26,11 +35,20 @@ export const HELP: Record<string, string> = {
   gh       GitHub's CLI: pr list/view/create/merge/…, issue …, repo …, run …, release …, api
   curl     curl URL: a web page as readable text (pipe it: curl URL | grep -i word)
   wiki     wiki NAME: what Wikipedia says about something
-  node     node -e CODE: run JavaScript
+  node     node -e CODE | node file.js|file.ts | node --test [files]: JavaScript/TypeScript with the shell's files
+  npm      npm test, npm run <script>, npm ci/install (pins versions, nothing downloads), npm ls
+  tsc      the project's TypeScript compiler: tsc -p . / tsc --noEmit / tsc -b, types from the CDN, no node_modules
+  esbuild  esbuild's own CLI (esbuild-wasm, same version as the lockfile's esbuild)
+  npx      npx <pkg> [args]: a package's bin (prettier, eslint, …) at the lockfile's version, else latest
   bc       echo "5*5/129" | bc -l: maths with decimals and %
 Everything else is ordinary bash: cat, ls, grep, sed, awk, find, head, tail, wc, sort, jq, pipes, loops.
-Files: /home (kept in this browser between chats), /repos/<name> (git clones, kept too), /tmp (this page only).
-For a web search use the web_search tool; for a page curl can't reach, the web_fetch tool.`,
+For anything these don't cover: Settings → Real Node, or push a branch and read CI with gh run list / gh run view
+(there is no gh run watch).
+Files: /home (kept between chats), /repos/<name> (git clones, kept too), /tmp (this session only).
+To find where something is handled, use the search_files tool first: one ranked call finds code by what it does or
+its name. Use grep -rn when you need every line with some exact text, or output to pipe into another command.
+For a web search use the web_search tool; for a page curl can't reach, the web_fetch tool.
+Real Node: with Settings → Real Node on, node, npm, npx, pnpm, yarn, tsc and vitest are real Node.js (man real-node).`,
   git: `git: real git on clones in /repos/<name> (cd there first, or git -C /repos/<name> …).
   git clone owner/name (or a github.com URL) clones into /repos/<name>. Public repos clone signed out;
   private ones and pushes need GitHub sign-in in Settings.
@@ -63,33 +81,78 @@ For a web search use the web_search tool; for a page curl can't reach, the web_f
   Asks the user first: pr merge, deleting a branch, any gh api call that isn't a read.`,
   curl: `curl URL: fetch a web page and print it as readable text (not HTML). GET only.
   Many sites refuse requests from a browser page; use the web_fetch tool for those.
+  In the terminal chat, local, private and cloud-metadata addresses are refused unless the user allows that one call.
   curl https://example.com | grep -i -m5 word     find a line without reading the whole page`,
   wiki: `wiki NAME: the opening of the best-matching Wikipedia articles, with their links.   wiki "Emma Stone"`,
-  node: `node -e "CODE" | node file.js | echo CODE | node: run JavaScript in a sandbox; prints console.log output
-  and the value of the last expression. No network, no files.`,
+  node: `node -e "CODE" | node file.js|file.ts [args] | echo CODE | node | node --test [files or globs]: run JavaScript
+  in a Worker in this page and print its console output (and, for plain code, the last expression's value). Like
+  Node, it waits for timers, callbacks and requests to finish, up to 2 minutes. TypeScript files run with their types
+  stripped, like Node 22.18+ (--experimental-strip-types and other Node flags are accepted).
+  node --test: Node's test runner. Each file runs in its own Worker with node:test (test/it/describe, hooks,
+  subtests, skip/todo/only, mock.fn/mock.method, --test-name-pattern) and node:assert; output and the ℹ totals look
+  like Node's spec reporter, exit 1 when a test fails. With no files it finds Node's default test file names.
+  What it can do:
+  - Files: node:fs reads and writes any of the shell's files (/home, /repos, /tmp), like any other command.
+    fs/promises and callbacks work on every file, live. Sync calls (readFileSync, writeFileSync, appendFileSync,
+    existsSync, statSync, readdirSync, mkdirSync, rmSync, renameSync, copyFileSync, cpSync, …) work on a copy taken
+    when node starts: the folder node ran in, the script's folder, /tmp and every file it imports (up to
+    ${SNAP_LIMITS.entries} files, ${SNAP_LIMITS.bytes >> 20} MB). Their changes are saved to the shell's files before node returns.
+    A sync read outside that copy says so; use fs.promises there. No file descriptors or streams (openSync,
+    createReadStream).
+  - Network: fetch works (for sites that allow requests from a browser page).
+  - Packages: import or require them; they load from esm.sh at the version package-lock.json has (the copy Node
+    would find from that file), else the exact version in the nearest package.json (npm install pins one). A
+    package in neither loads its latest version, and node says which one it got. Workspace packages (npm
+    workspaces) load from their own files. ./relative files come from the shell's files; Node's own modules (path,
+    events, util, crypto, …) are esm.sh's browser versions, with createHash/createHmac and util.parseArgs filled
+    in; process.argv, process.env and Buffer are there.
+  What it can't do: native addons, child processes (child_process), servers that listen, a real node_modules,
+  mock.timers, symlinks, or file descriptors. Packages run their browser builds from esm.sh, so code that only works
+  on Node's own build of a package can differ. For anything that needs real Node, push a branch and watch CI
+  (gh run list, gh run view).`,
+  npm: `npm test | npm run <script> [-- args] | npm start | npm run (lists scripts) | -w <workspace> | -ws
+  npm ci | npm install (no names) | npm install <pkg>[@range] … [-D] | npm uninstall <pkg> … | npm ls
+  Nothing is downloaded and there's no node_modules. ci/install read package-lock.json (or resolve package.json's
+  ranges once) and print the exact versions every tool here then uses: code loads from esm.sh at those versions,
+  files from cdn.jsdelivr.net. npm install <pkg> pins the exact version in package.json.
+  Scripts run through this shell (pre/post scripts too), so they work when their commands do: node, node --test,
+  npm, npx, tsc, esbuild, git, and the ordinary shell commands.`,
+  tsc: `tsc [args]: the real TypeScript compiler's command line (-p ., --noEmit, -b, --checkJs, a list of files, …) at
+  the version package-lock.json pins, from esm.sh. lib.*.d.ts, packages' own .d.ts and @types/* are read from
+  jsDelivr at the lockfile's versions only when tsc asks for them; workspace packages resolve to their own folders.
+  Output and exit codes are tsc's. The first run in a project fetches each file as tsc reads it (tens of seconds for
+  a big project); later runs fetch the same files side by side and take a few seconds. With no typescript in the
+  project: npx -p typescript@5.9.3 tsc … (or npx tsc: latest, and it says so).`,
+  esbuild: `esbuild [args]: esbuild's own command line (entry points, --bundle, --outfile/--outdir, --format, --minify,
+  --platform, tsconfig, …) from esbuild-wasm at the lockfile's esbuild version (latest if there's none, and it
+  says so). It reads the shell's files and node_modules from jsDelivr, and writes its output to the shell's files.
+  esbuild's JavaScript API inside a node script (import { build } from "esbuild") isn't covered yet.`,
+  npx: `npx [-y] [-p pkg@version] <command>[@version] [args]: runs a package's bin like npm's npx, with nothing installed.
+  Which version: -p's or command@version if given, else the lockfile's, else npm's latest (npx says so).
+  tsc and esbuild go to the commands above. Native packages run their WebAssembly build of the same version:
+  esbuild → esbuild-wasm, rollup (and @rollup/rollup-<platform>) → @rollup/wasm-node.
+  Any other bin (prettier, eslint, …) runs in node from the package's own published files on jsDelivr, with its
+  dependencies at the lockfile's versions; it reads and writes the shell's files and loads config files.
+  It can't run what needs a child process, a native addon, or a server that listens.`,
   bc: `echo "EXPR" | bc -l   (or bc "EXPR"): maths with decimals; also 15% of 240, $1,200 * 3, sqrt(2).
   bash's own $((…)) is whole numbers only.`,
+  "real-node": `Real Node: node, npm, npx, pnpm, yarn, tsc and vitest are real Node.js (StackBlitz's WebContainer, in this tab)
+when the user has turned on Settings → Real Node. node -v tells you whether it is (real Node says v18 or later).
+  cd /repos/<name> && npm install && npm test        npx tsc -p .        npx vitest run        npm test 2>&1 | tail -40
+  The program runs in the container, in the folder you're in; the rest of the line (cd, pipes, &&) is this shell.
+  Files: the project (the clone's root under /repos, else the outermost folder with a package.json) is copied into the
+  container first, without node_modules and .git, only changed files after the first time. Files the command changes
+  come back afterwards, except node_modules and what .gitignore ignores (dist/ and the like): put COPY_BACK=all before
+  the command to bring those too. node_modules lives only in the container: after a page reload, npm install again.
+  stdout and stderr come back together. Output keeps its start and end (20,000 characters). Stops after 10 minutes.
+  npx runs installed packages only; npx -y (or npm exec --yes) downloads one, and installs ask the user first.
+When it's off, node, npm, npx, tsc and esbuild are this shell's own, from the CDN (man node, man npm, man tsc); pnpm, yarn and vitest aren't there.
+To check work then, ask the user to turn on Settings → Real Node and reload, or push a branch and read CI:
+git push, then gh run list --branch <branch> and gh run view <id>.`,
 };
 
-/** Tool definitions for the Messages API. Haiku takes the older server-tool versions. */
-export function toolDefs(model: string) {
-  const basic = model.includes("haiku");
-  return [
-    {
-      name: "bash",
-      description: BASH_DESCRIPTION,
-      input_schema: {
-        type: "object",
-        properties: { command: { type: "string", description: 'The command, e.g. ls /home or grep -rn "todo" /home | head' } },
-        required: ["command"],
-      },
-    },
-    SEARCH_TOOL,
-    CODE_TOOL,
-    { type: basic ? "web_search_20250305" : "web_search_20260209", name: "web_search", max_uses: 5 },
-    { type: basic ? "web_fetch_20250910" : "web_fetch_20260209", name: "web_fetch", max_uses: 5 },
-  ];
-}
+// What real Node is and that it's opt-in (#38): core's, added to the bash tool's description there.
+export { REAL_NODE_NOTE } from "@beep/core";
 
 export interface ToolContext {
   history: Session[];
@@ -100,27 +163,73 @@ export interface ToolContext {
   disk?: Disk;
   fetch?: typeof fetch;
   embed?: Embed;
+  /** The notes already saved, so remember doesn't save one twice. */
+  notes?: readonly Note[];
   /** Asks the user before a push to a branch that isn't agent/, a PR merge or a GitHub API write. Absent: those are refused. */
   approve?: (ask: ops.Ask) => Promise<boolean>;
   /** This turn's search_history (core's messagePrompt), so a prefetched call and the model's own agree word for word. */
-  search?: (query: string) => string;
-  /** This turn's find_code, the same way. */
-  code?: (query: string) => string;
+  search?: (query: string, limit?: number) => string;
+  /** This turn's read_registers and resolve_reference (core's messagePrompt), so they read what the packet read. */
+  registers?: TurnLookups["registers"];
+  resolve?: TurnLookups["resolve"];
+  /** The chat's hooks, which add_hook adds to. Absent: add_hook isn't available. */
+  hooks?: Hook[];
+  /** Keeps the hooks after add_hook changes them. */
+  saveHooks?: () => void;
+  /** The hooks this bash call may fire, already through the permission check (chat.ts). No others fire. */
+  firing?: Hook[];
+  /** The user messages an add_hook rule may come from (core's ruleSources). None: add_hook refuses every rule. */
+  said?: string[];
+  /** This turn's place in the job registry (core's Jobs.at); without it, a bash call asking for the background is refused. */
+  jobs?: JobDesk;
+  /**
+   * Asks the user about a background job's GitHub write, away from the turn (it may come long after the turn ended),
+   * until `signal` aborts. Absent: a job's GitHub writes are refused.
+   */
+  approveJob?: (jobId: string, ask: ops.Ask, signal: AbortSignal) => Promise<boolean>;
+  /** Strips TypeScript types for node (esbuild-wasm in the page when left out; tests pass Node's own). */
+  transform?: (code: string, path: string) => Promise<string>;
+  /** Real Node for node, npm, npx, …: the page's WebContainer when Settings → Real Node is on (isolation.ts). Tests pass a fake. */
+  realNode?: RealNode;
+  /** Stops the command (the stop button): just-bash at its next statement, a real Node program at once. */
+  signal?: AbortSignal;
 }
 
+/** One index cache per disk, so a turn only rereads the files that changed since the last one. */
+const fileCaches = new WeakMap<Disk, FileIndexCache>();
+
+/** Lines that run the toolchain get longer than the shell's usual minute. */
+const LONG_RUN = /(^|[\s;&|(])(npm|npx|node|tsc|vitest|esbuild|vite)(\s|$)/;
+
 /**
- * The symbol index over the code files in /home, read from the shell's disk; none when there's no code, or no disk
- * (Node without a test disk).
+ * The search index over /home and /repos, read from the shell's disk (core skips .git, node_modules, build output,
+ * binaries and .gitignored files); none when there's no disk (Node without a test disk) or it can't be read.
  */
-export async function codeIndex(disk?: Disk, store?: ToolContext["store"]): Promise<SymbolIndex | undefined> {
+export async function fileIndex(disk?: Disk, store?: ToolContext["store"]): Promise<FileIndex | undefined> {
   try {
     if (!disk && typeof indexedDB === "undefined") return undefined;
-    const home = await homeFiles(disk, store);
-    const files = Object.entries(home).filter(([path]) => languageOf(path)).map(([path, text]) => ({ path, text }));
-    return files.length ? new SymbolIndex(files) : undefined;
+    disk ??= await openDisk();
+    await migrate(disk, store ?? globalThis.localStorage);
+    let cache = fileCaches.get(disk);
+    if (!cache) fileCaches.set(disk, (cache = new FileIndexCache()));
+    return await cache.load(disk.fs.promises);
   } catch {
     return undefined;
   }
+}
+
+/** The tool's input as the model sent it: a query, and a path and glob when given. */
+export function filesInput(input: Record<string, unknown>): FileSearchInput {
+  const out: FileSearchInput = { query: String(input.query ?? "") };
+  if (typeof input.path === "string" && input.path.trim()) out.path = input.path;
+  if (typeof input.glob === "string" && input.glob.trim()) out.glob = input.glob;
+  return out;
+}
+
+/** "searched files for “x” in /repos/a (*.ts)", for the chat. */
+export function filesLabel(input: FileSearchInput): string {
+  const where = [input.path && ` in ${input.path}`, input.glob && ` (${input.glob})`].filter(Boolean).join("");
+  return `searched files for “${input.query.replace(/\s+/g, " ").slice(0, 60)}”${where}`;
 }
 
 export interface ToolRun {
@@ -136,15 +245,44 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
     const query = String(input.query ?? "");
     return { output: ctx.search ? ctx.search(query) : searchHistory(ctx.history, query, ctx.profile, ctx.embed), isError: false, label: `searched past chats for “${query}”` };
   }
-  if (name === "find_code") {
-    const query = String(input.query ?? "");
-    const index = ctx.code ? undefined : await codeIndex(ctx.disk, ctx.store);
-    const output = ctx.code ? ctx.code(query) : index ? findCode(index, query, ctx.profile).text || NO_CODE : NO_CODE;
-    return { output, isError: false, label: `looked up code for “${query.replace(/\s+/g, " ").slice(0, 60)}”` };
+  if (name === "recall") {
+    const search = ctx.search ?? ((query: string, limit: number) => searchHistory(ctx.history, query, { ...ctx.profile, searchResults: limit }, ctx.embed));
+    return { output: recall(search, input.gaps, ctx.profile.searchResults), isError: false, label: `recalled ${gapList(input.gaps)}` };
   }
+  if (name === "search_files") {
+    const args = filesInput(input);
+    // The index as the files are now, not as the turn began: a clone or edit earlier in the turn is searchable. With
+    // nothing changed it's the same index the prefetched call used, so the same query gets the same text.
+    const output = searchFiles(await fileIndex(ctx.disk, ctx.store), args, ctx.profile);
+    return { output, isError: false, label: filesLabel(args) };
+  }
+  // read_registers and resolve_reference, through core's dispatch, the way the evals run them.
+  const looked = runLookup(name, input, { registers: ctx.registers, resolve: ctx.resolve });
+  if (looked !== undefined) {
+    const label = name === "read_registers" ? (input.kind ? `read the ${input.kind} register` : "read the registers") : `checked what ${input.message ? `“${input.message}”` : "the message"} points at`;
+    return { output: looked, isError: false, label };
+  }
+  if (name === "add_hook") {
+    if (!ctx.hooks) return { output: "Hooks aren't available here.", isError: true, label: "add_hook" };
+    const r = addHook(ctx.hooks, input, ctx.said ?? []);
+    if ("error" in r) return { output: r.error, isError: true, label: "couldn't add a hook" };
+    if (r.added) ctx.saveHooks?.();
+    return { output: r.text, isError: false, label: `${r.added ? "added a hook" : "hook already there"}: ${r.hook.when} ${r.hook.match}, run ${r.hook.run}` };
+  }
+  if (name === "job_status")
+    return ctx.jobs
+      ? { output: jobStatus(ctx.jobs, input), isError: false, label: input.id ? `checked background job ${input.id}` : "checked background jobs" }
+      : { output: "Background jobs aren't available here.", isError: true, label: "job_status" };
+  if (name === "bash" && input.background === true) return background(String(input.command ?? "").trim(), ctx);
   if (name === "bash") return bash(String(input.command ?? "").trim(), ctx);
+  // The call is the note: once the turn is saved, remembered.ts reads it back from the turn's tool record.
+  if (name === REMEMBER_TOOL.name) return { ...rememberResult(input, ctx.notes), label: `remembered “${input.topic ?? ""}: ${input.value ?? ""}”` };
   return { output: `No tool named ${name}.`, isError: true, label: name };
 }
+
+/** A recall call's gaps as one line: “a”, “b”. */
+export const gapList = (gaps: unknown) =>
+  (Array.isArray(gaps) ? gaps : [gaps]).filter((g) => typeof g === "string" && g.trim()).map((g) => `“${g}”`).join(", ") || "nothing";
 
 // ── The shell ────────────────────────────────────────────────────────────
 
@@ -176,11 +314,29 @@ export async function loadShell(): Promise<JustBash> {
 /** Loads the shell's code in the background once the page is idle. */
 export const warmShell = () => void loadShell().catch(() => {});
 
+/** Outputs saved under /tmp/out this page. */
+let savedOutputs = 0;
+
+/**
+ * Keeps a tool output too big for a small window whole in /tmp/out/<n>.txt, where the shell can grep, sed and tail it
+ * (core's fitOutput gives the model its start and end and the path). Lives for the page, like the rest of /tmp.
+ */
+export async function saveOutput(text: string): Promise<string> {
+  const L = await loadShell();
+  tmpFs ??= new L.InMemoryFs({ "/tmp/.keep": "" });
+  await tmpFs.mkdir("/tmp/out", { recursive: true });
+  const path = `/tmp/out/${++savedOutputs}.txt`;
+  await tmpFs.writeFile(path, text);
+  return path;
+}
+
 /** Forget the page's /tmp and links (after Delete everything or an import). */
 export function resetShell() {
+  savedOutputs = 0;
   tmpFs = null;
   links.clear();
   written.clear();
+  realNodeCode?.resetRealNode();
 }
 
 /** Moves the files /home used to keep in localStorage onto the disk, once. */
@@ -240,14 +396,48 @@ export async function clearFiles(disk?: Disk) {
   resetShell();
 }
 
+const EMPTY_COMMAND = "The command was empty. Put the whole shell line in command, e.g. ls /home or man.";
+const shellLabel = (command: string) => `$ ${command.replace(/\s+/g, " ").slice(0, 80)}`;
+
 async function bash(command: string, ctx: ToolContext): Promise<ToolRun> {
-  const label = `$ ${command.replace(/\s+/g, " ").slice(0, 80)}`;
-  if (!command) return { output: "The command was empty. Put the whole shell line in command, e.g. ls /home or man.", isError: true, label };
+  const label = shellLabel(command);
+  if (!command) return { output: EMPTY_COMMAND, isError: true, label };
+  const r = await shell(command, ctx, 60_000);
+  if ("error" in r) return { output: r.error, isError: true, label };
+  // The whole output, like Squiggle: keeping it short (head, grep, > /tmp/x) is the model's job.
+  const head = [r.output, r.exitCode ? `exit code ${r.exitCode}` : ""].filter(Boolean).join("\n") || "(no output)";
+  // What the hooks ran goes last, outside the command's own output, so a pipe or redirect can't swallow it.
+  const ran = r.fired.length ? ` · ${r.fired.length} ${r.fired.length === 1 ? "hook" : "hooks"}${r.fired.some((f) => f.stopped) ? ", stopped" : ""}` : "";
+  const output = withHooks(head, r.fired);
+  return { output, isError: false, label: `${r.exitCode ? `${label} (exit ${r.exitCode})` : label}${ran}` };
+}
+
+/** A command's output with what its hooks ran after it. */
+const withHooks = (output: string, fired: Fired[]) => (fired.length ? [output.trimEnd(), ...fired.map(hookReport)].join("\n\n") : output);
+
+/** Starts the command as a background job and returns at once; the job's record is posted when it ends. */
+function background(command: string, ctx: ToolContext): ToolRun {
+  const label = `${shellLabel(command)} (background)`;
+  if (!command) return { output: EMPTY_COMMAND, isError: true, label };
+  if (!ctx.jobs) return { output: "Background jobs aren't available here. Run it without background.", isError: true, label };
+  const job = ctx.jobs.start(command, async (stop, job) => {
+    // Stop or the time limit ends the shell, and any ask it's waiting on.
+    const signal = AbortSignal.any([stop, AbortSignal.timeout(JOB_LIMIT_MS)]);
+    const approve = ctx.approveJob && ((ask: ops.Ask) => ctx.approveJob!(job.id, ask, signal));
+    // The job's own signal stops it, never the turn's (#21: stopping a reply doesn't cancel a job).
+    const r = await shell(command, { ...ctx, approve, signal: undefined }, JOB_LIMIT_MS, signal);
+    return "error" in r ? { output: r.error, exitCode: 1 } : { output: withHooks(r.output, r.fired), exitCode: r.exitCode };
+  });
+  return { output: jobStarted(job), isError: false, label: `${shellLabel(command)} (background job ${job.id})` };
+}
+
+/** Runs one command line in a fresh shell on the shared files: stdout, then stderr marked as such, and the exit code. */
+async function shell(command: string, ctx: ToolContext, limitMs: number, signal?: AbortSignal): Promise<{ output: string; exitCode: number; fired: Fired[] } | { error: string }> {
   let L: JustBash;
   try {
     L = await loadShell();
   } catch (e) {
-    return { output: (e as Error).message, isError: true, label };
+    return { error: (e as Error).message };
   }
   let disk: Disk;
   try {
@@ -256,23 +446,83 @@ async function bash(command: string, ctx: ToolContext): Promise<ToolRun> {
     await ops.mkdirp(disk.fs, "/home");
     await ops.mkdirp(disk.fs, "/repos");
   } catch (e) {
-    return { output: `The shell's files couldn't open (this browser may block storage here): ${(e as Error)?.message ?? e}`, isError: true, label };
+    return { error: `The shell's files couldn't open (this browser may block storage here): ${(e as Error)?.message ?? e}` };
   }
   tmpFs ??= new L.InMemoryFs({ "/tmp/.keep": "" });
   const fs = new WorkspaceFs(disk, tmpFs, links);
   await fs.refreshIndex();
-  const shell = new L.Bash({ fs, cwd: "/home", env: { HOME: "/home" }, customCommands: commands(L.defineCommand, ctx, disk), executionLimits: { maxExecutionTimeMs: 60_000 } } as never);
+  const hooks = hookRunner(L.defineCommand, ctx.firing ?? []);
+  const realNode = ctx.realNode ?? browserRealNode(ctx.store ?? globalThis.localStorage);
+  // A line that runs real Node (#38) gets the container's time limit (installs and test runs), plus room for copying in
+  // and back; a toolchain line on the shell's own commands (#39) gets 15 minutes; a background job (#21) keeps its own.
+  const limit = "box" in realNode && NODE_LINE.test(command) ? Math.max(limitMs, RUN_TIMEOUT_MS + 5 * 60_000) : LONG_RUN.test(command) ? Math.max(limitMs, 15 * 60_000) : limitMs;
+  const customCommands = withRealNode(L.defineCommand, [...commands(L.defineCommand, ctx, disk), hooks.command], ctx, disk, fs, realNode);
+  const sh = new L.Bash({ fs, cwd: "/home", env: { HOME: "/home" }, customCommands, executionLimits: { maxExecutionTimeMs: limit } } as never);
   let r: { stdout: string; stderr: string; exitCode: number };
   try {
-    r = await shell.exec(command);
+    r = await sh.exec(hooks.wrappers + command, { signal: signal ?? ctx.signal });
   } catch (e) {
     r = { stdout: "", stderr: String((e as Error)?.message ?? e), exitCode: 1 };
   }
   // LightningFS saves to IndexedDB after 500 ms idle; a reload inside that would lose the writes.
   await disk.fs.promises.flush?.().catch(() => {});
-  // The whole output, like Squiggle: keeping it short (head, grep, > /tmp/x) is the model's job.
-  const parts = [r.stdout, r.stderr && `stderr:\n${r.stderr}`, r.exitCode ? `exit code ${r.exitCode}` : ""].filter(Boolean);
-  return { output: parts.join("\n") || "(no output)", isError: false, label: r.exitCode ? `${label} (exit ${r.exitCode})` : label };
+  return { output: [r.stdout, r.stderr && `stderr:\n${r.stderr}`].filter(Boolean).join("\n"), exitCode: r.exitCode, fired: hooks.fired };
+}
+
+// ── Hooks ────────────────────────────────────────────────────────────────
+
+interface Fired {
+  hook: Hook;
+  /** The command it fired for, as its words. */
+  argv: string[];
+  result: Result;
+  /** A before-hook that failed, so the command didn't run. */
+  stopped: boolean;
+}
+
+/**
+ * Runs hooks inside the shell, like git hooks. Each hooked command name gets a shell function that stands in for it:
+ * it calls __hook before (stopping on a failure), runs the real command, then calls __hook after when it succeeded.
+ * Being in the shell, it catches the command in a pipe, a loop or a subshell, in whatever folder it runs. __hook asks
+ * core's firingHooks which hooks fire, and runs them in that folder. Hooks don't fire inside hooks.
+ */
+function hookRunner(defineCommand: JustBash["defineCommand"], hooks: Hook[]) {
+  const fired: Fired[] = [];
+  let busy = false;
+  const names = [...new Set(hooks.map(hookCommand))].filter(canHook);
+  const wrappers = names.map((n) => `${n}() { __hook before ${n} "$@" || return; command ${n} "$@" || return; __hook after ${n} "$@"; return 0; }; `).join("") + (names.length ? "\n" : "");
+  const command = defineCommand("__hook", async (argv: string[], c: unknown) => {
+    const { cwd, exec } = c as Ctx;
+    const [when, ...cmd] = argv;
+    const done = { stdout: "", stderr: "", exitCode: 0 };
+    if (busy || (when !== "before" && when !== "after")) return done;
+    // The folder the command works in (`cd` earlier in the line is already in cwd; `git -C dir` is dir): the hook's
+    // scope is checked there, and it runs there.
+    const dir = followLinks(commandDir(cmd, cwd), links);
+    for (const hook of firingHooks(hooks, when, cmd, dir)) {
+      let result: Result;
+      busy = true;
+      try {
+        result = exec ? await exec(hook.run, { cwd: dir }) : fail("hooks can't run commands in this shell");
+      } catch (e) {
+        result = fail(String((e as Error)?.message ?? e));
+      } finally {
+        busy = false;
+      }
+      const stopped = when === "before" && result.exitCode !== 0;
+      fired.push({ hook, argv: cmd, result, stopped });
+      if (stopped) return { ...done, exitCode: result.exitCode };
+    }
+    return done;
+  });
+  return { wrappers, command, fired };
+}
+
+/** One hook's run, for the tool's output: which rule it came from, what it ran, what it said, and whether it stopped the command. */
+function hookReport({ hook, argv, result, stopped }: Fired): string {
+  const out = [result.stdout.trimEnd(), result.stderr.trim() && `stderr:\n${result.stderr.trimEnd()}`].filter(Boolean).join("\n");
+  const end = stopped ? `exit code ${result.exitCode}, so \`${argv.join(" ")}\` didn't run.` : result.exitCode ? `exit code ${result.exitCode}` : "";
+  return [`hook, ${hook.when} \`${hook.match}\` (from "${hook.rule}"):\n$ ${hook.run}`, out, end].filter(Boolean).join("\n");
 }
 
 // ── Custom commands ──────────────────────────────────────────────────────
@@ -281,7 +531,7 @@ type Result = { stdout: string; stderr: string; exitCode: number };
 type Ctx = {
   stdin?: string;
   cwd: string;
-  fs: { readFile(p: string): Promise<string>; resolvePath(base: string, p: string): string };
+  fs: { readFile(p: string): Promise<string>; writeFile(p: string, data: string): Promise<void>; resolvePath(base: string, p: string): string };
   exec?: (cmd: string, opts: { cwd: string; stdin?: string }) => Promise<Result>;
 };
 /** just-bash hands stdin over as bytes, one character each; git and gh read it as UTF-8 text. */
@@ -306,8 +556,10 @@ function commands(defineCommand: JustBash["defineCommand"], ctx: ToolContext, di
   const doFetch = ctx.fetch ?? fetch;
   const cmd = (name: string, run: (argv: string[], c: Ctx) => Promise<Result>) =>
     defineCommand(name, async (argv: string[], c: unknown) =>
-      // git commit -h and git log -h aren't asking for help.
-      (argv.includes("--help") || argv.includes("-h")) && !(name === "git" && ["commit", "log"].includes(argv[0]!)) ? say(HELP[name]!.trim()) : run(argv, c as Ctx),
+      // git commit -h and git log -h aren't asking for help, and npx prettier --help asks prettier.
+      (name === "npx" ? ["--help", "-h"].includes(argv[0]!) : argv.includes("--help") || argv.includes("-h")) && !(name === "git" && ["commit", "log"].includes(argv[0]!))
+        ? say(HELP[name]!.trim())
+        : run(argv, c as Ctx),
     );
 
   // ── git and gh ──
@@ -405,7 +657,9 @@ function commands(defineCommand: JustBash["defineCommand"], ctx: ToolContext, di
     let res: Response;
     try {
       res = await doFetch(url, { redirect: "follow" });
-    } catch {
+    } catch (e) {
+      // The terminal chat's fetch refuses local and private addresses with its own reason.
+      if ((e as { code?: string })?.code === "LOCAL_ADDRESS") return fail(`curl: ${(e as Error).message}`);
       return fail(`curl: ${new URL(url).host} doesn't allow requests from a browser page. Use the web_fetch tool for it.`);
     }
     const body = await res.text();
@@ -431,16 +685,13 @@ function commands(defineCommand: JustBash["defineCommand"], ctx: ToolContext, di
     }
   });
 
-  const node = cmd("node", async (argv, c) => {
-    const f = flags(argv, ["e", "eval", "p", "print"]);
-    let code = (f.e || f.eval || (f.p || f.print ? `console.log(${f.p || f.print})` : "")) as string;
-    if (!code && f._[0]) {
-      try { code = await c.fs.readFile(c.fs.resolvePath(c.cwd, f._[0])); } catch { return fail(`node: cannot read ${f._[0]}`); }
-    }
-    if (!code && c.stdin) code = c.stdin;
-    if (!code) return fail('usage: node -e "<code>" | node <file.js>');
-    return runJs(code);
-  });
+  // node and npm (toolchain/commands.ts): lockfile-pinned packages from the CDN, TypeScript stripped, node --test.
+  const tenv: T.CmdEnv = { fetch: doFetch, runJs, transform: ctx.transform };
+  const node = cmd("node", (argv, c) => T.node(argv, c, tenv));
+  const npm = cmd("npm", (argv, c) => T.npm(argv, c, tenv, HELP.npm!));
+  const tsc = cmd("tsc", (argv, c) => T.tsc(argv, c, tenv));
+  const esbuild = cmd("esbuild", (argv, c) => T.esbuild(argv, c, tenv));
+  const npx = cmd("npx", (argv, c) => T.npx(argv, c, tenv));
 
   // bc: decimals and percentages (bash's own $((…)) is integers only: 5*5/129 → 0).
   const bc = cmd("bc", async (argv, c) => {
@@ -461,7 +712,55 @@ function commands(defineCommand: JustBash["defineCommand"], ctx: ToolContext, di
     return say(HELP[page ?? "all"].trim());
   });
 
-  return [git, gh, curl, wiki, node, bc, man];
+  return [git, gh, curl, wiki, node, npm, npx, tsc, esbuild, bc, man];
+}
+
+// ── Real Node ────────────────────────────────────────────────────────────
+
+/** realnode.ts, loaded the first time a real Node command runs. */
+let realNodeCode: typeof import("./realnode.ts") | null = null;
+
+type Cmd = { name: string; execute(argv: string[], c: unknown): Promise<Result> };
+type NodeCtx = { stdin?: string; cwd: string; exportedEnv?: Record<string, string>; signal?: AbortSignal };
+
+/**
+ * The shell's commands with real Node layered on. On (and the page isolated), node, npm, npx, pnpm, yarn, tsc and
+ * vitest run in the container (realnode.ts); if it can't start, a command the shell already has (node) runs instead.
+ * Off, the shell's own commands stay exactly as they are, and the programs it has none for say how to get real Node.
+ */
+function withRealNode(defineCommand: JustBash["defineCommand"], base: Cmd[], ctx: ToolContext, disk: Disk, shellFs: WorkspaceFs, realNode: RealNode): Cmd[] {
+  const own = new Map(base.map((c) => [c.name, c]));
+  const off = (name: string) =>
+    defineCommand(name, async (argv: string[]) =>
+      argv.includes("--help") || argv.includes("-h") ? say(HELP["real-node"]!.trim()) : { stdout: "", stderr: `${name}: ${(realNode as { off: string }).off}\n`, exitCode: 127 },
+    ) as Cmd;
+  if (!("box" in realNode)) return [...base, ...NODE_PROGRAMS.filter((n) => !own.has(n)).map(off)];
+
+  /** .gitignore'd paths in a clone stay in the container (isomorphic-git reads the clone's .gitignore files). */
+  const ignored = async (path: string, dir: boolean) => {
+    const m = /^\/repos\/([^/]+)\/(.+)$/.exec(path);
+    if (!m || !(await ops.exists(disk.fs, `/repos/${m[1]}/.git`))) return false;
+    return disk.git.isIgnored({ fs: disk.fs, dir: `/repos/${m[1]}`, filepath: dir ? `${m[2]}/` : m[2]! }).catch(() => false);
+  };
+  const real = (name: string) =>
+    defineCommand(name, async (argv: string[], raw: unknown) => {
+      const c = raw as NodeCtx;
+      let box;
+      try {
+        box = await realNode.box();
+      } catch (e) {
+        const why = `real Node couldn't start (${(e as Error)?.message ?? e}). Ask the user to reload the page. ${FALLBACK}`;
+        const fallback = own.get(name);
+        if (!fallback) return { stdout: "", stderr: `${name}: ${why}\n`, exitCode: 127 };
+        const r = await fallback.execute(argv, raw);
+        return { ...r, stderr: `${r.stderr}${name}: ${why} This ran on the shell's own ${name} instead.\n` };
+      }
+      realNodeCode ??= await import("./realnode.ts");
+      return realNodeCode.runInBox(box, shellFs as unknown as ShellFs, name, argv, {
+        cwd: followLinks(c.cwd, links), env: c.exportedEnv, stdin: c.stdin ? utf8(c.stdin) : undefined, signal: c.signal ?? ctx.signal, ignored,
+      });
+    }) as Cmd;
+  return [...base.filter((c) => !(NODE_PROGRAMS as readonly string[]).includes(c.name)), ...NODE_PROGRAMS.map(real)];
 }
 
 /** A page's readable text: no scripts, styles or hidden parts. Browser only (DOMParser). */
@@ -474,30 +773,14 @@ function pageText(html: string): string {
   return title ? `${title}\n\n${text}` : text;
 }
 
-/** Runs JavaScript in a throwaway Worker with the network switched off, for 10 seconds at most. */
-function runJs(code: string): Promise<Result> {
-  if (typeof Worker === "undefined") return Promise.resolve(fail("node: no JavaScript sandbox here"));
-  const src = `
-    for (const k of ["fetch", "XMLHttpRequest", "WebSocket", "EventSource", "importScripts"]) self[k] = () => { throw new Error(k + " is off here"); };
-    const out = [];
-    const show = (v) => typeof v === "string" ? v : (() => { try { return JSON.stringify(v); } catch { return String(v); } })();
-    console.log = console.info = console.warn = console.error = (...a) => out.push(a.map(show).join(" "));
-    self.onmessage = async (e) => {
-      try {
-        const value = await (0, eval)(e.data);
-        postMessage({ out, value: value === undefined ? undefined : show(value) });
-      } catch (err) { postMessage({ out, error: String(err && err.stack || err) }); }
-    };`;
-  const url = URL.createObjectURL(new Blob([src], { type: "text/javascript" }));
+/**
+ * Runs JavaScript in a throwaway Worker (runner.ts). Plain code is eval'd (the last expression's value is printed); a
+ * linked module (esm.ts) is imported after its setup code, so its imports still load from esm.sh. It has the Worker's
+ * fetch, and its fs calls come back here (onFs).
+ */
+function runJs(job: Job, ms = 10_000, onFs?: OnFs): Promise<Result> {
+  if (typeof Worker === "undefined") return Promise.resolve(fail("node: no JavaScript Worker here"));
+  const url = URL.createObjectURL(new Blob([WORKER_SRC], { type: "text/javascript" }));
   const worker = new Worker(url);
-  return new Promise((done) => {
-    const finish = (r: Result) => { clearTimeout(timer); worker.terminate(); URL.revokeObjectURL(url); done(r); };
-    const timer = setTimeout(() => finish(fail("node: stopped after 10 seconds")), 10_000);
-    worker.onmessage = (e: MessageEvent<{ out: string[]; value?: string; error?: string }>) => {
-      const { out, value, error } = e.data;
-      const stdout = [...out, ...(value !== undefined && !out.length ? [value] : [])].join("\n");
-      finish(error ? { stdout: stdout ? stdout + "\n" : "", stderr: error + "\n", exitCode: 1 } : say(stdout));
-    };
-    worker.postMessage(code);
-  });
+  return drive(worker as never, job, ms, onFs).finally(() => URL.revokeObjectURL(url));
 }

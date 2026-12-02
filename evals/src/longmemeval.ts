@@ -14,9 +14,15 @@ export interface Question {
   /** When the question is asked, e.g. "2023/05/30 (Tue) 23:40". */
   date: string;
   answer: string;
+  /** What the judge is told was asked, when the reader got a rewording of it (the bad-query set). */
+  judgeQuestion?: string;
   /** False-premise questions whose right answer is "we never talked about that". */
   abstention: boolean;
   sessions: Session[];
+  /** Questions with the same key have the same history (real-chat questions asked at one point), so they share a compaction summary. Absent: the id. */
+  historyKey?: string;
+  /** The session the question is asked in, when it's asked mid-chat (real chats): its latest turns ride along raw, as in the app. */
+  current?: string;
   evidence: { sessions: string[]; turns: string[] };
 }
 

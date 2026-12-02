@@ -3,8 +3,8 @@
 // One commit per sync: each day as readable markdown, and each turn as JSON with its exact packet.
 // No DOM here, so the test can run it in Node with a fake fetch.
 
-import type { CostCall, Session } from "@beep/core";
-import { trimSteps, type Step } from "./chat.ts";
+import type { CallGist, CostCall, Session, Task } from "@beep/core";
+import { replyText, rounds, trimSteps, type Step } from "./chat.ts";
 
 // shortcut: borrows Squiggle's relay and GitHub App (it already allows kealjones.com); give Beep its own
 // App and relay if it should show its own name on the GitHub sign-in page.
@@ -32,7 +32,7 @@ export interface Repo {
   branch: string;
 }
 /** The packet store as the page keeps it: one entry per user turn. */
-export type Packets = Record<string, { text: string; tokens: number; prefetch?: Step[]; steps?: Step[]; model?: string; raw?: number; calls?: CostCall[]; context?: number }>;
+export type Packets = Record<string, { text: string; tokens: number; prefetch?: Step[]; steps?: Step[]; model?: string; raw?: number; calls?: CostCall[]; context?: number; log?: CallGist[]; task?: Task }>;
 
 /** The packet always opens with the history notice; a packet of that line alone found nothing. */
 import { packetEmpty } from "@beep/core";
@@ -255,7 +255,7 @@ export function changedFiles(history: Session[], packets: Packets, synced: Recor
     for (let i = done - (done % 2); i < s.turns.length; i += 2) {
       const user = s.turns[i]!;
       const p = packets[keyOf(s.id, i)];
-      const turn = { day: s.id, turn: i / 2 + 1, model: p?.model, message: user.content, packet: p?.text, packetTokens: p?.tokens, rawTurns: p?.raw, ...(p?.prefetch?.length ? { prefetch: full[`${keyOf(s.id, i)}:prefetch`] ?? p.prefetch } : {}), steps: full[keyOf(s.id, i)] ?? p?.steps ?? [], answer: s.turns[i + 1]?.content, ...(p?.calls ? { calls: p.calls, context: p.context } : {}) };
+      const turn = { day: s.id, turn: i / 2 + 1, model: p?.model, message: user.content, ...(user.topics?.length ? { topics: user.topics } : {}), packet: p?.text, packetTokens: p?.tokens, rawTurns: p?.raw, ...(p?.prefetch?.length ? { prefetch: full[`${keyOf(s.id, i)}:prefetch`] ?? p.prefetch } : {}), steps: full[keyOf(s.id, i)] ?? p?.steps ?? [], answer: s.turns[i + 1]?.content, ...(p?.calls ? { calls: p.calls, context: p.context } : {}), ...(p?.log?.length ? { log: p.log } : {}), ...(p?.task ? { task: p.task } : {}) };
       files[`turns/${slug(s.id)}/${String(i / 2 + 1).padStart(3, "0")}.json`] = JSON.stringify(turn, null, 2) + "\n";
     }
   }
@@ -267,19 +267,26 @@ function dayMarkdown(s: Session, packets: Packets): string {
     const ticks = "`".repeat(Math.max(3, ...[...text.matchAll(/`+/g)].map((m) => m[0].length + 1)));
     return `${ticks}text\n${text}\n${ticks}`;
   };
+  const calls = (steps: Step[]) => {
+    const text = steps.map((x) => (x.output === undefined ? callLine(x) : `${callLine(x)}\n${x.output}`)).join("\n\n");
+    out.push(`<details><summary>${steps.length} tool ${steps.length === 1 ? "call" : "calls"}</summary>`, "", fence(text), "", "</details>", "");
+  };
   const out = [`# ${s.id}`, ""];
   s.turns.forEach((t, i) => {
-    out.push(`**${t.role === "user" ? "You" : "Beep"}**`, "", t.content, "");
     const p = packets[keyOf(s.id, t.role === "user" ? i : i - 1)];
+    // Like the chat: what Beep said between tool calls, each with the calls after it, then the reply.
+    const said = t.role === "assistant" && p?.steps?.some((x) => x.text) ? rounds(p.steps) : undefined;
+    for (const r of said ?? []) {
+      if (r.text) out.push("**Beep**", "", r.text, "");
+      calls(r.steps);
+    }
+    out.push(`**${t.role === "user" ? "You" : "Beep"}**`, "", said ? replyText(t.content, p!.steps!) : t.content, "");
     if (p && t.role === "user") {
       // The packet block, then each call made for the model before it saw the message, like the answer's tool calls.
       const calls = (p.prefetch ?? []).map((x) => `${x.tool} ${JSON.stringify(x.input ?? {})}\n${x.output ?? ""}`).join("\n\n");
       out.push(`<details><summary>${packetLabel(p)}${p.model ? ` · ${p.model}` : ""}</summary>`, "", fence(p.text), ...(calls ? ["", fence(calls)] : []), "", "</details>", "");
     }
-    if (p?.steps?.length && t.role === "assistant") {
-      const steps = p.steps.map((x) => (x.output === undefined ? callLine(x) : `${callLine(x)}\n${x.output}`)).join("\n\n");
-      out.push(`<details><summary>${p.steps.length} tool ${p.steps.length === 1 ? "call" : "calls"}</summary>`, "", fence(steps), "", "</details>", "");
-    }
+    if (p?.steps?.length && t.role === "assistant" && !said) calls(p.steps);
   });
   return out.join("\n");
 }
@@ -338,13 +345,14 @@ export const SKIP_KEY = "beep:github-skip";
 const PULLED_KEY = "beep:github-pulled";
 export const skipDays = (env: Env, ids: string[]) => write(env, SKIP_KEY, [...new Set([...(read<string[]>(env, SKIP_KEY) ?? []), ...ids])]);
 
-interface SavedTurn { day: string; message: string; answer?: string; model?: string; packet?: string; packetTokens?: number; rawTurns?: number; prefetch?: Step[]; steps?: Step[]; calls?: CostCall[]; context?: number }
+interface SavedTurn { day: string; message: string; topics?: unknown[]; answer?: string; model?: string; packet?: string; packetTokens?: number; rawTurns?: number; prefetch?: Step[]; steps?: Step[]; calls?: CostCall[]; context?: number; log?: CallGist[]; task?: Task }
 
 /** Brings in turns saved from another browser (the phone, say), merging them into `history` and `packets` in place.
  * A day the repo has more of, or different turns of, becomes the repo's turns followed by any turns only this browser has.
  * Returns how many turns came in. Call it before `sync`, so a sync never writes over another browser's turns. */
-/** `keepFull` gets each pulled turn's whole tool record; the packets keep trimmed copies. */
-export async function pull(env: Env, history: Session[], packets: Packets, canMerge = () => true, keepFull?: (key: string, steps: Step[]) => void): Promise<number> {
+/** `keepFull` gets each pulled turn's whole tool record; the packets keep trimmed copies. `files` gets other JSON files
+ * the caller keeps in the repo (path → what to do with the parsed file), like the note marks. */
+export async function pull(env: Env, history: Session[], packets: Packets, canMerge = () => true, keepFull?: (key: string, steps: Step[]) => void, files: Record<string, (json: unknown) => void> = {}): Promise<number> {
   const repo = savedRepo(env);
   if (!repo) return 0;
   const base = `/repos/${repo.owner}/${repo.name}`;
@@ -357,22 +365,24 @@ export async function pull(env: Env, history: Session[], packets: Packets, canMe
   }
   if (read<string>(env, PULLED_KEY) === head) return 0;
   const { tree } = await gh(env, `${base}/git/trees/${head}?recursive=1`);
-  const files = new Map<string, { path: string; sha: string }[]>();
+  const blobJson = async (sha: string) => JSON.parse(new TextDecoder().decode(Uint8Array.from(atob((await gh(env, `${base}/git/blobs/${sha}`)).content.replace(/\s/g, "")), (c) => c.charCodeAt(0))));
+  const days = new Map<string, { path: string; sha: string }[]>();
   for (const f of tree as { path: string; sha: string; type: string }[]) {
     const m = f.type === "blob" && f.path.match(/^turns\/([^/]+)\/\d+\.json$/);
-    if (m) files.set(m[1]!, [...(files.get(m[1]!) ?? []), f]);
+    if (m) days.set(m[1]!, [...(days.get(m[1]!) ?? []), f]);
+    if (f.type === "blob" && Object.hasOwn(files, f.path)) files[f.path]!(await blobJson(f.sha).catch(() => null));
   }
   const skip = new Set(read<string[]>(env, SKIP_KEY) ?? []);
   const synced = read<Record<string, number>>(env, SYNCED_KEY) ?? {};
   const fetched: SavedTurn[][] = [];
-  for (const [daySlug, list] of files) {
+  for (const [daySlug, list] of days) {
     const local = history.find((s) => slug(s.id) === daySlug);
     // Fetch only days with turn files beyond what this browser last saw there. shortcut: misses another browser
     // rewriting a turn file this one already saw, which only happens when both saved while offline from each other.
     if (local && (skip.has(local.id) || Math.ceil((synced[local.id] ?? 0) / 2) >= list.length)) continue;
     list.sort((a, b) => a.path.localeCompare(b.path));
     // shortcut: one request per turn file; a first pull of a long chat is hundreds of requests (GitHub allows 5,000 an hour).
-    fetched.push(await Promise.all(list.map(async (f) => JSON.parse(new TextDecoder().decode(Uint8Array.from(atob((await gh(env, `${base}/git/blobs/${f.sha}`)).content.replace(/\s/g, "")), (c) => c.charCodeAt(0)))))));
+    fetched.push(await Promise.all(list.map((f) => blobJson(f.sha))));
   }
   // A turn started while this was fetching: merge next time, so its turn numbers don't move under it.
   if (!canMerge()) return 0;
@@ -386,8 +396,8 @@ export async function pull(env: Env, history: Session[], packets: Packets, canMe
     for (const t of saved) {
       if (t.steps?.length) keepFull?.(keyOf(id, turns.length), t.steps);
       if (t.prefetch?.length) keepFull?.(`${keyOf(id, turns.length)}:prefetch`, t.prefetch);
-      if (t.packet !== undefined) dayPackets[keyOf(id, turns.length)] = { text: t.packet, tokens: t.packetTokens ?? 0, model: t.model, raw: t.rawTurns, ...(t.prefetch?.length ? { prefetch: trimSteps(t.prefetch) } : {}), ...(t.steps?.length ? { steps: trimSteps(t.steps) } : {}), ...(t.calls ? { calls: t.calls, context: t.context } : {}) };
-      turns.push({ role: "user", content: t.message });
+      if (t.packet !== undefined) dayPackets[keyOf(id, turns.length)] = { text: t.packet, tokens: t.packetTokens ?? 0, model: t.model, raw: t.rawTurns, ...(t.prefetch?.length ? { prefetch: trimSteps(t.prefetch) } : {}), ...(t.steps?.length ? { steps: trimSteps(t.steps) } : {}), ...(t.calls ? { calls: t.calls, context: t.context } : {}), ...(t.log?.length ? { log: t.log } : {}), ...(t.task ? { task: t.task } : {}) };
+      turns.push({ role: "user", content: t.message, ...(Array.isArray(t.topics) && t.topics.length ? { topics: t.topics.filter((x): x is string => typeof x === "string") } : {}) });
       if (t.answer !== undefined) turns.push({ role: "assistant", content: t.answer });
     }
     const inRepo = turns.length;

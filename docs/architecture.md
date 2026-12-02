@@ -56,9 +56,9 @@ The evals sweep the window and the threshold for each model, so the defaults com
 - **Threads have stable IDs with aliases,** never free-text names, so three different names for the same project stay one thread.
 - **Span-to-span links.** The sorter records "this span continues that earlier span", and a thread is a connected group of linked spans. Merging and splitting are just adding or removing links, and user corrections become permanent "together" or "never together" rules.
 - **Pick, don't invent.** The sorter pulls a few candidate threads and must choose one of them, NEW, or the unsorted inbox, quoting its evidence. Unsure beats wrong.
-- **State files and status lines are a cache.** Every claim in them points back at a span, so drift can be caught. Thread state keeps a timeline: what was decided, what got rejected or replaced, and what you changed your mind to, each with a date and a pointer, so it knows where you landed and not just what you once said.
+- **State files and status lines are a cache.** Every claim in them points back at a span, so drift can be caught. Thread state keeps a timeline: what was decided, what got rejected or replaced, and what you changed your mind to, each with a date and a pointer, so it knows where you landed and not just what you once said. Status lines are built this way: the reply model writes one per thread on the hidden topics line (`area / thread: where it stands`), it's saved with the names on the user turn, the newest wins, and every older one stays in the thread's timeline pointing at its turn.
 - **Registers.** Open loops, results, lists, rules and the model's own recent answers are tagged when a turn is written, so "go", "yes" or "now do all that" resolve deterministically, and the model stays consistent with what it already said.
-- **Multi-label topics.** A message can carry several topic labels, since one message often touches more than one subject.
+- **Multi-label topics.** A message can carry several topic labels, since one message often touches more than one subject. Built as nested `area / thread` names the reply model writes on a hidden last line (core's `topics.ts`): look-alike names merge, and each thread goes active, quiet, then archived by time since it last came up, or archives at once when marked done. Turns from before that stay untagged.
 - **Negative replies.** "No", "that didn't work" and "not that one" mark the idea or answer they reply to as rejected or superseded. The packet leaves it out, so shot-down ideas don't come back as false memories.
 - **Cheap tagging.** Labels come from the reply call's structured output or a tiny classifier, never a separate model call per message. They stay only if they beat plain retrieval in the evals.
 
@@ -68,7 +68,7 @@ Where the log lives and syncs is still open: see [research/history-storage.md](r
 
 Built fresh every turn. The prompt order is fixed so the cached prefix never breaks:
 
-1. **System prompt and tools.** Stable.
+1. **System prompt and tools.** Stable. Both come from core (`systemPrompt`, `toolDefs`), so the web chat and the evals send the same ones.
 2. **Pinned rules,** word for word, the history notice and the trust note. Stable, cached across turns.
 3. **The packet:** thread state for the threads this message touches (every claim cites a pointer to raw spans), registers including the model's own recent answers, and raw spans pulled in by retrieval and by pointers.
 4. **Recent turns,** raw, as many as the profile's window says, so follow-ups never depend on retrieval.
@@ -113,7 +113,9 @@ The packet is a head start, never the only path. Anything the builder can look u
 | Memory and facts | Search memory and facts |
 | Files | Find, read and edit files |
 
-Which of these tools a model gets is set in its profile, since a small model can drown in a long tool list.
+Built so far: `search_history` (chat history), `find_code` (files), `read_registers` (standing rules, open offers and questions with when they were made, the numbers in recent replies, rejected answers and updated facts, the model's latest answers) and `resolve_reference` (what a follow-up like "go" or "it" points at, and why, or that it's unclear). Each runs the same function, on the same view of the turn, that the packet builder uses for that source, so the tool and the packet agree. The rest of the table has no tool yet.
+
+Which of these tools a model gets is meant to be set in its profile, since a small model can drown in a long tool list. Today every profile with tool rounds gets them all.
 
 Every packet carries a short fixed notice, one or two lines, saying that earlier chat history exists but was left out to fit the context, how far back it goes (since the log's first turn, so the line stays cacheable), and that the search tools can reach it.
 
@@ -132,9 +134,21 @@ A tool call right after the packet marks a packet miss. Those calls are logged, 
 
 A lean packet will sometimes miss something that matters. Three ways to catch it, most favoured first:
 
-1. **Tool-result injection.** Every model API lets the harness write tool results, so a tool result is a legitimate way to slip in missing context. Don't depend on the model noticing its own gaps: the harness forces a recall call at the start of every turn and fills the result with whatever looks missing. When the model calls recall on its own, that's a bonus injection point. The recall tool's input is the model's own list of gaps, plus a harness check.
-2. **Restart on a gap.** Watch the streamed thinking. If it signals a gap, stop, append the fact to the end of the packet so the cached prefix still holds, and start again. Cap it at one or two restarts per turn.
-3. **Reviewer gate.** A second model with the big context checks the draft for missing pieces or broken rules before it goes out. Most expensive, so only on turns that matter.
+1. **Tool-result injection.** Every model API lets the harness write tool results, so a tool result is a legitimate way to slip in missing context. Don't depend on the model noticing its own gaps: the harness makes the packet's own lookups as tool calls at the start of every turn (core's `messagePrompt` prefetch). When the model calls recall on its own, that's a bonus injection point. **Built:** core's `recall` tool takes the model's own list of gaps and runs each through the turn's `search_history` function, results grouped by gap. The whole result is one search's worth of units (the profile's `searchResults`, split across the gaps, so at most that many gaps a call), so it fits wherever a search does. The web chat and the eval reader both offer it beside `search_history`. A line in the history notice telling the model to list everything it's missing in one recall call before answering is behind the profile's `recallHint`, off in both shipped profiles until a dev-slice run shows what it does to accuracy, searches and tokens. Not built: a harness check on the gaps.
+2. **Restart on a gap.** Watch the streamed thinking. If it signals a gap, stop, append the fact to the end of the packet so the cached prefix still holds, and start again. Cap it at one or two restarts per turn. **Not built:** it needs streaming (below).
+3. **Reviewer gate.** A second model checks the draft for missing pieces or broken rules before it goes out. **Built, off by default:** with "Check replies before showing them" on in the web chat's Settings, core's reviewer prompt goes to Haiku with the pinned rules, the user's message and the draft, and asks only whether the draft breaks a standing rule or misses something the user asked for. On a yes, the main model gets one revision pass: the turn's first messages, the draft as its reply, then the note inside an `<automated_check>` tag, framed as another model's opinion that isn't from the user and can't ask for anything new, since the draft can quote a web page or a file and the note can repeat it. The pass gets only the lookup tools (`search_history`, `recall`, `find_code`) and keeps what the user OK'd earlier in the turn. Both calls go through the hourly spending cap, and a failed check or the cap shows the draft. The reviewer sees no history, so it's cheap but can't catch a missing fact the user didn't ask about. It runs on every turn while on, not just turns that matter: picking those is open.
+
+### Restart on a gap: what it would take
+
+Not built. The pieces, roughly in order:
+
+- **Streaming in every entry point.** The web chat's loop and the eval reader both send whole requests today. Both would move to streamed responses (`stream: true` and its server-sent events in the browser, the SDK's stream in the evals), through one shared loop in core so the two can't drift. Usage arrives in the stream's start and delta events, so the cost meter and the spending cap would read it from there.
+- **Thinking to watch.** No call turns thinking on yet. It would need to, and the thinking the API returns may be a summary, so a gap signal could be lost or blurred.
+- **A gap detector,** shared core code: cue phrases in the thinking ("I don't have", "not in the packet", "they mentioned earlier") or a tiny classifier, run as deltas arrive. Tuned on recorded thinking with a false-alarm rate next to its hits, since every false alarm pays for a wasted partial answer.
+- **The restart.** Abort the stream, run the gap through the turn's search (recall's code), append the result after the message so the cached prefix holds, and send again. At most one or two restarts a turn, each billed for the tokens it streamed before the stop.
+- **Evals.** The reader loop would stream too, and a run would count restarts and what they cost. The subagent backend can't stream, so it would stay without them.
+
+Recall covers the same gap when the model notices it and calls the tool, so restarts only pay off where a model guesses instead of asking. Measure how often that happens (a wrong answer whose thinking named the gap) before building any of this.
 
 A fast picker pipeline can race the main model: instant search first, then a cheap model picks what to inject.
 
@@ -145,7 +159,7 @@ The screen can show more than the model sees: the UI shows every thread in play,
 Standing instructions are never lost to compaction, and the harness enforces them so the model doesn't have to remember.
 
 - **A self-curating rules file.** Saying you want or hate something naturally ("always do X", "never do Y") turns it into a standing rule. You never write or curate the file yourself.
-- **Hooks, not memory.** A rule like "always run this before you build" becomes a hook that fires automatically, like a git pre-commit hook. The model can forget all it wants; the step still runs.
+- **Hooks, not memory.** A rule like "always run this before you build" becomes a hook that fires automatically, like a git pre-commit hook. The model can forget all it wants; the step still runs. The model makes one with the `add_hook` tool, from a sentence the user just wrote, and the user is asked before it's added; the web app's shell runs it before or after any command that matches, with the same permission asks as the command, and shows it under that message with one-tap off and remove.
 - **Pinned rules.** Rules that can't be hooks (tone, style) go into every packet word for word. Never summarized, never decayed.
 - **Scope.** If the wording clearly points at one project or clearly applies everywhere, it applies that way. If it could go either way, it asks once. Every rule can be turned off.
 - **Visible and vetoable.** A small "added a rule" note shows when one is created, with one-tap undo.
@@ -156,24 +170,33 @@ Why this matters: after a compaction, a standing "run this before every build" r
 
 Anything the assistant offers or says it will do becomes an open loop. Loops never get silently dropped, and you never have to say no.
 
-- **There when they're taken up.** Every offer is tagged when it's written, so "go", "yes" or "now do all that" resolve against the open ones. "Go" takes up the newest reply's offer, or asks which if it made more than one. "All that" means every open offer this session, not just the latest. Loops show in the packet only when the message takes them up, so other turns don't pay for them.
+- **There when they're taken up.** Every offer is tagged when it's written, so "go", "yes" or "now do all that" resolve against the open ones. "Go" takes up the newest reply's offer, or asks which if it made more than one. "All that" means every open offer this session, not just the latest. Outside a natural break, loops show in the packet only when the message takes them up, so other turns don't pay for them.
 - **Ignoring isn't no.** You might have interrupted before hearing it, or skimmed past it. In voice the harness knows where you cut in, so anything after that was never heard.
-- **Brought up gently.** Unseen offers come back once, bundled, at a natural break, then live in the sidebar.
-- **Last call, then archive.** After one or two unanswered mentions: "Last time I'll bring this up. If you don't say anything, I'll archive it." One tap keeps it. Silence archives it, which is reversible, never a delete. There is no snooze.
-- **The archive stays searchable.** Circling back to something already explored gets "we dug into this on the 12th and landed on X; want a quick recap, or start fresh?" Starting fresh blocks that archived material from the packet for that topic until you ask for it, so old conclusions don't leak back in.
+- **Each offer has a state:** open, taken up, declined or archived, plus each time it was brought back. Silence is never a yes: only a clear act closes one, and every close can be undone (Reopen in the sidebar). "Go" with one offer on the table and "do all that" take offers up. So does the message right after the offer, or after a reply that brought it back, when it opens with a yes-type word ("yeah", "sure", "do", "let's") and names two of the offer's own words, ones found nowhere else in that reply or in the message before it ("yeah draft that email"). An offer with fewer than two such words closes only on a plain "go" or "yes". A short "no" turns it down; a longer "no, …" only when it names the offer, since it's usually correcting the answer. The same offer made again stays one loop. Core's `trackLoops` (`loops.ts`) works all of it out from the history on every turn, with no model calls, so the evals see what the app does. Side threads aren't part of it.
+- **Brought up gently.** An open offer comes back once, bundled with up to two others, at a natural break: the first message of a new session, or a message of three or more words that shares none with the last exchange. The packet gets a short line saying the model may mention them in one sentence if it fits, without asking for a yes or no. Never twice in one session, and never in a side thread. It counts as brought up only when the reply uses half the offer's words.
+- **Last call, then archive.** After one unanswered mention, the next break's line asks the model to say it's the last time and that silence archives it. That reply gets a one-tap "keep it". The next message that doesn't take it up archives it, which is reversible, never a delete. Talking over that reply in a voice call isn't silence: it doesn't archive, and the mention doesn't count. An offer whose reply skipped it at two breaks, or that nothing has made or brought back in three sessions, archives quietly too, so old offers don't pile up. There is no snooze.
+- **The archive stays searchable.** A message that shares an archived offer's words gets "we dug into this on <date> and landed on <the first line of that reply>", and the model offers a quick recap or starting fresh. That reply gets a one-tap "start fresh", which masks the offer's two turns (the message and the reply that made it) in the packet and that turn's search, keeping the rest of their unit, until a message asks for it ("recap", "remind me", "what was…", "again"), so old conclusions don't leak back in. Bringing it back from the archive ends the masking.
 - **Doing nothing means archive.** Loops, threads and whole projects you don't engage with fade from view on their own. Nothing is ever deleted, and the model still searches the archive.
+
+## Turns that outgrow the window
+
+Every turn runs core's `runTurn`, in the web chat, the CLI and the eval reader alike. A turn never stops for room:
+
+- **Fresh contexts.** When the next round won't fit, the turn carries on in a fresh context with the packet, the message, a `checkpoint` call carrying each earlier call with a one-line gist of what it returned, and the round it was on. You see one reply. After 4 fresh contexts it stops and asks whether to go on.
+- **Small windows manage themselves** (small-local): the model is told its window is small, sees a budget line each round, can `checkpoint` itself, and can `plan` a bigger request so each step runs in its own fresh context and ends with a one-to-three-line `done`. A tool output too big for the window is saved to `/tmp/out` and the model gets its start and end.
+- **The next turn sees what this one did.** The call log is saved with the turn and arrives in the next one as a `recent_calls` call, so "continue" picks up instead of starting over.
 
 ## Never blocking
 
-- **Quick answers stay inline.** Anything that needs tools or more than a few seconds becomes a background job: the front model says "on it", keeps talking, and results post into the thread they came from.
+- **Quick answers stay inline.** Anything that needs tools or more than a few seconds becomes a background job: the front model says "on it", keeps talking, and results post into the thread they came from. In the web chat today that's a long shell command: the model starts it with `background: true`, the result is posted when it ends, and the model sees it with the next message rather than being woken for it.
 - **Conversation comes first.** Talking or interrupting never cancels running work, and you can cut in mid-reply, in text or voice, without losing anything.
 - **The front model is a strong conversational model,** not a thin router, with general tools (web search, page fetch, recall, background jobs). Tagging, linking and packet building are cheap side work that runs before each turn or in the background, out of its way.
 
 ## Chat screen
 
 - One input box plus history. No conversation list, no busy panels.
-- **Optional sidebar:** in play now, active projects, open loops. Opening a project shows a status page, not old chats: where it stands, where you left off, what's unsettled, each point linked back to the moment it came from. Archived stays hidden behind a toggle.
+- **Optional sidebar:** in play now, active projects, open loops. Opening a project shows a status page, not old chats: where it stands, where you left off, what's unsettled, each point linked back to the moment it came from. Archived stays hidden behind a toggle. Built for threads: tapping one shows its status line, its last exchange, the open offers from its replies, and its status lines newest first, each jumping to its turn; tapping an area lists its threads with their status lines.
 - **Status lines, not titles.** Each says exactly where a thread stands, and is rewritten as the thread moves.
 - **Side threads.** Branch any topic into its own conversation. Optional and never suggested. A side thread's packet is anchored to the message it forked from, and whatever it settles flows back into the main thread state.
-- **Welcome back.** After a long gap, the first message reads like a friend catching up, not a dashboard. It names the top two or three open threads, folds the rest into "plus a couple other things", and adds one wildcard: an older unresolved thread, rotated each time, brought back with a fresh angle rather than a nag.
-- **Dig mode.** Full search through everything, tucked away but always there.
+- **Welcome back.** After a long gap, the first message reads like a friend catching up, not a dashboard. It names the top two or three open threads, folds the rest into "plus a couple other things", and adds one wildcard: an older unresolved thread, rotated each time, brought back with a fresh angle rather than a nag. Built in core (`welcomeBack`): after 8 hours (a setting) the packet gets a note with the three newest active threads and their status lines, a count of the rest, and the quiet thread after last time's wildcard. No extra model call; the reply decides whether it fits.
+- **Dig mode.** Full search through everything, tucked away but always there. Built as a search button in the sidebar running core's `searchResults`, the search behind the packet and `search_history`, over everything, side threads and archived topics included.
