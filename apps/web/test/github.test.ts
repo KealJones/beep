@@ -137,7 +137,7 @@ test("pulls turns another browser saved, keeps this browser's own, and skips del
   const saved = (d: string, n: number, message: string, answer?: string) => ({ day: d, turn: n, message, answer, packet: `P${n}`, packetTokens: 3 });
   const blobs: Record<string, unknown> = {
     s1: saved(day, 1, "hi", "hey!"),
-    s2: { ...saved(day, 2, "from the phone", "phone answer"), steps: [{ tool: "bash", input: { command: "cat big.txt" }, label: "$ cat big.txt", output: "y".repeat(5000) }] },
+    s2: { ...saved(day, 2, "from the phone", "phone answer"), topics: ["beep / phone sync", 7], steps: [{ text: "Reading it.", tool: "bash", input: { command: "cat big.txt" }, label: "$ cat big.txt", output: "y".repeat(5000) }] },
     s3: saved(other, 1, "old day", "old answer"),
   };
   let gets = 0;
@@ -164,9 +164,11 @@ test("pulls turns another browser saved, keeps this browser's own, and skips del
   // The whole record goes to keepFull; this browser's packet gets the trimmed copy.
   assert.equal(kept[`${day}#2`]!.length, 5000);
   assert.equal(p[`${day}#2`]!.steps![0]!.truncated, true);
+  assert.equal(p[`${day}#2`]!.steps![0]!.text, "Reading it.");
   assert.ok(p[`${day}#2`]!.steps![0]!.output!.length < 4100);
   assert.deepEqual(h.map((s) => s.id), [other, day]);
   assert.deepEqual(h[1]!.turns.map((t) => t.content), ["hi", "hey!", "from the phone", "phone answer", "desktop only", "desk answer"]);
+  assert.deepEqual(h[1]!.turns[2], { role: "user", content: "from the phone", topics: ["beep / phone sync"] }, "topics come back, strings only");
   assert.equal(p[`${day}#2`]!.text, "P2");
   assert.equal(p[`${day}#4`]!.text, "DESK");
   // Only the desktop's own turn is left to send.
@@ -200,6 +202,26 @@ test("the repo gets each turn's whole tool record, and the day file shows a long
   assert.equal(JSON.parse(GH.changedFiles(history(), p, {})["turns/2026-11-27/001.json"]).steps[0].truncated, true);
 });
 
+test("what was said between tool calls goes up whole, and the day file shows it in order like the chat", () => {
+  const said = `Let me look. ${"w".repeat(5000)}`;
+  const whole = [
+    { tool: "bash", id: "t1", input: { command: "ls" }, label: "$ ls", output: "a.txt" },
+    { text: said, tool: "bash", id: "t2", input: { command: "cat a.txt" }, label: "$ cat a.txt", output: "x".repeat(6000) },
+    { tool: "bash", id: "t3", input: { command: "wc a.txt" }, label: "$ wc a.txt", output: "1" },
+  ];
+  const h: Session[] = [{ id: day, date: day, turns: [{ role: "user", content: "what's in a.txt?" }, { role: "assistant", content: "Just x's." }] }];
+  const p: GH.Packets = { [`${day}#0`]: { text: "N", tokens: 1, steps: trimSteps(whole) } };
+  const files = GH.changedFiles(h, p, {}, { [`${day}#0`]: whole });
+  assert.deepEqual(JSON.parse(files["turns/2026-11-27/001.json"]!).steps, whole);
+  const md = files["days/2026-11-27.md"]!;
+  // The call before it said anything, then its words with the two calls after, then the reply.
+  const at = (s: string) => md.indexOf(s);
+  assert.ok(at("1 tool call<") < at(said) && at(said) < at("2 tool calls<") && at("2 tool calls<") < at("Just x's."));
+  assert.equal(md.split("**Beep**").length - 1, 2);
+  // A turn with no text between calls reads as before: the reply, then one list.
+  assert.match(GH.changedFiles(history(), packets, {})["days/2026-11-27.md"]!, /\*\*Beep\*\*\n\nhey!\n\n<details><summary>1 tool call<\/summary>/);
+});
+
 test("a turn's prefetched calls go up as structured records, whole, and come back trimmed", () => {
   const call = { tool: "search_history", id: "toolu_beep_prefetch", input: { query: "boiler" }, label: "searched past chats for “boiler”", output: "q".repeat(6000) };
   const p: GH.Packets = { [`${day}#0`]: { text: "BLOCK", tokens: 9, prefetch: trimSteps([call]) } };
@@ -207,4 +229,11 @@ test("a turn's prefetched calls go up as structured records, whole, and come bac
   assert.deepEqual(JSON.parse(files["turns/2026-11-27/001.json"]!).prefetch, [call]);
   assert.match(files["days/2026-11-27.md"]!, /search_history \{"query":"boiler"\}/);
   assert.equal(GH.packetLabel(p[`${day}#0`]!), "packet · 9 tokens · 1 tool call");
+});
+
+test("a turn's topics go up with it", () => {
+  const h = history();
+  h[0]!.turns[0]!.topics = ["beep / nested topics"];
+  assert.deepEqual(JSON.parse(GH.changedFiles(h, {}, {})["turns/2026-11-27/001.json"]!).topics, ["beep / nested topics"]);
+  assert.equal(JSON.parse(GH.changedFiles(history(), {}, {})["turns/2026-11-27/001.json"]!).topics, undefined);
 });

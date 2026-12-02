@@ -189,7 +189,8 @@ export class WorkspaceFs {
     const at = this.at(path);
     if (at.kind === "tmp") return this.tmp.stat(at.p);
     if (at.kind === "root") return DIR(at.p);
-    if (at.kind === "denied") throw err("EACCES", "stat", path);
+    // Inside .git: EACCES when it's there, ENOENT when it isn't (like any missing path; globbers skip those).
+    if (at.kind === "denied") throw err((await this.pfs.stat(at.p).catch(() => null)) ? "EACCES" : "ENOENT", "stat", path);
     const s = await this.pfs.stat(at.p).catch(() => null);
     if (!s) {
       if (at.p === "/home" || at.p === "/repos") return DIR(at.p);
