@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { localProvider, NO_ANSWER, openAIProvider, PREFETCH_ID, PROFILES, toolDefs, type LocalModel, type Session } from "@beep/core";
+import { localProvider, NO_ANSWER, openAIProvider, PREFETCH_ID, PROFILES, toolDefs, type LocalModel, migrateDays, newTurn } from "@beep/core";
 import { dayLabel, NO_WEB_NOTE, sendTurn } from "../src/chat.ts";
 import { DEFAULT_PERMISSIONS, type Spend } from "../src/permissions.ts";
 import { presetById, PRESETS, profileOf, providerOf } from "../src/presets.ts";
@@ -9,10 +9,12 @@ import { downloadLocal, LOCAL_MODELS, localStatus, type TildeLib } from "../src/
 import { TILDE } from "../src/tilde.ts";
 
 const now = new Date(2026, 10, 26, 12);
-const day = (d: number, user: string, assistant: string): Session => {
+const day = (d: number, user: string, assistant: string) => {
   const id = dayLabel(new Date(2026, 10, d, 12));
-  return { id, date: id, turns: [{ role: "user", content: user }, { role: "assistant", content: assistant }] };
+  return { id, turns: [{ role: "user" as const, content: user }, { role: "assistant" as const, content: assistant }] };
 };
+/** Days saved before the turn log, migrated, with a newer one whose exchange rides along raw after the break. */
+const chat = (...days: ReturnType<typeof day>[]) => migrateDays([...days, day(22, "Nice weather today.", "Enjoy it.")]);
 
 test("a turn on an OpenAI-compatible provider sends the packet's search as a function call and runs the model's own", async () => {
   const replies = [
@@ -24,7 +26,7 @@ test("a turn on an OpenAI-compatible provider sends the packet's search as a fun
     sent.push({ url, body: JSON.parse(String(init.body)) });
     return new Response(JSON.stringify(replies.shift()));
   }) as unknown as typeof globalThis.fetch;
-  const history = [day(18, "Thinking about repainting the kitchen green.", "Sage green works well with wood."), day(20, "My dog Biscuit hates the vacuum.", "Poor Biscuit.")];
+  const history = chat(day(18, "Thinking about repainting the kitchen green.", "Sage green works well with wood."), day(20, "My dog Biscuit hates the vacuum.", "Poor Biscuit."));
   const spent: unknown[] = [];
   const result = await sendTurn(history, "Does Biscuit still hate the vacuum?", {
     apiKey: "",
@@ -48,9 +50,10 @@ test("a turn on an OpenAI-compatible provider sends the packet's search as a fun
   // #47's systemPrompt describes only the tools this provider gets, with #27's note that the web is out of reach.
   assert.match(first.messages[0].content, new RegExp(`a search of all your past chats\\.[\\s\\S]*${NO_WEB_NOTE.replace(/\./g, "\\.")}`));
   assert.doesNotMatch(first.messages[0].content, /web search and fetch/);
-  // Back-to-back user messages (the packet, then the message, with no turns today) go as one.
-  assert.equal(first.messages.length, 4);
-  assert.match(first.messages[1].content, /^<packet>[\s\S]*already ran tool calls[\s\S]*<\/packet>\n\nDoes Biscuit still hate the vacuum\?$/);
+  // The packet, then the chat's last reply (riding along raw after the break), then the message.
+  assert.equal(first.messages.length, 6);
+  assert.match(first.messages[1].content, /^<packet>[\s\S]*already ran tool calls[\s\S]*<\/packet>$/);
+  assert.deepEqual(first.messages.slice(2, 4).map((m: { content: string }) => m.content), ["Enjoy it.", "Does Biscuit still hate the vacuum?"]);
   assert.deepEqual(first.tools.map((t: { function: { name: string } }) => t.function.name), toolDefs("").filter((d) => !("type" in d)).map((d) => d.name));
   // The packet's lookup arrives as a real call and its result, after the message.
   assert.deepEqual(first.messages.at(-2), { role: "assistant", content: null, tool_calls: [{ id: PREFETCH_ID, type: "function", function: { name: "search_history", arguments: JSON.stringify({ query: "Does Biscuit still hate the vacuum?" }) } }] });
@@ -106,7 +109,7 @@ test("a call to a tool that wasn't offered, like a web stand-in on a provider wi
 
 test("a call whose arguments can't be read comes back as an error and doesn't run", async () => {
   const server = fakeServer([toolReply("search_history", "{query: vacuum"), textReply("ok")]);
-  const history = [day(20, "My dog Biscuit hates the vacuum.", "Poor Biscuit.")];
+  const history = chat(day(20, "My dog Biscuit hates the vacuum.", "Poor Biscuit."));
   const result = await sendTurn(history, "and the vacuum?", { apiKey: "", model: "openai/gpt-oss-120b", provider: groq, now, fetch: server.fetch });
   const back = server.sent[1]!.messages.at(-1);
   assert.equal(back.tool_call_id, "c1");
@@ -121,7 +124,8 @@ test("the profile in the turn options sets the packet and the answer length", as
     sent.push(JSON.parse(String(init.body)));
     return new Response(JSON.stringify({ choices: [{ message: { content: "ok" }, finish_reason: "stop" }] }));
   }) as unknown as typeof globalThis.fetch;
-  const history: Session[] = [{ id: dayLabel(now), date: dayLabel(now), turns: Array.from({ length: 8 }, (_, i) => ({ role: i % 2 ? "assistant" as const : "user" as const, content: `turn ${i}` })) }];
+  // Eight turns in the last few minutes: the live session.
+  const history = Array.from({ length: 8 }, (_, i) => newTurn(i % 2 ? "assistant" : "user", `turn ${i}`, new Date(now.getTime() - (8 - i) * 60_000)));
   const result = await sendTurn(history, "and?", { apiKey: "", model: "liquid/lfm-3-1.7b:free", provider: openAIProvider({ name: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", key: "k" }), profile: PROFILES.smallLocal, now, fetch });
   assert.equal(sent[0]!.max_tokens, PROFILES.smallLocal.answerTokens);
   assert.equal(result.rawTurns, PROFILES.smallLocal.rawTurns);
@@ -133,7 +137,7 @@ test("a turn on the on-device model sends the packet's search as an LFM3 tool ca
   const maxTokens: number[] = [];
   // A fake Tilde: no model, no GPU.
   const llm: LocalModel = { model: { ctx: 6000 }, items: (p) => p.split(/\s+/), generate: async (p, o) => (prompts.push(p), maxTokens.push(o.maxTokens), replies.shift() ?? "") };
-  const history = [day(18, "Thinking about repainting the kitchen green.", "Sage green works well with wood."), day(20, "My dog Biscuit hates the vacuum.", "Poor Biscuit.")];
+  const history = chat(day(18, "Thinking about repainting the kitchen green.", "Sage green works well with wood."), day(20, "My dog Biscuit hates the vacuum.", "Poor Biscuit."));
   const profile = profileOf("auto", presetById("local").models[0]!);
   assert.equal(profile, PROFILES.smallLocal);
   const result = await sendTurn(history, "Does Biscuit still hate the vacuum?", { apiKey: "", model: "lfm3-1.7b", provider: localProvider("LFM3 1.7B", async () => llm), profile, now, permissions: { ...DEFAULT_PERMISSIONS, capPerHour: Infinity }, packetAs: "tools" });
@@ -152,7 +156,8 @@ test("a turn on the on-device model sends the packet's search as an LFM3 tool ca
   assert.deepEqual(maxTokens, [PROFILES.smallLocal.answerTokens, PROFILES.smallLocal.answerTokens]);
   assert.deepEqual(result.steps.map((s) => [s.tool, s.input]), [["search_history", { query: "kitchen paint" }]]);
   assert.equal(result.answer, "Still does, and the kitchen's going sage.");
-  assert.equal(result.rawTurns, 0);
+  // The chat's last reply rides along raw after the break.
+  assert.equal(result.rawTurns, 1);
   assert.deepEqual(result.calls, []);
 });
 
@@ -162,7 +167,7 @@ test("an on-device turn whose forced last round only calls a tool ends with a pl
   const replies = ["", call, call];
   const prompts: string[] = [];
   const llm: LocalModel = { model: { ctx: 6000 }, items: (p) => p.split(/\s+/), generate: async (p) => (prompts.push(p), replies.shift() ?? "") };
-  const history = [day(18, "Thinking about repainting the kitchen green.", "Sage green works well with wood.")];
+  const history = chat(day(18, "Thinking about repainting the kitchen green.", "Sage green works well with wood."));
   const result = await sendTurn(history, "What color was the kitchen going to be?", { apiKey: "", model: "lfm3-1.7b", provider: localProvider("LFM3 1.7B", async () => llm), profile: PROFILES.smallLocal, now, permissions: { ...DEFAULT_PERMISSIONS, capPerHour: Infinity } });
   assert.equal(prompts.length, 3);
   assert.match(prompts[1]!, /No more tool calls this turn/);

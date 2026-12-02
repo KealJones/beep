@@ -1,9 +1,9 @@
-// The real-chat runner, on the committed synthetic fixture: questions replay a chat the way the web chat keeps it (one
-// session per day, the question's day current), the arms run on them, and nothing private is needed.
+// The real-chat runner, on the committed synthetic fixture: questions replay a chat the way the web chat keeps it (a turn
+// log split at 30-minute gaps, asked at the time of the turn it stands in for), the arms run on them, and nothing private is needed.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
-import { estimateTokens, PROFILES, type Session } from "@beep/core";
+import { currentSession, estimateTokens, PROFILES, timeLabel, type Session } from "@beep/core";
 import { firstMessages, FULL_TOKENS, runArm } from "../src/arms.ts";
 import { EstimatingModel } from "../src/estimate.ts";
 import { isOutage, type ModelRequest, type ModelResponse } from "../src/model.ts";
@@ -15,18 +15,22 @@ const chats = loadPicked(FIXTURE);
 const chat = chats.get("claude-fixture-0001")!;
 const profile = PROFILES.claude;
 
-test("a replay groups the chat's turns by day and asks on the day of turn `at`, which is the current session", () => {
-  const { sessions, current, date } = replay(chat, 16);
-  assert.deepEqual(sessions.map((s) => [s.id, s.turns.length]), [["2026/03/02 (Mon)", 6], ["2026/03/05 (Thu)", 6], ["2026/03/09 (Mon)", 4]]);
-  assert.equal(current, "2026/03/09 (Mon)");
-  assert.equal(date, "2026/03/09 (Mon) 07:40");
+test("a replay splits the chat's turns at 30-minute gaps and asks at the time of turn `at`, so the last session is current", () => {
+  const { sessions, asked, date } = replay(chat, 16);
+  // Dated in local time, as the web chat shows them.
+  const at = (iso: string) => timeLabel(new Date(iso));
+  assert.deepEqual(sessions.map((s) => [s.date, s.turns.length]), [[at("2026-03-02T09:00:00Z"), 6], [at("2026-03-05T18:00:00Z"), 6], [at("2026-03-09T07:30:00Z"), 4]]);
+  // Turn-log IDs: the turn's time, then its index as the tag.
+  assert.equal(sessions[0]!.id, "20260302-090000000-0000");
+  assert.equal(currentSession(sessions, new Date(asked))?.session, sessions[2]);
+  assert.equal(date, at("2026-03-09T07:40:00Z"));
 });
 
 test("hand-written questions map their evidence turns to session keys, and the packet arm sends the app's prompt with that day current", () => {
   const qs = handQuestions(chats, loadHandWritten(FIXTURE));
   assert.equal(qs.length, 3);
-  assert.deepEqual(qs[0]!.evidence, { sessions: ["2026/03/02 (Mon)"], turns: ["2026/03/02 (Mon)#2"] });
-  assert.deepEqual(qs[1]!.evidence.turns, ["2026/03/05 (Thu)#4"]);
+  assert.deepEqual(qs[0]!.evidence, { sessions: ["20260302-090000000-0000"], turns: ["20260302-090000000-0000#2"] });
+  assert.deepEqual(qs[1]!.evidence.turns, ["20260305-180000000-0006#4"]);
   // Without `at`, the question comes after the last turn.
   assert.equal(qs[2]!.sessions.flatMap((s) => s.turns).length, chat.turns.length);
   // The prefetched search shows as a call in the packet-tools form (#49 made the block the default).

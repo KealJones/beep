@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { Bm25, buildPacket, contentWords, estimateTokens, PROFILES, profileByName, recall, searchHistory, splitIntoSegments, type Profile, type Segment } from "@beep/core";
-import { ARMS, DEFAULT_ARMS, firstMessages, readerSystem, type ArmName } from "./arms.ts";
+import { ARMS, askedAt, DEFAULT_ARMS, firstMessages, readerSystem, type ArmName } from "./arms.ts";
 import { READER_TOOLS } from "./tools.ts";
 import { recallChart, type Series } from "./chart.ts";
 import { EstimatingModel } from "./estimate.ts";
@@ -541,7 +541,7 @@ export interface RecallRun {
 // Every LongMemEval_S history (about 140K tokens) is past both profiles' switch points, so the packet always runs.
 export function recallRuns(questions: Question[], profile: Profile): RecallRun[] {
   return questions.map((q) => {
-    const packet = buildPacket({ history: q.sessions, message: q.question, profile, currentSessionId: q.current, embed: embedderFor(profile) });
+    const packet = buildPacket({ history: q.sessions, message: q.question, profile, currentSessionId: q.current, now: askedAt(q), embed: embedderFor(profile) });
     const readable = profile.pointerGate > 0 ? readableRecall(q, packet, profile) : undefined;
     return { q, tokens: packet.tokens, readable, ...packetRecall(q, packet, profile.segmentTokens) };
   });

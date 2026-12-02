@@ -8,7 +8,7 @@ import { once } from "node:events";
 import { PassThrough } from "node:stream";
 import * as git from "isomorphic-git";
 import { test } from "node:test";
-import { toolDefs, type Session } from "@beep/core";
+import { toolDefs, type LogTurn, type Session } from "@beep/core";
 import { dayLabel } from "@beep/web/chat";
 import { PINNED_SYSTEM } from "../../web/test/pinned.ts";
 import { chat, folderDisk, visible, type ChatIO } from "../src/chat.ts";
@@ -39,11 +39,19 @@ function run(argv: string[], io: Partial<ChatIO> & { dir?: string } = {}) {
   return { dir, done, text: () => text, output };
 }
 const read = (dir: string, name: string) => JSON.parse(fs.readFileSync(path.join(dir, name), "utf8"));
+/** An exchange's file, as the GitHub sync names it: under the UTC date in its message's ID. */
+const turnFile = (id: string) => `turns/${id.slice(0, 4)}-${id.slice(4, 6)}-${id.slice(6, 8)}/${id}.json`;
+/** The newest message's exchange file in the folder. */
+const lastRecord = (dir: string) => read(dir, turnFile(read(dir, "log.json").findLast((t: LogTurn) => t.role === "user").id));
+/** History from before the turn log: Biscuit's day, then a newer one whose exchange rides along raw after the break. */
+const oldHistory: Session[] = [
+  { id: "2026/11/20 (Fri)", date: "2026/11/20 (Fri)", turns: [{ role: "user", content: "My dog Biscuit hates the vacuum." }, { role: "assistant", content: "Poor Biscuit." }] },
+  { id: "2026/11/21 (Sat)", date: "2026/11/21 (Sat)", turns: [{ role: "user", content: "Nice weather today." }, { role: "assistant", content: "Enjoy it." }] },
+];
 
 test("--once runs the web chat's turn, prints the packet line and answer, and saves in the web app's shapes", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "beep-cli-"));
-  const old: Session = { id: "2026/11/20 (Fri)", date: "2026/11/20 (Fri)", turns: [{ role: "user", content: "My dog Biscuit hates the vacuum." }, { role: "assistant", content: "Poor Biscuit." }] };
-  fs.writeFileSync(path.join(dir, "history.json"), JSON.stringify([old]));
+  fs.writeFileSync(path.join(dir, "history.json"), JSON.stringify(oldHistory));
   const api = fakeApi(say("Probably, yes."));
   const r = run(["--once", "Does Biscuit still hate the vacuum?"], { dir, fetch: api.fetch });
   assert.equal(await r.done, 0);
@@ -57,32 +65,38 @@ test("--once runs the web chat's turn, prints the packet line and answer, and sa
   assert.match(String(body.messages[0]!.content), /^<packet>[\s\S]*Biscuit hates the vacuum[\s\S]*<\/packet>$/);
   assert.deepEqual(body.messages.at(-1), { role: "user", content: "Does Biscuit still hate the vacuum?" });
 
-  assert.match(r.text(), /packet · \d+ tokens · no turns sent raw/);
+  assert.match(r.text(), /packet · \d+ tokens · plus the last 1 turn sent raw/);
   assert.match(r.text(), /\nProbably, yes\.\n/);
   assert.doesNotMatch(r.text(), /Biscuit hates the vacuum/, "the packet's contents only show with --packet");
 
-  const history: Session[] = read(dir, "history.json");
-  assert.deepEqual(history.at(-1), { id: today, date: today, turns: [{ role: "user", content: "Does Biscuit still hate the vacuum?" }, { role: "assistant", content: "Probably, yes." }] });
-  const packet = read(dir, "packets.json")[`${today}#0`];
+  // The old history moved into the turn log and was kept aside; the exchange joined the log with IDs.
+  const log: LogTurn[] = read(dir, "log.json");
+  assert.equal(fs.existsSync(path.join(dir, "history.json")), false);
+  assert.deepEqual(read(dir, "history.json.migrated"), oldHistory);
+  assert.deepEqual(log.map((t) => t.content), ["My dog Biscuit hates the vacuum.", "Poor Biscuit.", "Nice weather today.", "Enjoy it.", "Does Biscuit still hate the vacuum?", "Probably, yes."]);
+  const [asked, answered] = log.slice(-2) as [LogTurn, LogTurn];
+  assert.equal(answered.re, asked.id);
+  assert.equal(asked.at, now.toISOString());
+  const packet = read(dir, "packets.json")[asked.id];
   assert.equal(packet.model, "claude-sonnet-5-5");
   assert.match(packet.text, /Biscuit hates the vacuum/);
-  const record = read(dir, "turns/2026-11-30/001.json");
-  assert.equal(record.message, "Does Biscuit still hate the vacuum?");
-  assert.equal(record.answer, "Probably, yes.");
+  const record = read(dir, turnFile(asked.id));
+  assert.deepEqual(record.turns, [asked, answered]);
   assert.match(record.packet, /Biscuit hates the vacuum/);
-  assert.match(fs.readFileSync(path.join(dir, "days/2026-11-30.md"), "utf8"), /\*\*Beep\*\*\n\nProbably, yes\./);
-  assert.deepEqual(read(dir, "synced.json"), { "2026/11/20 (Fri)": 2, [today]: 2 });
+  assert.match(fs.readFileSync(path.join(dir, `days/${today.slice(0, 10).replaceAll("/", "-")}.md`), "utf8"), /\*\*Beep\*\*\n\nProbably, yes\./);
+  // Every message in the folder's turn files, by ID.
+  assert.deepEqual(read(dir, "synced.json"), log.filter((t) => t.role === "user").map((t) => t.id));
   assert.equal(read(dir, "spend.json").length, 1);
 });
 
 test("--packet shows the whole packet and what its lookups returned", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "beep-cli-"));
-  fs.writeFileSync(path.join(dir, "history.json"), JSON.stringify([{ id: "2026/11/20 (Fri)", date: "2026/11/20 (Fri)", turns: [{ role: "user", content: "My dog Biscuit hates the vacuum." }, { role: "assistant", content: "Poor Biscuit." }] }]));
+  fs.writeFileSync(path.join(dir, "history.json"), JSON.stringify(oldHistory));
   const r = run(["--once", "Does Biscuit still hate the vacuum?", "--packet"], { dir, fetch: fakeApi(say("Yes.")).fetch });
   assert.equal(await r.done, 0);
   assert.match(r.text(), /Earlier chat history \(since 2026\/11\/20 \(Fri\)\) was left out/);
   // The block (#49's default) holds the search's find.
-  assert.match(r.text(), /Retrieved history, oldest first:\n    ### 2026\/11\/20 \(Fri\)[^\n]*\n    user: My dog Biscuit hates the vacuum\./);
+  assert.match(r.text(), /Retrieved history, oldest first:\n    ### 2026\/11\/20 \(Fri\)[^\n]*\n    user \[[^\]]+\]: My dog Biscuit hates the vacuum\./);
 });
 
 test("a bash call that overwrites a file asks first; with no terminal it's refused and the refusal is saved", async () => {
@@ -93,7 +107,7 @@ test("a bash call that overwrites a file asks first; with no terminal it's refus
   assert.match(r.text(), /Not allowed/);
   assert.match(r.text(), /\$ echo hi > note.txt  \[error\]/);
   assert.equal(fs.existsSync(path.join(r.dir, "home/note.txt")), false);
-  assert.equal(read(r.dir, "turns/2026-11-30/001.json").steps[0].output, "The user said no to this.");
+  assert.equal(lastRecord(r.dir).steps[0].output, "The user said no to this.");
 });
 
 test("in a terminal, 'a' allows the call, runs it in the folder's /home and remembers the answer", async () => {
@@ -120,19 +134,20 @@ test("--ask auto runs it without asking; read-only commands never ask under the 
   const quiet = run(["--once", "look"], { dir: r.dir, fetch: fakeApi(bash("cat a.txt"), say("It says hi.")).fetch });
   assert.equal(await quiet.done, 0);
   assert.doesNotMatch(quiet.text(), /Run this command/);
-  assert.equal(read(r.dir, "history.json")[0].turns.length, 4);
+  assert.equal(read(r.dir, "log.json").length, 4);
 });
 
-test("a chat reads messages line by line, each a turn, and the next turn sends today's turns raw", async () => {
+test("a chat reads messages line by line, each a turn, and the next turn sends the last reply raw", async () => {
   const input = new PassThrough();
   const api = fakeApi(say("hello"), say("still here"));
   const r = run([], { fetch: api.fetch, input });
   input.end("hi\nagain\n/exit\n");
   assert.equal(await r.done, 0);
   assert.equal(api.bodies.length, 2);
-  assert.deepEqual(api.bodies[1]!.messages.map((m) => m.content), ["hi", "hello", "again"]);
-  assert.match(r.text(), /no packet · 0 tokens · plus the last 2 turns sent raw/);
-  assert.equal(read(r.dir, "history.json")[0].turns.length, 4);
+  // rawTurns 1: only the last reply rides along raw; "hi" would come through the packet, which finds nothing to add here.
+  assert.deepEqual(api.bodies[1]!.messages.map((m) => m.content), ["hello", "again"]);
+  assert.match(r.text(), /no packet · 0 tokens · plus the last 1 turn sent raw/);
+  assert.equal(read(r.dir, "log.json").length, 4);
 });
 
 test("a failed call prints the error, saves nothing and exits 1; no key or a bad flag exits 1 before any call", async () => {
@@ -140,7 +155,7 @@ test("a failed call prints the error, saves nothing and exits 1; no key or a bad
   const r = run(["--once", "hi"], { fetch: fail });
   assert.equal(await r.done, 1);
   assert.match(r.text(), /Error: invalid x-api-key/);
-  assert.equal(fs.existsSync(path.join(r.dir, "history.json")), false);
+  assert.equal(fs.existsSync(path.join(r.dir, "log.json")), false);
 
   const api = fakeApi(say("x"));
   assert.equal(await run(["--once", "hi"], { fetch: api.fetch, env: {} }).done, 1);
@@ -179,8 +194,15 @@ test("visible escapes C0, DEL, C1 and bidi controls but keeps newlines and ordin
   assert.equal(visible("a\tb\r\n\x1b[2Jc\x7f\x9b‮dé ✓"), "a\\tb\\r\n\\x1b[2Jc\\x7f\\x9b\\u202edé ✓");
 });
 
-test("a history.json or permissions.json that won't parse stops the chat and is left as it was", async () => {
-  for (const [name, text] of [["history.json", '[{"id":"x","date":"x","turns":[]},]'], ["permissions.json", '{"tools":{"bash":"deny"},}'], ["packets.json", "[]"]]) {
+test("a log, old history or permissions.json that won't parse stops the chat and is left as it was", async () => {
+  const cases = [
+    ["log.json", '[{"id":"x","at":"x","role":"user","content":"hi"}]'],
+    ["history.json", '[{"id":"x","date":"x","turns":[]},]'],
+    ["history.json", '[{"id":"x","date":"x","turns":[{"role":"user","content":"hi"}]}]'],
+    ["permissions.json", '{"tools":{"bash":"deny"},}'],
+    ["packets.json", "[]"],
+  ];
+  for (const [name, text] of cases) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "beep-cli-"));
     fs.writeFileSync(path.join(dir, name!), text!);
     const api = fakeApi(say("x"));

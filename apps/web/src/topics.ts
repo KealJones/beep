@@ -2,8 +2,7 @@
 // done and reopen marks, which live in this browser. A thread opens as a status page; dig mode lists core's history
 // search hits. No DOM here, so it tests in Node.
 
-import { buildRegisters, refKey, TOPIC_SETTINGS, WELCOME, type SearchResult, type Session, type TopicArea, type TopicMark, type TopicSettings, type TopicThread, type TopicTree } from "@beep/core";
-import { dayLabel } from "./chat.ts";
+import { loopStates, rebuildLedger, refKey, TOPIC_SETTINGS, turnKeys, WELCOME, type LoopState, type SearchResult, type Session, type TopicArea, type TopicMark, type TopicSettings, type TopicThread, type TopicTree } from "@beep/core";
 
 /** What the sidebar shows: archived areas and threads only with the toggle on. */
 export function visibleTopics(tree: TopicTree, showArchived: boolean): { area: TopicArea; threads: TopicThread[] }[] {
@@ -16,22 +15,27 @@ export function visibleTopics(tree: TopicTree, showArchived: boolean): { area: T
 export const badge = (t: Pick<TopicThread, "state" | "done">) => (t.done ? "done" : t.state);
 
 /**
- * The marks with this thread marked done (or reopened), replacing any earlier mark on it. `session` is the current
- * session and its length, so a mention later in it still counts as after the mark.
+ * The marks with this thread marked done (or reopened), replacing any earlier mark on it. `turn` is the chat's last
+ * turn ID, so a mention in any turn written after it counts as after the mark.
  */
-export function markThread(marks: TopicMark[], area: TopicArea, thread: TopicThread, done: boolean, at: number, session?: { id: string; turns: number }): TopicMark[] {
+export function markThread(marks: TopicMark[], area: TopicArea, thread: TopicThread, done: boolean, at: number, turn?: string): TopicMark[] {
   const names = new Set(area.names.flatMap((a) => thread.names.map((t) => `${a} / ${t}`)));
-  return [...marks.filter((m) => !names.has(m.topic)), { topic: `${area.name} / ${thread.name}`, done, at, ...(session && { sessionId: session.id, turns: session.turns }) }];
+  return [...marks.filter((m) => !names.has(m.topic)), { topic: `${area.name} / ${thread.name}`, done, at, ...(turn && { turn }) }];
 }
 
-/**
- * Today's session as a mark records it: its id and length now. Before today's first message there's no session yet,
- * so it's today's id with 0 turns, and every mention later today counts as after the mark.
- */
-export function markSession(history: Session[], now: Date): { id: string; turns: number } {
-  const id = dayLabel(now);
-  return { id, turns: history.find((s) => s.id === id)?.turns.length ?? 0 };
+/** Marks saved with their session's id and length (before turn IDs): the turn they stood at, by ID, in place. */
+export function rekeyTopicMarks(sessions: Session[], marks: (TopicMark & { sessionId?: string; turns?: number })[]) {
+  for (const m of marks) {
+    if (m.sessionId === undefined) continue;
+    const id = sessions.find((s) => s.id === m.sessionId)?.turns[(m.turns ?? 0) - 1]?.id;
+    if (id) m.turn = id;
+    delete m.sessionId;
+    delete m.turns;
+  }
 }
+
+/** The day a session is shown under: its date (a day id, or a turn-log session's start), else its id. */
+const sessionDay = (sessions: Session[], id: string) => sessions.find((s) => s.id === id)?.date ?? id;
 
 /** Imported turns keep only topics that are strings and a date that's a string, so bad data can't reach topicTree. */
 export function cleanTopics(history: Session[]): void {
@@ -107,26 +111,27 @@ export interface ThreadPage {
   status?: string;
   /** The thread's last exchange, short, keyed to its user turn. */
   leftOff?: { key: string; day: string; you: string; reply?: string };
-  /** Offers and questions still open from replies in this thread, oldest first, keyed to the reply. */
+  /** Offers and questions still open (the offers ledger's) from replies in this thread, oldest first, keyed to the reply. */
   unsettled: { key: string; text: string }[];
   /** Status lines, newest first, each keyed to the user turn whose reply wrote it. */
   timeline: { key: string; day: string; text: string }[];
 }
 
-/** `sessions` is everything the tree was built from, side threads included. */
-export function threadPage(area: TopicArea, thread: TopicThread, sessions: Session[], now = new Date()): ThreadPage {
+/** `sessions` is everything the tree was built from, side threads included; `offers`, every offer's state (the app's, or read from them). */
+export function threadPage(area: TopicArea, thread: TopicThread, sessions: Session[], now = new Date(), offers: LoopState[] = loopStates(rebuildLedger(sessions), sessions)): ThreadPage {
   const turnAt = (key: { sessionId: string; turn: number }) => sessions.find((s) => s.id === key.sessionId)?.turns[key.turn];
+  // Keys are turn IDs where the turns have them (the turn log's), so a jump finds the row wherever sessions split.
+  const keyOf = turnKeys(sessions);
   const last = thread.turns.at(-1);
   const you = last && turnAt(last);
   const reply = last && turnAt({ ...last, turn: last.turn + 1 });
   const mine = new Set(thread.turns.map(refKey));
-  const { openLoops } = buildRegisters(sessions, 0);
   return {
     title: `${area.name} / ${thread.name}`,
     ...(thread.status ? { status: thread.status } : {}),
-    ...(last && you ? { leftOff: { key: refKey(last), day: dayName(last.sessionId, now), you: clip(you.content, 160), ...(reply?.role === "assistant" ? { reply: clip(reply.content, 200) } : {}) } } : {}),
-    unsettled: openLoops.filter((l) => mine.has(refKey({ ...l.from, turn: l.from.turn - 1 }))).map((l) => ({ key: refKey(l.from), text: clip(l.text, 200) })),
-    timeline: [...thread.statuses].reverse().map((s) => ({ key: refKey(s.ref), day: dayName(s.ref.sessionId, now), text: s.text })),
+    ...(last && you ? { leftOff: { key: keyOf(last), day: dayName(sessionDay(sessions, last.sessionId), now), you: clip(you.content, 160), ...(reply?.role === "assistant" ? { reply: clip(reply.content, 200) } : {}) } } : {}),
+    unsettled: offers.filter((l) => l.status === "open" && mine.has(refKey({ ...l.from, turn: l.from.turn - 1 }))).map((l) => ({ key: keyOf(l.from), text: clip(l.text, 200) })),
+    timeline: [...thread.statuses].reverse().map((s) => ({ key: keyOf(s.ref), day: dayName(sessionDay(sessions, s.ref.sessionId), now), text: s.text })),
   };
 }
 
@@ -169,7 +174,7 @@ export function digHits(results: SearchResult[], query: string, tree: TopicTree,
           return { before: (start ? "…" : "") + text.slice(start, at), match: text.slice(at, end), after: text.slice(end, end + 90) + (end + 90 < text.length ? "…" : "") };
         })()
       : { before: clip(text, 140), match: "", after: "" };
-    return { key: `${segment.sessionId}#${best}`, day: dayName(segment.sessionId, now), threads: [...names], snippet, weak: !strong };
+    return { key: turns[best]?.id ?? `${segment.sessionId}#${best}`, day: dayName(sessionDay(sessions, segment.sessionId), now), threads: [...names], snippet, weak: !strong };
   });
 }
 

@@ -1,6 +1,6 @@
 // Registers: what the packet carries without searching, tagged when a turn is written. Standing rules, the numbers
-// the assistant gave (with the sentence that says what each is), open offers ("want me to…?") still waiting on the
-// user, later updates to earlier facts, and which answers were shot down.
+// the assistant gave (with the sentence that says what each is), later updates to earlier facts, and which answers
+// were shot down. Open offers live in the offers ledger (loops.ts).
 
 import type { Session, TurnRef } from "./chat.ts";
 import { contentWords } from "./text.ts";
@@ -16,16 +16,6 @@ export interface Result {
   headline?: Num;
   numbers: Num[];
   from: TurnRef;
-}
-
-/** An offer or question the assistant made that the user hasn't taken up or turned down. Ignoring it isn't a no. */
-export interface Loop {
-  text: string;
-  from: TurnRef;
-  /** The user talked over the reply before this part was read aloud, so they never heard it. */
-  unheard?: boolean;
-  /** Set once the user takes it up ("go", "do all that") or turns it down ("no"), with the user turn that did it. */
-  closed?: { how: "taken" | "declined"; at: TurnRef };
 }
 
 /** A user turn that changed an earlier fact ("update: it's actually the 24th"), linked when it was said. */
@@ -44,10 +34,6 @@ export interface Registers {
   recentAnswers: { text: string; from: TurnRef }[];
   /** Assistant turns the user rejected or corrected ("no", "that didn't work", "you forgot…"). */
   rejected: Set<string>;
-  /** Offers still open, oldest first. */
-  openLoops: Loop[];
-  /** Every offer ever made, oldest first, closed ones marked: what the loop lifecycle (loops.ts) reads. */
-  allLoops: Loop[];
   /** Earlier user turns a later one changed, keyed by refKey of the old turn. */
   updates: Map<string, Update>;
 }
@@ -68,9 +54,6 @@ const NEGATIVE =
 /** A sentence that sets a standing rule. "From now on" counts anywhere in it; the rest must open it. */
 const RULE_ANYWHERE = /\b(?:from now on|going forward|from here on(?: out)?|de ahora en adelante|a partir de ahora)\b/i;
 const RULE_START = /^(?:(?:ok|okay|so|and|also|please|pls|oh)[,\s]+)*(?:always|never(?! ?mind)|don'?t ever|do not ever|siempre|nunca|no vuelvas a)\b/i;
-/** A sentence where the assistant offers to do something or asks the user to say go. */
-const OFFER =
-  /\b(?:want me to|do you want me to|would you like me to|should i|shall i|i can also|if you(?:'d)? (?:want|like),? i(?:'ll| can| could)|say ["“']?go["”']?|just say the word|quieres que)\b/i;
 /** A user turn that changes an earlier fact. */
 const UPDATE = /\b(?:actually|update|correction|scratch that|changed (?:it )?to|moved (?:it )?to|now it'?s|instead|en realidad|cambió a|cambio a|ahora es)\b/i;
 const MONTH = "jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?";
@@ -113,57 +96,30 @@ export function declines(message: string, offer: string): boolean {
 }
 
 export function buildRegisters(history: Session[], recentAnswerCount: number): Registers {
-  const regs: Registers = { rules: [], results: [], recentAnswers: [], rejected: new Set(), openLoops: [], allLoops: [], updates: new Map() };
+  const regs: Registers = { rules: [], results: [], recentAnswers: [], rejected: new Set(), updates: new Map() };
   const userTurns: { text: string; from: TurnRef; slots: string[] }[] = [];
-  /** Offers by the turn that made them, so a reply's offers are found without scanning every open one. */
-  const byTurn = new Map<string, Loop[]>();
   for (const session of history) {
     session.turns.forEach((turn, i) => {
       const from = { sessionId: session.id, turn: i };
       if (turn.role === "user") {
         for (const text of extractRules(turn.content)) regs.rules.push({ text, from });
-        const prev = session.turns[i - 1];
-        const prevFrom = { sessionId: session.id, turn: i - 1 };
-        const prevLoops = (byTurn.get(refKey(prevFrom)) ?? []).filter((l) => !l.closed);
-        if (prev?.role === "assistant" && NEGATIVE.test(turn.content)) {
-          regs.rejected.add(refKey(prevFrom));
-          close(regs, prevLoops.filter((l) => declines(turn.content, l.text)), "declined", from);
-        } else if (INTERRUPTED.test(turn.content)) {
-          // A talked-over reply's offers stay open, marked unheard; the turn's own words may still accept or bundle.
-          // shortcut: marks every offer in that reply, even one read aloud before the cut; match against the heard tail if it misleads.
-          for (const l of prevLoops) l.unheard = true;
-        }
-        const words = turn.content.replace(INTERRUPTED_NOTE, "").trim();
-        if (isBundle(words)) close(regs, regs.openLoops.filter((l) => l.from.sessionId === session.id), "taken", from);
-        else if (isAck(words) && prevLoops.length === 1) close(regs, prevLoops, "taken", from);
+        if (session.turns[i - 1]?.role === "assistant" && NEGATIVE.test(turn.content)) regs.rejected.add(refKey({ sessionId: session.id, turn: i - 1 }));
         linkUpdate(regs, userTurns, turn.content, from);
         userTurns.push({ text: turn.content, from, slots: slotsOf(turn.content) });
         return;
       }
       const result = resultOf(turn.content, from);
       if (result) regs.results.push(result);
-      for (const text of offersIn(turn.content)) {
-        const loop = { text, from };
-        byTurn.set(refKey(from), [...(byTurn.get(refKey(from)) ?? []), loop]);
-        regs.openLoops.push(loop);
-        regs.allLoops.push(loop);
-      }
       regs.recentAnswers.push({ text: firstLine(turn.content), from });
     });
   }
-  // A rejected answer is never a result, an open offer or a recent answer to lean on.
+  // A rejected answer is never a result or a recent answer to lean on (nor an offer: loops.ts).
   const ok = (r: { from: TurnRef }) => !regs.rejected.has(refKey(r.from));
   regs.results = regs.results.filter(ok);
-  regs.openLoops = regs.openLoops.filter(ok);
   const kept = regs.recentAnswers.filter(ok);
   regs.recentAnswers = recentAnswerCount > 0 ? kept.slice(-recentAnswerCount) : [];
   return regs;
 }
-
-const close = (regs: Registers, loops: Loop[], how: "taken" | "declined", at: TurnRef) => {
-  for (const l of loops) l.closed ??= { how, at };
-  regs.openLoops = regs.openLoops.filter((l) => !loops.includes(l));
-};
 
 export const sentencesOf = (text: string) =>
   text
@@ -174,10 +130,6 @@ export const sentencesOf = (text: string) =>
 /** Standing rules in one user message, each as its whole sentence so the scope ("for the tilde repo") comes with it. */
 export function extractRules(text: string): string[] {
   return sentencesOf(text).filter((s) => RULE_ANYWHERE.test(s) || RULE_START.test(s));
-}
-
-function offersIn(text: string): string[] {
-  return sentencesOf(text.replace(/\n\s*(?:\d+[.)]|[-*•])\s[^\n]*/g, "")).filter((s) => OFFER.test(s));
 }
 
 /** Numbers outside list items, each with its sentence, and the headline when the turn makes it plain. */
