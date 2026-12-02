@@ -27,7 +27,8 @@ const ADV = "(?:really |totally |so |super |currently |now |also |still |kind of
 const RULES: { cue: string; re: RegExp; topic?: number; value: number }[] = [
   { cue: "favorite", re: /\bmy (?:new |current |all-time |absolute |personal |top )?favou?rite (?:one )?(?:is|are|was|were|has to be|would be|right now is) (.+)/i, value: 1 },
   { cue: "favorite", re: /\bmy (?:new |current |all-time |absolute |personal |top )?favou?rite ([a-z][a-z' -]{1,40}?)(?:,| is | are | has to be | would be | right now is | these days is |: | - )\s*(.+)/i, topic: 1, value: 2 },
-  { cue: "favorite", re: /\b((?:[A-Z0-9][\w'&.-]*\s?){1,6}) (?:is|are) (?:now |still |definitely |probably )?my (?:new |all-time |absolute )?favou?rite\s*([a-z][a-z -]{1,30})?/, topic: 2, value: 1 },
+  // Words must be space-separated: with an optional space, a long unbroken token (pasted base64) splits ~2^n ways and hangs.
+  { cue: "favorite", re: /\b((?:[A-Z0-9][\w'&.-]*\s){0,5}[A-Z0-9][\w'&.-]*) (?:is|are) (?:now |still |definitely |probably )?my (?:new |all-time |absolute )?favou?rite\s*([a-z][a-z -]{1,30})?/, topic: 2, value: 1 },
   { cue: "obsessed with", re: new RegExp(`\\bI(?:'m|’m| am| have been|'ve been|’ve been) ${ADV}(?:obsessed with|hooked on|addicted to) (.+)`, "i"), value: 1 },
   { cue: "loving", re: new RegExp(`\\bI(?:'ve|’ve| have) been ${ADV}(?:loving|enjoying|getting into|into) (.+)`, "i"), value: 1 },
   { cue: "into", re: new RegExp(`\\bI(?:'m|’m| am) ${ADV}(?:getting )?into (?!it\\b|that\\b|this\\b)(.+)`, "i"), value: 1 },

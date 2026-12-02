@@ -105,3 +105,11 @@ test("a remembered note on another topic doesn't drop the same turn's rule note,
   const car = rememberNote({ topic: "car", value: "green" }, { sessionId: "s", turn: 0 }, "2026/04/01")!;
   assert.deepEqual(extractNotes(history, undefined, [car]).map((n) => `${n.topic}: ${n.value}`), ["color: green", "car: green"]);
 });
+
+test("a long unbroken token (pasted base64) doesn't hang the interest notes", () => {
+  const blob = "Y2JVSG81V2sxcmNHRlpWM1J5VFVaU1ZscEhSbE5XYlRrMldWVmtSMVl4U25KV2FrNVhVbXhh".repeat(25);
+  const t = performance.now();
+  notesFromTurn(`eq(feed.f_bookmark, "${blob}") is my favorite query`, { sessionId: "a", turn: 0 });
+  assert.ok(performance.now() - t < 500);
+  assert.equal(notesFromTurn("Sweet Baby Ray's is my favorite BBQ sauce", { sessionId: "a", turn: 0 })[0]?.value, "Sweet Baby Ray's");
+});
