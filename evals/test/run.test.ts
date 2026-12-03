@@ -491,3 +491,12 @@ test("a refused key or a timeout is an outage, not a wrong answer", async () => 
     assert.equal(answer!.outage, true, `status ${status}`);
   }
 });
+
+test("cost per question three ways: as billed, every prompt token uncached, every one a cache read", async () => {
+  const { summarize } = await import("../src/run.ts");
+  const call = { purpose: "reader" as const, model: "claude-opus-5-5", input: 2, output: 100, cacheRead: 1000, cacheWrite: 0, cacheWrite1h: 10_000, cost: 0, latencyMs: 0 };
+  const [row] = summarize([{ questionId: "q", type: "t", arm: "packet", repeat: 0, answer: "a", calls: [call], contextTokens: 0, toolCalls: 0, chains: 0, queries: [], pass: true, judgeReply: "" }] as never, ["packet"]);
+  // 11,002 prompt tokens and 100 out on Opus 5.5 ($4 in, $0.20 cache read, $20 out).
+  assert.equal(row!.costUncached.toFixed(6), ((11_002 * 4 + 100 * 20) / 1e6).toFixed(6));
+  assert.equal(row!.costAllCached.toFixed(6), ((11_002 * 0.2 + 100 * 20) / 1e6).toFixed(6));
+});

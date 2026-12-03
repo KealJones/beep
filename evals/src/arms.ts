@@ -95,10 +95,11 @@ export function firstMessages(
   arm: Exclude<ArmName, "compaction" | "compaction-search">,
   q: Question,
   profile: Profile,
+  fullTokens = FULL_TOKENS,
 ): { messages: Anthropic.MessageParam[]; contextTokens: number; lookups?: TurnLookups; search?: (query: string) => string; prefetch?: number } {
   switch (arm) {
     case "full": {
-      const { context, cut } = fitFull(q.sessions);
+      const { context, cut } = fitFull(q.sessions, fullTokens);
       const head = cut ? "Past chats (the oldest were left out to fit the context window):" : "Past chats:";
       return { messages: [{ role: "user", content: `${head}\n\n${context}\n\n${q.question}` }], contextTokens: estimateTokens(context) };
     }
@@ -152,7 +153,7 @@ export async function runArm(arm: ArmName, q: Question, cfg: ArmConfig): Promise
       return await readerLoop(reader, calls, [{ role: "user", content: `${note}\n\n${context}\n\n${q.question}` }], estimateTokens(`${note}\n\n${context}`), q, undefined, false);
     }
     if (arm === "packet-notools") cfg = { ...cfg, profile: { ...cfg.profile, maxToolRounds: 0 } };
-    const { messages, contextTokens, lookups, prefetch } = firstMessages(arm, q, cfg.profile);
+    const { messages, contextTokens, lookups, prefetch } = firstMessages(arm, q, cfg.profile, fullTokensFor(cfg.reader));
     // `full` is the goal post with the whole history, so it isn't held to the profile's window.
     return await readerLoop(cfg, calls, messages, contextTokens, q, lookups, arm !== "full", prefetch);
   } catch (err) {
@@ -305,10 +306,14 @@ async function compact(sessions: Session[], cfg: ArmConfig, calls: Call[]): Prom
  * comes back as an API error counted as an outage, not a wrong answer (model.ts isOutage).
  */
 export const FULL_TOKENS = 160_000;
+/** The same headroom on a 1M window, for readers that have one (Opus 5.5), so the full arm holds BEAM-500K whole. */
+export const FULL_TOKENS_1M = 800_000;
+const WINDOW_1M = new Set(["claude-opus-5-5"]);
+export const fullTokensFor = (reader: string) => (WINDOW_1M.has(reader) ? FULL_TOKENS_1M : FULL_TOKENS);
 
-function fitFull(sessions: Session[]): { context: string; cut: boolean } {
+function fitFull(sessions: Session[], fullTokens = FULL_TOKENS): { context: string; cut: boolean } {
   // Newest turns first, until the next one wouldn't fit; a history that fits renders exactly as before.
-  let room = FULL_TOKENS;
+  let room = fullTokens;
   let cut = false;
   const kept: Session[] = [];
   for (let i = sessions.length - 1; i >= 0 && !cut; i--) {

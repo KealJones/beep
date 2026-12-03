@@ -31,7 +31,7 @@ const BEAM_DATA = join(ROOT, "evals/data/beam");
 const RESULTS = join(ROOT, "evals/results");
 const LOCOMO = join(ROOT, "evals/data/locomo/locomo10.json");
 const PROFILE_NAMES = Object.values(PROFILES).map((p) => p.name);
-const COST_CAVEATS = "Cost caveats: Haiku 5.5 bills prompts over 100K tokens at 5x, which every full-history call crosses; prompt caching isn't modeled, though in a long chat a cached history costs about a tenth; each question pays for its own compaction summaries, which a real chat spreads over many turns.";
+const COST_CAVEATS = "Cost caveats: a model with a long-prompt price (Haiku 5.5, past 100K tokens) bills every full-history call at it; prompt caching isn't modeled, though in a long chat a cached history costs about a tenth; each question pays for its own compaction summaries, which a real chat spreads over many turns.";
 const SWEEP = [1000, 1500, 2000, 2500, 3000, 4000, 6000, 8000];
 
 const usage = `Usage: beep eval <command> [options]
@@ -446,7 +446,7 @@ async function runClaudeCli(dev: Question[], base: Omit<RunOptions, "model">, o:
   writeSummary(
     outDir,
     rows,
-    `# ${o.name} run: ${dev.length} questions × ${base.repeats ?? 1} run(s), ${base.profile.name} profile\n\nBackend: \`claude -p\` (Claude Code ${version}) on a Claude plan, not billed per token. Reader ${base.reader}, judge ${o.judged ? base.judgeModel : "none"}. Cost columns are list prices for the tokens Claude Code reported, cache reads and writes included; Claude Code's own estimate for the run is $${reported.toFixed(2)}.${o.judged ? "" : " **Not judged** (--judge-backend none)."}`,
+    `# ${o.name} run: ${dev.length} questions × ${base.repeats ?? 1} run(s), ${base.profile.name} profile\n\nBackend: \`claude -p\` (Claude Code ${version}) on a Claude plan, not billed per token. Reader ${base.reader}, judge ${o.judged ? base.judgeModel : "none"}. Arm cost is the list price of the tokens Claude Code reported, its cache writes and reads included (it writes every prompt to the 1-hour cache, at twice the input price); No cache and All cached price every prompt token as uncached input and as a cache read, so arms compare apart from how the backend caches; Claude Code's own estimate for the run is $${reported.toFixed(2)}.${o.judged ? "" : " **Not judged** (--judge-backend none)."}`,
     o.judged,
     answers,
   );

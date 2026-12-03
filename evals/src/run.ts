@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { runArm, type ArmConfig, type ArmName, type ArmResult } from "./arms.ts";
 import { judge } from "./judge.ts";
 import type { Question } from "./longmemeval.ts";
-import { promptTokens } from "@beep/core";
+import { priceOf, promptTokens } from "@beep/core";
 import { BilledError, costOf, isOutage } from "./model.ts";
 
 export interface Answer extends ArmResult {
@@ -94,6 +94,12 @@ export interface ArmSummary {
   contextTokens: number;
   /** What the arm itself spends per question: reader and summarizer, not grading. */
   costPerQuestion: number;
+  /**
+   * The arm's cost per question with every prompt token priced as uncached, and as a cache read: the two ends the
+   * preregistration reports beside the billed cost, since how much a backend caches isn't the method's doing.
+   */
+  costUncached: number;
+  costAllCached: number;
   /** The judge's cost per question, the same job for every arm, so it's kept out of the arm's own cost. */
   judgeCostPerQuestion: number;
   /** What this arm adds to the run's bill, judge included. A summary another arm already paid for isn't counted again. */
@@ -137,6 +143,8 @@ export function summarize(answers: Answer[], arms: ArmName[]): ArmSummary[] {
       summarizerInputTokens: sum((a) => a.calls.filter((c) => c.purpose === "summarizer").reduce((c, x) => c + promptTokens(x), 0)) / n,
       contextTokens: ok.reduce((acc, a) => acc + a.contextTokens, 0) / (ok.length || 1),
       costPerQuestion: (ownCost - judgeCost) / n,
+      costUncached: sum((a) => a.calls.filter((c) => c.purpose !== "judge").reduce((t, c) => t + priced(c, "input"), 0)) / n,
+      costAllCached: sum((a) => a.calls.filter((c) => c.purpose !== "judge").reduce((t, c) => t + priced(c, "cacheRead"), 0)) / n,
       judgeCostPerQuestion: judgeCost / n,
       totalCost,
       readerLatencyMs: sum((a) => reader(a).reduce((c, x) => c + x.latencyMs, 0)) / n,
@@ -147,10 +155,16 @@ export function summarize(answers: Answer[], arms: ArmName[]): ArmSummary[] {
   });
 }
 
+/** A call's list price with all of its prompt at one rate (uncached input, or cache read), output as billed. */
+function priced(c: Answer["calls"][number], rate: "input" | "cacheRead"): number {
+  const p = priceOf(c.model);
+  return (promptTokens(c) * p[rate] + c.output * p.output) / 1e6;
+}
+
 export function summaryTable(rows: ArmSummary[], withAccuracy = true): string {
   // Reader input (every reader call, tool results included) is the headline token number; the packet or
   // summary alone understates what the reader takes in once it searches.
-  const cols = ["Arm", ...(withAccuracy ? ["Accuracy", "95% interval", "Errors", "Outages, left out"] : []), "Reader input tokens", "Summarizer input tokens", "Packet or context tokens", "Searches", "Arm cost / question", "Judge cost / question", "Total cost, judge included"];
+  const cols = ["Arm", ...(withAccuracy ? ["Accuracy", "95% interval", "Errors", "Outages, left out"] : []), "Reader input tokens", "Summarizer input tokens", "Packet or context tokens", "Searches", "Arm cost / question", "No cache", "All cached", "Judge cost / question", "Total cost, judge included"];
   const lines = rows.map((r) => {
     const cells = [
       r.arm,
@@ -160,6 +174,8 @@ export function summaryTable(rows: ArmSummary[], withAccuracy = true): string {
       Math.round(r.contextTokens).toLocaleString("en-US"),
       r.toolCallsPerQuestion.toFixed(1),
       `$${r.costPerQuestion.toFixed(4)}`,
+      `$${r.costUncached.toFixed(4)}`,
+      `$${r.costAllCached.toFixed(4)}`,
       `$${r.judgeCostPerQuestion.toFixed(4)}`,
       `$${r.totalCost.toFixed(2)}`,
     ];
