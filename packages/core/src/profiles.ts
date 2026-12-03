@@ -181,7 +181,7 @@ export const PROFILES = {
     // BEAM-100K's 39 preference questions: the note a question needs ranked in the top 5 by cosine among every other
     // conversation's preferences 32 times; no single cosine bar separated them (median 0.44 vs 0.36 at the others' 90th
     // percentile), so it's the top k over a low floor.
-    noteRecall: { k: 5, floor: 0.25 },
+    noteRecall: { k: 20, floor: 0.25 },
     // evals/loop/about.ts on dev: about-you lines reached 38 of 47 questions' evidence (37 without), temporal 11 of 13
     // (10 without), for about 260 tokens.
     about: { tokens: 600, minP: 0.5, minCover: 0.08, expand: { floor: 0.6, k: 5 } },
