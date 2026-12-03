@@ -1,7 +1,7 @@
 // The look-back's pieces: which sessions are ready, the request it sends, and the notes it reads off the reply.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildPacket, lookBackNotes, lookBackRequest, lookBackStretches, PROFILES, timelineLines, RULE_CUE, sessionsToLookBack, type Session } from "../src/index.ts";
+import { buildPacket, lookBackNotes, lookBackRequest, lookBackStretches, PROFILES, TIMELINE, timelineLines, RULE_CUE, sessionsToLookBack, type Session } from "../src/index.ts";
 
 const session = (id: string, at: string, user = "I prefer short editing bursts"): Session => ({
   id,
@@ -101,7 +101,7 @@ test("the look-back's gist comes back as one note per stretch, and the packet sh
   assert.ok(!lookBackRequest(s2, notes).messages[0]!.content.includes("Michael"));
   const packet = buildPacket({ history: [s1, s2], message: "can you walk me through the order I brought things up in?", profile: PROFILES.claude, notes });
   const at = (t: string) => packet.text.indexOf(t);
-  assert.ok(at("What each stretch") >= 0 && at("met Michael") < at("finished the first draft"), packet.text);
+  assert.ok(at(TIMELINE) >= 0 && at("met Michael") < at("finished the first draft"), packet.text);
   assert.ok(!packet.text.includes("Notes on") && !packet.text.includes("What the user told you they prefer"));
   assert.deepEqual(timelineLines([s1, s2], notes, 1), []);
 });

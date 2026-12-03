@@ -738,7 +738,7 @@ const RETRIEVED = "Retrieved history, oldest first:";
 export const RECENT_ANSWERS = "Your latest answers, so you stay consistent:";
 const CODE = "Code the message names, from the workspace's symbol index (read the file before editing):";
 export const ABOUT = "What the user has said about themselves that bears on this message, by date (their words; newer can replace older):";
-export const TIMELINE = "What each stretch of your past chats with the user was about, oldest first (a gist, not their words):";
+export const TIMELINE = "An outline of what each stretch of your past chats with the user was about, oldest first. It is a short gist, not their words and not every detail: when the question needs specifics, search the history for them:";
 
 /** The gists as dated lines in chat order, thinned evenly when they don't all fit in `tokens`. */
 export function timelineLines(history: readonly Session[], notes: readonly Note[], tokens: number): string[] {
