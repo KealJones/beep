@@ -89,8 +89,18 @@ export function parseResult(stdout: string): ClaudeResult {
   if (!per.length) per.push({ model: "", usage: { input: u.input_tokens ?? 0, output: u.output_tokens ?? 0, cacheRead: u.cache_read_input_tokens ?? 0, cacheWrite: u.cache_creation_input_tokens ?? 0, cacheWrite1h: 0 } });
   const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0 };
   for (const p of per) for (const k of Object.keys(usage) as (keyof typeof usage)[]) usage[k] += p.usage[k];
+  // With stream-json, the reply is every assistant text since its last tool call: when an answer runs past the output
+  // cap, Claude Code carries on in another message and `result` holds only that last piece.
+  let streamed: string | undefined;
+  for (const e of events) {
+    const content = e.type === "assistant" ? ((e.message as { content?: { type: string; text?: string }[] } | undefined)?.content ?? []) : [];
+    for (const b of content) {
+      if (b.type === "tool_use") streamed = "";
+      else if (b.type === "text") streamed = (streamed ?? "") + (b.text ?? "");
+    }
+  }
   return {
-    text: String(r.result ?? "").trim(),
+    text: (streamed?.trim() || String(r.result ?? "")).trim(),
     isError: r.is_error === true || (typeof r.subtype === "string" && r.subtype !== "success"),
     sessionId: String(r.session_id ?? ""),
     usage,

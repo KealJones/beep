@@ -240,7 +240,7 @@ export async function runSessions(o: Options): Promise<number> {
         });
       }
       for (const arm of o.arms) {
-        const args = [...baseArgs(o, INGEST_OF[arm], "<run>/system-prompt.txt", "<run>/memory"), "--resume", "<uuid>", "--fork-session", "--output-format", "json", ...(arm === "cc-search" ? searchArgs(o.data, c.conversation_id) : [])];
+        const args = [...baseArgs(o, INGEST_OF[arm], "<run>/system-prompt.txt", "<run>/memory"), "--resume", "<uuid>", "--fork-session", "--output-format", "stream-json", "--verbose", ...(arm === "cc-search" ? searchArgs(o.data, c.conversation_id) : [])];
         log(`  ${arm}, ${questions.length} times: claude ${args.map(quote).join(" ")} < question`);
       }
       if (o.judgeModel) log(`  judge: ${rubric} calls per arm, each: claude -p --output-format json --model ${o.judgeModel} --system-prompt-file <judge prompt> --tools '' --strict-mcp-config --no-session-persistence --effort low < rubric item`);
@@ -321,7 +321,7 @@ export async function runSessions(o: Options): Promise<number> {
               cpSync(state.memDir, copy, { recursive: true });
               args = baseArgs(o, ingest, systemFile, copy);
             }
-            const answer = await askOne(q, arm, { ...o, cumulative, judgeClient }, [...args, "--resume", state.sessionId, "--fork-session", "--output-format", "json", ...extra], state, questionEnv(ingest), after);
+            const answer = await askOne(q, arm, { ...o, cumulative, judgeClient }, [...args, "--resume", state.sessionId, "--fork-session", "--output-format", "stream-json", "--verbose", ...extra], state, questionEnv(ingest), after);
             appendFileSync(answersFile, JSON.stringify(answer) + "\n");
             log(`  ${c.conversation_id} ${arm} ${q.type}: ${answer.error ? `error: ${answer.error.slice(0, 120)}` : `score ${scoreOf(answer)}`}`);
           }

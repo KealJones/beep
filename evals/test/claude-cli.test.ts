@@ -118,3 +118,15 @@ test("the harness runs end to end on claude-cli: reader, BEAM's rubric judge, nu
   assert.equal(summarize(answers, ["packet-notools"])[0]!.accuracy, 0.5);
   assert.ok(a!.calls.every((c) => c.reportedCost !== undefined && c.cost > 0));
 });
+
+test("an answer that ran past the output cap comes back whole from stream-json, not just its last piece", async () => {
+  const { parseResult } = await import("../src/claude-cli.ts");
+  const line = (o: unknown) => JSON.stringify(o);
+  const out = [
+    line({ type: "assistant", message: { content: [{ type: "text", text: "Let me look. " }, { type: "tool_use", id: "t", name: "x", input: {} }] } }),
+    line({ type: "assistant", message: { content: [{ type: "text", text: "Part one, cut at the cap and contin" }] } }),
+    line({ type: "assistant", message: { content: [{ type: "text", text: "ued in a second message." }] } }),
+    line({ type: "result", subtype: "success", is_error: false, result: "ued in a second message.", session_id: "s", usage: {}, modelUsage: {} }),
+  ].join("\n");
+  assert.equal(parseResult(out).text, "Part one, cut at the cap and continued in a second message.");
+});

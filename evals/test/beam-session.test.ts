@@ -26,7 +26,7 @@ test("a dry run prints every command and runs nothing", async () => {
   const text = lines.join("\n");
   assert.match(text, /Conversation 7: 2 sessions, ~\d+ tokens of transcript/);
   assert.match(text, /--session-id '<uuid>' --output-format stream-json --verbose < chat 1 of 2/);
-  assert.match(text, /cc-search, 4 times: .*--fork-session --output-format json --mcp-config/);
+  assert.match(text, /cc-search, 4 times: .*--fork-session --output-format stream-json --verbose --mcp-config/);
   assert.match(text, /nothing was run or spent/);
 });
 
@@ -39,7 +39,7 @@ test("ingest makes one session per arm group, then each question runs on its own
   delete process.env.FAKE_CLAUDE_COMPACT_AT;
   assert.equal(code, 0);
   const calls = log();
-  const ingest = calls.filter((c) => c.args.includes("stream-json"));
+  const ingest = calls.filter((c) => c.args.includes("stream-json") && !c.args.includes("--fork-session"));
   // Two ingests (autocompact, shared with cc-search, and automemory), two BEAM sessions each.
   assert.equal(ingest.length, 4);
   const [first, second] = ingest.filter((c) => c.args.includes("")); // --tools "": the autocompact group
@@ -54,7 +54,7 @@ test("ingest makes one session per arm group, then each question runs on its own
 
   const questions = calls.filter((c) => c.args.includes("--fork-session"));
   assert.equal(questions.length, 12);
-  assert.ok(questions.every((c) => c.args.includes("--resume") && c.args[c.args.indexOf("--output-format") + 1] === "json"));
+  assert.ok(questions.every((c) => c.args.includes("--resume") && c.args[c.args.indexOf("--output-format") + 1] === "stream-json"));
   const search = questions.filter((c) => c.args.includes("--mcp-config"));
   assert.equal(search.length, 4);
   assert.match(search[0]!.args[search[0]!.args.indexOf("--mcp-config") + 1]!, /search-mcp\.ts/);
@@ -92,7 +92,7 @@ test("prefill writes the first sessions by hand and feeds the rest live", async 
   const n = prefillCount(sessions, 160);
   assert.equal(n, 1);
   assert.equal(await runSessions({ ...o, arms: ["cc-autocompact"], prefillUnder: 160 }), 0);
-  const ingest = log().filter((c) => c.args.includes("stream-json"));
+  const ingest = log().filter((c) => c.args.includes("stream-json") && !c.args.includes("--fork-session"));
   // Only the second chat went in live, resuming the hand-written session.
   assert.equal(ingest.length, 1);
   assert.ok(ingest[0]!.args.includes("--resume"));
