@@ -16,8 +16,6 @@ import * as GH from "./github.ts";
 import { runGit } from "./gitcli.js";
 import { runGh } from "./ghcli.js";
 import * as ops from "./gitops.ts";
-import { browserRealNode, FALLBACK, NODE_LINE, NODE_PROGRAMS, RUN_TIMEOUT_MS, type RealNode } from "./isolation.ts";
-import type { ShellFs } from "./realnode.ts";
 import { followLinks, normalize, openDisk, resolve, WorkspaceFs, written, type Disk } from "./workspace.ts";
 
 /** Where /home used to be kept (a path → text map in localStorage). Read once to move the files to the disk, then removed. */
@@ -43,13 +41,12 @@ export const HELP: Record<string, string> = {
   npx      npx <pkg> [args]: a package's bin (prettier, eslint, …) at the lockfile's version, else latest
   bc       echo "5*5/129" | bc -l: maths with decimals and %
 Everything else is ordinary bash: cat, ls, grep, sed, awk, find, head, tail, wc, sort, jq, pipes, loops.
-For anything these don't cover: Settings → Real Node, or push a branch and read CI with gh run list / gh run view
+For anything these don't cover, push a branch and read CI with gh run list / gh run view
 (there is no gh run watch).
 Files: /home (kept between chats), /repos/<name> (git clones, kept too), /tmp (this session only).
 To find where something is handled, use the search_files tool first: one ranked call finds code by what it does or
 its name. Use grep -rn when you need every line with some exact text, or output to pipe into another command.
-For a web search use the web_search tool; for a page curl can't reach, the web_fetch tool.
-Real Node: with Settings → Real Node on, node, npm, npx, pnpm, yarn, tsc and vitest are real Node.js (man real-node).`,
+For a web search use the web_search tool; for a page curl can't reach, the web_fetch tool.`,
   git: `git: real git on clones in /repos/<name> (cd there first, or git -C /repos/<name> …).
   git clone owner/name (or a github.com URL) clones into /repos/<name>. Public repos clone signed out;
   private ones and pushes need GitHub sign-in in Settings.
@@ -145,23 +142,7 @@ Real Node: with Settings → Real Node on, node, npm, npx, pnpm, yarn, tsc and v
   It can't run what needs a child process, a native addon, or a server that listens.`,
   bc: `echo "EXPR" | bc -l   (or bc "EXPR"): maths with decimals; also 15% of 240, $1,200 * 3, sqrt(2).
   bash's own $((…)) is whole numbers only.`,
-  "real-node": `Real Node: node, npm, npx, pnpm, yarn, tsc and vitest are real Node.js (StackBlitz's WebContainer, in this tab)
-when the user has turned on Settings → Real Node. node -v tells you whether it is (real Node says v18 or later).
-  cd /repos/<name> && npm install && npm test        npx tsc -p .        npx vitest run        npm test 2>&1 | tail -40
-  The program runs in the container, in the folder you're in; the rest of the line (cd, pipes, &&) is this shell.
-  Files: the project (the clone's root under /repos, else the outermost folder with a package.json) is copied into the
-  container first, without node_modules and .git, only changed files after the first time. Files the command changes
-  come back afterwards, except node_modules and what .gitignore ignores (dist/ and the like): put COPY_BACK=all before
-  the command to bring those too. node_modules lives only in the container: after a page reload, npm install again.
-  stdout and stderr come back together. Output keeps its start and end (20,000 characters). Stops after 10 minutes.
-  npx runs installed packages only; npx -y (or npm exec --yes) downloads one, and installs ask the user first.
-When it's off, node, npm, npx, tsc and esbuild are this shell's own, from the CDN (man node, man npm, man tsc); pnpm, yarn and vitest aren't there.
-To check work then, ask the user to turn on Settings → Real Node and reload, or push a branch and read CI:
-git push, then gh run list --branch <branch> and gh run view <id>.`,
 };
-
-// What real Node is and that it's opt-in (#38): core's, added to the bash tool's description there.
-export { REAL_NODE_NOTE } from "@beep/core";
 
 export interface ToolContext {
   history: Session[];
@@ -200,9 +181,7 @@ export interface ToolContext {
   approveJob?: (jobId: string, ask: ops.Ask, signal: AbortSignal) => Promise<boolean>;
   /** Strips TypeScript types for node (esbuild-wasm in the page when left out; tests pass Node's own). */
   transform?: (code: string, path: string) => Promise<string>;
-  /** Real Node for node, npm, npx, …: the page's WebContainer when Settings → Real Node is on (isolation.ts). Tests pass a fake. */
-  realNode?: RealNode;
-  /** Stops the command (the stop button): just-bash at its next statement, a real Node program at once. */
+  /** Stops the command (the stop button): just-bash at its next statement. */
   signal?: AbortSignal;
 }
 
@@ -352,7 +331,6 @@ export function resetShell() {
   tmpFs = null;
   links.clear();
   written.clear();
-  realNodeCode?.resetRealNode();
 }
 
 /** Moves the files /home used to keep in localStorage onto the disk, once. */
@@ -473,11 +451,9 @@ async function shell(command: string, ctx: ToolContext, limitMs: number, signal?
   const hooks = hookRunner(L.defineCommand, ctx.firing ?? []);
   // What history printed past search_history's limit, to cut if it comes straight back rather than into a pipe or a file.
   const historyShown: { full: string; cut: string }[] = [];
-  const realNode = ctx.realNode ?? browserRealNode(ctx.store ?? globalThis.localStorage);
-  // A line that runs real Node (#38) gets the container's time limit (installs and test runs), plus room for copying in
-  // and back; a toolchain line on the shell's own commands (#39) gets 15 minutes; a background job (#21) keeps its own.
-  const limit = "box" in realNode && NODE_LINE.test(command) ? Math.max(limitMs, RUN_TIMEOUT_MS + 5 * 60_000) : LONG_RUN.test(command) ? Math.max(limitMs, 15 * 60_000) : limitMs;
-  const customCommands = withRealNode(L.defineCommand, [...commands(L.defineCommand, ctx, disk, historyShown), hooks.command], ctx, disk, fs, realNode);
+  // A toolchain line on the shell's own commands (#39) gets 15 minutes; a background job (#21) keeps its own.
+  const limit = LONG_RUN.test(command) ? Math.max(limitMs, 15 * 60_000) : limitMs;
+  const customCommands = [...commands(L.defineCommand, ctx, disk, historyShown), hooks.command];
   const sh = new L.Bash({ fs, cwd: "/home", env: { HOME: "/home" }, customCommands, executionLimits: { maxExecutionTimeMs: limit } } as never);
   let r: { stdout: string; stderr: string; exitCode: number };
   try {
@@ -757,54 +733,6 @@ function commands(defineCommand: JustBash["defineCommand"], ctx: ToolContext, di
   });
 
   return [git, gh, curl, wiki, history, node, npm, npx, tsc, esbuild, bc, man];
-}
-
-// ── Real Node ────────────────────────────────────────────────────────────
-
-/** realnode.ts, loaded the first time a real Node command runs. */
-let realNodeCode: typeof import("./realnode.ts") | null = null;
-
-type Cmd = { name: string; execute(argv: string[], c: unknown): Promise<Result> };
-type NodeCtx = { stdin?: string; cwd: string; exportedEnv?: Record<string, string>; signal?: AbortSignal };
-
-/**
- * The shell's commands with real Node layered on. On (and the page isolated), node, npm, npx, pnpm, yarn, tsc and
- * vitest run in the container (realnode.ts); if it can't start, a command the shell already has (node) runs instead.
- * Off, the shell's own commands stay exactly as they are, and the programs it has none for say how to get real Node.
- */
-function withRealNode(defineCommand: JustBash["defineCommand"], base: Cmd[], ctx: ToolContext, disk: Disk, shellFs: WorkspaceFs, realNode: RealNode): Cmd[] {
-  const own = new Map(base.map((c) => [c.name, c]));
-  const off = (name: string) =>
-    defineCommand(name, async (argv: string[]) =>
-      argv.includes("--help") || argv.includes("-h") ? say(HELP["real-node"]!.trim()) : { stdout: "", stderr: `${name}: ${(realNode as { off: string }).off}\n`, exitCode: 127 },
-    ) as Cmd;
-  if (!("box" in realNode)) return [...base, ...NODE_PROGRAMS.filter((n) => !own.has(n)).map(off)];
-
-  /** .gitignore'd paths in a clone stay in the container (isomorphic-git reads the clone's .gitignore files). */
-  const ignored = async (path: string, dir: boolean) => {
-    const m = /^\/repos\/([^/]+)\/(.+)$/.exec(path);
-    if (!m || !(await ops.exists(disk.fs, `/repos/${m[1]}/.git`))) return false;
-    return disk.git.isIgnored({ fs: disk.fs, dir: `/repos/${m[1]}`, filepath: dir ? `${m[2]}/` : m[2]! }).catch(() => false);
-  };
-  const real = (name: string) =>
-    defineCommand(name, async (argv: string[], raw: unknown) => {
-      const c = raw as NodeCtx;
-      let box;
-      try {
-        box = await realNode.box();
-      } catch (e) {
-        const why = `real Node couldn't start (${(e as Error)?.message ?? e}). Ask the user to reload the page. ${FALLBACK}`;
-        const fallback = own.get(name);
-        if (!fallback) return { stdout: "", stderr: `${name}: ${why}\n`, exitCode: 127 };
-        const r = await fallback.execute(argv, raw);
-        return { ...r, stderr: `${r.stderr}${name}: ${why} This ran on the shell's own ${name} instead.\n` };
-      }
-      realNodeCode ??= await import("./realnode.ts");
-      return realNodeCode.runInBox(box, shellFs as unknown as ShellFs, name, argv, {
-        cwd: followLinks(c.cwd, links), env: c.exportedEnv, stdin: c.stdin ? utf8(c.stdin) : undefined, signal: c.signal ?? ctx.signal, ignored,
-      });
-    }) as Cmd;
-  return [...base.filter((c) => !(NODE_PROGRAMS as readonly string[]).includes(c.name)), ...NODE_PROGRAMS.map(real)];
 }
 
 /** A page's readable text: no scripts, styles or hidden parts. Browser only (DOMParser). */
