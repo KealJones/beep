@@ -249,6 +249,8 @@ export interface ToolRun {
   isError: boolean;
   /** One line for the chat, like "$ ls /home". */
   label: string;
+  /** A shell command's exit code, when it wasn't 0. */
+  exitCode?: number;
 }
 
 export async function runTool(name: string, input: Record<string, unknown>, ctx: ToolContext): Promise<ToolRun> {
@@ -426,7 +428,7 @@ async function bash(command: string, ctx: ToolContext): Promise<ToolRun> {
   // What the hooks ran goes last, outside the command's own output, so a pipe or redirect can't swallow it.
   const ran = r.fired.length ? ` · ${r.fired.length} ${r.fired.length === 1 ? "hook" : "hooks"}${r.fired.some((f) => f.stopped) ? ", stopped" : ""}` : "";
   const output = withHooks(head, r.fired);
-  return { output, isError: false, label: `${r.exitCode ? `${label} (exit ${r.exitCode})` : label}${ran}` };
+  return { output, isError: false, label: `${r.exitCode ? `${label} (exit ${r.exitCode})` : label}${ran}`, ...(r.exitCode ? { exitCode: r.exitCode } : {}) };
 }
 
 /** A command's output with what its hooks ran after it. */
