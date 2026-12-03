@@ -34,10 +34,15 @@ export class SubagentModel implements ModelClient {
       throw new Pending(`waiting on ${key}`);
     }
     const text = readFileSync(answer, "utf8").trim();
+    // A subagent stopped by safeguards gives no answer at all, so the call is left out like an API outage, not scored wrong.
+    if (text === REFUSED) throw Object.assign(new Error(`${key}: the subagent was refused (safeguards)`), { outage: true });
     // Estimated, not billed: a subagent's real usage includes its own system prompt.
     return replyFrom(req, text, `toolu_${key.slice(-12)}`, { input: estimateTokens(prompt), output: estimateTokens(text) }, 0);
   }
 }
+
+/** What an answer file holds when the subagent standing in for the call was refused. */
+export const REFUSED = "<refused>";
 
 /**
  * A reply written as plain text into a ModelResponse: tool calls come back as

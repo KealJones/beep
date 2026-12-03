@@ -29,10 +29,39 @@ export const LOOK_BACK_MODEL = REVIEW_MODEL;
 export const LOOK_BACK_TOKENS = 1500;
 /** The assistant's turns are context for what the user took up, so each keeps only its start. */
 const ASSISTANT_CHARS = 600;
+/**
+ * A long session is read in stretches of about this many characters (as sent: assistant turns cut to ASSISTANT_CHARS),
+ * one call each, in order. One call over a whole BEAM session (~20K tokens) saved 3 or 4 notes and missed most stated
+ * preferences.
+ */
+export const LOOK_BACK_STRETCH_CHARS = 12_000;
+
+/** A stretch of a session's turns, [start, end] inclusive. */
+export type Stretch = { start: number; end: number };
+
+const sentLength = (t: Session["turns"][number]) => (t.role === "user" ? t.content.length : Math.min(t.content.length, ASSISTANT_CHARS));
+
+/** The session cut into stretches of about LOOK_BACK_STRETCH_CHARS, each ending on an assistant turn when it can. */
+export function lookBackStretches(session: Session, chars = LOOK_BACK_STRETCH_CHARS): Stretch[] {
+  const out: Stretch[] = [];
+  let start = 0;
+  let size = 0;
+  session.turns.forEach((t, i) => {
+    size += sentLength(t);
+    const last = i === session.turns.length - 1;
+    if (last || (size >= chars && t.role !== "user")) {
+      out.push({ start, end: i });
+      start = i + 1;
+      size = 0;
+    }
+  });
+  return out.filter((r) => session.turns.slice(r.start, r.end + 1).some((t) => t.role === "user"));
+}
 
 export const LOOK_BACK_SYSTEM =
   "You look back over one stretch of a chat between a user and an assistant, after it went quiet, and save what will help in later chats, with the remember tool. " +
   "Save what the user said or showed about how they like things done: preferences, the tools, methods or approaches they chose or want avoided, decisions they made, and anything they asked to be remembered. " +
+  "A preference counts even when it comes up in passing or inside a question (\"I prefer X, but is it the best approach?\"). " +
   "One remember call per thing, short, in the user's terms; a preference keeps its reason when they gave one. " +
   "A standing instruction for how the assistant should always act (\"remember to always start every sentence with 'righto'\", \"can you always run npm format before you build?\") goes to standing_rule instead, word for word, however it's worded. " +
   "Skip details of the task at hand that won't matter later, what the assistant suggested that the user didn't take up, and health, religion, politics or similar personal matters unless the user asked to have them remembered. " +
@@ -51,8 +80,9 @@ export function sessionsToLookBack(history: readonly Session[], done: (s: Sessio
 }
 
 /** The look-back's call for one session as a Messages API request body. */
-export function lookBackRequest(session: Session, known: readonly Note[]) {
+export function lookBackRequest(session: Session, known: readonly Note[], stretch: Stretch = { start: 0, end: session.turns.length - 1 }) {
   const chat = session.turns
+    .slice(stretch.start, stretch.end + 1)
     .map((t) => (t.role === "user" ? `user: ${t.content}` : `assistant: ${t.content.length > ASSISTANT_CHARS ? `${t.content.slice(0, ASSISTANT_CHARS)}…` : t.content}`))
     .join("\n\n");
   const saved = known.length ? known.map((n) => (n.cue === RULE_CUE ? `- rule: "${n.value}"` : `- ${n.topic}: ${n.value}`)).join("\n") : "(none)";
@@ -69,8 +99,13 @@ export function lookBackRequest(session: Session, known: readonly Note[]) {
  * The notes a look-back's reply saved, tied to the session's last user turn: remember calls as notes, standing_rule
  * calls as notes with RULE_CUE. A call missing its fields, or one that repeats what's saved, saves nothing.
  */
-export function lookBackNotes(content: readonly { type: string; name?: string; input?: unknown }[], session: Session, known: readonly Note[]): Note[] {
-  const turn = session.turns.findLastIndex((t) => t.role === "user");
+export function lookBackNotes(
+  content: readonly { type: string; name?: string; input?: unknown }[],
+  session: Session,
+  known: readonly Note[],
+  stretch: Stretch = { start: 0, end: session.turns.length - 1 },
+): Note[] {
+  const turn = session.turns.slice(0, stretch.end + 1).findLastIndex((t) => t.role === "user");
   const out: Note[] = [];
   for (const b of content) {
     if (b.type !== "tool_use" || typeof b.input !== "object" || !b.input) continue;

@@ -1,7 +1,7 @@
 // The look-back's pieces: which sessions are ready, the request it sends, and the notes it reads off the reply.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildPacket, lookBackNotes, lookBackRequest, PROFILES, RULE_CUE, sessionsToLookBack, type Session } from "../src/index.ts";
+import { buildPacket, lookBackNotes, lookBackRequest, lookBackStretches, PROFILES, RULE_CUE, sessionsToLookBack, type Session } from "../src/index.ts";
 
 const session = (id: string, at: string, user = "I prefer short editing bursts"): Session => ({
   id,
@@ -77,4 +77,17 @@ test("a look-back rule is pinned in every packet, like an \"always\" the words c
   assert.match(on.text, /Standing rules[\s\S]*npm format/);
   assert.deepEqual(on.rules, [rule.value]);
   assert.doesNotMatch(buildPacket({ history, message: "write me a haiku about rain", profile: PROFILES.claude, notes: [rule], mutedRules: [rule.value] }).text, /npm format/);
+});
+
+test("a long session is read in stretches that end on a reply, each tying its notes to its own last user turn", () => {
+  const turns = Array.from({ length: 8 }, (_, i) => ({ role: (i % 2 ? "assistant" : "user") as "user" | "assistant", content: `${"x".repeat(500)} ${i}` }));
+  const session: Session = { id: "s1", date: "2024-03-01", turns };
+  const stretches = lookBackStretches(session, 1000);
+  assert.deepEqual(stretches, [{ start: 0, end: 1 }, { start: 2, end: 3 }, { start: 4, end: 5 }, { start: 6, end: 7 }]);
+  assert.deepEqual(lookBackStretches(session), [{ start: 0, end: 7 }]);
+  const body = lookBackRequest(session, [], stretches[1]);
+  assert.match(body.messages[0]!.content, / 2\b/);
+  assert.doesNotMatch(body.messages[0]!.content, / 0\n/);
+  const [note] = lookBackNotes([{ type: "tool_use", name: "remember", input: { topic: "editing", value: "short bursts" } }], session, [], stretches[1]);
+  assert.equal(note?.from?.turn, 2);
 });

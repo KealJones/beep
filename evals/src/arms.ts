@@ -3,7 +3,7 @@
 // tools (core's lookups among them), so `compaction` stays the classic approach and `compaction-search` is the fair comparison.
 
 import type Anthropic from "@anthropic-ai/sdk";
-import { lookBackNotes, lookBackRequest, messagePrompt, NO_WEB_NOTE, SESSION_GAP, sessionsToLookBack, type Note, RECALL_HINT, runTurn, sessionTime, splitTopics, systemPrompt, topicSystem, turnLookups, estimateTokens, HISTORY_NOTICE, type Msg, type Profile, type Provider, type ReplyBlock, type Session, type ToolDef, type TurnLookups } from "@beep/core";
+import { lookBackNotes, lookBackRequest, lookBackStretches, messagePrompt, NO_WEB_NOTE, SESSION_GAP, sessionsToLookBack, type Note, RECALL_HINT, runTurn, sessionTime, splitTopics, systemPrompt, topicSystem, turnLookups, estimateTokens, HISTORY_NOTICE, type Msg, type Profile, type Provider, type ReplyBlock, type Session, type ToolDef, type TurnLookups } from "@beep/core";
 import { embedderFor } from "./embedder.ts";
 import type { Question } from "./longmemeval.ts";
 import { BilledError, costOf, type ModelClient, type ModelRequest, type ModelResponse } from "./model.ts";
@@ -186,11 +186,12 @@ export function lookBack(q: Question, cfg: ArmConfig): Promise<{ notes: Note[]; 
   const own: Call[] = [];
   const made = (async () => {
     const notes: Note[] = [];
-    for (const s of sessionsToLookBack(q.sessions, () => false, askedAt(q) ?? new Date(), SESSION_GAP)) {
-      const body = lookBackRequest(s, notes);
-      const res = await call(cfg, own, { model: body.model, system: body.system, messages: body.messages, tools: body.tools as Anthropic.Tool[], maxTokens: body.max_tokens, purpose: "look-back" });
-      notes.push(...lookBackNotes(res.toolCalls.map((c) => ({ type: "tool_use", name: c.name, input: c.input })), s, notes));
-    }
+    for (const s of sessionsToLookBack(q.sessions, () => false, askedAt(q) ?? new Date(), SESSION_GAP))
+      for (const r of lookBackStretches(s)) {
+        const body = lookBackRequest(s, notes, r);
+        const res = await call(cfg, own, { model: body.model, system: body.system, messages: body.messages, tools: body.tools as Anthropic.Tool[], maxTokens: body.max_tokens, purpose: "look-back" });
+        notes.push(...lookBackNotes(res.toolCalls.map((c) => ({ type: "tool_use", name: c.name, input: c.input })), s, notes, r));
+      }
     return { notes, calls: own };
   })();
   cfg.lookBacks?.set(key, made);
