@@ -15,7 +15,7 @@ import { contentWords, estimateTokens, type Stemmer } from "./text.ts";
 import { lookupSymbols, type SymbolIndex, type SymbolItem } from "./symbols.ts";
 import { aboutLine, pickAbout, type AboutLine } from "./about.ts";
 import { cosine, type Embed } from "./embed.ts";
-import { RULE_CUE } from "./lookback.ts";
+import { GIST_CUE, RULE_CUE } from "./lookback.ts";
 import { timeDigest, timeWindow } from "./when.ts";
 import { loopLines, maskTurns, rebuildLedger, turnLoops, updateLedger, type Ledger, type LoopsDue, type LoopState } from "./loops.ts";
 
@@ -261,7 +261,7 @@ export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(i
     if (found && profile.noteCoverage > 0) {
       const words = [...new Set(contentWords(resolution.query, profile.stemmer))];
       const total = words.reduce((a, w) => a + idf(w), 0);
-      const all = groupNotes(extractNotes(history, isRecent, notes.filter((n) => n.cue !== RULE_CUE)));
+      const all = groupNotes(extractNotes(history, isRecent, notes.filter((n) => n.cue !== RULE_CUE && n.cue !== GIST_CUE)));
       const byWords = all
         .map((g) => ({ g, hit: words.filter((w) => groupWords(g, profile.stemmer).has(w)) }))
         // One shared word is chance ("good morning!" fully covered by "morning walks in the park"), so it takes two.
@@ -386,6 +386,11 @@ export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(i
     }
   }
 
+  // The look-back's gists, one line per stretch of past chat, oldest first: the whole arc for "what did I bring up, in
+  // order" and "sum up my progress", which no single retrieved piece answers. Over the cap, evenly spaced lines stay.
+  const timeline = gateOpen && profile.timeline ? timelineLines(history, notes, Math.min(profile.timeline, budget - estimateTokens(`\n\n${TIMELINE}\n`))) : [];
+  if (timeline.length) budget -= estimateTokens(["", "", TIMELINE, ...timeline].join("\n"));
+
   // A message that names a time ("yesterday", "2 hours ago") and whose words matched nothing gets that stretch's digest.
   const window = gateOpen && input.now && !chosen.length && !pointed.length ? timeWindow(message, input.now) : undefined;
   const digest = window ? timeDigest(history, window, Math.min(budget, searchBudget(profile))) : [];
@@ -393,12 +398,12 @@ export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(i
   chosen.sort((a, b) => order(history, a.segment).localeCompare(order(history, b.segment)));
   pointed.sort((a, b) => order(history, a.segment).localeCompare(order(history, b.segment)));
   const body = chosen.map((c) => renderSegment(c.segment, registers, c.confidence, c.hit.matched, history));
-  const headLines = [...head, ...codeLines, ...(noteLines.length ? ["", NOTES, ...noteLines] : []), ...(about.length ? ["", ABOUT, ...about.map(aboutLine)] : []), ...digest];
+  const headLines = [...head, ...codeLines, ...(noteLines.length ? ["", NOTES, ...noteLines] : []), ...(about.length ? ["", ABOUT, ...about.map(aboutLine)] : []), ...(timeline.length ? ["", TIMELINE, ...timeline] : []), ...digest];
   const text = [
     ...headLines,
     ...(body.length ? ["", RETRIEVED, ...body] : []),
     ...(pointed.length ? ["", POINTERS, ...pointed.map((p) => p.line)] : []),
-    ...(gateOpen && profile.notFound && hasOlder && !body.length && !pointed.length && !noteLines.length && !codeLines.length && !about.length && !digest.length ? notFoundLine(message) : []),
+    ...(gateOpen && profile.notFound && hasOlder && !body.length && !pointed.length && !noteLines.length && !codeLines.length && !about.length && !timeline.length && !digest.length ? notFoundLine(message) : []),
   ].join("\n");
   const shown = ({ segment, hit, confidence }: Pick<(typeof chosen)[number], "segment" | "hit" | "confidence">): PacketSegment => ({
     sessionId: segment.sessionId,
@@ -732,6 +737,21 @@ const RETRIEVED = "Retrieved history, oldest first:";
 export const RECENT_ANSWERS = "Your latest answers, so you stay consistent:";
 const CODE = "Code the message names, from the workspace's symbol index (read the file before editing):";
 export const ABOUT = "What the user has said about themselves that bears on this message, by date (their words; newer can replace older):";
+export const TIMELINE = "What each stretch of your past chats with the user was about, oldest first (a gist, not their words):";
+
+/** The gists as dated lines in chat order, thinned evenly when they don't all fit in `tokens`. */
+export function timelineLines(history: readonly Session[], notes: readonly Note[], tokens: number): string[] {
+  const order = new Map(history.map((s, i) => [s.id, i]));
+  const lines = notes
+    .filter((n) => n.cue === GIST_CUE && order.has(n.from.sessionId))
+    .sort((a, b) => order.get(a.from.sessionId)! - order.get(b.from.sessionId)! || a.from.turn - b.from.turn)
+    .map((n) => `- ${n.date ?? "?"}: ${n.value}`);
+  if (tokens <= 0) return [];
+  let keep = lines;
+  for (let step = 2; keep.length > 1 && estimateTokens(keep.join("\n")) > tokens; step++) keep = lines.filter((_, i) => i % step === 0);
+  return estimateTokens(keep.join("\n")) <= tokens ? keep : [];
+}
+
 export const NOTES = "What the user told you they prefer, chose or asked you to remember, newest value first. These are their own choices: when one bears on the request, build your answer around it, ahead of general best practice:";
 // shortcut: a fixed cap; make it per profile once a reader run shows how many notes help.
 const MAX_NOTE_GROUPS = 3;

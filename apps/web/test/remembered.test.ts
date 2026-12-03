@@ -145,7 +145,7 @@ test("the look-back asks Haiku once, records the spend, and reads back what it s
   const saved = await lookBackSession(session, [], { apiKey: "k", fetch, spend, permissions: DEFAULT_PERMISSIONS });
   assert.deepEqual(saved?.map((n) => n.value), ["can you always run `npm format` before you build?"]);
   assert.equal(sent[0]!.model, "claude-haiku-5-5");
-  assert.deepEqual(sent[0]!.tools.map((t) => t.name), ["remember", "standing_rule"]);
+  assert.deepEqual(sent[0]!.tools.map((t) => t.name), ["remember", "standing_rule", "gist"]);
   assert.ok(spent[0]!.usd > 0);
   // Another provider (no Anthropic key behind it), or the hour's cap already spent: no call.
   assert.equal(await lookBackSession(session, [], { apiKey: "k", fetch, provider: { metered: false } as never }), undefined);

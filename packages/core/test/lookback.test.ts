@@ -1,7 +1,7 @@
 // The look-back's pieces: which sessions are ready, the request it sends, and the notes it reads off the reply.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildPacket, lookBackNotes, lookBackRequest, lookBackStretches, PROFILES, RULE_CUE, sessionsToLookBack, type Session } from "../src/index.ts";
+import { buildPacket, lookBackNotes, lookBackRequest, lookBackStretches, PROFILES, timelineLines, RULE_CUE, sessionsToLookBack, type Session } from "../src/index.ts";
 
 const session = (id: string, at: string, user = "I prefer short editing bursts"): Session => ({
   id,
@@ -52,7 +52,7 @@ test("the notes come from the reply's remember calls, tied to the session's last
 test("standing rules the word cues miss come back as rules, word for word, once", () => {
   const s = session("a", "2026-04-01T10:00:00Z", 'remember to always start every sentence with "righto". can you always run `npm format` before you build?');
   const body = lookBackRequest(s, []);
-  assert.deepEqual(body.tools.map((t) => t.name), ["remember", "standing_rule"]);
+  assert.deepEqual(body.tools.map((t) => t.name), ["remember", "standing_rule", "gist"]);
   assert.match(body.system, /righto/);
   const rules = [
     { type: "tool_use", name: "standing_rule", input: { rule: 'remember to always start every sentence with "righto"' } },
@@ -90,4 +90,18 @@ test("a long session is read in stretches that end on a reply, each tying its no
   assert.doesNotMatch(body.messages[0]!.content, / 0\n/);
   const [note] = lookBackNotes([{ type: "tool_use", name: "remember", input: { topic: "editing", value: "short bursts" } }], session, [], stretches[1]);
   assert.equal(note?.from?.turn, 2);
+});
+
+test("the look-back's gist comes back as one note per stretch, and the packet shows the gists as a timeline in chat order", () => {
+  const s1: Session = { id: "a", date: "2024-03-01", turns: [{ role: "user", content: "I met Michael at the festival and we swap script tips" }, { role: "assistant", content: "Nice." }] };
+  const s2: Session = { id: "b", date: "2024-04-01", turns: [{ role: "user", content: "Finished my first draft, confidence went from 4 to 7" }, { role: "assistant", content: "Great." }] };
+  const gist = (text: string) => [{ type: "tool_use", name: "gist", input: { gist: text } }, { type: "tool_use", name: "gist", input: { gist: "a second one" } }];
+  const notes = [...lookBackNotes(gist("finished the first draft; confidence 4 to 7"), s2, []), ...lookBackNotes(gist("met Michael; swapping script tips weekly"), s1, [])];
+  assert.equal(notes.length, 2);
+  assert.ok(!lookBackRequest(s2, notes).messages[0]!.content.includes("Michael"));
+  const packet = buildPacket({ history: [s1, s2], message: "can you walk me through the order I brought things up in?", profile: PROFILES.claude, notes });
+  const at = (t: string) => packet.text.indexOf(t);
+  assert.ok(at("What each stretch") >= 0 && at("met Michael") < at("finished the first draft"), packet.text);
+  assert.ok(!packet.text.includes("Notes on") && !packet.text.includes("What the user told you they prefer"));
+  assert.deepEqual(timelineLines([s1, s2], notes, 1), []);
 });
