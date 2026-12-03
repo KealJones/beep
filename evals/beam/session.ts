@@ -488,7 +488,8 @@ export async function main(argv: string[]): Promise<number> {
     console.error("--limit and --prefill-under take a positive whole number.");
     return 1;
   }
-  const data = values.data ?? join(ROOT, "evals/data/beam", `${values.split}.jsonl`);
+  // Absolute, since claude and the search server run from a temp folder.
+  const data = resolve(values.data ?? join(ROOT, "evals/data/beam", `${values.split}.jsonl`));
   if (!existsSync(data)) {
     console.error(`No BEAM data at ${data}. Run python3 evals/scripts/prep-beam.py ${values.split} first.`);
     return 1;
@@ -504,7 +505,7 @@ export async function main(argv: string[]): Promise<number> {
       judgeModel: values.judge === "none" ? undefined : values.judge,
       autocompact: values.autocompact,
       prefillUnder,
-      out: values.out ?? join(ROOT, "evals/runs", `beam-cc-${values.split}-${new Date().toISOString().replace(/[:.]/g, "-")}`),
+      out: resolve(values.out ?? join(ROOT, "evals/runs", `beam-cc-${values.split}-${new Date().toISOString().replace(/[:.]/g, "-")}`)),
       bin: values.bin,
       dryRun: values["dry-run"],
     });
