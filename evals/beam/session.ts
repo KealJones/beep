@@ -35,7 +35,7 @@ export const INGEST_OF: Record<CcArm, Ingest> = { "cc-autocompact": "autocompact
 /** The one system prompt every arm gets, at ingest and at questions. */
 export const SYSTEM = [
   "You are a helpful assistant in one long, ongoing conversation with the user.",
-  "Each earlier chat with the user is pasted in as a transcript with its date. When a message asks you to acknowledge a transcript, reply with one short sentence and nothing else.",
+  "Each earlier chat with the user is pasted in as a transcript with its date. When a message asks you to acknowledge a transcript, reply with one short sentence.",
   "Otherwise, answer the user's message, drawing on what you know from your earlier chats with them.",
 ].join("\n");
 
@@ -186,7 +186,9 @@ interface State {
 
 /** The argv every call of an ingest shares. */
 export function baseArgs(o: Pick<Options, "model" | "autocompact">, ingest: Ingest, systemFile: string, memDir?: string): string[] {
-  const args = ["-p", "--model", o.model, "--system-prompt-file", systemFile, "--strict-mcp-config", ...(o.autocompact ? ["--autocompact", o.autocompact] : [])];
+  // Auto memory's instructions live in Claude Code's own prompt, so that arm keeps it and gets ours added at the end.
+  const prompt = ingest === "automemory" ? "--append-system-prompt-file" : "--system-prompt-file";
+  const args = ["-p", "--model", o.model, prompt, systemFile, "--strict-mcp-config", ...(o.autocompact ? ["--autocompact", o.autocompact] : [])];
   if (ingest === "autocompact") return [...args, "--tools", ""];
   // Auto memory writes files, so it gets the file tools, with edits allowed only in its own memory folder.
   return [...args, "--tools", "Read,Write,Edit", "--permission-mode", "acceptEdits", "--add-dir", memDir!, "--settings", JSON.stringify({ autoMemoryDirectory: memDir, claudeMdExcludes: ["**/CLAUDE.md", "**/CLAUDE.local.md", "**/AGENTS.md"] })];
@@ -276,7 +278,8 @@ export async function runSessions(o: Options): Promise<number> {
         const save = () => writeFileSync(stateFile, JSON.stringify(state, null, 2));
         const base = baseArgs(o, ingest, systemFile, state.memDir);
         // Experimental: the first sessions written by hand, under the compaction threshold.
-        if (state.next === 0 && o.prefillUnder) {
+        // Not for auto memory: a chat written in by hand is one the model never got a turn to save notes from.
+        if (state.next === 0 && o.prefillUnder && ingest !== "automemory") {
           const n = prefillCount(sessions, o.prefillUnder);
           if (n) {
             writePrefill(sessionFile(state.cwd, state.sessionId), { cwd: state.cwd, sessionId: state.sessionId, version: version.split(" ")[0]!, model: o.model }, sessions.slice(0, n).map((s, i) => ({ user: ingestMessage(s, i, sessions.length), assistant: ACK })));
