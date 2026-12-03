@@ -28,7 +28,7 @@ export { NO_WEB_NOTE } from "@beep/core";
 export const providerNotes = (opts: Pick<TurnOptions, "provider">) => (opts.provider && !opts.provider.serverTools ? [NO_WEB_NOTE] : []);
 
 export const VOICE_NOTE =
-  "You're on a voice call: your reply is read aloud. Keep it short and spoken, with no lists, links, code or markdown. Their message was dictated by speech recognition, so words may be misheard (\"get\" for \"git\"): read it charitably and only ask if it's truly unclear. Words often misheard come with a hint, like `\"get hub\" (commonly mistranscribed; likely \"GitHub\")`: usually go with the likely word, but they may really have said what was heard.";
+  "You're on a voice call: your reply is read aloud. Keep it short and spoken, with no lists, links, code or markdown. Their message was dictated by speech recognition, so words may be misheard (\"get\" for \"git\"): read it charitably and answer what they meant without pointing out the word you reread, unless the other reading would change your answer. Only ask if it's truly unclear. Words often misheard come with a hint, like `\"get hub\" (commonly mistranscribed; likely \"GitHub\")`: usually go with the likely word, but they may really have said what was heard.";
 
 export const MODELS = ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"];
 
