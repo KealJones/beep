@@ -83,6 +83,8 @@ export async function runReaderTool(name: string, input: Record<string, unknown>
   if (STUBS[name]) return { output: notInEval(name), isError: true };
   // Loaded on the first shell call only, so recall and estimates don't load the web chat's shell.
   const { runTool } = await import("@beep/web/tools");
-  const run = await runTool(name, input, { history: [], profile: ctx.profile, disk: ctx.disk(), store: EMPTY_STORE, fetch: offline }).catch((e) => ({ output: String(e?.message ?? e), isError: true }));
+  // The shell's history command gets the question's own search and read, as the web chat's gets the chat's.
+  const { search, read } = ctx.lookups();
+  const run = await runTool(name, input, { history: [], search, read, profile: ctx.profile, disk: ctx.disk(), store: EMPTY_STORE, fetch: offline }).catch((e) => ({ output: String(e?.message ?? e), isError: true }));
   return { output: run.output, isError: run.isError };
 }

@@ -84,6 +84,8 @@ test("the reader's tools: search_history searches, the shell runs on an empty di
   assert.match((await run("bash", { command: "echo '2*21' | bc" })).output, /^42/);
   assert.match((await run("bash", { command: "wiki dogs" })).output, /isn't available in this eval/);
   assert.match((await run("bash", { command: "gh pr list" })).output, /sign in to GitHub/);
+  // The shell's history command reads the question's own history, not an empty one.
+  assert.match((await run("bash", { command: "history dog" })).output, /^searched dog/);
   // Every tool the web chat offers, by name and in order (the web ones as stand-ins).
   assert.deepEqual(READER_TOOLS.map((t) => t.name), toolDefs("").map((t) => t.name));
 });

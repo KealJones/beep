@@ -325,10 +325,11 @@ test("history: search_history in the shell, the same text, the whole range into 
   resetShell();
   const { ctx: c, run } = ctx();
   // Same text as the tool for a search and for a small read.
-  assert.equal((await run('history Biscuit vacuum')).output, (await runTool("search_history", { query: "Biscuit vacuum" }, c)).output);
+  // The shell ends output with a newline; the tool doesn't.
+  assert.equal((await run('history Biscuit vacuum')).output.trimEnd(), (await runTool("search_history", { query: "Biscuit vacuum" }, c)).output);
   const id = /\[([^\]]+)\]: My dog/.exec((await runTool("search_history", { query: "Biscuit" }, c)).output)![1]!;
-  assert.equal((await run(`history --around ${id}`)).output, (await runTool("search_history", { around: id }, c)).output);
-  assert.equal((await run(`history --from=${id}`)).output, (await runTool("search_history", { from: id }, c)).output);
+  assert.equal((await run(`history --around ${id}`)).output.trimEnd(), (await runTool("search_history", { around: id }, c)).output);
+  assert.equal((await run(`history --from=${id}`)).output.trimEnd(), (await runTool("search_history", { from: id }, c)).output);
   // A big chat: straight back it's cut to the tool's size, into a file it's all there.
   const word = "lorem ipsum dolor sit amet ".repeat(80);
   c.history.push({ id: "2026/11/21 (Sat)", date: "2026/11/21 (Sat)", turns: Array.from({ length: 120 }, (_, i) => ({ role: i % 2 ? "assistant" : "user", content: `turn ${i} ${i === 119 ? "pineapple " : ""}${word}` }) as const) });
