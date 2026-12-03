@@ -139,3 +139,22 @@ test("a tool call in Claude's own <invoke> format runs as a call, the first one 
   assert.deepEqual(r.toolCalls, [{ id: "id", name: "search_history", input: { query: "Carla", limit: 5 } }]);
   assert.equal(r.text, "");
 });
+
+test("the result is found when a build prints another object or text on the same line, or the object over several lines", () => {
+  const result = { type: "result", subtype: "success", is_error: false, result: "hi {not json} \"quoted\"", usage: { input_tokens: 5, output_tokens: 1 } };
+  for (const out of [
+    `{"type":"notice","text":"update available {soon}"}${JSON.stringify(result)}\n`,
+    `starting… ${JSON.stringify(result)} done`,
+    JSON.stringify(result, null, 2),
+    `${JSON.stringify({ type: "system" })}\n${JSON.stringify(result)}\n`,
+  ])
+    assert.equal(parseResult(out).text, result.result);
+});
+
+test("several <tool_call> lines in one reply come back as several calls; a broken one is skipped", async () => {
+  const { replyFrom } = await import("../src/subagent.ts");
+  const req = { model: "m", system: "s", messages: [], tools: [{ name: "remember", input_schema: { type: "object" } }], maxTokens: 10, purpose: "look-back" } as never;
+  const text = '<tool_call>{"name": "remember", "input": {"topic": "editing", "value": "AI tools first, manual last"}}</tool_call>\n<tool_call>{"name": "remember", "input": {"topic": "sessions", "value": "30-minute bursts"}}</tool_call>\n<tool_call>{"name": oops}</tool_call>';
+  const r = replyFrom(req, text, "toolu_x", { input: 1, output: 1 }, 0);
+  assert.deepEqual(r.toolCalls.map((c) => [c.id, c.input.topic]), [["toolu_x", "editing"], ["toolu_x_1", "sessions"]]);
+});

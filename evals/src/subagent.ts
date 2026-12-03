@@ -40,15 +40,26 @@ export class SubagentModel implements ModelClient {
 }
 
 /**
- * A reply written as plain text into a ModelResponse: a tool call comes back as one
- * <tool_call>{"name": ..., "input": {...}}</tool_call> line, the way render asks; anything else is the answer.
+ * A reply written as plain text into a ModelResponse: tool calls come back as
+ * <tool_call>{"name": ..., "input": {...}}</tool_call> lines, the way render asks, every one of them (the API backend
+ * returns parallel calls too; the look-back saves several notes in one reply); anything else is the answer.
  */
 export function replyFrom(req: ModelRequest, text: string, id: string, usage: ModelResponse["usage"], latencyMs: number): ModelResponse {
-  const call = canCall(req) ? /<tool_call>\s*(\{[\s\S]*\})\s*<\/tool_call>/.exec(text) : null;
-  const parsed = call ? (JSON.parse(call[1]!) as { name: string; input: Record<string, unknown> }) : canCall(req) ? invokeOf(text) : undefined;
-  if (parsed) {
-    const { name, input } = parsed;
-    return { text: "", toolCalls: [{ id, name, input }], content: [{ type: "tool_use", id, name, input }], usage, latencyMs };
+  const calls = canCall(req)
+    ? [...text.matchAll(/<tool_call>\s*(\{[\s\S]*?\})\s*<\/tool_call>/g)].flatMap((m) => {
+        try {
+          const c = JSON.parse(m[1]!) as { name?: unknown; input?: unknown };
+          return typeof c.name === "string" ? [{ name: c.name, input: (c.input ?? {}) as Record<string, unknown> }] : [];
+        } catch {
+          return [];
+        }
+      })
+    : [];
+  const invoked = canCall(req) && !calls.length ? invokeOf(text) : undefined;
+  if (invoked) calls.push(invoked);
+  if (calls.length) {
+    const toolCalls = calls.map((c, i) => ({ id: i ? `${id}_${i}` : id, ...c }));
+    return { text: "", toolCalls, content: toolCalls.map((c) => ({ type: "tool_use" as const, ...c })), usage, latencyMs };
   }
   return { text, toolCalls: [], content: [{ type: "text", text }], usage, latencyMs };
 }

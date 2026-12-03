@@ -66,17 +66,35 @@ const LOGIN = /authenticat|not logged in|log ?in|\/login|credential|invalid api 
 const LIMIT = /usage limit|rate limit|limit reached|overloaded|quota/i;
 
 /** Reads `claude -p` output: one JSON result (--output-format json) or JSON lines ending in one (stream-json). */
-export function parseResult(stdout: string): ClaudeResult {
-  const lines = stdout.trim().split("\n").filter((l) => l.trim().startsWith("{"));
-  const events = lines.flatMap((l) => {
-    try {
-      return [JSON.parse(l) as Record<string, unknown>];
-    } catch {
-      return [];
+/**
+ * Every top-level JSON object in the output, wherever it sits: one per line (stream-json), one over several lines
+ * (json), or several on one line with other text around them (some builds print a notice object before the result).
+ */
+function jsonObjects(text: string): Record<string, unknown>[] {
+  const out: Record<string, unknown>[] = [];
+  let depth = 0, start = -1, inString = false, escaped = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (c === "\\") escaped = true;
+      else if (c === '"') inString = false;
+    } else if (c === '"' && depth > 0) inString = true;
+    else if (c === "{") {
+      if (depth++ === 0) start = i;
+    } else if (c === "}" && depth > 0 && --depth === 0) {
+      try {
+        out.push(JSON.parse(text.slice(start, i + 1)));
+      } catch {
+        // Not JSON after all (braces in plain text): skip it.
+      }
     }
-  });
-  // --output-format json can print one object over several lines.
-  if (!events.length && stdout.trim().startsWith("{")) events.push(JSON.parse(stdout));
+  }
+  return out;
+}
+
+export function parseResult(stdout: string): ClaudeResult {
+  const events = jsonObjects(stdout);
   const r = events.findLast((e) => e.type === "result");
   if (!r) throw new Error(`claude printed no result: ${stdout.slice(0, 200)}`);
   const models = (r.modelUsage ?? {}) as Record<string, ModelUsage>;
