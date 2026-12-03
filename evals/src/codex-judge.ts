@@ -16,8 +16,8 @@ import { BEAM_SEED, beamQuestions, loadBeamFile } from "./beam.ts";
 import { BEAM_JUDGE } from "./judge.ts";
 import type { Question } from "./longmemeval.ts";
 
-/** GPT-6.1 Terra, the fast, efficient model Codex offers on ChatGPT plans. GPT-6 Luna, 4.1 mini's named replacement, isn't offered to ChatGPT sign-ins. */
-export const DEFAULT_CODEX_MODEL = "gpt-6.1-terra";
+/** GPT-6 Luna, OpenAI's named replacement for GPT-4.1 mini; `gpt-6-luna` is its ID in Codex's model list. */
+export const DEFAULT_CODEX_MODEL = "gpt-6-luna";
 
 export class CodexFatal extends Error {
   name = "CodexFatal";

@@ -23,7 +23,7 @@ say({ type: "thread.started", thread_id: "0199a213-81c0-7800-8aa1-bbab2a035a53" 
 say({ type: "turn.started" });
 if (mode === "nomodel") {
   // What Codex printed for a model a ChatGPT sign-in can't use, with the MCP worker's unrelated AuthRequired on stderr.
-  say({ type: "error", status: 400, error: { type: "invalid_request_error", message: "The 'gpt-6.1-terra' model is not supported when using Codex with a ChatGPT account.", code: "model_not_found" } });
+  say({ type: "error", status: 400, error: { type: "invalid_request_error", message: "The 'gpt-6-luna' model is not supported when using Codex with a ChatGPT account.", code: "model_not_found" } });
   process.stderr.write("ERROR rmcp::transport::worker: worker quit with fatal: Transport channel closed, when AuthRequired(AuthRequiredError)\n");
   process.exit(1);
 }
