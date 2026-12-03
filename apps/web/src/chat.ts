@@ -1,7 +1,7 @@
 // One chat turn: build the packet from history, send it to the model, and add both turns to history.
 // No DOM here, so the test can run it in Node with a fake fetch.
 
-import { anthropicProvider, dayLabel as coreDayLabel, estimateTokens, hooksIn, messagePrompt, newTurn, NO_WEB_NOTE, orderLog, parseHook, PROFILES, REMEMBER_TOOL, REVIEW_MODEL, reviewNote, reviewRequest, REVISE_NOTE, ruleSources, runTurn, sessionsOf, splitTopics, systemPrompt, type CallGist, type CostCall, type Embed, type Hook, type Jobs, type Ledger, type LogTurn, type Msg, type Note, type Profile, type Provider, type ReplyBlock, type Session, type Task, type TopicMark, type TopicSettings, type TurnError, type Welcome, type WelcomeOptions } from "@beep/core";
+import { anthropicProvider, dayLabel as coreDayLabel, estimateTokens, hooksIn, messagePrompt, newTurn, NO_WEB_NOTE, orderLog, parseHook, PROFILES, REMEMBER_TOOL, REVIEW_MODEL, reviewNote, reviewRequest, REVISE_NOTE, ruleSources, runTurn, sessionsOf, splitTopics, systemPrompt, type CallGist, type CostCall, type Embed, type Hook, type Jobs, type Ledger, type LogTurn, type OfferCall, type Msg, type Note, type Profile, type Provider, type ReplyBlock, type Session, type Task, type TopicMark, type TopicSettings, type TurnError, type Welcome, type WelcomeOptions } from "@beep/core";
 import { bashRule, costOf, usageOf, decide, DEFAULT_PERMISSIONS, githubRule, offeredTools, siteOf, spentLastHour, type Permissions, type Spend, type Usage } from "./permissions.ts";
 import { fileIndex, filesLabel, gapList, runTool, saveOutput, toolDefs, type ToolContext, type ToolRun } from "./tools.ts";
 import * as Telemetry from "./telemetry.ts";
@@ -234,7 +234,7 @@ async function turnOnce(log: LogTurn[], message: string, opts: TurnOptions): Pro
   // The reviewer's revision pass (#23) starts from the turn's first context, prefetched calls included.
   const first = [...messages, ...prompt.prefetch];
   const run = await reviewTurn(await runModel(prompt.system, messages, opts, toolCtx, true, { prefetch: prompt.prefetch, request: message }), { rules: packet.rules, message, system: prompt.system, messages: first, opts, toolCtx });
-  const { steps, calls, log: gists, task } = run;
+  const { steps, calls, log: gists, task, offers } = run;
   // The hidden topics line comes off before the reply is shown, saved, synced or read aloud; its names go on the user turn.
   const { reply: answer, topics: named } = splitTopics(run.answer);
   // What stood in for the history: the packet and the turns sent raw (the cost meter takes these out for a classic chat).
@@ -244,6 +244,8 @@ async function turnOnce(log: LogTurn[], message: string, opts: TurnOptions): Pro
   const sent = newTurn("user", message + attachedNote(opts.attachments), now);
   if (named) sent.topics = named;
   const reply = newTurn("assistant", answer, opts.now ?? new Date(), sent.id);
+  // The offers ledger reads the model's offers calls off the reply (core's loops.ts).
+  if (offers.length) reply.offers = offers;
   log.splice(0, log.length, ...orderLog([...log, sent, reply]));
   desk?.done();
   return { answer, packet: block, prefetch: prefetchSteps(prefetched), packetTokens: tokens, rawTurns: packet.recentTurns.length, message: sent, reply, steps, calls, context, log: gists, ...(task ? { task } : {}), ...(welcome ? { welcome } : {}) };
@@ -390,13 +392,13 @@ export async function runModel(
       // of it; its runs between calls are split by blank lines, and only earlier replies' text gets bubbles (#25).
       const answer = lastRuns.join("") === out.answer ? lastRuns.map((r) => r.trim()).filter(Boolean).join("\n\n") : out.answer;
       for (const s of steps.slice(lastFrom)) delete s.text;
-      return { answer, steps, calls: billed, log: out.log, ...(out.task ? { task: out.task } : {}), finished: true, approved };
+      return { answer, steps, calls: billed, log: out.log, ...(out.task ? { task: out.task } : {}), finished: true, approved, offers: out.offers };
     }
     if (!steps.length) throw new Error("No text in the answer.");
     const ran = steps.map((s) => s.label ?? s.tool).join("; ");
     // What it said along the way stays in the saved answer, so the next message can pick it back up (replyText hides
     // the repeat on screen).
-    return { answer: [...out.said, `(Stopped before finishing without a final reply. Tools it ran: ${ran}.)`].join("\n\n"), steps, calls: billed, log: out.log, finished: false, approved };
+    return { answer: [...out.said, `(Stopped before finishing without a final reply. Tools it ran: ${ran}.)`].join("\n\n"), steps, calls: billed, log: out.log, finished: false, approved, offers: out.offers };
   } catch (err) {
     // Once tools have run, the turn is kept with a note of where it stopped, so the next message can pick it back up.
     if (opts.signal?.aborted || !steps.length) throw err;
@@ -404,7 +406,7 @@ export async function runModel(
     const stopped = err instanceof Error ? err.message : String(err);
     const ran = steps.map((s) => s.label ?? s.tool).join("; ");
     const note = `(Stopped before finishing: ${stopped}. Tools it ran: ${ran}.)`;
-    return { answer: [...(turn?.said ?? []), note].join("\n\n"), steps, calls: billed, log: turn?.log ?? [], finished: false, approved };
+    return { answer: [...(turn?.said ?? []), note].join("\n\n"), steps, calls: billed, log: turn?.log ?? [], finished: false, approved, offers: [] };
   }
 }
 
@@ -420,6 +422,8 @@ export interface ModelRun {
   finished: boolean;
   /** What the user OK'd during the run (web_search and sites). */
   approved: Set<string>;
+  /** The model's offers calls (core's runTurn), for the reply turn. */
+  offers: OfferCall[];
 }
 
 /** The only tools a revision pass gets: lookups, so a note that came from a page the draft quoted can't run a command or fetch. */

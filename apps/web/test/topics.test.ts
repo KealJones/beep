@@ -96,6 +96,10 @@ test("a thread's status page: its status, the last exchange, its open offers, an
     chat(20, ["start the sidebar", "Sketched it. Want me to add a search box too?", ["beep / sidebar: layout sketched"]], ["what's for dinner", "Tacos. Want me to find a recipe?", ["life / dinner"]]),
     chat(21, ["ship the sidebar PR", "Opened PR #28. Should I ping for review once CI is green?", ["beep / sidebar: PR #28 open, CI running"]]),
   ];
+  // The model's offers calls on those replies (the dinner one is in another thread).
+  history[0]!.turns[1]!.offers = [{ make: ["Add a search box too"] }];
+  history[0]!.turns[3]!.offers = [{ make: ["Find a taco recipe"] }];
+  history[1]!.turns[1]!.offers = [{ make: ["Ping for review once CI is green"] }];
   const tree = topicTree(history, { now: new Date(2026, 10, 21).getTime() });
   const area = tree.areas.find((a) => a.name === "beep")!;
   const page = threadPage(area, area.threads[0]!, history, new Date(2026, 10, 21, 12));
@@ -104,8 +108,8 @@ test("a thread's status page: its status, the last exchange, its open offers, an
     status: "PR #28 open, CI running",
     leftOff: { key: `${history[1]!.id}#0`, day: "Today", you: "ship the sidebar PR", reply: "Opened PR #28. Should I ping for review once CI is green?" },
     unsettled: [
-      { key: `${history[0]!.id}#1`, text: "Want me to add a search box too?" },
-      { key: `${history[1]!.id}#1`, text: "Should I ping for review once CI is green?" },
+      { key: `${history[0]!.id}#1`, text: "Add a search box too" },
+      { key: `${history[1]!.id}#1`, text: "Ping for review once CI is green" },
     ],
     timeline: [
       { key: `${history[1]!.id}#0`, day: "Today", text: "PR #28 open, CI running" },

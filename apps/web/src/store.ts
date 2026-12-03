@@ -2,7 +2,7 @@
 // format"). The log lives in IndexedDB, which has room for a long chat; localStorage caps out around 5 MB.
 // No DOM, so it tests in Node.
 
-import { isDayId, isTurnId, legacyTurn, marksToTaps, mergeTurns, migrateDays, orderLog, rebuildLedger, tapsOf, type Ledger, type LogTurn, type LoopMarks } from "@beep/core";
+import { isDayId, isTurnId, legacyOf, legacyTurn, marksToTaps, mergeTurns, migrateDays, orderLog, rebuildLedger, tapsOf, updateLedger, type Ledger, type LogTurn, type LoopMarks } from "@beep/core";
 
 type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 type OldTurn = { role: "user" | "assistant"; content: string; topics?: string[]; date?: string };
@@ -145,9 +145,10 @@ export const LOOP_MARKS_KEY = "beep:loop-marks";
 /** The ledger's file in the GitHub repo. */
 export const OFFERS_FILE = "offers.json";
 
+/** A ledger, this version's or one from before the offers tool (core's updateLedger moves that one up). */
 export const isLedger = (v: unknown): v is Ledger => {
-  const l = v as Ledger;
-  return !!l && l.version === 1 && Array.isArray(l.offers) && !!l.walk && Array.isArray(l.walk.tables);
+  const l = v as { version?: unknown; offers?: unknown; walk?: unknown };
+  return !!l && (l.version === 1 || l.version === 2) && Array.isArray(l.offers) && !!l.walk;
 };
 
 /**
@@ -180,14 +181,18 @@ export async function openOffers(db: { load(): Promise<unknown>; save(ledger: Le
   return { ledger, ready: true };
 }
 
-/** Another device's ledger merged in: every tap from both, replayed on a rebuild from this log. */
+/** Another device's ledger merged in: every tap from both, replayed on a rebuild from this log, with both sides' older offers. */
 export function mergeOffers(local: Ledger, remote: unknown, log: readonly LogTurn[]): Ledger {
   if (!isLedger(remote)) return local;
+  updateLedger(local, log);
+  updateLedger(remote, log);
   const seen = new Set<string>();
   const taps = [...tapsOf(local), ...tapsOf(remote)].filter((t) => {
     const k = `${t.id}|${t.status}|${t.at}|${t.after}`;
     return !seen.has(k) && seen.add(k);
   });
   // Nothing new from there: this one stands (turns a pull brought in are read on the next update).
-  return taps.length === tapsOf(local).length ? local : rebuildLedger(log, taps);
+  const legacy = legacyOf(local);
+  for (const o of legacyOf(remote)) if (!legacy.some((x) => x.id === o.id)) legacy.push(o);
+  return taps.length === tapsOf(local).length ? local : rebuildLedger(log, taps, legacy);
 }

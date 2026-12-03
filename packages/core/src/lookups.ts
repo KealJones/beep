@@ -25,7 +25,7 @@ export const REGISTERS_TOOL = {
 export const RESOLVE_TOOL = {
   name: "resolve_reference",
   description:
-    'See how a follow-up like "go", "do all that", "it" or "the second one" reads in this chat: what it points at and why, or that it\'s unclear. Defaults to the user\'s current message.',
+    'See how a follow-up like "it", "double that" or "the second one" reads in this chat: what it points at and why, or that it\'s unclear. Defaults to the user\'s current message.',
   input_schema: {
     type: "object" as const,
     properties: { message: { type: "string", description: "The words to resolve; leave out for the current message" } },
@@ -40,12 +40,12 @@ export const CORRECTIONS = 5;
 
 const HEADINGS: Record<RegisterKind, string> = {
   rules: "Standing rules from the user, word for word:",
-  offers: `Open offers and questions from your latest reply that made any still open, from any day ("go" and "do all that" take these up):`,
+  offers: `Open offers from your latest reply that has any, with IDs (whether a message takes them up is yours to judge; mark them with the offers tool):`,
   results: "Numbers in your recent replies, newest last ('it' in a calculation reads the last headline):",
   corrections: "Answers the user rejected, and facts they updated, newest first:",
   answers: RECENT_ANSWERS,
 };
-const EARLIER_HEADING = `Still open from earlier replies, newest first ("go" and "do all that" don't take these up; ask before acting on one):`;
+const EARLIER_HEADING = `Other open offers, newest first:`;
 export const REGISTERS_CUT = "(The rest was left out to fit. Ask for one kind at a time.)";
 
 /**
@@ -61,7 +61,7 @@ export function readRegisters(view: TurnView, history: Session[], budget: number
   const place = new Map(history.map((s, i) => [s.id, i]));
   const newestFirst = (a: TurnRef, b: TurnRef) => (place.get(b.sessionId) ?? 0) - (place.get(a.sessionId) ?? 0) || b.turn - a.turn;
   const capped = (lines: string[], cap: number) => (lines.length > cap ? [...lines.slice(0, cap), `- ${lines.length - cap} older not shown`] : lines);
-  const offer = (l: LoopState) => `- "${l.text}" (${label(history, l.from)}${l.unheard ? ", talked over, never heard" : ""}${bound.includes(l) ? ", newest reply" : ""})`;
+  const offer = (l: LoopState) => `- [${l.key}] "${l.text}" (${label(history, l.from)}${l.note ? `, partly done: ${l.note}` : ""})`;
 
   const sections: Record<RegisterKind, () => string[][]> = {
     rules: () => [registers.rules.map((r) => ruleLine(history, r))],
@@ -113,7 +113,7 @@ export function readRegisters(view: TurnView, history: Session[], budget: number
 export function resolveReference(view: TurnView, message: string): string {
   const resolution = resolveIn(view, message);
   const line = resolutionLine(resolution);
-  if (!line) return `Nothing to resolve: "${clip(message, 160)}" doesn't lean on an offer, an earlier number or a list.`;
+  if (!line) return `Nothing to resolve: "${clip(message, 160)}" doesn't lean on an earlier number or a list.`;
   return resolution.query === message ? line : `${line}\nSearch query: "${clip(resolution.query, 300)}"`;
 }
 

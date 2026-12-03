@@ -2,6 +2,7 @@
 // Sessions, day headers and everything else are derived from it.
 
 import type { Session } from "./chat.ts";
+import type { OfferCall } from "./loops.ts";
 
 /** One message in the log. Only `content` of a turn is ever shown to a model; the rest is bookkeeping. */
 export interface LogTurn {
@@ -19,6 +20,8 @@ export interface LogTurn {
   topics?: string[];
   /** Said in a voice call (dictated, or read aloud for a reply). Absent means typed. Set when the turn is written. */
   voice?: boolean;
+  /** On a reply: the offers tool calls its model made, as made (loops.ts reads them into the offers ledger). Set when the turn is written. */
+  offers?: OfferCall[];
 }
 
 /** A turn as saved before the log: role and content, and on a user turn the topics its reply named. */
@@ -175,7 +178,7 @@ export function sessionsOf(log: readonly LogTurn[], gap = SESSION_GAP): Session[
   for (const t of log) {
     const starts = !prev || (!t.re && Date.parse(t.at) - Date.parse(prev.at) >= gap);
     if (starts) out.push({ id: t.id, date: oldDay(t) ?? timeLabel(new Date(t.at)), turns: [] });
-    out.at(-1)!.turns.push({ role: t.role, content: t.content, id: t.id, at: t.at, ...(t.topics ? { topics: t.topics } : {}) });
+    out.at(-1)!.turns.push({ role: t.role, content: t.content, id: t.id, at: t.at, ...(t.topics ? { topics: t.topics } : {}), ...(t.offers ? { offers: t.offers } : {}) });
     prev = t;
   }
   return out;

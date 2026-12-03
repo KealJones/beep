@@ -5,7 +5,7 @@
 // "Wrap up" writes a short record of what was decided and done, which shows in the main chat and joins its packets.
 // Threads never wrapped up are listed in every main-chat packet as loose ends.
 
-import { legacyDay, messagePrompt, newTurn, ruleSources, sessionsOf, splitTopics, systemPrompt, type LogTurn, type Session } from "@beep/core";
+import { legacyDay, messagePrompt, OFFERS_TOOL, newTurn, ruleSources, sessionsOf, splitTopics, systemPrompt, type LogTurn, type Session } from "@beep/core";
 import { ATTACHED, attachedNote, dayLabel, PROFILE, providerNotes, reviewTurn, runModel, trimSteps, turnProfile, turnTools, withAttachments, type TurnOptions, type Step } from "./chat.ts";
 import { fileIndex, type ToolContext } from "./tools.ts";
 
@@ -109,7 +109,9 @@ export async function sendThreadTurn(thread: Thread, log: readonly LogTurn[], ot
   messages.push(...prompt.prefetch);
   const toolCtx: ToolContext = { history: searchable, profile, store: opts.store, disk: opts.disk, fetch: opts.fetch, embed: opts.embed, notes: opts.notes, search, read, registers, resolve, said: ruleSources(thread.turns, message), jobs: desk };
   const first = [...messages];
-  const run = await reviewTurn(await runModel(prompt.system, messages, opts, toolCtx), { rules: packet.rules, message, system: prompt.system, messages: first, opts, toolCtx });
+  // No offers tool: a side thread stays out of the main chat's offers ledger.
+  const tools = turnTools(opts).map((d) => d.name).filter((n) => n !== OFFERS_TOOL.name);
+  const run = await reviewTurn(await runModel(prompt.system, messages, opts, toolCtx, tools), { rules: packet.rules, message, system: prompt.system, messages: first, opts, toolCtx });
   const { steps } = run;
   const { reply: answer, topics: named } = splitTopics(run.answer);
   if (!thread.title) thread.title = clip(message.replace(/\s+/g, " "), 60);

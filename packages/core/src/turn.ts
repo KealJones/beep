@@ -8,6 +8,7 @@ import type { Profile } from "./profiles.ts";
 import { ContextFullError, type ModelReply, type ReplyBlock } from "./providers.ts";
 import { estimateTokens } from "./text.ts";
 import { splitTopics } from "./topics.ts";
+import { OFFERS_TOOL, readOffersCall, type OfferCall } from "./loops.ts";
 
 /** Fresh contexts a turn may start for room (its own or the model's checkpoints) before it asks whether to go on. */
 export const MAX_CHAINS = 4;
@@ -283,6 +284,8 @@ export interface TurnOutcome {
   toolCalls: number;
   /** Fresh contexts started for room. */
   chains: number;
+  /** The turn's offers calls, in order (loops.ts): save them on the reply turn, where the offers ledger reads them. */
+  offers: OfferCall[];
 }
 
 /** An error out of runTurn carries what the turn got done, so a front end can keep it. */
@@ -307,6 +310,7 @@ class Turn {
   log: CallGist[] = [];
   toolCalls = 0;
   chains = 0;
+  offers: OfferCall[] = [];
   /** The model's own latest checkpoint summary, and where the log stood then: it replaces the gists before it. */
   summary = "";
   logMark = 0;
@@ -347,7 +351,7 @@ class Turn {
   }
 
   private finish(answer: string, task?: Task): TurnOutcome {
-    return { answer, said: this.said, log: this.log, task, toolCalls: this.toolCalls, chains: this.chains };
+    return { answer, said: this.said, log: this.log, task, toolCalls: this.toolCalls, chains: this.chains, offers: this.offers };
   }
 
   /** Out of fresh contexts: stop and ask whether to go on. The log goes with the turn, so "continue" picks up from it. */
@@ -544,6 +548,12 @@ class Turn {
       if (shown) this.said.push(shown);
       if (reply.stop_reason === "pause_turn") continue;
       const calls = content.filter((b) => b.type === "tool_use");
+      // Offers calls are recorded here, never run: the reply turn keeps them for the offers ledger (loops.ts).
+      const offered = tools.some((t) => t.name === OFFERS_TOOL.name);
+      const recorded = new Map(calls.flatMap((b) => (offered && b.name === OFFERS_TOOL.name && !b.error ? [[b, readOffersCall(b.input)] as const] : [])));
+      for (const call of recorded.values()) if (call) (this.offers.push(call), this.i.onEvent?.({ tool: OFFERS_TOOL.name, label: offersLabel(call), output: OFFERS_RECORDED }));
+      // Text and only usable offers calls: the reply is done, with no round just to hand back "recorded".
+      if (shown && calls.length && calls.every((b) => recorded.get(b))) return { kind: "answer", text };
       if (reply.stop_reason !== "tool_use" || !calls.length || !canCall) {
         // A reply sometimes ends with no text, most often right after tool results: once more with tools off and the
         // last-round note, so it has to say something.
@@ -580,7 +590,8 @@ class Turn {
         if (refused) {
           out = { output: refused, isError: true };
           this.i.onEvent?.({ tool: b.name ?? "", label: callText(b.name ?? "", input), output: refused, isError: true, call: { id: b.id ?? "", name: b.name ?? "", input } });
-        } else if (b.name === "recent_calls") out = { output: recentCallsText(this.i.lastCalls ?? [], this.p) };
+        } else if (recorded.has(b)) out = recorded.get(b) ? { output: OFFERS_RECORDED } : { output: "Nothing recorded: give make, a list of offers, or mark, a list of { id, status }.", isError: true };
+        else if (b.name === "recent_calls") out = { output: recentCallsText(this.i.lastCalls ?? [], this.p) };
         else if (b.name === "plan") out = { output: steps0(b) ? `The plan has been revised ${MAX_REVISIONS} times; it stands. Work on the current step.` : "Give the steps as a list of short lines.", isError: true };
         else if (b.name === "done") out = { output: "done only ends a step of a plan. Call it again with the step's result.", isError: true };
         else {
@@ -590,7 +601,8 @@ class Turn {
           this.toolCalls++;
         }
         const fit = await fitOutput(out.output, this.p, this.i.save);
-        if (!["recent_calls", "plan", "done"].includes(b.name ?? "")) this.log.push({ call: callText(b.name ?? "", input), gist: gistOf(out.output, { isError: out.isError, saved: fit.saved }) });
+        if (recorded.has(b)) ran = true; // A round of only offers calls still counts toward the cap.
+        if (!["recent_calls", "plan", "done", OFFERS_TOOL.name].includes(b.name ?? "")) this.log.push({ call: callText(b.name ?? "", input), gist: gistOf(out.output, { isError: out.isError, saved: fit.saved }) });
         results.push({ type: "tool_result", tool_use_id: b.id, content: fit.text, ...(out.isError ? { is_error: true } : {}) });
       }
       if (ran) rounds++;
@@ -604,6 +616,11 @@ class Turn {
     }
   }
 }
+
+const OFFERS_RECORDED = "Recorded.";
+/** One line for an offers call, for the tool list. */
+const offersLabel = (c: OfferCall) =>
+  [c.make?.length ? `noted ${c.make.length} ${c.make.length === 1 ? "offer" : "offers"}` : "", c.mark?.length ? `marked ${c.mark.map((m) => `${m.id.split("/").pop()} ${m.status}`).join(", ")}` : ""].filter(Boolean).join("; ");
 
 /** A plan call with steps (so refused for revisions, not for its shape). */
 const steps0 = (b: Block) => normSteps(b.input?.steps).length > 0;
