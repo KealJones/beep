@@ -35,7 +35,7 @@ export const HELP: Record<string, string> = {
   gh       GitHub's CLI: pr list/view/create/merge/…, issue …, repo …, run …, release …, api
   curl     curl URL: a web page as readable text (pipe it: curl URL | grep -i word)
   wiki     wiki NAME: what Wikipedia says about something
-  history  search_history in the shell: history WORDS | history --from DATE --to DATE > /tmp/h.md
+  search_history  the tool as a command, for more than one search shows: search_history --from DATE > /tmp/h.md
   node     node -e CODE | node file.js|file.ts | node --test [files]: JavaScript/TypeScript with the shell's files
   npm      npm test, npm run <script>, npm ci/install (pins versions, nothing downloads), npm ls
   tsc      the project's TypeScript compiler: tsc -p . / tsc --noEmit / tsc -b, types from the CDN, no node_modules
@@ -85,14 +85,14 @@ Real Node: with Settings → Real Node on, node, npm, npx, pnpm, yarn, tsc and v
   In the terminal chat, local, private and cloud-metadata addresses are refused unless the user allows that one call.
   curl https://example.com | grep -i -m5 word     find a line without reading the whole page`,
   wiki: `wiki NAME: the opening of the best-matching Wikipedia articles, with their links.   wiki "Emma Stone"`,
-  history: `history: search_history as a command, the same code, so its output can go to a file or a pipe.
-  history WORDS [-n N]                         search past chats (N passages; the tool's count by default)
-  history --around ID [--before N] [--after N] the turns around one, word for word
-  history --from X [--to Y]                    the turns from X to Y. X and Y are a turn ID or a date and time
-                                               (2026/12/01 14:30, 2026-12-01, ISO); "" or no --to is the latest,
-                                               --from "" the very first
+  search_history: `search_history: the search_history tool as a command, the same code, so its output can go to a file or a pipe.
+  search_history WORDS [-n N]                         search past chats (N passages; the tool's count by default)
+  search_history --around ID [--before N] [--after N] the turns around one, word for word
+  search_history --from X [--to Y]                    the turns from X to Y. X and Y are a turn ID or a date and time
+                                                      (2026/12/01 14:30, 2026-12-01, ISO); "" or no --to is the latest,
+                                                      --from "" the very first
   Printed straight back, a read is cut to search_history's size. Into a pipe or a file it's the whole range:
-  history --from "" > /tmp/all.md && wc -l /tmp/all.md && grep -n -i fruit /tmp/all.md`,
+  search_history --from "" > /tmp/all.md && wc -l /tmp/all.md && grep -n -i fruit /tmp/all.md`,
   node: `node -e "CODE" | node file.js|file.ts [args] | echo CODE | node | node --test [files or globs]: run JavaScript
   in a Worker in this page and print its console output (and, for plain code, the last expression's value). Like
   Node, it waits for timers, callbacks and requests to finish, up to 2 minutes. TypeScript files run with their types
@@ -411,7 +411,7 @@ export async function clearFiles(disk?: Disk) {
 }
 
 /** After a history read cut because it came straight back to the model. */
-export const HISTORY_CUT = "(Cut to search_history's size because it came straight back here. Into a file or a pipe it's all there: history … > /tmp/h.md, then grep or wc it.)";
+export const HISTORY_CUT = "(Cut to search_history's size because it came straight back here. Into a file or a pipe it's all there: search_history … > /tmp/h.md, then grep or wc it.)";
 
 const EMPTY_COMMAND = "The command was empty. Put the whole shell line in command, e.g. ls /home or man.";
 const shellLabel = (command: string) => `$ ${command.replace(/\s+/g, " ").slice(0, 80)}`;
@@ -705,15 +705,15 @@ function commands(defineCommand: JustBash["defineCommand"], ctx: ToolContext, di
     }
   });
 
-  // history: search_history in the shell, the same core code. What comes straight back to the model keeps the tool's
+  // search_history in the shell, the same core code. What comes straight back to the model keeps the tool's
   // limit (shell() cuts it); what goes into a pipe or a file is the whole range.
-  const history = cmd("history", async (argv) => {
+  const history = cmd("search_history", async (argv) => {
     const words = argv.flatMap((a) => (/^--\w+=/.test(a) ? [a.slice(0, a.indexOf("=")), a.slice(a.indexOf("=") + 1)] : [a]));
     const f = flags(words, ["around", "before", "after", "from", "to", "n"]);
     const num = (v: unknown) => (typeof v === "string" && /^\d+$/.test(v) ? Number(v) : undefined);
     const query = f._.join(" ").trim();
     const input: Record<string, unknown> = { query, around: f.around, before: num(f.before), after: num(f.after), from: f.from, to: f.to };
-    for (const k of ["around", "from", "to"]) if (input[k] === true) return fail(`history: --${k} needs a value (a turn ID${k === "around" ? "" : ", a date and time, or \"\" for the very start or end"})`);
+    for (const k of ["around", "from", "to"]) if (input[k] === true) return fail(`search_history: --${k} needs a value (a turn ID${k === "around" ? "" : ", a date and time, or \"\" for the very start or end"})`);
     const range = rangeOf(input);
     const search = ctx.search ?? ((q: string, limit?: number) => searchHistory(ctx.history, q, limit ? { ...ctx.profile, searchResults: limit } : ctx.profile, ctx.embed));
     const read = ctx.read ?? ((r, budget = searchBudget(ctx.profile)) => readTurns(ctx.history, r, budget));
@@ -724,7 +724,7 @@ function commands(defineCommand: JustBash["defineCommand"], ctx: ToolContext, di
       return say(full);
     }
     if (query) return say(search(query, num(f.n)));
-    return fail(HELP.history!);
+    return fail(HELP.search_history!);
   });
 
   // node and npm (toolchain/commands.ts): lockfile-pinned packages from the CDN, TypeScript stripped, node --test.

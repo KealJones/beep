@@ -55,7 +55,7 @@ test("a read is capped at one search's size: around keeps the turn and drops the
   assert.ok(!around.includes(`[${big[0]!.turns[1]!.id}]`));
   const from = readTurns(big, { from: big[0]!.turns[0]!.id! }, budget);
   assert.ok(Math.ceil(from.length / 3.5) <= budget);
-  assert.match(from, /\(More after this: read on with from "[^"]+", or put it all in a file with the history command in bash and grep it\.\)$/);
+  assert.match(from, /\(More after this: read on with from "[^"]+", or run search_history in bash to put it all in a file and grep it\.\)$/);
 });
 
 test("the tool takes a range through core's one dispatch, so the web chat, the CLI and the evals read the same", () => {
