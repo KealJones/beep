@@ -250,7 +250,7 @@ export interface TurnLookups {
    */
   search: (query: string, limit?: number) => string;
   /** search_history's range read: turns word for word around one, or from one to another, within one search's budget. */
-  read: (range: TurnRange) => string;
+  read: (range: TurnRange, budget?: number) => string;
   /** recall: each gap through this turn's search, one search's worth of units split across the gaps. */
   recall: (gaps: unknown) => string;
   /** read_registers: this turn's registers, as the packet builder holds them. */
@@ -276,7 +276,7 @@ export function turnLookups(input: Omit<BuildPacketInput, "code">, view?: TurnVi
   return {
     search,
     // Archived offers the user started fresh on stay masked here too.
-    read: (range) => readTurns(at().history, range, searchBudget(input.profile)),
+    read: (range, budget = searchBudget(input.profile)) => readTurns(at().history, range, budget),
     recall: (gaps) => recall(search, gaps, input.profile.searchResults),
     registers: (kind) => readRegisters(at(), input.history, input.profile.packetTokens, kind),
     resolve: (message) => resolveReference(at(), message ?? input.message),

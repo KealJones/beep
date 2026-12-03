@@ -577,7 +577,8 @@ export const searchBudget = (profile: Pick<Profile, "searchResults" | "segmentTo
 /**
  * search_history's range read: the turns asked for, word for word with their turn IDs, oldest first, under `budget`
  * tokens. Around a turn, the farthest go first; from one turn to another, the end is cut and the note says where to read on.
- * A turn is named as passages name it (passageKey).
+ * A turn is named as passages name it (passageKey). An Infinity budget has no limit at all, not even on turns: that is
+ * the shell's history command writing to a pipe or a file.
  */
 export function readTurns(history: Session[], range: TurnRange, budget: number): string {
   const all = history.flatMap((s) =>
@@ -604,7 +605,7 @@ export function readTurns(history: Session[], range: TurnRange, budget: number):
   }
   const anchor = at(range.around ?? range.from);
   if (anchor < 0) return `No turn ${range.around ?? range.from} in past chats.`;
-  const MAX = 50;
+  const MAX = budget === Infinity ? Infinity : 50;
   let lo: number;
   let hi: number;
   if (range.around) {
