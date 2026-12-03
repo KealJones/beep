@@ -118,8 +118,9 @@ test("llama.cpp: a round the server says won't fit carries on in a fresh context
     assert.equal(result.answer, "Denver, from the fresh context.");
     assert.equal(result.chains, 1);
     const fresh = s.bodies.at(-1)!.prompt;
-    // The fresh context: the packet and its prefetched search, the checkpoint call, then the round it was on, whole.
-    assert.match(fresh, /<\/packet>[\s\S]*<function=search_history>\n<parameter=query>\nWhere is my sister moving\?[\s\S]*<function=checkpoint>[\s\S]*fresh context 1 of 5[\s\S]*<parameter=query>\nsister moving\n/);
+    // The fresh context: the packet and its prefetched search, then the checkpoint. With the tool definitions near half
+    // of LFM3's 6K window, the round it was on doesn't leave 40% free, so it comes as a gist in the summary.
+    assert.match(fresh, /<\/packet>[\s\S]*<function=search_history>\n<parameter=query>\nWhere is my sister moving\?[\s\S]*<function=checkpoint>[\s\S]*search_history\(“sister moving”\) → [\s\S]*fresh context 1 of 5/);
   } finally {
     await s.close();
   }

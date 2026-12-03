@@ -19,6 +19,10 @@ import * as Sounds from "./sounds.ts";
 import { renderMarkdown } from "./markdown.ts";
 import { embedModelOf, profileFor, PROFILES, type Embed } from "@beep/core";
 import { REAL_NODE_KEY, realNodeState, setRealNode, startIsolation } from "./isolation.ts";
+import * as Telemetry from "./telemetry.ts";
+
+// Anonymous crash and usage reports (Settings → Privacy): uncaught errors, and a tab that died mid-work last time.
+Telemetry.install();
 
 // Settings → Real Node: isolates the page (or undoes it) first, since that may mean a reload.
 const isolating = startIsolation();
@@ -492,6 +496,11 @@ realNodeBox.addEventListener("change", () => {
   showRealNode();
 });
 realNodeReload.addEventListener("click", () => location.reload());
+// Privacy: anonymous reports, on unless turned off; the section stays hidden in a build with nowhere to send them.
+const telemetryBox = $<HTMLInputElement>("telemetry");
+$("privacy").hidden = !Telemetry.configured;
+telemetryBox.checked = localStorage.getItem(Telemetry.TELEMETRY_KEY) !== "off";
+telemetryBox.addEventListener("change", () => localStorage.setItem(Telemetry.TELEMETRY_KEY, telemetryBox.checked ? "on" : "off"));
 void isolating.then(showRealNode);
 
 $("open-settings").addEventListener("click", () => settings.showModal());
@@ -1503,6 +1512,7 @@ function placeJobs() {
 function jobChanged(job: Job) {
   if (job.status === "running") localStorage.setItem("beep:job-id", job.id);
   else {
+    Telemetry.jobEnded(job);
     if (job.thread) job.threadAt = threads.find((t) => t.id === job.thread)?.turns.length ?? 0;
     // During a reply the record waits at the bottom, and takes its place once that reply is saved.
     if (replying()) log.append(jobCard(job));
@@ -1709,7 +1719,7 @@ async function reply(message: string, files: Attachment[], voice: boolean, conn:
     packets[id] = packetRecord(result, model);
     saveChat();
     saveOffers(); // Caught up to the message by the turn; the next refresh reads the message and reply.
-    if (!voice) saveToGitHub(); // A call saves once the reply has been spoken.
+    if (!voice || !hangUp) saveToGitHub(); // A call saves once the reply has been spoken; a hung-up one never speaks it.
     pending.remove();
     live.remove();
     showTyping(false);
@@ -2022,7 +2032,9 @@ function endCall() {
   callButton.classList.remove("pending");
   callButton.setAttribute("aria-pressed", "false");
   callButton.setAttribute("aria-label", "Start a voice call");
-  showTyping(false);
+  // A reply on its way keeps going after hang up, just not read aloud, so its typing bubble and tool calls stay.
+  if (log.querySelector(".typing-row")) presence.textContent = "typing…";
+  else showTyping(false);
   showHeard("");
   sync();
 }

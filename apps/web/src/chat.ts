@@ -3,7 +3,8 @@
 
 import { anthropicProvider, dayLabel as coreDayLabel, estimateTokens, hooksIn, messagePrompt, newTurn, NO_WEB_NOTE, orderLog, parseHook, PROFILES, REMEMBER_TOOL, REVIEW_MODEL, reviewNote, reviewRequest, REVISE_NOTE, ruleSources, runTurn, sessionsOf, splitTopics, systemPrompt, type CallGist, type CostCall, type Embed, type Hook, type Jobs, type Ledger, type LogTurn, type OfferCall, type Msg, type Note, type Profile, type Provider, type ReplyBlock, type Session, type Task, type TopicMark, type TopicSettings, type TurnError, type Welcome, type WelcomeOptions } from "@beep/core";
 import { bashRule, costOf, usageOf, decide, DEFAULT_PERMISSIONS, githubRule, offeredTools, siteOf, spentLastHour, type Permissions, type Spend, type Usage } from "./permissions.ts";
-import { fileIndex, filesLabel, gapList, runTool, saveOutput, toolDefs, type ToolContext } from "./tools.ts";
+import { fileIndex, filesLabel, gapList, runTool, saveOutput, toolDefs, type ToolContext, type ToolRun } from "./tools.ts";
+import * as Telemetry from "./telemetry.ts";
 
 // The "best guess" trust note is off here: the R&D loop's 50-question run found it about tripled searches and doubled tokens with no accuracy gain.
 // The same profile the evals use, so every entry point runs the same packet.
@@ -197,6 +198,23 @@ export interface TurnResult {
 
 /** Sends one message. Only adds to `log` once the answer is back, so a failed call loses nothing. */
 export async function sendTurn(log: LogTurn[], message: string, opts: TurnOptions): Promise<TurnResult> {
+  // Anonymous reports (telemetry.ts): which provider and model, how long, how many tools; never the message or reply.
+  const about = { provider: opts.provider?.name ?? "Anthropic", model: opts.model, voice: Boolean(opts.voice) };
+  const started = Date.now();
+  const idle = Telemetry.doing(`turn on ${about.provider} ${about.model}`);
+  try {
+    const result = await turnOnce(log, message, opts);
+    Telemetry.track("turn", { ...about, ms: Date.now() - started, tools: result.steps.length, attachments: opts.attachments?.length ?? 0 });
+    return result;
+  } catch (err) {
+    if (!opts.signal?.aborted) Telemetry.track("turn_failed", { ...about, ms: Date.now() - started, error: Telemetry.scrub(err instanceof Error ? err.message : err) });
+    throw err;
+  } finally {
+    idle();
+  }
+}
+
+async function turnOnce(log: LogTurn[], message: string, opts: TurnOptions): Promise<TurnResult> {
   const now = opts.now ?? new Date();
   const today = dayLabel(now);
   // Always a packet, even on a short chat (the profile's switchAt would send it whole), since seeing it is the point.
@@ -360,7 +378,9 @@ export async function runModel(
         const step: Step = { ...early.get(b.id), tool: b.name, id: b.id, input: b.input, label: startLabel({ type: "tool_use", ...b }), running: true };
         steps.push(step);
         opts.onStep?.(steps);
-        const run = await gated(b.name, b.input, perms, approved, opts, toolCtx).catch((e) => ({ output: String(e?.message ?? e), isError: true, label: startLabel({ type: "tool_use", ...b }) }));
+        const reported = Telemetry.toolCall(b.name, b.input);
+        const run: ToolRun = await gated(b.name, b.input, perms, approved, opts, toolCtx).catch((e) => ({ output: String(e?.message ?? e), isError: true, label: startLabel({ type: "tool_use", ...b }) }));
+        reported(run);
         delete step.running;
         Object.assign(step, { label: run.label, output: run.output }, run.isError ? { isError: true } : {});
         opts.onStep?.(steps);
