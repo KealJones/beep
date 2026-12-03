@@ -732,7 +732,7 @@ const RETRIEVED = "Retrieved history, oldest first:";
 export const RECENT_ANSWERS = "Your latest answers, so you stay consistent:";
 const CODE = "Code the message names, from the workspace's symbol index (read the file before editing):";
 export const ABOUT = "What the user has said about themselves that bears on this message, by date (their words; newer can replace older):";
-export const NOTES = "Notes on what the user said they like or asked you to remember, newest value first:";
+export const NOTES = "What the user told you they prefer, chose or asked you to remember, newest value first. These are their own choices: when one bears on the request, build your answer around it, ahead of general best practice:";
 // shortcut: a fixed cap; make it per profile once a reader run shows how many notes help.
 const MAX_NOTE_GROUPS = 3;
 const MIN_NOTE_WORDS = 2;
