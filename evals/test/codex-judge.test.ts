@@ -55,7 +55,7 @@ test("one codex call per question, with every rubric item and every arm's answer
   }
   const args = calls[0]!.args;
   for (const a of ["exec", "--json", "--ephemeral", "--skip-git-repo-check", "--ignore-user-config", 'model_reasoning_effort="low"', 'web_search="disabled"', "--output-schema", "-"]) assert.ok(args.includes(a), a);
-  assert.equal(args[args.indexOf("-m") + 1], "gpt-6-luna");
+  assert.equal(args[args.indexOf("-m") + 1], "gpt-6.1-terra");
   assert.equal(args[args.indexOf("--sandbox") + 1], "read-only");
   assert.ok(args.some((a) => a.startsWith("model_instructions_file=")));
   const schema = JSON.parse(readFileSync(args[args.indexOf("--output-schema") + 1]!, "utf8"));
@@ -69,13 +69,13 @@ test("one codex call per question, with every rubric item and every arm's answer
     assert.equal(l.verdicts!["cc-search|0"]!.score, 0.5);
     assert.equal(l.verdicts!["cc-autocompact|0"]!.score, 0);
     assert.deepEqual(l.verdicts!["packet|0"]!.items.map((x) => x.item), [1, 2]);
-    assert.equal(l.model, "gpt-6-luna");
+    assert.equal(l.model, "gpt-6.1-terra");
   }
   // Usage summed over the six calls.
   const input = lines.reduce((s, l) => s + l.usage!.input, 0);
   assert.match(md, new RegExp(`6 calls; input ${input.toLocaleString("en-US")} tokens, 144,000 of them cached`));
   assert.match(md, /output [\d,]+, 42 of them reasoning/);
-  assert.match(md, /# BEAM, rejudged by gpt-6-luna through Codex/);
+  assert.match(md, /# BEAM, rejudged by gpt-6.1-terra through Codex/);
   assert.match(md, /\| packet \| 6 \| 100\.0% \|/);
 });
 
@@ -117,7 +117,7 @@ test("an unreadable reply is an error for that question, and the next run judges
   assert.match(md, /\| a \| 1 \| 100\.0% \|/);
 });
 
-test("a missing binary or login is a clear fatal error; a usage limit stops and keeps what was judged", async () => {
+test("a missing binary, login or model is a clear fatal error; a usage limit stops and keeps what was judged", async () => {
   useCodex();
   assert.match(codexLogin(), /Logged in using ChatGPT/);
   await assert.rejects(new CodexJudge({ bin: "/nonexistent/codex" }).call("hi"), (e) => e instanceof CodexFatal && e.message === CODEX_NOT_INSTALLED);
@@ -125,6 +125,8 @@ test("a missing binary or login is a clear fatal error; a usage limit stops and 
   useCodex("logout");
   assert.throws(() => codexLogin(), /isn't logged in. Run `codex login`/);
   await assert.rejects(new CodexJudge().call("hi"), CodexFatal);
+  useCodex("nomodel");
+  await assert.rejects(new CodexJudge().call("hi"), (e) => e instanceof CodexFatal && /can't use gpt-6.1-terra in Codex. Run `codex`, type \/model/.test((e as Error).message));
   useCodex("limit");
   const q = question(0);
   const dir = out();
@@ -147,7 +149,7 @@ test("the summary puts codex beside the Claude judge, with per-item agreement an
     { group: q.id, questionId: q.id, type: q.type, labels: { A: "a|0" }, verdicts: { "a|0": { score: 1, items: [{ item: 1, score: 1, reason: "" }, { item: 2, score: 1, reason: "" }] } } },
     { group: "q2", questionId: "q2", type: q.type, labels: { A: "a|0" }, verdicts: { "a|0": { score: 0.5, items: [{ item: 1, score: 0, reason: "" }, { item: 2, score: 1, reason: "" }] } } },
   ];
-  const md = codexSummary(answers, lines, { model: "gpt-6-luna", each: false });
+  const md = codexSummary(answers, lines, { model: "gpt-6.1-terra", each: false });
   // Items: (1,1) (1,0.5) (0,0) (1,1): 3 of 4 agree; kappa (0.75 - 0.5) / 0.5.
   const pe = (3 / 4) * (2 / 4) + (1 / 4) * (1 / 4) + 0;
   assert.match(md, new RegExp(`\\| a \\| 2 \\| 75\\.0% \\| 75\\.0% vs 62\\.5% \\(2\\) \\| 4 \\| 75\\.0% \\| ${((0.75 - pe) / (1 - pe)).toFixed(2)} \\| 0 \\|`));

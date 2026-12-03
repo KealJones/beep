@@ -282,7 +282,7 @@ The BEAM head-to-head in [PREREGISTRATION.md](../PREREGISTRATION.md), run on a C
    ```
 
    The difference is what one conversation costs of the weekly limit. Each run writes `answers.jsonl` and `summary.md` to its `--out`. If the plan's limit or login stops a session run, it says so and keeps everything; the same command picks up where it stopped. (The harness run has no resume: rerun it whole.)
-5. **Second judge: GPT-6 Luna through Codex.** Grades the answers you already have again with a non-Claude model on a ChatGPT plan, with no reader calls. Install the Codex CLI (`npm i -g @openai/codex` or `brew install codex`), then:
+5. **Second judge: GPT-6.1 Terra through Codex.** Grades the answers you already have again with a non-Claude model on a ChatGPT plan, with no reader calls. Install the Codex CLI (`npm i -g @openai/codex` or `brew install codex`), then:
 
    ```
    codex login            # sign in with ChatGPT; no API key needed
@@ -317,8 +317,8 @@ How each conversation runs:
 **The Codex judge** ([src/codex-judge.ts](src/codex-judge.ts)) is a second, non-Claude judge, so Claude isn't the only one grading Claude. It differs from BEAM's judge in three ways, all to keep it cheap on a ChatGPT plan:
 
 - **Batched.** One call per question, with every rubric item and every arm's answer to that question in it, where BEAM makes one call per rubric item. Answers are labeled A, B, C... in an order shuffled per question (seeded by the question's id), so the judge can't tell which arm wrote what, and position bias averages out across questions. The prompt keeps BEAM's rubric guidance word for word, with the output asked for as a list of `{response, criterion, score, reason}` held to a JSON Schema (`--output-schema`), reasons one short sentence. `--judge-each` puts each answer in its own call.
-- **GPT-6 Luna through Codex, not BEAM's GPT-4.1 mini.** 4.1 mini is already gone from ChatGPT, OpenAI shuts it down in the API on January 14, 2027, and it isn't offered through Codex. Luna is OpenAI's named replacement for it (`gpt-6-luna` in Codex's model list).
-- **Low reasoning effort** (`-c model_reasoning_effort="low"`, the lowest the config reference lists; Luna's own default is high).
+- **GPT-6.1 Terra through Codex, not BEAM's GPT-4.1 mini.** 4.1 mini is already gone from ChatGPT, OpenAI shuts it down in the API on January 14, 2027, and it isn't offered through Codex. Its named replacement, GPT-6 Luna (`gpt-6-luna`), is refused for ChatGPT sign-ins (`model_not_in_accessible_catalog`), so the default is Terra (`gpt-6.1-terra`), Codex's fast, efficient model on Plus and Pro. `--judge-model` takes any model your plan's `/model` list shows.
+- **Low reasoning effort** (`-c model_reasoning_effort="low"`, the lowest the config reference lists).
 
 Each call is `codex exec --json --ephemeral --skip-git-repo-check --ignore-user-config --ignore-rules --sandbox read-only` with the prompt on stdin, in an empty temp folder outside any repo (so no AGENTS.md), with web search, the shell tool, image viewing and bundled skills off, and a three-line instructions file in place of Codex's own (`model_instructions_file`, "Replacement for built-in instructions" in the config reference). `OPENAI_API_KEY` and `CODEX_API_KEY` are kept out of its environment, so it runs on the ChatGPT login. Codex's own docs show about 24.7K input tokens for a trivial prompt, nearly all of it cached: that overhead is paid once per question here instead of once per rubric item per arm. Every call's usage from `turn.completed` (input, cached, output, reasoning) is in `judged-codex.jsonl` and summed in `summary-codex.md`.
 

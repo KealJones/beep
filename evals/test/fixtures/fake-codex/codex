@@ -2,7 +2,7 @@
 // A stand-in for the Codex CLI in tests. `codex login status` exits 0 ("Logged in using ChatGPT") or, with
 // FAKE_CODEX_MODE=logout, 1. `codex exec --json ... -` reads the prompt on stdin and prints the documented JSONL events
 // (learn.chatgpt.com/docs/non-interactive-mode), scoring each <response> 1 if it says "right", 0.5 for "half", else 0, on
-// every <criterion>. FAKE_CODEX_MODE=limit fails the turn on a usage limit; =garbage replies with no JSON. Every call is
+// every <criterion>. FAKE_CODEX_MODE=limit fails the turn on a usage limit; =garbage replies with no JSON; =nomodel refuses the model. Every call is
 // logged to FAKE_CODEX_LOG.
 import fs from "node:fs";
 const argv = process.argv.slice(2);
@@ -21,6 +21,12 @@ if (process.env.FAKE_CODEX_LOG) fs.appendFileSync(process.env.FAKE_CODEX_LOG, JS
 const say = (e) => console.log(JSON.stringify(e));
 say({ type: "thread.started", thread_id: "0199a213-81c0-7800-8aa1-bbab2a035a53" });
 say({ type: "turn.started" });
+if (mode === "nomodel") {
+  // What Codex printed for a model a ChatGPT sign-in can't use, with the MCP worker's unrelated AuthRequired on stderr.
+  say({ type: "error", status: 400, error: { type: "invalid_request_error", message: "The 'gpt-6.1-terra' model is not supported when using Codex with a ChatGPT account.", code: "model_not_found" } });
+  process.stderr.write("ERROR rmcp::transport::worker: worker quit with fatal: Transport channel closed, when AuthRequired(AuthRequiredError)\n");
+  process.exit(1);
+}
 if (mode === "logout" || mode === "limit") {
   const message = mode === "limit" ? "You've hit your usage limit. Try again later." : "Not logged in. Run codex login.";
   say({ type: "error", message });

@@ -16,8 +16,8 @@ import { BEAM_SEED, beamQuestions, loadBeamFile } from "./beam.ts";
 import { BEAM_JUDGE } from "./judge.ts";
 import type { Question } from "./longmemeval.ts";
 
-/** GPT-6 Luna, OpenAI's named replacement for GPT-4.1 mini; `gpt-6-luna` is its ID in Codex's model list. */
-export const DEFAULT_CODEX_MODEL = "gpt-6-luna";
+/** GPT-6.1 Terra, the fast, efficient model Codex offers on ChatGPT plans. GPT-6 Luna, 4.1 mini's named replacement, isn't offered to ChatGPT sign-ins. */
+export const DEFAULT_CODEX_MODEL = "gpt-6.1-terra";
 
 export class CodexFatal extends Error {
   name = "CodexFatal";
@@ -31,7 +31,9 @@ export class CodexOutage extends Error {
 export const CODEX_NOT_INSTALLED = "No `codex` on PATH. Install the Codex CLI (npm i -g @openai/codex, or brew install codex), run `codex login` with your ChatGPT plan, then run this again.";
 export const CODEX_NOT_LOGGED_IN = "Codex isn't logged in. Run `codex login` and sign in with ChatGPT, then run this again. Nothing was judged.";
 
-const LOGIN = /not logged in|log ?in|unauthori[sz]ed|\b401\b|auth/i;
+// Not a bare "auth": Codex's MCP worker prints AuthRequired on stderr when a run ends for other reasons.
+const LOGIN = /not logged in|log ?in|unauthori[sz]ed|\b401\b/i;
+const NO_MODEL = /model_not_found|model is not supported|not_in_accessible_catalog/i;
 const LIMIT = /usage limit|rate limit|limit reached|quota|\b429\b|overloaded|\b5\d\d\b/i;
 
 /** `codex login status` (exit 0 when logged in): the line it prints, or a fatal error saying what's missing. */
@@ -78,7 +80,7 @@ export function parseCodexEvents(stdout: string): { text: string; usage: CodexUs
       usage.reasoning += u.reasoning_output_tokens ?? 0;
     }
     if (e.type === "turn.failed") error = String(e.error?.message ?? "turn failed");
-    if (e.type === "error") error ??= String(e.message ?? "error");
+    if (e.type === "error") error ??= typeof e.message === "string" ? e.message : JSON.stringify(e.error ?? e);
     // The documented events name no model; kept in case a version adds one.
     if (typeof e.model === "string") model = e.model;
   }
@@ -173,6 +175,7 @@ export class CodexJudge {
     // An error event before a finished turn (a retry, say) is fine; a nonzero exit or no reply is not.
     if (out.code !== 0 || !r.text) {
       const said = `${r.error ?? ""} ${out.stderr}`.trim().slice(0, 400) || `codex exited ${out.code} with no reply`;
+      if (NO_MODEL.test(said)) throw new CodexFatal(`Your ChatGPT plan can't use ${this.model} in Codex. Run \`codex\`, type /model to see what it offers, and pass one with --judge-model. Nothing was judged. (codex said: ${said})`);
       if (LIMIT.test(said)) throw new CodexOutage(`codex exec failed: ${said}`);
       if (LOGIN.test(said)) throw new CodexFatal(`${CODEX_NOT_LOGGED_IN} (codex said: ${said})`);
       throw new Error(`codex exec failed: ${said}`);
