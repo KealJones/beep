@@ -58,7 +58,7 @@ export const SEARCH_TOOL = {
   name: "search_history",
   description:
     "Search all past chats with the user. Returns the best-matching passages with their dates; every turn shows its ID in brackets. " +
-    "To read the chat word for word instead, give a turn ID: `around` it (with `before` and `after`, how many turns each side, 3 by default), or `from` one ID `to` another. A long read is cut to one search's size and says where to read on.",
+    "To read the chat word for word instead, give a turn ID: `around` it (with `before` and `after`, how many turns each side, 3 by default), or `from` one ID `to` another. `from` and `to` also take a date and time like 2026/12/01 14:30 (a date alone covers the whole day); an empty `from` means the earliest turn, an empty or missing `to` the latest. A long read is cut to one search's size and says where to read on.",
   input_schema: {
     type: "object" as const,
     properties: {
@@ -66,8 +66,8 @@ export const SEARCH_TOOL = {
       around: { type: "string", description: "A turn ID to read around, word for word" },
       before: { type: "number", description: "With around: turns before it" },
       after: { type: "number", description: "With around: turns after it" },
-      from: { type: "string", description: "A turn ID to read from, word for word" },
-      to: { type: "string", description: "With from: the turn ID to read to" },
+      from: { type: "string", description: "A turn ID or a date and time (2026/12/01 14:30) to read from, word for word; empty for the earliest" },
+      to: { type: "string", description: "The turn ID or date and time to read to; empty or left out for the latest" },
     },
   },
 };
@@ -250,7 +250,7 @@ export interface TurnLookups {
    */
   search: (query: string, limit?: number) => string;
   /** search_history's range read: turns word for word around one, or from one to another, within one search's budget. */
-  read: (range: TurnRange) => string;
+  read: (range: TurnRange, budget?: number) => string;
   /** recall: each gap through this turn's search, one search's worth of units split across the gaps. */
   recall: (gaps: unknown) => string;
   /** read_registers: this turn's registers, as the packet builder holds them. */
@@ -276,7 +276,7 @@ export function turnLookups(input: Omit<BuildPacketInput, "code">, view?: TurnVi
   return {
     search,
     // Archived offers the user started fresh on stay masked here too.
-    read: (range) => readTurns(at().history, range, searchBudget(input.profile)),
+    read: (range, budget = searchBudget(input.profile)) => readTurns(at().history, range, budget),
     recall: (gaps) => recall(search, gaps, input.profile.searchResults),
     registers: (kind) => readRegisters(at(), input.history, input.profile.packetTokens, kind),
     resolve: (message) => resolveReference(at(), message ?? input.message),

@@ -320,3 +320,26 @@ test("a job's ask waits on approveJob, and Stop answers it no instead of leaving
   assert.equal(jobs.list[0]!.status, "stopped");
   assert.equal(fs.existsSync(path.join(disk.root, "home/pushed.txt")), false);
 });
+
+test("history: search_history in the shell, the same text, the whole range into a file", async () => {
+  resetShell();
+  const { ctx: c, run } = ctx();
+  // Same text as the tool for a search and for a small read.
+  // The shell ends output with a newline; the tool doesn't.
+  assert.equal((await run('history Biscuit vacuum')).output.trimEnd(), (await runTool("search_history", { query: "Biscuit vacuum" }, c)).output);
+  const id = /\[([^\]]+)\]: My dog/.exec((await runTool("search_history", { query: "Biscuit" }, c)).output)![1]!;
+  assert.equal((await run(`history --around ${id}`)).output.trimEnd(), (await runTool("search_history", { around: id }, c)).output);
+  assert.equal((await run(`history --from=${id}`)).output.trimEnd(), (await runTool("search_history", { from: id }, c)).output);
+  // A big chat: straight back it's cut to the tool's size, into a file it's all there.
+  const word = "lorem ipsum dolor sit amet ".repeat(80);
+  c.history.push({ id: "2026/11/21 (Sat)", date: "2026/11/21 (Sat)", turns: Array.from({ length: 120 }, (_, i) => ({ role: i % 2 ? "assistant" : "user", content: `turn ${i} ${i === 119 ? "pineapple " : ""}${word}` }) as const) });
+  const shown = (await run('history --from ""')).output;
+  assert.match(shown, /Cut to search_history's size/);
+  assert.doesNotMatch(shown, /pineapple/);
+  assert.equal(shown.startsWith((await runTool("search_history", { from: "" }, c)).output), true);
+  const piped = (await run('history --from "" > /tmp/all.md && grep -c "^user \\|^assistant " /tmp/all.md && grep -o pineapple /tmp/all.md')).output;
+  assert.match(piped, /^122\npineapple\n/);
+  assert.match((await run('history --from "" | grep -o pineapple')).output, /^pineapple\n$/);
+  assert.match((await run("history --around")).output, /--around needs a value/);
+  assert.match((await run("history")).output, /history WORDS/);
+});
