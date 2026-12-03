@@ -282,7 +282,16 @@ The BEAM head-to-head in [PREREGISTRATION.md](../PREREGISTRATION.md), run on a C
    ```
 
    The difference is what one conversation costs of the weekly limit. Each run writes `answers.jsonl` and `summary.md` to its `--out`. If the plan's limit or login stops a session run, it says so and keeps everything; the same command picks up where it stopped. (The harness run has no resume: rerun it whole.)
-5. **The full run.** The same two commands with `--split 500K --limit <n>` (the preregistered cell), then `100K` and `1M` for the growth check. Add `--concurrency 2` to the harness run to answer two at a time.
+5. **Second judge: GPT-6 Luna through Codex.** Grades the answers you already have again with a non-Claude model on a ChatGPT plan, with no reader calls. Install the Codex CLI (`npm i -g @openai/codex` or `brew install codex`), then:
+
+   ```
+   codex login            # sign in with ChatGPT; no API key needed
+   codex login status     # exits 0 and says how you're logged in
+   npm run cli -- eval rejudge --judge-backend codex evals/runs/beam-pilot-beep/answers.jsonl evals/runs/beam-pilot-cc/answers.jsonl --out evals/runs/beam-pilot-codex
+   ```
+
+   Both runners write `answers.jsonl` at the top of their `--out`, so a run folder works in place of the file too. It writes `judged-codex.jsonl` (every call: labels, per-item scores and reasons, token usage) and `summary-codex.md`: per arm, the codex score overall and by type, the Claude judge's score on the same answers, and how often the two agree per rubric item (exact agreement, and Cohen's kappa over 0, 0.5 and 1). If a usage limit stops it, the same command picks up where it stopped. To judge a new run with codex from the start instead of Claude: `--judge-backend codex` on `eval run --set beam`, or `--judge codex` on `evals/beam/session.ts`; either answers everything first, then judges. `--judge-model <id>` picks another model, and `--judge-each` judges each answer in its own call.
+6. **The full run.** The same two commands with `--split 500K --limit <n>` (the preregistered cell), then `100K` and `1M` for the growth check. Add `--concurrency 2` to the harness run to answer two at a time.
 
 **The Claude Code arms** (`--arms`, default all three):
 
@@ -298,12 +307,22 @@ How each conversation runs:
 - **Compactions** are counted two ways: `compact_boundary` events in the step's `--output-format stream-json --verbose` output (the SDK's `SDKCompactBoundaryMessage`), and `compact_boundary` records (or compact summaries) in the session's JSONL file.
 - **Questions.** `--resume <uuid> --fork-session --output-format json` per question, so no question sees another. Each asks "Today is <the last session's day>." and the question, the day Beep's reader gets in its system prompt. Answers are capped at the claude profile's 4,000 output tokens (`CLAUDE_CODE_MAX_OUTPUT_TOKENS`, questions only, so compaction summaries aren't cut).
 - **Costs.** Claude Code carries a session's totals across `--resume` and `--fork-session` (agent-sdk/cost-tracking, "Accumulate costs across multiple calls", since 2.1.277), so each step's share is its result less the totals before it. Token counts come from `modelUsage`, which includes compaction calls.
-- **Judge.** BEAM's own judge prompt, word for word, one call per rubric item through `claude -p` (`--judge none` skips it).
+- **Judge.** BEAM's own judge prompt, word for word, one call per rubric item through `claude -p` (`--judge none` skips it; `--judge codex` uses the Codex judge below instead).
 - **`--prefill-under <tokens>` (experimental).** Writes the first BEAM sessions straight into the session file (`~/.claude/projects/<cwd with non-alphanumerics as ->/<uuid>.jsonl`, or under `CLAUDE_CONFIG_DIR`) as user and assistant records, with a fixed "Got it." for each acknowledgement, up to that many estimated tokens, then feeds the rest live. It saves one model call per prefilled session. Keep it under the compaction threshold (about 367K on auto). Run `--check-prefill` first: one call that resumes a hand-written two-chat session and asks for a fact planted in it, and says whether this Claude Code version read it.
 
 **Checked here, and not.** Tested with a fake `claude` on PATH ([test/fixtures/fake-claude](test/fixtures/fake-claude)): the commands, forks, cost accounting, compaction counting, resume after a stop, the MCP server, BEAM's judge and the loader. One real `claude -p` call was made while building this, on a machine that wasn't logged in, so only the error shape is real. Not yet checked against a real Claude Code: whether a hand-written session file is read (`--check-prefill` answers that), that compaction shows up as `compact_boundary` in the session file, and whether auto memory writes anything under a replaced system prompt (`ingested.json` records `memoryFiles`; zero means `cc-automemory` had nothing of its own to read).
 
 **Scoring.** BEAM's judge prompt (`unified_llm_judge_base_prompt` from [their repo](https://github.com/mohammadtavakoli78/BEAM), commit b2da22e, `src/prompts.py`), one call per rubric item, each 1, 0.5 or 0, averaged per question: their `llm_judge_score`. Accuracy columns average that score, and `pass` means every rubric item scored 1. Differences from theirs: their judge is GPT-4.1-mini at temperature 0 and gets no system prompt; here it's a Claude model with a one-line system prompt. Their report scores event ordering by Kendall tau-b after an LLM matches the items; here event ordering is scored by its rubric like the rest. The prompt mentions a QUESTION it never fills in, in theirs and here.
+
+**The Codex judge** ([src/codex-judge.ts](src/codex-judge.ts)) is a second, non-Claude judge, so Claude isn't the only one grading Claude. It differs from BEAM's judge in three ways, all to keep it cheap on a ChatGPT plan:
+
+- **Batched.** One call per question, with every rubric item and every arm's answer to that question in it, where BEAM makes one call per rubric item. Answers are labeled A, B, C... in an order shuffled per question (seeded by the question's id), so the judge can't tell which arm wrote what, and position bias averages out across questions. The prompt keeps BEAM's rubric guidance word for word, with the output asked for as a list of `{response, criterion, score, reason}` held to a JSON Schema (`--output-schema`), reasons one short sentence. `--judge-each` puts each answer in its own call.
+- **GPT-6 Luna through Codex, not BEAM's GPT-4.1 mini.** 4.1 mini is already gone from ChatGPT, OpenAI shuts it down in the API on January 14, 2027, and it isn't offered through Codex. Luna is OpenAI's named replacement for it (`gpt-6-luna` in Codex's model list).
+- **Low reasoning effort** (`-c model_reasoning_effort="low"`, the lowest the config reference lists; Luna's own default is high).
+
+Each call is `codex exec --json --ephemeral --skip-git-repo-check --ignore-user-config --ignore-rules --sandbox read-only` with the prompt on stdin, in an empty temp folder outside any repo (so no AGENTS.md), with web search, the shell tool, image viewing and bundled skills off, and a three-line instructions file in place of Codex's own (`model_instructions_file`, "Replacement for built-in instructions" in the config reference). `OPENAI_API_KEY` and `CODEX_API_KEY` are kept out of its environment, so it runs on the ChatGPT login. Codex's own docs show about 24.7K input tokens for a trivial prompt, nearly all of it cached: that overhead is paid once per question here instead of once per rubric item per arm. Every call's usage from `turn.completed` (input, cached, output, reasoning) is in `judged-codex.jsonl` and summed in `summary-codex.md`.
+
+Checked against a fake `codex` ([test/fixtures/fake-codex](test/fixtures/fake-codex)) only: the calls, the label shuffle, the schema'd reply, usage sums, the errors, both answers formats and the agreement math. Only a real run shows the real token overhead, whether the instructions file really replaces Codex's own (the input count per call tells: well under 24K means it did), and which model Codex reports (its documented events name none, so the summary shows the model asked for).
 
 ## Data stays out of git
 

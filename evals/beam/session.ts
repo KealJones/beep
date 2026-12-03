@@ -19,6 +19,7 @@ import { estimateTokens, PROFILES, type Session } from "@beep/core";
 import { BEAM_SEED, BEAM_SPLITS, beamOrder, beamQuestions, loadBeamFile, pickConversations } from "../src/beam.ts";
 import { ClaudeCliFatal, ClaudeCliModel, claudeOnce, claudeVersion, QUIET_ENV, type ClaudeResult } from "../src/claude-cli.ts";
 import { judge } from "../src/judge.ts";
+import { CodexJudge, codexJudgeAnswers, codexLogin, DEFAULT_CODEX_MODEL, type Judgeable } from "../src/codex-judge.ts";
 import type { Question } from "../src/longmemeval.ts";
 import { isOutage } from "../src/model.ts";
 import { scoreOf, type Answer } from "../src/run.ts";
@@ -166,6 +167,8 @@ export interface Options {
   arms: CcArm[];
   model: string;
   judgeModel?: string;
+  /** --judge codex: no judge per answer; codex judges every arm's answer to a question in one call once all are in. */
+  codexJudge?: { model?: string; each?: boolean; bin?: string };
   autocompact?: string;
   prefillUnder?: number;
   out: string;
@@ -243,6 +246,10 @@ export async function runSessions(o: Options): Promise<number> {
         const args = [...baseArgs(o, INGEST_OF[arm], "<run>/system-prompt.txt", "<run>/memory"), "--resume", "<uuid>", "--fork-session", "--output-format", "stream-json", "--verbose", ...(arm === "cc-search" ? searchArgs(o.data, c.conversation_id) : [])];
         log(`  ${arm}, ${questions.length} times: claude ${args.map(quote).join(" ")} < question`);
       }
+      if (o.codexJudge) {
+        const j = new CodexJudge(o.codexJudge);
+        log(`  judge: ${o.codexJudge.each ? `${questions.length} calls per arm` : `${questions.length} calls for all arms together`}, each: cd <empty temp folder> && codex ${j.args().map(quote).join(" ")} < <every rubric item and answer of one question>`);
+      }
       if (o.judgeModel) log(`  judge: ${rubric} calls per arm, each: claude -p --output-format json --model ${o.judgeModel} --system-prompt-file <judge prompt> --tools '' --strict-mcp-config --no-session-persistence --effort low < rubric item`);
     }
     log("\nDry run: nothing was run or spent.");
@@ -254,11 +261,19 @@ export async function runSessions(o: Options): Promise<number> {
     log("No `claude` on PATH. Install Claude Code, run `claude` once and log in with your Claude plan, then run this again.");
     return 1;
   }
+  if (o.codexJudge) {
+    try {
+      log(`Codex judge ${o.codexJudge.model ?? DEFAULT_CODEX_MODEL}: ${codexLogin(o.codexJudge.bin)}`);
+    } catch (e) {
+      log(`${(e as Error).message} Nothing was run.`);
+      return 1;
+    }
+  }
   const cumulative = restoresTotals(version);
   mkdirSync(o.out, { recursive: true });
   const systemFile = join(o.out, "system-prompt.txt");
   writeFileSync(systemFile, SYSTEM);
-  writeFileSync(join(o.out, "run.json"), JSON.stringify({ claude: version, model: o.model, judge: o.judgeModel ?? null, split: o.split, conversations: conversations.map((c) => c.conversation_id), arms: o.arms, autocompact: o.autocompact ?? "default", prefillUnder: o.prefillUnder ?? null, seed: BEAM_SEED }, null, 2));
+  writeFileSync(join(o.out, "run.json"), JSON.stringify({ claude: version, model: o.model, judge: o.codexJudge ? `codex ${o.codexJudge.model ?? DEFAULT_CODEX_MODEL}` : (o.judgeModel ?? null), split: o.split, conversations: conversations.map((c) => c.conversation_id), arms: o.arms, autocompact: o.autocompact ?? "default", prefillUnder: o.prefillUnder ?? null, seed: BEAM_SEED }, null, 2));
   const answersFile = join(o.out, "answers.jsonl");
   const done = new Set(existsSync(answersFile) ? readFileSync(answersFile, "utf8").split("\n").filter(Boolean).map((l) => { const a = JSON.parse(l) as Answer; return `${a.arm}|${a.questionId}`; }) : []);
   const judgeClient = o.judgeModel ? new ClaudeCliModel({ bin: o.bin }) : undefined;
@@ -336,6 +351,15 @@ export async function runSessions(o: Options): Promise<number> {
     throw e;
   }
   writeSessionSummary(o.out, o.arms);
+  if (o.codexJudge) {
+    const answers = readFileSync(answersFile, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as Judgeable);
+    try {
+      await codexJudgeAnswers(answers, new Map(conversations.flatMap(beamQuestions).map((q) => [q.id, q])), { ...o.codexJudge, out: o.out, log });
+    } catch (e) {
+      log(`${(e as Error).message}\nThe answers are kept; the same command judges what's left without asking anything again.`);
+      return 1;
+    }
+  }
   log(`Answers and summary in ${o.out}`);
   return 0;
 }
@@ -441,7 +465,10 @@ Runs the Claude Code arms of the BEAM head-to-head through \`claude -p\` on a Cl
   --limit <n>             The first n conversations in the order seeded with ${BEAM_SEED}
   --arms <list>           Default ${CC_ARMS.join(",")}
   --model <id>            The model for every arm (default claude-opus-5-5)
-  --judge <id>            The judge, through claude -p (default claude-opus-5-5); --judge none keeps answers unjudged
+  --judge <id>            The judge, through claude -p (default claude-opus-5-5); --judge none keeps answers unjudged;
+                          --judge codex judges with GPT through the Codex CLI on a ChatGPT plan (summary-codex.md)
+  --judge-model <m>       With --judge codex: the model (default ${DEFAULT_CODEX_MODEL})
+  --judge-each            With --judge codex: one call per answer, not every arm's answer to a question in one call
   --autocompact <v>       Passed to claude --autocompact (auto, or a window of 100k or more); default: Claude Code's own
   --prefill-under <n>     EXPERIMENTAL: write the first sessions into the session file by hand, up to n estimated
                           tokens (keep it under the compaction threshold, ~367K on auto), then feed the rest live.
@@ -461,6 +488,8 @@ export async function main(argv: string[]): Promise<number> {
       arms: { type: "string", default: CC_ARMS.join(",") },
       model: { type: "string", default: "claude-opus-5-5" },
       judge: { type: "string", default: "claude-opus-5-5" },
+      "judge-model": { type: "string", default: DEFAULT_CODEX_MODEL },
+      "judge-each": { type: "boolean", default: false },
       autocompact: { type: "string" },
       "prefill-under": { type: "string" },
       "check-prefill": { type: "boolean", default: false },
@@ -505,7 +534,8 @@ export async function main(argv: string[]): Promise<number> {
       limit,
       arms,
       model: values.model,
-      judgeModel: values.judge === "none" ? undefined : values.judge,
+      judgeModel: values.judge === "none" || values.judge === "codex" ? undefined : values.judge,
+      codexJudge: values.judge === "codex" ? { model: values["judge-model"], each: values["judge-each"] } : undefined,
       autocompact: values.autocompact,
       prefillUnder,
       out: resolve(values.out ?? join(ROOT, "evals/runs", `beam-cc-${values.split}-${new Date().toISOString().replace(/[:.]/g, "-")}`)),

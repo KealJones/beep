@@ -6,7 +6,7 @@ const usage = `Usage: beep <command>
 Commands:
   help    Show this message
   chat    Chat in the terminal (beep chat --help)
-  eval    Run the evals: recall, estimate or run (see evals/README.md)`;
+  eval    Run the evals: recall, estimate, run or rejudge (see evals/README.md)`;
 
 const command = process.argv[2] ?? "help";
 

@@ -126,7 +126,7 @@ export async function judge(model: ModelClient, judgeModel: string, q: Question,
 }
 
 // Verbatim, leading and trailing newlines included.
-const BEAM_JUDGE = `
+export const BEAM_JUDGE = `
 You are an expert evaluator tasked with judging whether the LLM's response demonstrates compliance with the specified RUBRIC CRITERION.
 
 ## EVALUATION INPUTS

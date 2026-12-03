@@ -7,6 +7,7 @@ import { judge } from "./judge.ts";
 import type { Question } from "./longmemeval.ts";
 import { priceOf, promptTokens } from "@beep/core";
 import { BilledError, costOf, isOutage } from "./model.ts";
+import { codexJudgeAnswers } from "./codex-judge.ts";
 
 export interface Answer extends ArmResult {
   questionId: string;
@@ -33,6 +34,11 @@ export interface RunOptions extends ArmConfig {
   maxCost?: number;
   /** False: answers are kept but not judged (`--judge-backend none`), so a pipeline check costs nothing. */
   judged?: boolean;
+  /**
+   * `--judge-backend codex`: no judge per answer; once every answer is in, codex judges them a question at a time
+   * (codex-judge.ts) into judged-codex.jsonl and summary-codex.md in outDir.
+   */
+  codexJudge?: { model?: string; each?: boolean; bin?: string };
 }
 
 export async function runEval(questions: Question[], opts: RunOptions): Promise<Answer[]> {
@@ -40,7 +46,7 @@ export async function runEval(questions: Question[], opts: RunOptions): Promise<
   const repeats = Array.from({ length: opts.repeats ?? 1 }, (_, r) => r);
   const jobs = repeats.flatMap((repeat) => questions.flatMap((q) => opts.arms.map((arm) => ({ q, arm, repeat }))));
   const answers: Answer[] = [];
-  const shared = { ...opts, summaries: opts.summaries ?? new Map() };
+  const shared = { ...opts, summaries: opts.summaries ?? new Map(), ...(opts.codexJudge ? { judged: false } : {}) };
   let next = 0;
   let spent = 0;
   const worker = async () => {
@@ -53,6 +59,14 @@ export async function runEval(questions: Question[], opts: RunOptions): Promise<
     }
   };
   await Promise.all(Array.from({ length: opts.concurrency }, worker));
+  if (opts.codexJudge && opts.outDir) {
+    try {
+      await codexJudgeAnswers(answers, new Map(questions.map((q) => [q.id, q])), { ...opts.codexJudge, out: opts.outDir });
+    } catch (e) {
+      // The answers are already in answers.jsonl, so a judge that fails loses nothing: eval rejudge picks it up.
+      console.error(`${(e as Error).message}\nThe answers are kept; judge them with: npm run cli -- eval rejudge --judge-backend codex ${opts.outDir} --out ${opts.outDir}`);
+    }
+  }
   return answers;
 }
 
