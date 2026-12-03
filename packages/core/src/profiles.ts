@@ -77,6 +77,11 @@ export interface Profile {
   embedFloor?: number;
   /** About-you lines (about.ts): user sentences the intent classifier reads as facts, preferences, events, ongoing things or corrections, matched to the message (needs `embed`). Absent: off. */
   about?: { tokens: number; minP: number; minCover?: number; expand?: { floor: number; k: number } };
+  /**
+   * Tokens for the chat index in the packet's head: each past chat's date and opening line, oldest first, folded by month
+   * when they don't fit. With the history's size, it shows the model how small a slice the packet is. Absent or 0: off.
+   */
+  index?: number;
   /** How many of the model's own latest answers in this chat go in the registers. */
   recentAnswers: number;
   /** Whether a per-turn gate can skip retrieval for messages that need none, like "thanks". */
@@ -137,6 +142,8 @@ export const PROFILES = {
     // Packets only save money once history passes roughly 80-100K tokens, given prompt caching.
     switchAt: 80_000,
     packetTokens: 8000,
+    // Not tuned: about one line per chat for a few dozen chats.
+    index: 400,
     minConfidence: 0.3,
     // Highest bar with no all-evidence loss on the dev slice; 0.18 drops a question (P02 sweep).
     minScore: 0.17,
