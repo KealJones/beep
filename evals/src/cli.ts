@@ -74,6 +74,7 @@ Options:
   --repeats <n>        Run every question n times; intervals then cover run-to-run noise (default 1)
   --backend <name>     subagent (default), api, local, or claude-cli
   --concurrency <n>    claude-cli: answers at a time (default 1)
+  --claude <bin>       claude-cli: the Claude Code binary to run (default claude), like a build logged in to another account
   --local-api <name>   With --backend local: ${LOCAL_APIS.join(", ")} (default llamacpp)
   --local-url <url>    The server (default ${Object.entries(DEFAULT_URL).map(([k, v]) => `${v} for ${k}`).join(", ")})
   --local-model <name> The model's name in Ollama or LM Studio (default ${DEFAULT_MODEL}; llama.cpp ignores it)
@@ -101,6 +102,7 @@ const OPTIONS = {
   limit: { type: "string" },
   repeats: { type: "string", default: "1" },
   backend: { type: "string", default: "subagent" },
+  claude: { type: "string", default: "claude" },
   "local-api": { type: "string", default: "llamacpp" },
   "local-url": { type: "string" },
   "local-model": { type: "string", default: DEFAULT_MODEL },
@@ -346,7 +348,7 @@ async function armsCommand(command: string, values: Values, picked: Profile | un
     console.log(summaryTable(rows));
     return 0;
   }
-  if (values.backend === "claude-cli") return runClaudeCli(dev, base, { name: set.name, judged, out: values.out, concurrency: values.concurrency, estimate: estimatedTotal });
+  if (values.backend === "claude-cli") return runClaudeCli(dev, base, { name: set.name, judged, out: values.out, concurrency: values.concurrency, estimate: estimatedTotal, bin: values.claude });
   if (local) return runLocal(dev, base, { api: values["local-api"] as LocalApi, url: values["local-url"], model: values["local-model"], judged, maxCost: values["max-cost"], out: values.out, split: values.split, judgeEstimate: estimate.reduce((a, r) => a + r.judgeCostPerQuestion * r.questions, 0) });
   if (values.backend !== "api") {
     console.error(`Unknown backend ${values.backend}: use subagent, api, local or claude-cli.`);
@@ -448,21 +450,21 @@ Reader: ${LFM3_GGUF.name} (${LFM3_GGUF.file}, the app's file) through core's loc
  * Reader and judge through `claude -p` on a Claude plan (claude-cli.ts). Nothing is billed to an API key; the cost columns
  * price the tokens Claude Code reports at list prices, and Claude Code's own estimate is summed beside them.
  */
-async function runClaudeCli(dev: Question[], base: Omit<RunOptions, "model">, o: { name: string; judged: boolean; out?: string; concurrency: string; estimate: number }): Promise<number> {
+async function runClaudeCli(dev: Question[], base: Omit<RunOptions, "model">, o: { name: string; judged: boolean; out?: string; concurrency: string; estimate: number; bin: string }): Promise<number> {
   const concurrency = Number(o.concurrency);
   if (!Number.isInteger(concurrency) || concurrency < 1) {
     console.error("--concurrency must be a whole number of 1 or more.");
     return 1;
   }
-  const version = claudeVersion();
+  const version = claudeVersion(o.bin);
   if (!version) {
-    console.error("No `claude` on PATH. Install Claude Code, run `claude` once and log in with your Claude plan, then run this again.");
+    console.error(`No \`${o.bin}\` on PATH. Install Claude Code (or pass --claude with yours), run it once and log in with your Claude plan, then run this again.`);
     return 1;
   }
   const outDir = o.out ?? join(ROOT, "evals/runs", `claude-cli-${new Date().toISOString().replace(/[:.]/g, "-")}`);
   const judgeName = o.judged ? base.judgeModel : base.codexJudge ? `${base.codexJudge.model} through Codex` : "none";
   console.error(`Claude Code ${version}, reader ${base.reader}, judge ${judgeName}, ${concurrency} at a time. List-price estimate $${o.estimate.toFixed(2)} (not billed: the plan's usage limits apply instead). Writing to ${outDir}`);
-  const model = new ClaudeCliModel();
+  const model = new ClaudeCliModel({ bin: o.bin });
   const answers = await runEval(dev, { ...base, model, judged: o.judged, concurrency, outDir });
   if (model.fatal) {
     console.error(model.fatal.message);

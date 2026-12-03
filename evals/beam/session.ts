@@ -474,6 +474,7 @@ Runs the Claude Code arms of the BEAM head-to-head through \`claude -p\` on a Cl
                           tokens (keep it under the compaction threshold, ~367K on auto), then feed the rest live.
                           Run --check-prefill first.
   --check-prefill         One real call: is a hand-written session read? Run before trusting --prefill-under
+  --claude <bin>          The Claude Code binary to run (default claude), like a build logged in to another account
   --dry-run               Print every command and a token estimate per conversation; runs nothing, spends nothing
   --out <dir>             Default evals/runs/beam-cc-<split>-<time>; rerun with the same --out to pick up where it stopped`;
 
@@ -495,7 +496,7 @@ export async function main(argv: string[]): Promise<number> {
       "check-prefill": { type: "boolean", default: false },
       "dry-run": { type: "boolean", default: false },
       out: { type: "string" },
-      bin: { type: "string", default: "claude" },
+      claude: { type: "string", default: "claude" },
       help: { type: "boolean", default: false },
     },
   });
@@ -503,7 +504,7 @@ export async function main(argv: string[]): Promise<number> {
     console.log(usage);
     return 0;
   }
-  if (values["check-prefill"]) return checkPrefill({ model: values.model, bin: values.bin });
+  if (values["check-prefill"]) return checkPrefill({ model: values.model, bin: values.claude });
   if (!(BEAM_SPLITS as readonly string[]).includes(values.split)) {
     console.error(`Unknown split ${values.split}: use ${BEAM_SPLITS.join(", ")}.`);
     return 1;
@@ -539,7 +540,7 @@ export async function main(argv: string[]): Promise<number> {
       autocompact: values.autocompact,
       prefillUnder,
       out: resolve(values.out ?? join(ROOT, "evals/runs", `beam-cc-${values.split}-${new Date().toISOString().replace(/[:.]/g, "-")}`)),
-      bin: values.bin,
+      bin: values.claude,
       dryRun: values["dry-run"],
     });
   } catch (e) {
