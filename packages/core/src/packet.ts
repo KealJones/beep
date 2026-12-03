@@ -634,7 +634,7 @@ export function readTurns(history: Session[], range: TurnRange, budget: number):
   }
   let text = render(lo, hi);
   if (estimateTokens(text) > budget) text = text.slice(0, Math.max(0, Math.floor(budget * 3.5) - 1)) + "…";
-  const more = range.around ? (cut ? "\n(Cut to fit; read on with around or from.)" : "") : hi + 1 < all.length && (cut || !range.to || hi < at(range.to)) ? `\n(More after this: read on with from "${all[hi + 1]!.key}".)` : "";
+  const more = range.around ? (cut ? "\n(Cut to fit; read on with around or from.)" : "") : hi + 1 < all.length && (cut || !range.to || hi < at(range.to)) ? `\n(More after this: read on with from "${all[hi + 1]!.key}", or put it all in a file with the history command in bash and grep it.)` : "";
   return text + more;
 }
 

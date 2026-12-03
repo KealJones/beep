@@ -58,7 +58,8 @@ export const SEARCH_TOOL = {
   name: "search_history",
   description:
     "Search all past chats with the user. Returns the best-matching passages with their dates; every turn shows its ID in brackets. " +
-    "To read the chat word for word instead, give a turn ID: `around` it (with `before` and `after`, how many turns each side, 3 by default), or `from` one ID `to` another. `from` and `to` also take a date and time like 2026/12/01 14:30 (a date alone covers the whole day); an empty `from` means the earliest turn, an empty or missing `to` the latest. A long read is cut to one search's size and says where to read on.",
+    "To read the chat word for word instead, give a turn ID: `around` it (with `before` and `after`, how many turns each side, 3 by default), or `from` one ID `to` another. `from` and `to` also take a date and time like 2026/12/01 14:30 (a date alone covers the whole day); an empty `from` means the earliest turn, an empty or missing `to` the latest. " +
+    "Either way you get one search's worth: a few passages, or a read cut to that size. For more than that (a long stretch of chat, every mention of something, the whole history in order), use the history command in bash instead: write the range to a file, then grep, head or wc it, e.g. `history --from \"\" > /tmp/all.md && grep -n -i carla /tmp/all.md`.",
   input_schema: {
     type: "object" as const,
     properties: {
