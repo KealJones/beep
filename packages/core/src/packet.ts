@@ -238,6 +238,12 @@ export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(i
   const shownNotes: Note[] = [];
   let about: AboutLine[] = [];
 
+  // The look-back's gists, one line per stretch of past chat, oldest first: the whole arc for "what did I bring up, in
+  // order" and "sum up my progress", which no single retrieved piece answers. Taken before the retrieved pieces, like
+  // the code lines, so a full packet can't squeeze it out. Over the cap, evenly spaced lines stay.
+  const timeline = gateOpen && profile.timeline ? timelineLines(history, notes, Math.min(profile.timeline, budget - estimateTokens(`\n\n${TIMELINE}\n`))) : [];
+  if (timeline.length) budget -= estimateTokens(["", "", TIMELINE, ...timeline].join("\n"));
+
   if (gateOpen) {
     const seen = new Set<string>();
     const { hits, idf } = searchUnits(history, resolution.query, profile.segmentTokens, current?.id, recentStart, profile.stemmer, profile.gateKey);
@@ -385,11 +391,6 @@ export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(i
       chosen.push({ segment, hit, confidence: sim, medium: false, p: 1, sim });
     }
   }
-
-  // The look-back's gists, one line per stretch of past chat, oldest first: the whole arc for "what did I bring up, in
-  // order" and "sum up my progress", which no single retrieved piece answers. Over the cap, evenly spaced lines stay.
-  const timeline = gateOpen && profile.timeline ? timelineLines(history, notes, Math.min(profile.timeline, budget - estimateTokens(`\n\n${TIMELINE}\n`))) : [];
-  if (timeline.length) budget -= estimateTokens(["", "", TIMELINE, ...timeline].join("\n"));
 
   // A message that names a time ("yesterday", "2 hours ago") and whose words matched nothing gets that stretch's digest.
   const window = gateOpen && input.now && !chosen.length && !pointed.length ? timeWindow(message, input.now) : undefined;
