@@ -54,6 +54,7 @@ Options:
                        or beam (BEAM, from evals/scripts/prep-beam.py; --split 100K, 500K or 1M, default 100K;
                        --limit n takes the first n conversations in the order seeded with ${BEAM_SEED})
   --conversations <ids> beam: these conversation ids (comma-separated) instead of the seeded pick
+  --types <names>      beam: only these question types (comma-separated, e.g. event_ordering,summarization)
   --chats <dir>        real-chats: the unzipped private chats (picked/*.json, pain/candidates.jsonl, questions.jsonl)
   --questions <kind>   real-chats: hand (questions.jsonl, the default when it exists) or cloze (built from the chats)
   --draft              real-chats: write questions.draft.jsonl, stubs from the pain-mined moments to hand-write
@@ -99,6 +100,7 @@ const OPTIONS = {
   out: { type: "string" },
   "max-cost": { type: "string", default: "5" },
   conversations: { type: "string" },
+  types: { type: "string" },
   concurrency: { type: "string", default: "1" },
 } as const;
 
@@ -483,7 +485,13 @@ async function beam(command: string, values: Values, picked: Profile | undefined
     return 1;
   }
   console.error(`BEAM-${split}: conversations ${conversations.map((c) => c.conversation_id).join(", ")} (seeded order ${beamOrder(all.map((c) => c.conversation_id)).join(", ")}, seed ${BEAM_SEED}).`);
-  return armsCommand(command, values, picked, conversations.flatMap(beamQuestions), {
+  const types = values.types?.split(",").map((s) => s.trim()).filter(Boolean);
+  const questions = conversations.flatMap(beamQuestions).filter((q) => !types?.length || types.includes(q.type));
+  if (!questions.length) {
+    console.error(`No questions of type ${types!.join(", ")}.`);
+    return 1;
+  }
+  return armsCommand(command, values, picked, questions, {
     name: `BEAM-${split}`,
     arms: ["packet", "packet-notools"],
     estimateFile: () => undefined,
