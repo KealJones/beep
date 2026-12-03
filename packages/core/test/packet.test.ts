@@ -328,4 +328,5 @@ test("chat index: the history's size and each past chat's date and size, folded 
   const folded = chatIndex(many, undefined, 100);
   assert.ok(folded.length > 2 && folded.slice(2).every((l) => /^- 2024\/0\d: 20 chats, ~\d+ tokens$/.test(l)));
   assert.equal(chatIndex([], undefined, 400).length, 0);
+  assert.equal(chatIndex(history, undefined, 400, 8000).length, 0, "a history a packet could hold whole gets no index");
 });
