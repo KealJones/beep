@@ -515,6 +515,24 @@ P31 interest notes (rule noter first, free), P19 empty-packet line, P03 logistic
 
 P02 absolute relevance gate and P03 logistic gate (need the dataset), P05 contextual prefix, P06 tally mode, P07 event-date index. Without the dataset: rebuild the URL set from real pages (P21), P20 working set plus depth-2 tree.
 
+## Whole exchanges on today's main: 2026-12-03, 9 AM Arizona (LongMemEval dev only, free)
+
+**Why:** main's builder moved since Nov 29 (claude now 39/47, was 37/47). `exchangeCap` isn't on main, so it was ported by hand into a scratch copy of main (segments.ts from e22716d, plus the option threaded through `searchUnits` and the answer-follows split); nothing pushed to main. Same lab, same tiers, embedder present.
+
+| variant | all evidence | answer words | mean tokens | FI tier 1 / 2 / 3 / 4 | tier 1 empty |
+|---|---|---|---|---|---|
+| claude (main) | 39/47 | 68.1% | 4,024 | 4.04 / 7.48 / 6.09 / 0 | 52.5% |
+| x800/2000+b16k | 40/47 | 76.6% | 7,841 | 3.67 / 6.62 / 7.34 / 4.33 | 42.0% |
+| + minScore 0.19 | 39/47 | 74.5% | 7,513 | 3.37 / 5.40 / 6.30 / 0 | 50.0% |
+| + minScore 0.21 | 38/47 | 72.3% | 7,174 | 3.07 / 5.02 / 4.94 / 0 | 57.0% |
+| + unitGate 0.005 | 40/47 | 74.5% | 7,627 | 3.04 / 5.98 / 6.89 / 3.33 | 43.5% |
+
+**Reading:** main's gain did not close the gap. Whole exchanges still add one question and about 8 points of answer words. With minScore 0.19 they tie claude on full evidence, keep most of the answer-word gain, and pull in fewer wrong units on every tier, for about 1.9x the tokens and 50% empty against 52.5%.
+
+**Gotcha found on the way:** without evals/data/models the embedder silently drops out and claude reads 37/47, not 39/47. Any lab run needs the models present.
+
+**Still open:** his own chats through the real-chats path (day sessions like the app), which needs the private chats in a sandbox.
+
 ## Whole exchanges with the old empty rate: 2026-11-30, 8:40 AM Arizona (LongMemEval dev only, free)
 
 **Question:** can x800/2000+b16k keep claude's 52.5% empty packets on off-history prompts by raising a bar, and what does that cost? Swept `minScore` and `unitGate` on the 47 dev questions with `--tiers`.
