@@ -184,7 +184,7 @@ export const PROFILES = {
     // conversation's preferences 32 times; no single cosine bar separated them (median 0.44 vs 0.36 at the others' 90th
     // percentile), so it's the top k over a low floor.
     noteRecall: { k: 20, floor: 0.25 },
-    timeline: 1200,
+    timeline: 1600,
     // evals/loop/about.ts on dev: about-you lines reached 38 of 47 questions' evidence (37 without), temporal 11 of 13
     // (10 without), for about 260 tokens.
     about: { tokens: 600, minP: 0.5, minCover: 0.08, expand: { floor: 0.6, k: 5 } },
