@@ -7,6 +7,7 @@ import { sendTurn, trimSteps, type Ask } from "../src/chat.ts";
 import * as GH from "../src/github.ts";
 import { DEFAULT_PERMISSIONS } from "../src/permissions.ts";
 import { MARKS_FILE, marksUpload, mergeMarks, notesFromSteps, rememberedNotes, type NoteMarks } from "../src/remembered.ts";
+import * as R from "../src/remembered.ts";
 import { newThread, threadSessionId } from "../src/threads.ts";
 
 function scripted(replies: object[]) {
@@ -116,4 +117,38 @@ test("a pull hands the repo's note marks to the caller", async () => {
   const marks: NoteMarks = {};
   await GH.pull(env, [], {}, () => true, undefined, { [MARKS_FILE]: (j) => mergeMarks(marks, j as NoteMarks) });
   assert.deepEqual(marks, { k: { removed: true, at: 9 } });
+});
+
+test("look-backs from two devices merge: every session read and every note kept once; removed notes stay out", () => {
+  const note = (sessionId: string, value: string) => ({ topic: "editing", value, cue: "remembered", from: { sessionId, turn: 0 } });
+  const mine: R.LookBack = { done: ["a"], notes: [note("a", "short bursts")] };
+  R.mergeLookBack(mine, { done: ["a", "b"], notes: [note("a", "short bursts"), note("b", "AI tools first"), { topic: 3 }] });
+  R.mergeLookBack(mine, "not json we wrote");
+  assert.deepEqual(mine.done, ["a", "b"]);
+  assert.deepEqual(mine.notes.map((n) => n.value), ["short bursts", "AI tools first"]);
+  const saved = R.lookBackSaved(mine);
+  assert.deepEqual(saved.map((n) => n.id), ["a", "b"]);
+  assert.deepEqual(R.lookBackSaved(mine, { [saved[0]!.key]: { removed: true, at: 1 } }).map((n) => n.value), ["AI tools first"]);
+});
+
+test("the look-back asks Haiku once, records the spend, and reads back what it saved; not on other providers or at the cap", async () => {
+  const { lookBackSession } = await import("../src/chat.ts");
+  const session = { id: "a", date: "2026/04/10", turns: [{ role: "user" as const, content: "can you always run `npm format` before you build?" }] };
+  const sent: { model: string; tools: { name: string }[] }[] = [];
+  const fetch = (async (_url: string, init: { body: string }) => {
+    sent.push(JSON.parse(init.body));
+    const content = [{ type: "tool_use", id: "t1", name: "standing_rule", input: { rule: "can you always run `npm format` before you build?" } }];
+    return new Response(JSON.stringify({ content, stop_reason: "tool_use", usage: { input_tokens: 2000, output_tokens: 40 } }));
+  }) as unknown as typeof globalThis.fetch;
+  const spent: { at: number; usd: number }[] = [];
+  const spend = { log: spent, record: (s: { at: number; usd: number }) => void spent.push(s) };
+  const saved = await lookBackSession(session, [], { apiKey: "k", fetch, spend, permissions: DEFAULT_PERMISSIONS });
+  assert.deepEqual(saved?.map((n) => n.value), ["can you always run `npm format` before you build?"]);
+  assert.equal(sent[0]!.model, "claude-haiku-5-5");
+  assert.deepEqual(sent[0]!.tools.map((t) => t.name), ["remember", "standing_rule"]);
+  assert.ok(spent[0]!.usd > 0);
+  // Another provider (no Anthropic key behind it), or the hour's cap already spent: no call.
+  assert.equal(await lookBackSession(session, [], { apiKey: "k", fetch, provider: { metered: false } as never }), undefined);
+  assert.equal(await lookBackSession(session, [], { apiKey: "k", fetch, spend: { log: [{ at: Date.now(), usd: 99 }], record: () => {} }, permissions: DEFAULT_PERMISSIONS }), undefined);
+  assert.equal(sent.length, 1);
 });

@@ -15,6 +15,7 @@ import { contentWords, estimateTokens, type Stemmer } from "./text.ts";
 import { lookupSymbols, type SymbolIndex, type SymbolItem } from "./symbols.ts";
 import { aboutLine, pickAbout, type AboutLine } from "./about.ts";
 import { cosine, type Embed } from "./embed.ts";
+import { RULE_CUE } from "./lookback.ts";
 import { timeDigest, timeWindow } from "./when.ts";
 import { loopLines, maskTurns, rebuildLedger, turnLoops, updateLedger, type Ledger, type LoopsDue, type LoopState } from "./loops.ts";
 
@@ -128,7 +129,7 @@ export interface TurnView {
   history: Session[];
 }
 
-export function turnView({ history: full, message, profile, currentSessionId, now, mutedRules = [], offers, loops: marks = {} }: BuildPacketInput): TurnView {
+export function turnView({ history: full, message, profile, currentSessionId, now, mutedRules = [], offers, loops: marks = {}, notes = [] }: BuildPacketInput): TurnView {
   const live = currentOf(full, currentSessionId, now);
   const current = live?.session;
   // After a break the chat's last turn still rides along, so "it" has something to point at, marked as old.
@@ -152,6 +153,8 @@ export function turnView({ history: full, message, profile, currentSessionId, no
   registers.results = registers.results.filter((r) => isRecent(r.from));
   // Only answers from this chat count, and ones already riding along raw don't need repeating.
   registers.recentAnswers = registers.recentAnswers.filter((a) => a.from.sessionId === current?.id && !isRecent(a.from));
+  // Rules the look-back saved join the ones the word cues found, unless one already has the same words.
+  for (const n of notes) if (n.cue === RULE_CUE && !registers.rules.some((r) => r.text === n.value)) registers.rules.push({ text: n.value, from: n.from });
   registers.rules = registers.rules.filter((r) => !mutedRules.includes(r.text));
   // A side thread stays on its one topic: nothing said there takes up the main chat's offers.
   const bound = marks.quiet ? [] : tracked.bound;
@@ -258,15 +261,29 @@ export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(i
     if (found && profile.noteCoverage > 0) {
       const words = [...new Set(contentWords(resolution.query, profile.stemmer))];
       const total = words.reduce((a, w) => a + idf(w), 0);
-      const groups = groupNotes(extractNotes(history, isRecent, notes))
+      const all = groupNotes(extractNotes(history, isRecent, notes.filter((n) => n.cue !== RULE_CUE)));
+      const byWords = all
         .map((g) => ({ g, hit: words.filter((w) => groupWords(g, profile.stemmer).has(w)) }))
         // One shared word is chance ("good morning!" fully covered by "morning walks in the park"), so it takes two.
         .filter(({ hit }) => hit.length >= MIN_NOTE_WORDS)
         .map(({ g, hit }) => ({ g, cover: hit.reduce((a, w) => a + idf(w), 0) / total }))
         .filter((x) => x.cover >= profile.noteCoverage)
         .sort((a, b) => b.cover - a.cover)
-        .slice(0, MAX_NOTE_GROUPS);
-      for (const { g } of groups) {
+        .slice(0, MAX_NOTE_GROUPS)
+        .map((x) => x.g);
+      // A preference rarely shares the message's words ("prefer AI tools for the first edits" for "how should I approach
+      // editing?"), so the closest notes by meaning come in too.
+      const q = embed && profile.noteRecall ? embed(resolution.query) : undefined;
+      const byMeaning = q
+        ? all
+            .filter((g) => !byWords.includes(g))
+            .map((g) => ({ g, sim: cosine(q, embed!(renderGroup(g))) }))
+            .filter((x) => x.sim >= profile.noteRecall!.floor)
+            .sort((a, b) => b.sim - a.sim)
+            .slice(0, profile.noteRecall!.k)
+            .map((x) => x.g)
+        : [];
+      for (const g of [...byWords, ...byMeaning]) {
         const line = renderGroup(g);
         const cost = estimateTokens(`\n${noteLines.length ? "" : `\n${NOTES}\n`}${line}`);
         if (cost > budget) continue;

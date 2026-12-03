@@ -1,7 +1,7 @@
 // One chat turn: build the packet from history, send it to the model, and add both turns to history.
 // No DOM here, so the test can run it in Node with a fake fetch.
 
-import { anthropicProvider, dayLabel as coreDayLabel, estimateTokens, hooksIn, messagePrompt, newTurn, NO_WEB_NOTE, orderLog, parseHook, PROFILES, REMEMBER_TOOL, REVIEW_MODEL, reviewNote, reviewRequest, REVISE_NOTE, ruleSources, runTurn, sessionsOf, splitTopics, systemPrompt, type CallGist, type CostCall, type Embed, type Hook, type Jobs, type Ledger, type LogTurn, type Msg, type Note, type Profile, type Provider, type ReplyBlock, type Session, type Task, type TopicMark, type TopicSettings, type TurnError, type Welcome, type WelcomeOptions } from "@beep/core";
+import { anthropicProvider, dayLabel as coreDayLabel, estimateTokens, hooksIn, LOOK_BACK_MODEL, lookBackNotes, lookBackRequest, messagePrompt, newTurn, NO_WEB_NOTE, orderLog, parseHook, PROFILES, REMEMBER_TOOL, REVIEW_MODEL, reviewNote, reviewRequest, REVISE_NOTE, ruleSources, runTurn, sessionsOf, splitTopics, systemPrompt, type CallGist, type CostCall, type Embed, type Hook, type Jobs, type Ledger, type LogTurn, type Msg, type Note, type Profile, type Provider, type ReplyBlock, type Session, type Task, type TopicMark, type TopicSettings, type TurnError, type Welcome, type WelcomeOptions } from "@beep/core";
 import { bashRule, costOf, usageOf, decide, DEFAULT_PERMISSIONS, githubRule, offeredTools, siteOf, spentLastHour, type Permissions, type Spend, type Usage } from "./permissions.ts";
 import { fileIndex, filesLabel, gapList, runTool, saveOutput, toolDefs, type ToolContext, type ToolRun } from "./tools.ts";
 import * as Telemetry from "./telemetry.ts";
@@ -505,6 +505,22 @@ export async function reviewTurn(draft: ModelRun, ctx: ReviewContext): Promise<M
     if (opts.signal?.aborted) throw err;
     return done(draft.answer, "the reply check flagged something; the revision failed, so this is the first reply", { output: `${verdict}\n\n${err instanceof Error ? err.message : String(err)}` });
   }
+}
+
+/**
+ * The look-back (core's lookback.ts) for one session that went quiet: one call to Claude Haiku with the session and
+ * the notes saved so far, returning the notes and rules it saved. Like the reply check, it needs the Anthropic key, so
+ * it runs only when the chat's provider is Claude, and only under the hourly spending cap. Undefined when it didn't run.
+ */
+export async function lookBackSession(session: Session, known: Note[], opts: Pick<TurnOptions, "apiKey" | "provider" | "fetch" | "spend" | "permissions">): Promise<Note[] | undefined> {
+  if (!opts.apiKey || (opts.provider && !opts.provider.metered)) return undefined;
+  const cap = (opts.permissions ?? DEFAULT_PERMISSIONS).capPerHour;
+  if (opts.spend && spentLastHour(opts.spend.log) >= cap) return undefined;
+  const res = await post(opts as TurnOptions, lookBackRequest(session, known));
+  const body: { content?: ReplyBlock[]; usage?: Usage; error?: { message?: string } } | null = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(body?.error?.message ?? `Anthropic API error ${res.status}`);
+  opts.spend?.record({ at: Date.now(), usd: costOf(LOOK_BACK_MODEL, body?.usage) });
+  return lookBackNotes(body?.content ?? [], session, known);
 }
 
 const textOf = (content: ReplyBlock[]) => content.filter((b) => b.type === "text").map((b) => b.text).join("");

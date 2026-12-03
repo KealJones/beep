@@ -1,7 +1,7 @@
 // The page: a texting-style chat, a settings dialog, and a sidebar for topics and your data.
 
 import { byDay, compareCost, dayOf, MINUTE, priceOf, searchResults, loopStates, rebuildLedger, sessionsOf, tapOffer, topicTree, turnKeys, updateLedger, WELCOME, type CostTurn, type Ledger, type LogTurn, type LoopState, type TopicArea, type TopicMark, type TopicThread, type TurnRef } from "@beep/core";
-import { ATTACHED, dayLabel, MODELS, packetRecord, PROFILE, replyText, rounds, sendTurn, trimSteps, type Ask, type Attachment, type Step } from "./chat.ts";
+import { ATTACHED, dayLabel, lookBackSession, MODELS, packetRecord, PROFILE, replyText, rounds, sendTurn, trimSteps, type Ask, type Attachment, type Step } from "./chat.ts";
 import { hostOf, presetById, PRESETS, profileOf, providerOf } from "./presets.ts";
 import { downloadLocal, hasWebGPU, localFile, localStatus, NO_WEBGPU, sizeOf } from "./local.ts";
 import * as Files from "./files.ts";
@@ -17,7 +17,7 @@ import { badge, cleanTopics, dayName, digHits, lastSentAt, markThread, rekeyTopi
 import { loadEmbedder } from "./embedder.ts";
 import * as Sounds from "./sounds.ts";
 import { renderMarkdown } from "./markdown.ts";
-import { embedModelOf, profileFor, PROFILES, type Embed } from "@beep/core";
+import { embedModelOf, profileFor, PROFILES, SESSION_GAP, sessionsToLookBack, type Embed } from "@beep/core";
 import * as Telemetry from "./telemetry.ts";
 
 // Anonymous crash and usage reports (Settings → Privacy): uncaught errors, and a tab that died mid-work last time.
@@ -172,8 +172,38 @@ const saveMuted = () => localStorage.setItem("beep:muted-rules", JSON.stringify(
 /** Remembered notes the user removed (or put back); synced to GitHub beside the chat (remembered.ts). */
 const noteMarks: R.NoteMarks = load("beep:note-marks", {});
 const saveMarks = () => localStorage.setItem("beep:note-marks", JSON.stringify(noteMarks));
-/** The remembered notes the packet gets: the main chat's and the side threads', minus the removed ones. */
-const keptNotes = () => R.rememberedNotes(chatLog, packets, threads, noteMarks);
+/** What the look-back read and saved (core's lookback.ts); synced to GitHub beside the chat. */
+const lookBack: R.LookBack = R.mergeLookBack({ done: [], notes: [] }, load("beep:look-back", {}));
+const saveLookBack = () => localStorage.setItem("beep:look-back", JSON.stringify(lookBack));
+/** The remembered notes the packet gets: the main chat's, the side threads' and the look-back's, minus the removed ones. */
+const keptNotes = () => [...R.rememberedNotes(chatLog, packets, threads, noteMarks), ...R.lookBackSaved(lookBack, noteMarks)];
+let lookingBack = false;
+/**
+ * Reads the main chat's sessions that went quiet and haven't been read, oldest first, a couple at a time (after each
+ * reply and at load), so catching up on an old chat spreads out instead of eating the hour's spending cap at once.
+ * Claude only (lookBackSession); a failed one is tried again next time.
+ */
+async function lookBackNow() {
+  if (lookingBack) return;
+  lookingBack = true;
+  try {
+    const done = new Set(lookBack.done);
+    // shortcut: two sessions per run; a backlog of hundreds takes that many replies or reloads to clear.
+    for (const s of sessionsToLookBack(sessionsOf(chatLog), (s) => done.has(s.id), new Date(), SESSION_GAP).slice(0, 2)) {
+      const saved = await lookBackSession(s, keptNotes(), { ...connection(), spend, permissions: perms });
+      if (!saved) break;
+      lookBack.notes.push(...saved);
+      lookBack.done.push(s.id);
+      saveLookBack();
+    }
+  } catch {
+    // Tried again after the next reply.
+  } finally {
+    lookingBack = false;
+  }
+}
+// And at load, once the saved chat is in: what went quiet since this page last ran.
+void packetsLoaded.then(() => lookBackNow());
 /**
  * The offers ledger (core's loops.ts): every offer and what happened to it, taps included. In IndexedDB next to the log,
  * and in the GitHub repo as offers.json. Read from the log until the saved one is in; a failed load never saves over it.
@@ -733,7 +763,13 @@ function saveToGitHub(loud = false) {
       const marksBefore = JSON.stringify(noteMarks);
       const pulling = !replying();
       let theirOffers: unknown;
-      const pulled = pulling && (await GH.pull(ghEnv, chatLog, packets, () => !replying(), (k, s) => void Files.saveSteps(k, s).catch(() => {}), { [R.MARKS_FILE]: (json) => R.mergeMarks(noteMarks, json as R.NoteMarks), [Store.OFFERS_FILE]: (json) => (theirOffers = json) }));
+      const lookBackBefore = JSON.stringify(lookBack);
+      const pulled = pulling && (await GH.pull(ghEnv, chatLog, packets, () => !replying(), (k, s) => void Files.saveSteps(k, s).catch(() => {}), { [R.MARKS_FILE]: (json) => R.mergeMarks(noteMarks, json as R.NoteMarks), [Store.OFFERS_FILE]: (json) => (theirOffers = json), [R.LOOK_BACK_FILE]: (json) => R.mergeLookBack(lookBack, json) }));
+      const lookBackJson = JSON.stringify(lookBack);
+      if (lookBackJson !== lookBackBefore) saveLookBack();
+      // Up whole when it changed, after a pull merged in another device's, like the note marks.
+      const lookBackOut = pulling && lookBack.done.length && lookBackJson !== localStorage.getItem("beep:look-back-saved");
+      if (lookBackOut) sending[R.LOOK_BACK_FILE] = Files.toBase64(new TextEncoder().encode(JSON.stringify(lookBack, null, 2) + "\n"));
       // Another device's taps on offers come in as events, replayed on a rebuild from the merged log.
       if (theirOffers !== undefined && offersReady) {
         const merged = Store.mergeOffers(offers, theirOffers, chatLog);
@@ -768,6 +804,7 @@ function saveToGitHub(loud = false) {
       for (const k of Object.keys(sending)) delete unsavedFiles[k];
       if (sending["threads.json"]) localStorage.setItem("beep:threads-saved", threadsJson);
       if (marksOut) localStorage.setItem("beep:note-marks-saved", marksOut);
+      if (lookBackOut) localStorage.setItem("beep:look-back-saved", lookBackJson);
       if (sending["hooks.json"]) localStorage.setItem("beep:hooks-saved", hooksJson);
       if (sending["jobs.json"]) localStorage.setItem("beep:jobs-saved", jobsMark);
       if (sending[Store.OFFERS_FILE]) localStorage.setItem("beep:offers-saved", offersMark);
@@ -1733,6 +1770,7 @@ async function reply(message: string, files: Attachment[], voice: boolean, conn:
     saveChat();
     saveOffers(); // Caught up to the message by the turn; the next refresh reads the message and reply.
     if (!voice || !hangUp) saveToGitHub(); // A call saves once the reply has been spoken; a hung-up one never speaks it.
+    void lookBackNow();
     pending.remove();
     live.remove();
     showTyping(false);

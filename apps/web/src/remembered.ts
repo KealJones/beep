@@ -77,3 +77,29 @@ export function mergeMarks(into: NoteMarks, from: NoteMarks): NoteMarks {
   }
   return into;
 }
+
+/** What the look-back (core's lookback.ts) has done: the sessions it read, by ID, and the notes and rules it saved. */
+export interface LookBack {
+  done: string[];
+  notes: Note[];
+}
+
+/** The file it goes to in the GitHub repo, so every device knows what's been read and keeps the same notes. */
+export const LOOK_BACK_FILE = "look-back.json";
+
+/** The look-back's notes as saved notes, so the notes list shows them and a removal mark holds. Keyed by their session. */
+export const lookBackSaved = (lb: LookBack, marks: NoteMarks = {}): SavedNote[] =>
+  lb.notes.map((n) => ({ ...n, key: noteKey(n.from.sessionId, n), id: n.from.sessionId })).filter((n) => !marks[n.key]?.removed);
+
+/** Two look-backs as one, in place: every session either read, and every note either saved, once. Bad input is ignored. */
+export function mergeLookBack(into: LookBack, from: unknown): LookBack {
+  const other = from as Partial<LookBack> | null;
+  for (const id of Array.isArray(other?.done) ? other.done : []) if (typeof id === "string" && !into.done.includes(id)) into.done.push(id);
+  const keys = new Set(into.notes.map((n) => noteKey(n.from.sessionId, n)));
+  for (const n of Array.isArray(other?.notes) ? other.notes : []) {
+    if (typeof n?.topic !== "string" || typeof n.value !== "string" || typeof n.from?.sessionId !== "string") continue;
+    const key = noteKey(n.from.sessionId, n);
+    if (!keys.has(key)) keys.add(key), into.notes.push(n);
+  }
+  return into;
+}

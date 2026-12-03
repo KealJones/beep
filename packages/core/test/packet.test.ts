@@ -332,3 +332,20 @@ test("embedding recall brings in a turn that means the same thing with none of t
   // Nothing found by words, nothing added by meaning: an off-topic message stays empty.
   assert.doesNotMatch(buildPacket({ history, message: "write me a haiku about rain", profile: PROFILES.claude, embed }).text, /necklace/);
 });
+
+test("a saved note comes in by meaning when it shares too few of the message's words", () => {
+  // The draft day comes first, so it isn't among the recent turns that go word for word (their notes stay out of the packet).
+  const history = [
+    chat({ id: "draft", date: "2026/02/10 (Tue) 18:00", turns: [{ role: "user", content: "finished the first draft of the screenplay today" }, { role: "assistant", content: "Congrats!" }] }),
+    ...filler,
+  ];
+  const notes = [{ topic: "first-pass edits", value: "AI-assisted tools first, manual polish last", cue: "remembered", date: "2026-02-10", from: { sessionId: "draft", turn: 0 } }];
+  // Editing words point one way, everything else the other.
+  const embed = (text: string) => (/edit|draft|polish|screenplay/i.test(text) ? new Float32Array([1, 0.1]) : new Float32Array([0, 1]));
+  // One word shared with the note ("edit"), so only meaning brings it in.
+  const message = "how should I edit the screenplay draft I finished?";
+  assert.match(buildPacket({ history, message, profile, embed, notes }).text, /AI-assisted tools first/);
+  assert.doesNotMatch(buildPacket({ history, message, profile: { ...profile, noteRecall: undefined }, embed, notes }).text, /AI-assisted tools first/);
+  // Behind the same bar: a message that finds nothing in the history gets no notes either.
+  assert.doesNotMatch(buildPacket({ history, message: "write me a haiku about rain", profile, embed, notes }).text, /AI-assisted/);
+});

@@ -12,7 +12,7 @@ The benchmark is **Beep versus compaction**, not versus a huge context window. A
 
 | Arm | What the model sees each turn |
 | --- | --- |
-| `packet` | Exactly what the web chat sends (core's `messagePrompt` with the shipped profile): a `<packet>` block with the notice, rules and registers and the history the packet's search found (plus a Code section when the message names code), then the question. The reader can run `search_history` itself on top. Built on every question, like the app; there's no `switchAt` fallback to the whole chat |
+| `packet` | Exactly what the web chat sends (core's `messagePrompt` with the shipped profile): a `<packet>` block with the notice, rules and registers and the history the packet's search found (plus a Code section when the message names code), then the question. The reader can run `search_history` itself on top. Built on every question, like the app; there's no `switchAt` fallback to the whole chat. Before it, the look-back reads each session of the history once, as the app does when a session goes quiet (one Claude Haiku call per session, purpose `look-back`, shared by every question on the same history), and its notes and rules go in the packet as the app's do; not with a local reader, since the app runs it only on Claude |
 | `compaction` | The running transcript, summarized whenever it passes a budget (the classic approach), with no tools |
 | `compaction-search` | The same summary plus the lookup tools |
 | `full` | The plain full long conversation, as long as it fits |

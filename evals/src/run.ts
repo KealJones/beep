@@ -37,7 +37,7 @@ export async function runEval(questions: Question[], opts: RunOptions): Promise<
   const repeats = Array.from({ length: opts.repeats ?? 1 }, (_, r) => r);
   const jobs = repeats.flatMap((repeat) => questions.flatMap((q) => opts.arms.map((arm) => ({ q, arm, repeat }))));
   const answers: Answer[] = [];
-  const shared = { ...opts, summaries: opts.summaries ?? new Map() };
+  const shared = { ...opts, summaries: opts.summaries ?? new Map(), lookBacks: opts.lookBacks ?? new Map() };
   let next = 0;
   let spent = 0;
   const worker = async () => {
