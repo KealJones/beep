@@ -179,7 +179,7 @@ export async function runArm(arm: ArmName, q: Question, cfg: ArmConfig): Promise
  * gone quiet by the time the question is asked, oldest first, each told the notes saved so far. Questions on the same
  * history share it, like the compaction summaries; later copies count it as reused.
  */
-function lookBack(q: Question, cfg: ArmConfig): Promise<{ notes: Note[]; calls: Call[] }> {
+export function lookBack(q: Question, cfg: ArmConfig): Promise<{ notes: Note[]; calls: Call[] }> {
   const key = `${q.historyKey ?? q.id}#${cfg.seed ?? 0}`;
   const cached = cfg.lookBacks?.get(key);
   if (cached) return cached.then((made) => ({ ...made, calls: made.calls.map((c) => ({ ...c, reused: true })) }));
