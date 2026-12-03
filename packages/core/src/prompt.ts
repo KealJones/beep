@@ -59,7 +59,7 @@ export const SEARCH_TOOL = {
   description:
     "Search all past chats with the user. Returns the best-matching passages with their dates; every turn shows its ID in brackets. " +
     "To read the chat word for word instead, give a turn ID: `around` it (with `before` and `after`, how many turns each side, 3 by default), or `from` one ID `to` another. `from` and `to` also take a date and time like 2026/12/01 14:30 (a date alone covers the whole day); an empty `from` means the earliest turn, an empty or missing `to` the latest. " +
-    "Either way you get one search's worth: a few passages, or a read cut to that size. For more than that (a long stretch of chat, every mention of something, the whole history in order), use the history command in bash instead: write the range to a file, then grep, head or wc it, e.g. `history --from \"\" > /tmp/all.md && grep -n -i carla /tmp/all.md`.",
+    "Either way you get one search's worth: a few passages, or a read cut to that size. For more than that (a long stretch of chat, every mention of something, the whole history in order), run search_history as a command in bash instead (same arguments as flags, no size limit into a file or pipe): write the range to a file, then grep, head or wc it, e.g. `search_history --from \"\" > /tmp/all.md && grep -n -i carla /tmp/all.md`.",
   input_schema: {
     type: "object" as const,
     properties: {
@@ -169,8 +169,8 @@ export const PREFETCH_NOTE =
 /** The shell tool's description. The web chat runs the shell (apps/web tools.ts); the evals run the same code on an empty disk. */
 export const BASH_DESCRIPTION =
   "Run bash: pipes, cat, ls, grep, sed, awk, find, jq, the usual tools. Files: /home (kept between chats), /repos (git clones), /tmp. " +
-  "Custom commands: git, gh, curl, wiki, history, node, npm, bc (`man` lists them, `<command> --help` explains one). " +
-  "history is search_history as a command: for more of the past chats than one search shows, put a range in a file and work on it, e.g. `history --from \"\" > /tmp/all.md` then grep, head or wc it. " +
+  "Custom commands: git, gh, curl, wiki, search_history, node, npm, bc (`man` lists them, `<command> --help` explains one). " +
+  "search_history is also a command here: for more of the past chats than the tool shows, put a range in a file and work on it, e.g. `search_history --from \"\" > /tmp/all.md` then grep, head or wc it. " +
   "To find where something is in the files, search_files first; grep is for every match of exact text, or output to pipe. " +
   "For anything that may take more than a few seconds (a big clone, a long loop), set background: the call returns a job id at once, and the result comes with the user's next message.";
 

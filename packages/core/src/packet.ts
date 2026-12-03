@@ -578,7 +578,7 @@ export const searchBudget = (profile: Pick<Profile, "searchResults" | "segmentTo
  * search_history's range read: the turns asked for, word for word with their turn IDs, oldest first, under `budget`
  * tokens. Around a turn, the farthest go first; from one turn to another, the end is cut and the note says where to read on.
  * A turn is named as passages name it (passageKey). An Infinity budget has no limit at all, not even on turns: that is
- * the shell's history command writing to a pipe or a file.
+ * the shell's search_history command writing to a pipe or a file.
  */
 export function readTurns(history: Session[], range: TurnRange, budget: number): string {
   const all = history.flatMap((s) =>
@@ -634,7 +634,7 @@ export function readTurns(history: Session[], range: TurnRange, budget: number):
   }
   let text = render(lo, hi);
   if (estimateTokens(text) > budget) text = text.slice(0, Math.max(0, Math.floor(budget * 3.5) - 1)) + "…";
-  const more = range.around ? (cut ? "\n(Cut to fit; read on with around or from.)" : "") : hi + 1 < all.length && (cut || !range.to || hi < at(range.to)) ? `\n(More after this: read on with from "${all[hi + 1]!.key}", or put it all in a file with the history command in bash and grep it.)` : "";
+  const more = range.around ? (cut ? "\n(Cut to fit; read on with around or from.)" : "") : hi + 1 < all.length && (cut || !range.to || hi < at(range.to)) ? `\n(More after this: read on with from "${all[hi + 1]!.key}", or run search_history in bash to put it all in a file and grep it.)` : "";
   return text + more;
 }
 
