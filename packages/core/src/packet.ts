@@ -203,10 +203,6 @@ export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(i
   const canSearch = profile.maxToolRounds > 0;
   const hasOlder = recentStart > 0 || history.some((s) => s.id !== current?.id && s.turns.length);
   const head: string[] = [HISTORY_NOTICE(earliestDate(history), canSearch, profile.recallHint)];
-  // "Thanks!!", "lol" and a "go" with nothing on offer need no lookup.
-  const gateOpen = !profile.gate || resolution.status !== "none" || (contentWords(message).length > 0 && !isAck(message) && !isSmallTalk(message));
-  // Only beside something found, so a packet that found nothing still sends nothing; its room is held back either way.
-  const index = gateOpen && profile.index ? chatIndex(history, current?.id, profile.index, profile.packetTokens) : [];
   if (away && recentTurns.length) head.push(AFTER_BREAK(away));
   if (profile.trustNote) head.push(TRUST_NOTE(canSearch));
   if (profile.standingRules !== false && registers.rules.length) {
@@ -222,8 +218,10 @@ export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(i
   head.push(...loopLines(due));
   head.push(...takingUpLines(view, message, profile.packetTokens - estimateTokens(head.join("\n") + `\n\n${RETRIEVED}`), isRecent));
 
+  // "Thanks!!", "lol" and a "go" with nothing on offer need no lookup.
+  const gateOpen = !profile.gate || resolution.status !== "none" || (contentWords(message).length > 0 && !isAck(message) && !isSmallTalk(message));
   // Every character of the final text is counted, joins and the section line included, so the packet can't pass its ceiling.
-  let budget = profile.packetTokens - estimateTokens([...head, ...index].join("\n") + `\n\n${RETRIEVED}`);
+  let budget = profile.packetTokens - estimateTokens(head.join("\n") + `\n\n${RETRIEVED}`);
   // Code is its own source with its own exactness rule, so it sits behind no history bar; it spends the same budget.
   const symbols = code ? lookupSymbols(message, code, { blockTokens: 0, packetTokens: budget - estimateTokens(`\n\n${CODE}\n`), shape: "signature" }) : undefined;
   const codeLines = symbols?.text ? ["", CODE, symbols.text] : [];
@@ -351,8 +349,7 @@ export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(i
   chosen.sort((a, b) => order(history, a.segment).localeCompare(order(history, b.segment)));
   pointed.sort((a, b) => order(history, a.segment).localeCompare(order(history, b.segment)));
   const body = chosen.map((c) => renderSegment(c.segment, registers, c.confidence, c.hit.matched, history));
-  const found = body.length || pointed.length || noteLines.length || about.length || digest.length;
-  const headLines = [...head, ...(found ? index : []), ...codeLines, ...(noteLines.length ? ["", NOTES, ...noteLines] : []), ...(about.length ? ["", ABOUT, ...about.map(aboutLine)] : []), ...digest];
+  const headLines = [...head, ...codeLines, ...(noteLines.length ? ["", NOTES, ...noteLines] : []), ...(about.length ? ["", ABOUT, ...about.map(aboutLine)] : []), ...digest];
   const text = [
     ...headLines,
     ...(body.length ? ["", RETRIEVED, ...body] : []),
@@ -801,30 +798,6 @@ export function label(history: Session[], ref: TurnRef): string {
 function order(history: Session[], seg: Segment): string {
   const at = history.findIndex((s) => s.id === seg.sessionId);
   return `${seg.date ?? ""}|${String(at).padStart(6, "0")}|${String(seg.start).padStart(6, "0")}`;
-}
-
-/**
- * The chat index: how big the history is, then one line per past chat with its date and size, oldest first, so the model
- * can see how small a slice the packet is and which stretches it holds nothing from. Dates and sizes only: a chat's
- * words would bring unrelated content into every packet. Folds to one line per month when the chats don't fit in
- * `tokens`, then drops the oldest months. Nothing for a history no bigger than `packetTokens`.
- */
-export function chatIndex(history: Session[], currentId: string | undefined, tokens: number, packetTokens = 0): string[] {
-  const past = history.filter((s) => s.id !== currentId && s.turns.length).sort((a, b) => (a.date ?? "").localeCompare(b.date ?? ""));
-  const tokensOf = (ss: Session[]) => ss.reduce((n, s) => n + s.turns.reduce((m, t) => m + estimateTokens(t.content), 0), 0);
-  // A history a packet could hold whole needs no map, and "a small slice" wouldn't be true of it.
-  if (!past.length || tokensOf(past) <= packetTokens) return [];
-  const k = (n: number) => (n >= 1000 ? `${Math.round(n / 1000)}K` : String(n));
-  const head = ["", `Chat index: ${past.length} past chat${past.length === 1 ? "" : "s"}, about ${k(tokensOf(past))} tokens in all; this packet is a small slice of it. Oldest first:`];
-  const fits = (lines: string[]) => estimateTokens([...head, ...lines].join("\n")) <= tokens;
-  const byChat = past.map((s) => `- ${(s.date ?? "undated").replace(/ \d{1,2}:\d{2}$/, "")}: ${s.turns.length} turns, ~${k(tokensOf([s]))} tokens`);
-  if (fits(byChat)) return [...head, ...byChat];
-  const months = new Map<string, Session[]>();
-  for (const s of past) months.set((s.date ?? "").slice(0, 7), [...(months.get((s.date ?? "").slice(0, 7)) ?? []), s]);
-  const byMonth = [...months].map(([m, ss]) => `- ${m || "undated"}: ${ss.length} chat${ss.length === 1 ? "" : "s"}, ~${k(tokensOf(ss))} tokens`);
-  // shortcut: drops the oldest months when even the month lines don't fit; a year level would keep them.
-  while (byMonth.length > 1 && !fits(byMonth)) byMonth.shift();
-  return fits(byMonth) ? [...head, ...byMonth] : head;
 }
 
 function earliestDate(history: Session[]): string {
