@@ -315,3 +315,17 @@ test("the pointer cap is filled by rank, gate probability, cosine or both", () =
   // With no cosine, cosine and mix fall back to rank.
   assert.deepEqual([...pickPointers(units.map(({ rank, p }) => ({ rank, p })), "cosine", 1)], [0]);
 });
+
+test("chat index: the history's size and each past chat's date and size, folded by month when it doesn't fit", async () => {
+  const { chatIndex } = await import("../src/packet.ts");
+  const chat = (date: string, said: string) => ({ id: date, date, turns: [{ role: "user" as const, content: said }, { role: "assistant" as const, content: "ok" }] });
+  const history = [chat("2024/04/10 (Wed) 09:00", "Screenplay revisions"), chat("2024/03/03 (Sun) 09:00", "Nervous about writing at 45"), chat("2024/06/01 (Sat) 09:00", "now")];
+  const lines = chatIndex(history, "2024/06/01 (Sat) 09:00", 400);
+  assert.match(lines[1]!, /^Chat index: 2 past chats, about \d+ tokens in all; this packet is a small slice of it/);
+  assert.deepEqual(lines.slice(2), ["- 2024/03/03 (Sun): 2 turns, ~9 tokens", "- 2024/04/10 (Wed): 2 turns, ~7 tokens"]);
+  assert.ok(!lines.join("\n").includes("Nervous"), "no chat's words come in");
+  const many = Array.from({ length: 60 }, (_, i) => chat(`2024/${String(1 + Math.floor(i / 20)).padStart(2, "0")}/${String(1 + (i % 20)).padStart(2, "0")} (Mon) 09:00`, `Something long enough to matter number ${i}`));
+  const folded = chatIndex(many, undefined, 100);
+  assert.ok(folded.length > 2 && folded.slice(2).every((l) => /^- 2024\/0\d: 20 chats, ~\d+ tokens$/.test(l)));
+  assert.equal(chatIndex([], undefined, 400).length, 0);
+});
