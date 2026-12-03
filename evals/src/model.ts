@@ -14,7 +14,7 @@ export interface ModelRequest {
   maxTokens: number;
   effort?: "low" | "medium" | "high";
   /** What the call is for, so costs and the estimate can be broken down. */
-  purpose: "reader" | "summarizer" | "judge";
+  purpose: "reader" | "summarizer" | "judge" | "look-back";
   /** Repeat number. The API ignores it (runs vary anyway); the subagent backend keys answers by it. */
   seed?: number;
 }

@@ -5,7 +5,7 @@ import { estimateTokens } from "@beep/core";
 import type { ModelClient, ModelRequest, ModelResponse } from "./model.ts";
 
 // Rough output sizes, thinking included. Deliberately on the high side.
-const OUTPUT: Record<ModelRequest["purpose"], number> = { reader: 800, summarizer: 2500, judge: 150 };
+const OUTPUT: Record<ModelRequest["purpose"], number> = { reader: 800, summarizer: 2500, judge: 150, "look-back": 200 };
 
 export class EstimatingModel implements ModelClient {
   /** True: the reader uses every search it's allowed, so the estimate is a ceiling. False: it never searches. */

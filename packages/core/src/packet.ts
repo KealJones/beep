@@ -15,6 +15,7 @@ import { contentWords, estimateTokens, type Stemmer } from "./text.ts";
 import { lookupSymbols, type SymbolIndex, type SymbolItem } from "./symbols.ts";
 import { aboutLine, pickAbout, type AboutLine } from "./about.ts";
 import { cosine, type Embed } from "./embed.ts";
+import { RULE_CUE } from "./lookback.ts";
 import { timeDigest, timeWindow } from "./when.ts";
 import { loopLines, maskTurns, rebuildLedger, turnLoops, updateLedger, type Ledger, type LoopsDue, type LoopState } from "./loops.ts";
 
@@ -128,7 +129,7 @@ export interface TurnView {
   history: Session[];
 }
 
-export function turnView({ history: full, message, profile, currentSessionId, now, mutedRules = [], offers, loops: marks = {} }: BuildPacketInput): TurnView {
+export function turnView({ history: full, message, profile, currentSessionId, now, mutedRules = [], offers, loops: marks = {}, notes = [] }: BuildPacketInput): TurnView {
   const live = currentOf(full, currentSessionId, now);
   const current = live?.session;
   // After a break the chat's last turn still rides along, so "it" has something to point at, marked as old.
@@ -152,6 +153,8 @@ export function turnView({ history: full, message, profile, currentSessionId, no
   registers.results = registers.results.filter((r) => isRecent(r.from));
   // Only answers from this chat count, and ones already riding along raw don't need repeating.
   registers.recentAnswers = registers.recentAnswers.filter((a) => a.from.sessionId === current?.id && !isRecent(a.from));
+  // Rules the look-back saved join the ones the word cues found, unless one already has the same words.
+  for (const n of notes) if (n.cue === RULE_CUE && !registers.rules.some((r) => r.text === n.value)) registers.rules.push({ text: n.value, from: n.from });
   registers.rules = registers.rules.filter((r) => !mutedRules.includes(r.text));
   // A side thread stays on its one topic: nothing said there takes up the main chat's offers.
   const bound = marks.quiet ? [] : tracked.bound;
@@ -258,15 +261,29 @@ export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(i
     if (found && profile.noteCoverage > 0) {
       const words = [...new Set(contentWords(resolution.query, profile.stemmer))];
       const total = words.reduce((a, w) => a + idf(w), 0);
-      const groups = groupNotes(extractNotes(history, isRecent, notes))
+      const all = groupNotes(extractNotes(history, isRecent, notes.filter((n) => n.cue !== RULE_CUE)));
+      const byWords = all
         .map((g) => ({ g, hit: words.filter((w) => groupWords(g, profile.stemmer).has(w)) }))
         // One shared word is chance ("good morning!" fully covered by "morning walks in the park"), so it takes two.
         .filter(({ hit }) => hit.length >= MIN_NOTE_WORDS)
         .map(({ g, hit }) => ({ g, cover: hit.reduce((a, w) => a + idf(w), 0) / total }))
         .filter((x) => x.cover >= profile.noteCoverage)
         .sort((a, b) => b.cover - a.cover)
-        .slice(0, MAX_NOTE_GROUPS);
-      for (const { g } of groups) {
+        .slice(0, MAX_NOTE_GROUPS)
+        .map((x) => x.g);
+      // A preference rarely shares the message's words ("prefer AI tools for the first edits" for "how should I approach
+      // editing?"), so the closest notes by meaning come in too.
+      const q = embed && profile.noteRecall ? embed(resolution.query) : undefined;
+      const byMeaning = q
+        ? all
+            .filter((g) => !byWords.includes(g))
+            .map((g) => ({ g, sim: cosine(q, embed!(renderGroup(g))) }))
+            .filter((x) => x.sim >= profile.noteRecall!.floor)
+            .sort((a, b) => b.sim - a.sim)
+            .slice(0, profile.noteRecall!.k)
+            .map((x) => x.g)
+        : [];
+      for (const g of [...byWords, ...byMeaning]) {
         const line = renderGroup(g);
         const cost = estimateTokens(`\n${noteLines.length ? "" : `\n${NOTES}\n`}${line}`);
         if (cost > budget) continue;
@@ -341,6 +358,33 @@ export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(i
   for (const m of medium) if (kept.has(m.rank)) pointed.push({ ...m.c, query: m.query, line: m.line });
   const gone = new Set([...medium.map((m) => m.c), ...chosen.filter((c) => c.medium && far(c))]);
   for (let i = chosen.length - 1; i >= 0; i--) if (gone.has(chosen[i]!)) chosen.splice(i, 1);
+
+  // Embedding recall: BM25 scores shared words only, so "how many siblings do I have" never ranks "I bought my sister
+  // a necklace". The user turns reading closest to the message by cosine come in too, up to embedRecall.k of them over its floor,
+  // and only when the BM25 units found something (evals/loop/embed-recall.ts: on dev +8.5 all-evidence on claude for about 400 tokens).
+  // Every user turn is embedded once: fileEmbedder caches per text, so later messages pay only the cosines.
+  if (gateOpen && embed && profile.embedRecall && (chosen.length || pointed.length)) {
+    const q = embed(resolution.query);
+    const covered = (sid: string, t: number) => [...chosen, ...pointed].some((c) => c.segment.sessionId === sid && t >= c.segment.start && t <= c.segment.end);
+    const near = history
+      .flatMap((session) => session.turns.map((turn, t) => ({ session, turn, t })))
+      .filter(({ session, turn, t }) => turn.role === "user" && !(session.id === current?.id && t >= recentStart) && !covered(session.id, t))
+      .map((x) => ({ ...x, sim: cosine(q, embed(x.turn.content)) }))
+      .filter((x) => x.sim >= profile.embedRecall!.floor)
+      .sort((a, b) => b.sim - a.sim)
+      .slice(0, profile.embedRecall.k);
+    const seen = new Set(chosen.map((c) => c.segment.turns.map((t) => t.content).join("\n")));
+    for (const { session, turn, t, sim } of near) {
+      if (seen.has(turn.content)) continue;
+      const segment: Segment = { sessionId: session.id, date: session.date, start: t, end: t, turns: [turn] };
+      const hit = { item: segment, score: 0, matched: ["similar meaning"] };
+      const cost = estimateTokens("\n" + renderSegment(segment, registers, sim, hit.matched, history));
+      if (cost > budget) continue;
+      seen.add(turn.content);
+      budget -= cost;
+      chosen.push({ segment, hit, confidence: sim, medium: false, p: 1, sim });
+    }
+  }
 
   // A message that names a time ("yesterday", "2 hours ago") and whose words matched nothing gets that stretch's digest.
   const window = gateOpen && input.now && !chosen.length && !pointed.length ? timeWindow(message, input.now) : undefined;
