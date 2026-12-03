@@ -248,7 +248,7 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
     const search = ctx.search ?? ((query: string) => searchHistory(ctx.history, query, ctx.profile, ctx.embed));
     const read = ctx.read ?? ((range) => readTurns(ctx.history, range, searchBudget(ctx.profile)));
     const range = rangeOf(input);
-    return { output: runLookup(name, input, { search, read })!, isError: false, label: range ? `read past chats ${range.around ? `around ${range.around}` : `from ${range.from}`}` : `searched past chats for “${String(input.query ?? "")}”` };
+    return { output: runLookup(name, input, { search, read })!, isError: false, label: range ? `read past chats ${range.around ? `around ${range.around}` : `from ${range.from || "the start"}${range.to ? ` to ${range.to}` : ""}`}` : `searched past chats for “${String(input.query ?? "")}”` };
   }
   if (name === "recall") {
     const search = ctx.search ?? ((query: string, limit: number) => searchHistory(ctx.history, query, { ...ctx.profile, searchResults: limit }, ctx.embed));

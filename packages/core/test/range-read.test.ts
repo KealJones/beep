@@ -2,7 +2,7 @@
 // from it, capped at one search's size, through the same dispatch in every entry point.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { messagePrompt, newTurn, passageKey, PROFILES, rangeOf, readTurns, runLookup, searchBudget, searchHistory, sessionsOf, SEARCH_TOOL, type LogTurn, type Session } from "../src/index.ts";
+import { messagePrompt, newTurn, passageKey, PROFILES, rangeOf, readTurns, whenOf, runLookup, searchBudget, searchHistory, sessionsOf, SEARCH_TOOL, type LogTurn, type Session } from "../src/index.ts";
 
 const profile = { ...PROFILES.claude, embedSim: undefined };
 const start = new Date("2026-11-28T15:00:00.000Z");
@@ -78,7 +78,7 @@ test("turns without IDs (the evals' benchmark chats) get opaque names, never the
   assert.match(readTurns(bench, { around: key, before: 1, after: 0 }, 1000), /user \[t[0-9a-z]+\]: I adopted a cat named Luna\.\nassistant \[t[0-9a-z]+\]: Congrats on Luna!$/);
 });
 
-test("from and to take days: a day alone reads that day, a span reads every day in it", () => {
+test("from and to take dates and times; an empty from is the earliest turn, an empty or missing to the latest", () => {
   const days: Session[] = ["2026/11/29 (Sun)", "2026/11/30 (Mon)", "2026/12/01 (Tue) 09:15", "2026/12/02 (Wed)"].map((date, i) => ({
     id: `s${i}`,
     date,
@@ -87,15 +87,40 @@ test("from and to take days: a day alone reads that day, a span reads every day 
       { role: "assistant" as const, content: `answer ${i}`, id: `a${i}` },
     ],
   }));
-  const one = readTurns(days, { from: "2026-12-01" }, 1000);
+  // A date alone covers the whole day at either end.
+  const one = readTurns(days, { from: "2026-12-01", to: "2026/12/01" }, 1000);
   assert.match(one, /user \[q2\]: question 2\nassistant \[a2\]: answer 2/);
   assert.ok(!one.includes("question 1") && !one.includes("question 3"), one);
   const span = readTurns(days, { from: "2026/11/30", to: "2026/12/01" }, 1000);
   assert.ok(span.includes("[q1]") && span.includes("[a2]") && !span.includes("[q0]") && !span.includes("[q3]"), span);
-  // A day with no chat starts at the next day that has one; a span with none says so.
-  assert.ok(readTurns(days, { from: "2026/11/01", to: "2026/11/29" }, 1000).includes("[q0]"));
-  assert.match(readTurns(days, { from: "2026/12/05" }, 1000), /^No turns on 2026\/12\/05/);
-  // A turn ID and a day mix.
+  // Times: the 09:15 session is in from 09:00 and to 09:15, out from 09:16 and to 09:14.
+  assert.ok(readTurns(days, { from: "2026/12/01 09:00", to: "2026/12/01 9:15" }, 1000).includes("[q2]"));
+  assert.match(readTurns(days, { from: "2026/12/01 09:16", to: "2026/12/01 23:59" }, 1000), /^No turns from 2026\/12\/01 09:16/);
+  assert.match(readTurns(days, { from: "2026/12/01", to: "2026/12/01 9:14am" }, 1000), /^No turns/);
+  // Empty ends: the start, the end, everything.
+  const toNov30 = readTurns(days, { from: "", to: "2026/11/30" }, 1000);
+  assert.ok(toNov30.includes("[q0]") && toNov30.includes("[a1]") && !toNov30.includes("[q2]"), toNov30);
+  const sinceDec1 = readTurns(days, { from: "2026/12/01", to: "" }, 1000);
+  assert.ok(sinceDec1.includes("[q2]") && sinceDec1.includes("[a3]") && !sinceDec1.includes("[a1]"), sinceDec1);
+  assert.equal(readTurns(days, { from: "2026/12/01" }, 1000), sinceDec1);
+  const everything = readTurns(days, { from: "", to: "" }, 1000);
+  assert.ok(everything.includes("[q0]") && everything.includes("[a3]"), everything);
+  // A turn ID and a date mix; a day with no chat starts at the next one that has some.
   assert.ok(readTurns(days, { from: "a1", to: "2026/12/01" }, 1000).startsWith("### 2026/11/30 (Mon)\nassistant [a1]"));
-  assert.deepEqual(rangeOf({ from: "2026/12/01" }), { around: undefined, before: undefined, after: undefined, from: "2026/12/01", to: undefined });
+  assert.ok(readTurns(days, { from: "2026/11/01", to: "2026/11/29" }, 1000).includes("[q0]"));
+  assert.match(readTurns(days, { from: "2026/12/05" }, 1000), /^No turns from 2026\/12\/05 to now/);
+  assert.match(readTurns(days, { from: "nope", to: "" }, 1000), /^No turn nope/);
+  // Turns with a log time use it over the label.
+  const timed: Session[] = [{ id: "t", date: "2026/12/01 (Tue)", turns: [
+    { role: "user", content: "early", id: "e", at: new Date(2026, 11, 1, 8, 0).toISOString() },
+    { role: "user", content: "late", id: "l", at: new Date(2026, 11, 1, 20, 0).toISOString() },
+  ] }];
+  const evening = readTurns(timed, { from: "2026/12/01 6pm", to: "" }, 1000);
+  assert.ok(evening.includes("late") && !evening.includes("early"), evening);
+  // rangeOf: empty ends read unless a query asks for a search.
+  assert.deepEqual(rangeOf({ from: "", to: "" }), { around: undefined, before: undefined, after: undefined, from: "", to: undefined });
+  assert.deepEqual(rangeOf({ to: "2026/12/01" }), { around: undefined, before: undefined, after: undefined, from: "", to: "2026/12/01" });
+  assert.equal(rangeOf({ query: "fruit", from: "", to: "" }), undefined);
+  assert.equal(whenOf("2026/12/01 14:30Z"), Date.UTC(2026, 11, 1, 14, 30));
+  assert.equal(whenOf("t1abc"), undefined);
 });
