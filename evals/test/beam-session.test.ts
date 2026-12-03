@@ -140,3 +140,11 @@ test("the search server speaks MCP and runs Beep's search_history over the conve
   assert.match(found.result.content[0]!.text, /250ms/);
   assert.equal((handle({ id: 4, method: "nope" }) as { error: { code: number } }).error.code, -32601);
 });
+
+test("cc-automemory keeps Claude Code's own prompt and adds ours; the other arms replace it", async () => {
+  const { baseArgs } = await import("../beam/session.ts");
+  const o = { model: "claude-opus-5-5", autocompact: undefined };
+  assert.ok(baseArgs(o, "automemory", "/s.txt", "/mem").includes("--append-system-prompt-file"));
+  assert.ok(!baseArgs(o, "automemory", "/s.txt", "/mem").includes("--system-prompt-file"));
+  assert.ok(baseArgs(o, "autocompact", "/s.txt").includes("--system-prompt-file"));
+});
