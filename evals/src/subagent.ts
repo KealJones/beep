@@ -45,11 +45,31 @@ export class SubagentModel implements ModelClient {
  */
 export function replyFrom(req: ModelRequest, text: string, id: string, usage: ModelResponse["usage"], latencyMs: number): ModelResponse {
   const call = canCall(req) ? /<tool_call>\s*(\{[\s\S]*\})\s*<\/tool_call>/.exec(text) : null;
-  if (call) {
-    const { name, input } = JSON.parse(call[1]!) as { name: string; input: Record<string, unknown> };
+  const parsed = call ? (JSON.parse(call[1]!) as { name: string; input: Record<string, unknown> }) : canCall(req) ? invokeOf(text) : undefined;
+  if (parsed) {
+    const { name, input } = parsed;
     return { text: "", toolCalls: [{ id, name, input }], content: [{ type: "tool_use", id, name, input }], usage, latencyMs };
   }
   return { text, toolCalls: [], content: [{ type: "text", text }], usage, latencyMs };
+}
+
+/**
+ * A call written in Claude's own tool format (<invoke name="x"><parameter name="k">v</parameter></invoke>) instead of the
+ * <tool_call> line: the first one, since a round runs one call. Values that read as JSON (arrays, numbers) are parsed.
+ */
+function invokeOf(text: string): { name: string; input: Record<string, unknown> } | undefined {
+  const m = /<invoke name="([^"]+)">([\s\S]*?)<\/invoke>/.exec(text);
+  if (!m) return undefined;
+  const input: Record<string, unknown> = {};
+  for (const p of m[2]!.matchAll(/<parameter name="([^"]+)">([\s\S]*?)<\/parameter>/g)) {
+    const v = p[2]!;
+    try {
+      input[p[1]!] = /^\s*[[{\d-]/.test(v) ? JSON.parse(v) : v;
+    } catch {
+      input[p[1]!] = v;
+    }
+  }
+  return { name: m[1]!, input };
 }
 
 const canCall = (req: ModelRequest) => !!req.tools?.length && req.toolChoice !== "none";

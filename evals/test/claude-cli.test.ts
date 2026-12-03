@@ -130,3 +130,12 @@ test("an answer that ran past the output cap comes back whole from stream-json, 
   ].join("\n");
   assert.equal(parseResult(out).text, "Part one, cut at the cap and continued in a second message.");
 });
+
+test("a tool call in Claude's own <invoke> format runs as a call, the first one only, not as the answer", async () => {
+  const { replyFrom } = await import("../src/subagent.ts");
+  const req = { model: "m", system: "", messages: [], tools: [{ name: "search_history", description: "", input_schema: { type: "object" as const } }], maxTokens: 10, purpose: "reader" as const };
+  const text = '<invoke name="search_history">\n<parameter name="query">Carla</parameter>\n<parameter name="limit">5</parameter>\n</invoke>\n\n<invoke name="bash">\n<parameter name="command">ls</parameter>\n</invoke>\nThe searches came back blank.';
+  const r = replyFrom(req, text, "id", { input: 0, output: 0 }, 0);
+  assert.deepEqual(r.toolCalls, [{ id: "id", name: "search_history", input: { query: "Carla", limit: 5 } }]);
+  assert.equal(r.text, "");
+});
