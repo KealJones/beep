@@ -6,7 +6,7 @@
 // Arms, named for what they are:
 //   cc-autocompact   Claude Code's default auto-compaction, no tools
 //   cc-automemory    auto memory on (file tools to write it, into a folder of this run's own), auto-compaction as default
-//   cc-search        cc-autocompact's ingested session, plus Beep's search_history over the conversation (search-mcp.ts)
+//   cc-search        its own ingested session, with Beep's search_history over the conversation (search-mcp.ts) from the first chat
 //
 //   node --experimental-strip-types evals/beam/session.ts --split 100K --limit 1 --dry-run
 
@@ -29,9 +29,13 @@ const ROOT = new URL("../..", import.meta.url).pathname;
 
 export const CC_ARMS = ["cc-autocompact", "cc-automemory", "cc-search"] as const;
 export type CcArm = (typeof CC_ARMS)[number];
-type Ingest = "autocompact" | "automemory";
-/** Which ingested session an arm asks on. cc-search adds only a tool at question time, so it shares cc-autocompact's. */
-export const INGEST_OF: Record<CcArm, Ingest> = { "cc-autocompact": "autocompact", "cc-search": "autocompact", "cc-automemory": "automemory" };
+type Ingest = "autocompact" | "automemory" | "search";
+/**
+ * Which ingested session an arm asks on. cc-search gets its own, with the search tool there from the first chat as for
+ * someone who has it installed: added only at question time, it changed the tool list at the head of the prompt, so
+ * every question missed the cache and rewrote the whole session (100K pilot: $47.68 of the run's ~$60, 0 searches).
+ */
+export const INGEST_OF: Record<CcArm, Ingest> = { "cc-autocompact": "autocompact", "cc-search": "search", "cc-automemory": "automemory" };
 
 /** The one system prompt every arm gets, at ingest and at questions. */
 export const SYSTEM = [
@@ -192,13 +196,13 @@ export function baseArgs(o: Pick<Options, "model" | "autocompact">, ingest: Inge
   // Auto memory's instructions live in Claude Code's own prompt, so that arm keeps it and gets ours added at the end.
   const prompt = ingest === "automemory" ? "--append-system-prompt-file" : "--system-prompt-file";
   const args = ["-p", "--model", o.model, prompt, systemFile, "--strict-mcp-config", ...(o.autocompact ? ["--autocompact", o.autocompact] : [])];
-  if (ingest === "autocompact") return [...args, "--tools", ""];
+  if (ingest !== "automemory") return [...args, "--tools", ""];
   // Auto memory writes files, so it gets the file tools, with edits allowed only in its own memory folder.
   return [...args, "--tools", "Read,Write,Edit", "--permission-mode", "acceptEdits", "--add-dir", memDir!, "--settings", JSON.stringify({ autoMemoryDirectory: memDir, claudeMdExcludes: ["**/CLAUDE.md", "**/CLAUDE.local.md", "**/AGENTS.md"] })];
 }
 
 /** Environment per ingest: no CLAUDE.md anywhere; auto memory off, or forced on for cc-automemory (env-vars docs). */
-export const envOf = (ingest: Ingest): Record<string, string> => (ingest === "autocompact" ? QUIET_ENV : { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "0" });
+export const envOf = (ingest: Ingest): Record<string, string> => (ingest === "automemory" ? { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "0" } : QUIET_ENV);
 /**
  * Answers capped where Beep's reader is (the claude profile's answerTokens). Questions only: the variable covers "most
  * requests", and a compaction summary held to it could come out cut short.
@@ -233,7 +237,7 @@ export async function runSessions(o: Options): Promise<number> {
       const rubric = questions.reduce((a, q) => a + (q.rubric?.length ?? 0), 0);
       log(`\nConversation ${c.conversation_id}: ${sessions.length} sessions, ~${transcript.toLocaleString("en-US")} tokens of transcript (core's estimateTokens), ~${reread.toLocaleString("en-US")} read across a live ingest if nothing compacts; ${questions.length} questions, ${rubric} rubric items to judge per arm.`);
       for (const ingest of ingests) {
-        const args = baseArgs(o, ingest, "<run>/system-prompt.txt", "<run>/memory");
+        const args = [...baseArgs(o, ingest, "<run>/system-prompt.txt", "<run>/memory"), ...(ingest === "search" ? searchArgs(o.data, c.conversation_id) : [])];
         log(`  ingest ${ingest} (${o.arms.filter((a) => INGEST_OF[a] === ingest).join(", ")}), in an empty folder, env ${Object.entries(envOf(ingest)).map(([k, v]) => `${k}=${v}`).join(" ")}:`);
         if (prefilled) log(`    write ${prefilled} of ${sessions.length} sessions by hand into <session file> (experimental, ~${sizes.slice(0, prefilled).reduce((a, b) => a + b, 0).toLocaleString("en-US")} tokens)`);
         sessions.forEach((s, i) => {
@@ -291,7 +295,7 @@ export async function runSessions(o: Options): Promise<number> {
           : { cwd: realpathSync(mkdtempSync(join(tmpdir(), `beep-beam-${c.conversation_id}-`))), sessionId: randomUUID(), next: 0, prefilled: 0, totals: ZERO };
         if (ingest === "automemory") mkdirSync((state.memDir ??= join(dir, "memory")), { recursive: true });
         const save = () => writeFileSync(stateFile, JSON.stringify(state, null, 2));
-        const base = baseArgs(o, ingest, systemFile, state.memDir);
+        const base = [...baseArgs(o, ingest, systemFile, state.memDir), ...(ingest === "search" ? searchArgs(o.data, c.conversation_id) : [])];
         // Experimental: the first sessions written by hand, under the compaction threshold.
         // Not for auto memory: a chat written in by hand is one the model never got a turn to save notes from.
         if (state.next === 0 && o.prefillUnder && ingest !== "automemory") {
@@ -325,7 +329,6 @@ export async function runSessions(o: Options): Promise<number> {
         if (memoryFiles === 0) log(`  ${c.conversation_id} automemory: no memory files after ingest, so cc-automemory had nothing of its own to read.`);
 
         for (const arm of o.arms.filter((a) => INGEST_OF[a] === ingest)) {
-          const extra = arm === "cc-search" ? searchArgs(o.data, c.conversation_id) : [];
           for (const q of questions) {
             if (done.has(`${arm}|${q.id}`)) continue;
             // Each fork gets its own copy of the memory folder, so what one question writes can't reach the next.
@@ -336,7 +339,7 @@ export async function runSessions(o: Options): Promise<number> {
               cpSync(state.memDir, copy, { recursive: true });
               args = baseArgs(o, ingest, systemFile, copy);
             }
-            const answer = await askOne(q, arm, { ...o, cumulative, judgeClient }, [...args, "--resume", state.sessionId, "--fork-session", "--output-format", "stream-json", "--verbose", ...extra], state, questionEnv(ingest), after);
+            const answer = await askOne(q, arm, { ...o, cumulative, judgeClient }, [...args, "--resume", state.sessionId, "--fork-session", "--output-format", "stream-json", "--verbose"], state, questionEnv(ingest), after);
             appendFileSync(answersFile, JSON.stringify(answer) + "\n");
             log(`  ${c.conversation_id} ${arm} ${q.type}: ${answer.error ? `error: ${answer.error.slice(0, 120)}` : `score ${scoreOf(answer)}`}`);
           }
@@ -397,7 +400,7 @@ export function writeSessionSummary(out: string, arms: CcArm[]) {
   const answers = readFileSync(join(out, "answers.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as Answer & { compactions?: number });
   const ingests = new Map<string, { cost: number; reported: number; compactions: number }>();
   for (const conv of readdirSync(out, { withFileTypes: true }).filter((d) => d.isDirectory())) {
-    for (const ingest of ["autocompact", "automemory"]) {
+    for (const ingest of ["autocompact", "automemory", "search"]) {
       const f = join(out, conv.name, ingest, "ingest.jsonl");
       if (!existsSync(f)) continue;
       const steps = readFileSync(f, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as { cost?: number; reportedCost?: number; compactionsInFile?: number });
@@ -417,7 +420,7 @@ export function writeSessionSummary(out: string, arms: CcArm[]) {
   const md = [
     "# BEAM, Claude Code arms",
     "",
-    "Scores are BEAM's rubric (each item 1, 0.5 or 0, averaged per question). Costs are list prices for the tokens Claude Code reported, cache reads and writes included; nothing here was billed per token. The ingest cost counts once per arm that reads it (cc-search shares cc-autocompact's). Cost per correct answer is ingest plus questions over the summed score.",
+    "Scores are BEAM's rubric (each item 1, 0.5 or 0, averaged per question). Costs are list prices for the tokens Claude Code reported, cache reads and writes included; nothing here was billed per token. Each arm's ingest is its own (cc-search's has the search tool from the start). Cost per correct answer is ingest plus questions over the summed score.",
     "",
     "| Arm | Questions | Mean score | Errors | Ingest cost | Question cost | Total | Per correct answer | Compactions in ingest (max per conversation, summed) | Judge cost |",
     "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
