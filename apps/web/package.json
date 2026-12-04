@@ -9,7 +9,8 @@
     "./github": "./src/github.ts",
     "./embedder": "./src/embedder.ts",
     "./workspace": "./src/workspace.ts",
-    "./tools": "./src/tools.ts"
+    "./tools": "./src/tools.ts",
+    "./store": "./src/store.ts"
   },
   "scripts": {
     "dev": "vite",
@@ -19,7 +20,6 @@
   "dependencies": {
     "@beep/core": "0.0.0",
     "@isomorphic-git/lightning-fs": "4.10.3",
-    "@webcontainer/api": "1.6.4",
     "buffer": "6.0.3",
     "isomorphic-git": "1.44.5",
     "just-bash": "3.6.0",

@@ -3,7 +3,7 @@
 // the candidates instead of guessing.
 
 import type { Turn } from "./chat.ts";
-import { isAck, isBundle, isSmallTalk, type Loop, type Registers } from "./registers.ts";
+import { isAck, isBundle, isSmallTalk, type Registers } from "./registers.ts";
 import { contentWords } from "./text.ts";
 
 export type Resolution =
@@ -11,10 +11,10 @@ export type Resolution =
   | { status: "resolved"; query: string; referent: string; reason: string }
   | { status: "unsure"; query: string; reason: string };
 
-/** Open offers the message could be taking up: every one this session, and those from the newest reply that made any. */
-export interface LoopsInView {
-  all: Loop[];
-  latest: Loop[];
+/** An offer "go" or "do all that" can take up: the open offers of the newest reply that still has any (loops.ts). */
+export interface OfferInView {
+  text: string;
+  unheard?: boolean;
 }
 
 const ARITHMETIC = /\b(multipl\w*|times|divide\w*|add|plus|subtract\w*|minus|double|triple|halve|square|percent|%|\*|x\s*\d)/i;
@@ -27,20 +27,20 @@ const VAGUE = /^\s*(?:and |but |so |ok,? |okay,? )?(?:what about |how about )?(?
  * @param recent the turns riding along raw
  * @param session the whole current session before this message, for lists that scrolled out of the raw window
  */
-export function resolve(message: string, recent: Turn[], registers: Registers, loops: LoopsInView = { all: [], latest: [] }, session: Turn[] = recent): Resolution {
+export function resolve(message: string, recent: Turn[], registers: Registers, offers: OfferInView[] = [], session: Turn[] = recent): Resolution {
   if (isBundle(message)) {
-    if (!loops.all.length) return { status: "unsure", query: withRecentWords(message, recent), reason: "'all that' with no open offer to point at" };
-    const list = loops.all.map((l, i) => `${i + 1}) "${l.text}"${l.unheard ? " (talked over, never heard)" : ""}`).join(" ");
-    return { status: "resolved", query: `${message} ${loops.all.map((l) => l.text).join(" ")}`, referent: list, reason: `'${message.trim()}' covers every open offer: ${list}` };
+    if (!offers.length) return { status: "unsure", query: withRecentWords(message, recent), reason: "'all that' with no open offer to point at" };
+    const list = offers.map((l, i) => `${i + 1}) "${l.text}"${l.unheard ? " (talked over, never heard)" : ""}`).join(" ");
+    return { status: "resolved", query: `${message} ${offers.map((l) => l.text).join(" ")}`, referent: list, reason: `'${message.trim()}' covers every open offer of your latest reply that made any: ${list}` };
   }
 
   if (isAck(message)) {
-    if (loops.latest.length === 1) {
-      const offer = loops.latest[0]!;
+    if (offers.length === 1) {
+      const offer = offers[0]!;
       return { status: "resolved", query: `${message} ${offer.text}`, referent: offer.text, reason: `'${message.trim()}' takes up your offer: "${offer.text}"` };
     }
-    if (loops.latest.length > 1) {
-      const list = loops.latest.map((l, i) => `${i + 1}) "${l.text}"`).join(" or ");
+    if (offers.length > 1) {
+      const list = offers.map((l, i) => `${i + 1}) "${l.text}"`).join(" or ");
       return { status: "unsure", query: withRecentWords(message, recent), reason: `'${message.trim()}' could take up ${list}; ask which, or do all if that's clearly meant` };
     }
     // A yes with nothing on offer leans on the recent turns, which ride along raw anyway.

@@ -2,7 +2,7 @@
 // same order (web search and fetch as stand-ins, the one listed gap), and the same messages.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { NO_FILES, PROFILES, toolDefs, type Session } from "@beep/core";
+import { NO_FILES, PROFILES, toolDefs, type LogTurn, type Session } from "@beep/core";
 import { fileURLToPath } from "node:url";
 import { dayLabel, sendTurn } from "@beep/web/chat";
 import { firstMessages, readerSystem, runArm, today } from "../src/arms.ts";
@@ -50,7 +50,8 @@ test("the web chat and the packet arm send the same system text, tools and messa
     bodies.push(JSON.parse(String(init.body)));
     return new Response(JSON.stringify({ content: [{ type: "text", text: "ok" }], stop_reason: "end_turn" }), { status: 200 });
   }) as unknown as typeof globalThis.fetch;
-  await sendTurn(structuredClone(sessions), question.question, { apiKey: "k", model: reader, now, fetch, embed: embedderFor(PROFILES.claude) });
+  const [log, extra] = appHistory(question);
+  await sendTurn(log, question.question, { ...extra, apiKey: "k", model: reader, now, fetch, embed: embedderFor(PROFILES.claude) });
   const app = bodies[0];
 
   const model = new Capture();
@@ -83,6 +84,8 @@ test("the reader's tools: search_history searches, the shell runs on an empty di
   assert.match((await run("bash", { command: "echo '2*21' | bc" })).output, /^42/);
   assert.match((await run("bash", { command: "wiki dogs" })).output, /isn't available in this eval/);
   assert.match((await run("bash", { command: "gh pr list" })).output, /sign in to GitHub/);
+  // The shell's search_history command reads the question's own history, not an empty one.
+  assert.match((await run("bash", { command: "search_history dog" })).output, /^searched dog/);
   // Every tool the web chat offers, by name and in order (the web ones as stand-ins).
   assert.deepEqual(READER_TOOLS.map((t) => t.name), toolDefs("").map((t) => t.name));
 });
@@ -90,7 +93,18 @@ test("the reader's tools: search_history searches, the shell runs on an empty di
 // #30's checks on its real-chat fixture and a bad-query case, with #47's shared system prompt.
 const FIXTURE = fileURLToPath(new URL("../sets/real-chats/fixture", import.meta.url));
 
-/** What the web app sends for the question's message on the question's day, from a fake fetch. */
+/**
+ * The question's history as the web app gets it. A real-chat replay is a turn log with times, so it goes in as the
+ * app's log. LongMemEval's turns have no times, which no log turn lacks: they go in the way the app passes history
+ * without times (side threads), as searchable sessions that are never current, which is what the packet arm does.
+ */
+function appHistory(q: Question): [LogTurn[], { extraSessions?: Session[] }] {
+  if (!q.asked) return [[], { extraSessions: structuredClone(q.sessions) }];
+  const log = q.sessions.flatMap((s) => s.turns.map((t, i) => ({ id: t.id!, at: t.at!, role: t.role, content: t.content, ...(t.role === "assistant" && s.turns[i - 1]?.role === "user" ? { re: s.turns[i - 1]!.id! } : {}) })));
+  return [log, {}];
+}
+
+/** What the web app sends for the question's message at the question's time (else at noon on its day), from a fake fetch. */
 async function appRequest(q: Question, packetAs?: "tools"): Promise<{ system: string; messages: unknown[] }> {
   const [y, m, d] = today(q).slice(0, 10).split("/").map(Number);
   let body: { system: { text: string }[]; messages: unknown[] } | undefined;
@@ -98,8 +112,8 @@ async function appRequest(q: Question, packetAs?: "tools"): Promise<{ system: st
     body = JSON.parse(String(init.body));
     return new Response(JSON.stringify({ content: [{ type: "text", text: "ok" }], stop_reason: "end_turn", usage: { input_tokens: 1, output_tokens: 1 } }), { status: 200 });
   }) as unknown as typeof globalThis.fetch;
-  const history = structuredClone(q.sessions) as Session[];
-  await sendTurn(history, q.question, { apiKey: "k", model: "claude-haiku-5-5", now: new Date(y!, m! - 1, d!, 12), fetch, embed: embedderFor(PROFILES.claude), ...(packetAs ? { packetAs } : {}) });
+  const [log, extra] = appHistory(q);
+  await sendTurn(log, q.question, { ...extra, apiKey: "k", model: "claude-haiku-5-5", now: q.asked ? new Date(q.asked) : new Date(y!, m! - 1, d!, 12), fetch, embed: embedderFor(PROFILES.claude), ...(packetAs ? { packetAs } : {}) });
   return { system: body!.system[0]!.text, messages: body!.messages };
 }
 
@@ -113,8 +127,8 @@ async function assertSame(q: Question, packetAs?: "tools") {
 
 test("on every real-chat fixture question, the packet arm sends the web app's messages", async () => {
   const qs = handQuestions(loadPicked(FIXTURE), loadHandWritten(FIXTURE));
-  // Two are asked mid-day, so today's turns ride along raw in both.
-  assert.ok(qs.some((q) => q.current && q.sessions.some((s) => s.id === q.current)));
+  // Asked at a turn's time, so the current session's turns ride along raw in both.
+  assert.ok(qs.every((q) => q.asked));
   for (const q of qs) await assertSame(q);
 });
 

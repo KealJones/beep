@@ -1,7 +1,7 @@
 // Filling gaps mid-turn in the web chat: the recall tool and the reviewer gate, against a fake API.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { recall, REVIEW_MODEL, REVISE_NOTE, searchHistory, type Session } from "@beep/core";
+import { migrateDays, REVIEW_MODEL, REVISE_NOTE, sessionsOf, turnLookups, type LogTurn } from "@beep/core";
 import { REVISION_TOOLS, reviewTurn, runModel, sendTurn, PROFILE, type Ask } from "../src/chat.ts";
 import { DEFAULT_PERMISSIONS, decide, remember, type Permissions, type Spend } from "../src/permissions.ts";
 import { newThread, sendThreadTurn } from "../src/threads.ts";
@@ -9,11 +9,14 @@ import { tempDisk } from "./disk.ts";
 
 const now = new Date(2026, 10, 26, 12);
 const RULE = "From now on, always give me distances in kilometers.";
-const past = (): Session[] => [
-  { id: "2026/11/20 (Fri)", date: "2026/11/20 (Fri)", turns: [{ role: "user", content: RULE }, { role: "assistant", content: "Will do." }] },
-  { id: "2026/11/21 (Sat)", date: "2026/11/21 (Sat)", turns: [{ role: "user", content: "My sister is moving to Denver next month." }, { role: "assistant", content: "Exciting!" }] },
-  { id: "2026/11/22 (Sun)", date: "2026/11/22 (Sun)", turns: [{ role: "user", content: "The dentist moved my cleaning to March 3rd." }, { role: "assistant", content: "Noted." }] },
-];
+const past = (): LogTurn[] =>
+  migrateDays([
+    { id: "2026/11/20 (Fri)", turns: [{ role: "user", content: RULE }, { role: "assistant", content: "Will do." }] },
+    { id: "2026/11/21 (Sat)", turns: [{ role: "user", content: "My sister is moving to Denver next month." }, { role: "assistant", content: "Exciting!" }] },
+    { id: "2026/11/22 (Sun)", turns: [{ role: "user", content: "The dentist moved my cleaning to March 3rd." }, { role: "assistant", content: "Noted." }] },
+    // The chat's latest exchange rides along raw after the break, so the searches below reach every day before it.
+    { id: "2026/11/23 (Mon)", turns: [{ role: "user", content: "Nice weather today." }, { role: "assistant", content: "Enjoy it." }] },
+  ]);
 
 interface Sent {
   model: string;
@@ -41,8 +44,10 @@ test("a recall call runs each gap through the turn's own search and comes back g
   assert.ok(api.sent[0]!.tools!.some((t) => t.name === "recall"));
   const output = (api.sent[1]!.messages.at(-1)!.content as { tool_use_id: string; content: string }[])[0]!;
   assert.equal(output.tool_use_id, "r1");
-  // The same per-turn search search_history runs: no turns of today ride along raw yet, so it's the plain tool.
-  assert.equal(output.content, recall((q, n) => searchHistory(history.slice(0, 3), q, { ...PROFILE, searchResults: n }), gaps, PROFILE.searchResults));
+  // The same per-turn search search_history runs, leaving out the last reply, which rides along raw.
+  const turn = turnLookups({ history: sessionsOf(history.slice(0, -2)), message: "Remind me what's coming up?", profile: PROFILE, now });
+  assert.equal(output.content, turn.recall(gaps));
+  assert.ok(!output.content.includes("Nice weather"));
   assert.match(output.content, /^Gap: where is my sister moving\n[\s\S]*Denver[\s\S]*\n\nGap: when is the dentist cleaning\n[\s\S]*March 3rd/);
   assert.deepEqual(result.steps.map((s) => s.label), ["recalled “where is my sister moving”, “when is the dentist cleaning”"]);
   // The hint to call it is behind the profile's recallHint, off in the claude profile the app runs.
@@ -117,7 +122,7 @@ test("a flagged draft gets one revision pass, continuing the turn, and the revis
   assert.deepEqual(revision.messages.at(-2), { role: "assistant", content: [{ type: "text", text: "About 600 miles." }] });
   assert.deepEqual(revision.messages.at(-1), { role: "user", content: REVISE_NOTE("gives miles, but the standing rule asks for kilometers.") });
   assert.equal(result.answer, "About 970 km.");
-  assert.equal(history.at(-1)!.turns.at(-1)!.content, "About 970 km.");
+  assert.equal(history.at(-1)!.content, "About 970 km.");
   assert.equal(result.steps[0]!.label, "the reply check flagged something, so it was revised");
   assert.equal(seen[0], "checking the reply");
   assert.equal(result.calls.length, 3);
@@ -159,7 +164,7 @@ test("the revision pass keeps what the user OK'd earlier in the turn", async () 
     say("Revised."),
   ]);
   const opts = { apiKey: "k", model: "m", now, fetch: api.fetch, review: true, permissions: { ...DEFAULT_PERMISSIONS, preset: "ask" as const }, approve: async () => true };
-  const toolCtx = { history: past(), profile: PROFILE };
+  const toolCtx = { history: sessionsOf(past()), profile: PROFILE };
   const messages: unknown[] = [{ role: "user", content: "hi" }];
   const first = [...messages];
   const draft = await runModel("S", messages, opts, toolCtx);

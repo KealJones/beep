@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { messagePrompt, parseTopic, PROFILES, splitTopics, STATUS_NOTE, topicList, topicSystem, topicTree, TOPICS_NOTE, welcomeBack, type Profile, type Session, type TopicTree } from "../src/index.ts";
+import { messagePrompt, parseTopic, PROFILES, splitTopics, STATUS_NOTE, topicList, topicSystem, topicTree, TOPICS_NOTE, turnId, welcomeBack, type Profile, type Session, type TopicTree } from "../src/index.ts";
 
 // A fake embedder with one axis per subject: a name points along each subject as often as it uses its words.
 const AXES = [/beep|packet|topic/g, /tilde|gpu|kernel/g, /garden|tomato|soil/g, /sidebar|ui/g, /crash|bug/g];
@@ -124,12 +124,14 @@ test("[done] from the model archives a thread at once, and mentioning it again b
 test("a user's done mark archives a thread until a later mention; a reopen makes it active from then", () => {
   const history = [day(1, ["beep / topic sidebar"])];
   const session = history[0]!;
-  const done = { topic: "beep / topic sidebar", done: true, at: at(1) + 3600_000, sessionId: session.id, turns: 2 };
+  session.turns.forEach((t, i) => (t.id = turnId(new Date(at(1) + i * 1000), "aaaa")));
+  // The mark names the chat's last turn when it was made.
+  const done = { topic: "beep / topic sidebar", done: true, at: at(1) + 3600_000, turn: session.turns[1]!.id };
   assert.equal(find(topicTree(history, { embed, now: at(1), marks: [done] }), "beep", "topic sidebar")!.state, "archived");
   // A look-alike name in the mark finds the same thread.
   assert.equal(find(topicTree(history, { embed, now: at(1), marks: [{ ...done, topic: "beep / topic sidebar ui" }] }), "beep", "topic sidebar")!.state, "archived");
-  // Mentioned again later the same day, in the same session: after the mark, so active.
-  session.turns.push({ role: "user", content: "more", topics: ["beep / topic sidebar"] }, { role: "assistant", content: "ok" });
+  // Mentioned again in a turn written after the mark (its day's time is no later than the mark's): active.
+  session.turns.push({ role: "user", content: "more", topics: ["beep / topic sidebar"], id: turnId(new Date(at(1) + 5000), "aaab") }, { role: "assistant", content: "ok" });
   assert.equal(find(topicTree(history, { embed, now: at(1), marks: [done] }), "beep", "topic sidebar")!.state, "active");
   // A reopen weeks later counts from the reopen, not the last mention.
   const old = [day(1, ["beep / topic sidebar [done]"])];

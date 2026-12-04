@@ -5,7 +5,7 @@ import type { Turn } from "./chat.ts";
 import { readRegisters, REGISTERS_TOOL, RESOLVE_TOOL, resolveReference } from "./lookups.ts";
 import { REMEMBER_TOOL } from "./notes.ts";
 import { HOOK_NOTE, HOOK_TOOL } from "./hooks.ts";
-import { buildPacket, searchHistory, turnView, type BuildPacketInput, type Packet, type TurnView } from "./packet.ts";
+import { buildPacket, readTurns, rangeOf, searchBudget, searchHistory, turnView, type BuildPacketInput, type Packet, type TurnRange, type TurnView } from "./packet.ts";
 import type { Profile } from "./profiles.ts";
 import { fileSearch, FILES_TOOL, searchFiles, type FileIndex, type FileSearchInput } from "./filesearch.ts";
 import type { SymbolItem } from "./symbols.ts";
@@ -44,7 +44,7 @@ export function assemblePrompt({ system, packet, recentTurns, message }: PromptP
   // Back-to-back turns from the same role are fine: the API joins them into one.
   return {
     system,
-    // Only role and content: saved turns carry fields (like topics) the API refuses.
+    // Role and content only: a turn's ID, time and topics are bookkeeping, and the API refuses fields it doesn't know.
     messages: [{ role: "user", content: `<packet>\n${packet}\n</packet>` }, ...recentTurns.map(({ role, content }) => ({ role, content })), { role: "user", content: message }],
     prefetch: [],
   };
@@ -56,8 +56,21 @@ export const packetEmpty = (text: string) => !text.includes("\n");
 /** The search tool's definition, the same in every entry point; searchHistory runs it. */
 export const SEARCH_TOOL = {
   name: "search_history",
-  description: "Search all past chats with the user. Returns the best-matching passages with their dates.",
-  input_schema: { type: "object" as const, properties: { query: { type: "string", description: "What to look for" } }, required: ["query"] },
+  description:
+    "Search all past chats with the user. Returns the best-matching passages with their dates; every turn shows its ID in brackets. " +
+    "To read the chat word for word instead, give a turn ID: `around` it (with `before` and `after`, how many turns each side, 3 by default), or `from` one ID `to` another. `from` and `to` also take a date and time like 2026/12/01 14:30 (a date alone covers the whole day); an empty `from` means the earliest turn, an empty or missing `to` the latest. " +
+    "You get one search's worth. For more, run it in bash, where it has no limit into a file: `search_history --from \"\" > /tmp/all.md`, then grep it.",
+  input_schema: {
+    type: "object" as const,
+    properties: {
+      query: { type: "string", description: "What to look for" },
+      around: { type: "string", description: "A turn ID to read around, word for word" },
+      before: { type: "number", description: "With around: turns before it" },
+      after: { type: "number", description: "With around: turns after it" },
+      from: { type: "string", description: "A turn ID or a date and time (2026/12/01 14:30) to read from, word for word; empty for the earliest" },
+      to: { type: "string", description: "The turn ID or date and time to read to; empty or left out for the latest" },
+    },
+  },
 };
 
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -156,13 +169,9 @@ export const PREFETCH_NOTE =
 /** The shell tool's description. The web chat runs the shell (apps/web tools.ts); the evals run the same code on an empty disk. */
 export const BASH_DESCRIPTION =
   "Run bash: pipes, cat, ls, grep, sed, awk, find, jq, the usual tools. Files: /home (kept between chats), /repos (git clones), /tmp. " +
-  "Custom commands: git, gh, curl, wiki, node, npm, bc (`man` lists them, `<command> --help` explains one). " +
+  "Custom commands: git, gh, curl, wiki, search_history, node, npm, bc (`man` lists them, `<command> --help` explains one). " +
   "To find where something is in the files, search_files first; grep is for every match of exact text, or output to pipe. " +
   "For anything that may take more than a few seconds (a big clone, a long loop), set background: the call returns a job id at once, and the result comes with the user's next message.";
-
-/** Added to the bash tool's description (#38): what real Node is and that it's opt-in. The same text either way, so the prompt doesn't change with the setting. */
-export const REAL_NODE_NOTE =
-  " When the user has Real Node on in Settings, node, npm, npx, pnpm, yarn, tsc and vitest are real Node.js, so npm install, npm test and npx tsc -p . work on a clone (`man real-node`); when it's off, `man real-node` says what to do instead.";
 
 /** The tools every entry point offers, in this order. Web search and fetch are Anthropic's server tools; Haiku takes the older versions. */
 export function toolDefs(model: string) {
@@ -170,7 +179,7 @@ export function toolDefs(model: string) {
   return [
     {
       name: "bash",
-      description: BASH_DESCRIPTION + REAL_NODE_NOTE,
+      description: BASH_DESCRIPTION,
       input_schema: {
         type: "object" as const,
         properties: {
@@ -237,6 +246,8 @@ export interface TurnLookups {
    * `limit` (default the profile's searchResults) is for recall, which splits one search's units across its gaps.
    */
   search: (query: string, limit?: number) => string;
+  /** search_history's range read: turns word for word around one, or from one to another, within one search's budget. */
+  read: (range: TurnRange, budget?: number) => string;
   /** recall: each gap through this turn's search, one search's worth of units split across the gaps. */
   recall: (gaps: unknown) => string;
   /** read_registers: this turn's registers, as the packet builder holds them. */
@@ -261,6 +272,8 @@ export function turnLookups(input: Omit<BuildPacketInput, "code">, view?: TurnVi
   };
   return {
     search,
+    // Archived offers the user started fresh on stay masked here too.
+    read: (range, budget = searchBudget(input.profile)) => readTurns(at().history, range, budget),
     recall: (gaps) => recall(search, gaps, input.profile.searchResults),
     registers: (kind) => readRegisters(at(), input.history, input.profile.packetTokens, kind),
     resolve: (message) => resolveReference(at(), message ?? input.message),
@@ -271,7 +284,10 @@ export function turnLookups(input: Omit<BuildPacketInput, "code">, view?: TurnVi
 /** Runs one lookup tool call by name (search_files aside: it reads the user's files as they are now); undefined when the name isn't one this turn has. */
 export function runLookup(name: string, input: Record<string, unknown>, lookups: Partial<TurnLookups>): string | undefined {
   const text = (key: string) => (typeof input[key] === "string" && input[key] ? (input[key] as string) : undefined);
-  if (name === SEARCH_TOOL.name) return lookups.search?.(text("query") ?? "");
+  if (name === SEARCH_TOOL.name) {
+    const range = rangeOf(input);
+    return range ? lookups.read?.(range) : lookups.search?.(text("query") ?? "");
+  }
   if (name === RECALL_TOOL.name) return lookups.recall?.(input.gaps);
   if (name === REGISTERS_TOOL.name) return lookups.registers?.(text("kind"));
   if (name === RESOLVE_TOOL.name) return lookups.resolve?.(text("message"));
