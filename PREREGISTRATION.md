@@ -2,10 +2,10 @@
 
 Written before any headline run. The commit that adds this file is the timestamp. Any change after that goes in [Deviations](#deviations), dated, with the reason.
 
-- **Beep under test:** the commit on `main` that is current when the first BEAM run starts, recorded here before it starts: `<commit, filled in at freeze>`. Nothing in `packages/core` changes after that until every run below is done.
+- **Beep under test:** `main` at the merge commit of PR #64, the PR that lands this frozen file. Every run starts from that commit. Nothing in `packages/core` changes after that until every run below is done.
 - **Model:** Claude Opus 5.5 (`claude-opus-5-5`) for every arm, same effort setting, fast mode off, answers capped at the same output tokens.
 - **How it runs:** every arm runs through Claude Code's CLI (`claude -p`) on a Claude plan, not on API credits. Beep's arms go through the eval harness with `--backend claude-cli`; the Claude Code arms through `evals/beam/session.ts`. See [evals/README.md](evals/README.md#beam-on-a-claude-plan).
-- **Recorded at freeze:** the Claude Code version (`claude --version`): `<filled in at freeze>`; the model ID each arm ran on: `<filled in at freeze>`; the BEAM dataset revision (`evals/data/beam/meta.json`): `<filled in at freeze>`.
+- **Recorded at freeze:** the Claude Code version (`claude --version`): printed in each run's header and kept with its results, since it's whatever the machine running it has. Model IDs: every reader `claude-opus-5-5`; Beep's look-back `claude-haiku-5-5`; judges `gpt-6-luna` (main) and `claude-sonnet-5-5` (second). BEAM dataset revision: `Mohammadta/BEAM` at `3205395e897e7318c7b094ef4e6047b9b82dbb03`.
 
 ## Hypotheses
 
@@ -20,6 +20,7 @@ Written before any headline run. The commit that adds this file is the timestamp
 | --- | --- | --- |
 | 0. Closed book | The question only | Measures answers the model knew without the history |
 | A. Full context | The whole history | The harness's `full` arm. Cached and uncached both reported |
+| B. Classic compaction | A running summary of the history, rewritten whenever it passes 30K tokens (the claude profile's `compactAt`) | The harness's `compaction` arm, no tools. The only arm that compacts on BEAM-100K |
 | `cc-autocompact` | Claude Code's session with the history, compacted by Claude Code's default auto-compaction | No tools. Default window, so on Opus 5.5 it compacts near 400K tokens: a BEAM-100K conversation never compacts |
 | `cc-automemory` | The same, with Claude Code's auto memory on during ingestion and questions | Gets Read, Write and Edit, the tools auto memory writes with, confined to a memory folder of its own |
 | `cc-search` | `cc-autocompact`'s session plus Beep's `search_history` tool over an MCP server | The strongest baseline so far |
@@ -38,7 +39,7 @@ The API's compaction endpoint (`compact-2026-01-12`) isn't tested. It may be run
 
 ## Data
 
-- **BEAM** ([arXiv 2510.27246](https://arxiv.org/abs/2510.27246), [dataset](https://huggingface.co/datasets/Mohammadta/BEAM), CC BY-SA 4.0), splits 100K, 500K and 1M (20, 35 and 35 conversations). Conversations are drawn by seed `20261202` from each tier, and their IDs are listed here before any run: `<filled in at freeze>`. Every conversation that is drawn is reported.
+- **BEAM** ([arXiv 2510.27246](https://arxiv.org/abs/2510.27246), [dataset](https://huggingface.co/datasets/Mohammadta/BEAM), CC BY-SA 4.0), splits 100K, 500K and 1M (20, 35 and 35 conversations). Conversations are drawn by seed `20261202` from each tier, and their IDs are listed here before any run. Seeded order: 100K `10,9,3,12,20,5,16,4,19,7,13,11,8,14,2,1,15,6,17,18`; 500K and 1M (both IDs 1 to 35) `7,3,14,1,15,22,24,8,28,35,21,5,9,10,33,13,23,27,19,20,17,34,12,6,26,18,25,16,32,4,2,29,11,30,31`. Drawn: 500K `7,3,14,1,15`; 1M `7,3,14,1,15`; 100K `12,20,5,16,4`, the first five not used in development (see [Tuning and disclosure](#tuning-and-disclosure)). Every conversation that is drawn is reported.
 - Each conversation is measured with the API's token counter first. A 1M conversation over 950K is replaced by the next ID in the seeded order, and the replacement is noted here.
 - **Not used for any claim:** LongMemEval_S held-out, because it was used to decide on PR #53 (embedding recall); LoCoMo, whose earlier runs count as pilots. Both are reported as pilot results with that label.
 
@@ -54,9 +55,9 @@ The API's compaction endpoint (`compact-2026-01-12`) isn't tested. It may be run
 
 ## Judging
 
-Claude Sonnet 5.5 is the judge, not the answering model, through `claude -p` like the rest. It reads BEAM's own judge prompt, one rubric item at a time. It is blind to which arm wrote each answer, and answers are shown in random order. Its known weakness: it is the same model family as the reader. To check it, 50 answers drawn by seed get hand-labeled and the agreement is reported as Cohen's kappa. If a non-Anthropic judge becomes available, it regrades everything and both are reported.
+GPT-6 Luna (`gpt-6-luna`) is the main judge, through Codex (`codex exec` on a ChatGPT plan), at high reasoning effort. It isn't BEAM's GPT-4.1 mini: 4.1 mini is already gone from ChatGPT, OpenAI shuts it down in the API on January 14, 2027, and Codex doesn't offer it. It isn't a Claude model either, so Claude doesn't grade Claude. It differs from BEAM's judging in one way, to keep it within a ChatGPT plan's limits: it batches, with one call per question holding every rubric item and every arm's answer to that question, where BEAM makes one call per rubric item. Answers in a batch are labeled A, B, C... in an order shuffled per question, so it is blind to arm. The rubric guidance is BEAM's, word for word. Details in [evals/README.md](evals/README.md#beam-on-a-claude-plan).
 
-That second judge is GPT-6 Luna through Codex (`codex exec` on a ChatGPT plan), not BEAM's GPT-4.1 mini: 4.1 mini is already gone from ChatGPT, OpenAI shuts it down in the API on January 14, 2027, and Codex doesn't offer it. It regrades every answer from the saved answers, with no reader run again (`eval rejudge`), and both judges' scores are reported side by side with their per-item agreement (exact, and Cohen's kappa). It runs at high reasoning effort. It differs from BEAM's judging in one more way, to keep it within a ChatGPT plan's limits: it batches, with one call per question holding every rubric item and every arm's answer to that question, where BEAM makes one call per rubric item. Answers in a batch are labeled A, B, C... in an order shuffled per question, so it is blind to arm too. The rubric guidance is BEAM's, word for word. Details in [evals/README.md](evals/README.md#beam-on-a-claude-plan).
+Claude Sonnet 5.5 is the second judge, through `claude -p`, on BEAM's own judge prompt one rubric item at a time, blind to arm. Both judges' scores are reported side by side with their per-item agreement (exact, and Cohen's kappa). 50 answers drawn by seed get hand-labeled, and each judge's agreement with them is reported as Cohen's kappa.
 
 ## Analysis
 
@@ -73,11 +74,13 @@ At about 90% accuracy, 100 paired questions give an interval on the difference o
 - Option A: 5 BEAM-500K conversations (about 100 questions), M = 10. Roughly $100 at list prices with caching.
 - Option B: 15 conversations (about 300 questions), M = 5. Roughly $300.
 
-`<choice filled in at freeze>`. These are list prices for comparison, not spending: the runs use the plan's usage limits instead. A dry run prints the exact plan and its token estimate first, and one BEAM-100K pilot conversation shows how much of the weekly limit a conversation takes before the rest start. Variance between runs is measured on BEAM-100K: two conversations, run three times. The headline cells run once, and that is stated in the report.
+**Chosen: Option A**, 5 BEAM-500K conversations, M = 10. These are list prices for comparison, not spending: the runs use the plan's usage limits instead. A dry run prints the exact plan and its token estimate first, and one BEAM-100K pilot conversation shows how much of the weekly limit a conversation takes before the rest start. Variance between runs is measured on BEAM-100K: two conversations, run three times. The headline cells run once, and that is stated in the report.
 
 ## Tuning and disclosure
 
-Beep's settings were tuned on LongMemEval dev over many iterations. The baselines run at the defaults Claude Code documents, plus what's needed for them to run at all in a script (a fixed system prompt, no tools but the ones each arm is about, and no CLAUDE.md). That gap in tuning effort is a known limitation and is stated as one. Nothing is tuned on BEAM.
+Beep's settings were tuned on LongMemEval dev over many iterations. The baselines run at the defaults Claude Code documents, plus what's needed for them to run at all in a script (a fixed system prompt, no tools but the ones each arm is about, and no CLAUDE.md). That gap in tuning effort is a known limitation and is stated as one.
+
+BEAM-100K was used in development before the freeze (Dec 3 to 4, 2026): conversation 10 to tune the look-back, its timeline and the notes header, and conversations 9 and 3 to check those changes held up. Those three are left out of the drawn 100K conversations, and any result on them is reported apart, labeled as development. Nothing was run on BEAM-500K or BEAM-1M before the freeze.
 
 ## Data release
 
@@ -85,4 +88,12 @@ Benchmark runs are published with code, configs, per-question logs and token usa
 
 ## Deviations
 
-None yet.
+Edits before the freeze, made after the commit that first added this file (842954d), all before any headline run (each is in this file's git history):
+
+- 2026-12-03: the second judge became GPT-6 Luna through Codex, batched per question.
+- 2026-12-04: Luna is the main judge and Claude Sonnet 5.5 the second, and Luna runs at high reasoning effort instead of low. Why: no Claude grading Claude, Sonnet's safeguard refused some judge calls in pilot runs, and batching already keeps Luna within the plan's limits.
+- 2026-12-04: added arm B (the harness's classic compaction), since `cc-autocompact` never compacts on BEAM-100K.
+- 2026-12-04: arms C1 and C2 (hybrid RAG ablations) aren't built in the harness, so they don't run. The exploratory register comparison is dropped.
+- 2026-12-04: BEAM-100K conversations 10, 9 and 3 were used in development; see [Tuning and disclosure](#tuning-and-disclosure).
+
+After the freeze: none yet.
