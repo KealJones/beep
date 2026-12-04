@@ -84,13 +84,31 @@ export function parseVocab(text: string): Record<string, string> {
   return Object.fromEntries(pairs.filter((p) => p.length === 2 && p[0] && p[1]).map(([heard, meant]) => [heard!.toLowerCase().replace(/\s+/g, " "), meant!]));
 }
 
-/** Swaps whole heard phrases for what was meant, ignoring case, in one pass so a fix is never fixed again. */
-export function fixWords(text: string, vocab: Record<string, string>): string {
+/** Runs `swap(heard, meant)` on each whole heard phrase, ignoring case, in one pass so a fix is never fixed again. */
+function swapWords(text: string, vocab: Record<string, string>, swap: (heard: string, meant: string) => string): string {
   const keys = Object.keys(vocab).sort((a, b) => b.length - a.length);
   if (!keys.length) return text;
   const alt = keys.map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/ /g, "\\s+")).join("|");
-  return text.replace(new RegExp(`(?<![\\w'])(?:${alt})(?![\\w'])`, "gi"), (m) => vocab[m.toLowerCase().replace(/\s+/g, " ")] ?? m);
+  return text.replace(new RegExp(`(?<![\\w'])(?:${alt})(?![\\w'])`, "gi"), (m) => {
+    const meant = vocab[m.toLowerCase().replace(/\s+/g, " ")];
+    return meant === undefined ? m : swap(m, meant);
+  });
 }
+
+/** Swaps whole heard phrases for what was meant: the clean text shown on screen. */
+export const fixWords = (text: string, vocab: Record<string, string>) => swapWords(text, vocab, (_, meant) => meant);
+
+// shortcut: a meant word with a double quote in it won't round-trip through unmarkWords; fine until someone needs one.
+const MARK = /"([^"]+)" \(commonly mistranscribed; likely "([^"]+)"\)/g;
+
+/**
+ * Keeps what was heard and adds what it likely meant, for the model and the saved history, so a word really said as
+ * heard isn't lost: `"get hub" (commonly mistranscribed; likely "GitHub")`.
+ */
+export const markWords = (text: string, vocab: Record<string, string>) => swapWords(text, vocab, (heard, meant) => `"${heard}" (commonly mistranscribed; likely "${meant}")`);
+
+/** A marked message as it's shown: each hint swapped for the word it points at, like fixWords' text. */
+export const unmarkWords = (text: string) => text.replace(MARK, "$2");
 
 /**
  * The note that goes on the user's next message when they talked over a reply. The reply itself stays whole in the

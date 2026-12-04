@@ -10,8 +10,9 @@ export function unlock() {
   void ctx.resume();
 }
 
-/** The Sounds setting: 0 is off, 1 is the soft default. */
-const level = () => Number(localStorage.getItem("beep:sounds") ?? "1");
+/** The Sounds setting: 0 is off, 1 is the soft default. The page hands in its settings (setLevel). */
+let level = () => 1;
+export const setLevel = (get: () => number) => void (level = get);
 
 /** Plays soft notes: [frequency in Hz, start in seconds, length in seconds]. */
 function notes(list: [number, number, number][], volume = 0.05) {

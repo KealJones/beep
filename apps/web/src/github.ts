@@ -215,6 +215,7 @@ export async function useRepo(env: Env, spec: string): Promise<Repo> {
   env.store.removeItem(SYNCED_KEY); // A new repo gets everything.
   env.store.removeItem(OLD_SYNCED_KEY);
   env.store.removeItem(PULLED_KEY);
+  env.store.removeItem(WHOLE_FILES_KEY);
   return repo;
 }
 
@@ -223,6 +224,7 @@ export function forgetRepo(env: Env) {
   env.store.removeItem(SYNCED_KEY);
   env.store.removeItem(OLD_SYNCED_KEY);
   env.store.removeItem(PULLED_KEY);
+  env.store.removeItem(WHOLE_FILES_KEY);
 }
 
 /** "2026/11/27 (Fri)" → "2026-11-27". */
@@ -310,7 +312,7 @@ function dayMarkdown(day: string, turns: LogTurn[], packets: Packets): string {
       if (r.text) out.push("**Beep**", "", r.text, "");
       calls(r.steps);
     }
-    out.push(`**${t.role === "user" ? "You" : "Beep"}**`, "", said ? replyText(t.content, p!.steps!) : t.content, "");
+    out.push(`**${t.role === "user" ? (t.voice ? "You (voice)" : "You") : "Beep"}**`, "", said ? replyText(t.content, p!.steps!) : t.content, "");
     if (p && t.role === "user") {
       // The packet block, then each call made for the model before it saw the message, like the answer's tool calls.
       const calls = (p.prefetch ?? []).map((x) => `${x.tool} ${JSON.stringify(x.input ?? {})}\n${x.output ?? ""}`).join("\n\n");
@@ -354,7 +356,8 @@ export async function sync(env: Env, log: readonly LogTurn[], packets: Packets, 
     const blobs = await Promise.all(Object.entries(binaries).map(async ([path, content]) => ({ path, mode: "100644", type: "blob", sha: (await gh(env, `${base}/git/blobs`, "POST", { content, encoding: "base64" })).sha })));
     const tree = await gh(env, `${base}/git/trees`, "POST", { base_tree: baseTree.sha, tree: [...Object.entries(files).map(([path, content]) => ({ path, mode: "100644", type: "blob", content })), ...blobs] });
     const days = Object.keys(files).filter((p) => p.startsWith("days/")).length;
-    const commit = await gh(env, `${base}/git/commits`, "POST", { message: `Chat: ${days} ${days === 1 ? "day" : "days"} updated`, tree: tree.sha, parents: [parent] });
+    const message = days ? `Chat: ${days} ${days === 1 ? "day" : "days"} updated` : `Update ${Object.keys(binaries).sort().join(", ")}`;
+    const commit = await gh(env, `${base}/git/commits`, "POST", { message, tree: tree.sha, parents: [parent] });
     try {
       await gh(env, `${base}/git/refs/heads/${repo.branch}`, "PATCH", { sha: commit.sha });
     } catch (e) {
@@ -373,6 +376,8 @@ export async function sync(env: Env, log: readonly LogTurn[], packets: Packets, 
 export const SKIP_KEY = "beep:github-skip";
 /** The repo commit this browser last pulled, so an unchanged repo costs one request. */
 const PULLED_KEY = "beep:github-pulled";
+/** Path → blob sha of each whole file (like settings.json) last read, so an unchanged one isn't fetched again. */
+const WHOLE_FILES_KEY = "beep:github-files";
 export const skipTurns = (env: Env, keys: string[]) => write(env, SKIP_KEY, [...new Set([...(read<string[]>(env, SKIP_KEY) ?? []), ...keys])]);
 
 /** What an exchange's file holds besides its turns. */
@@ -389,7 +394,8 @@ const isTurn = (t: unknown): t is LogTurn => {
  * Brings in turns saved from another browser (the phone, say), merging them into `log` and `packets` in place by ID: a
  * turn this browser already has is skipped, every other one is added. Returns how many turns came in. Call it before
  * `sync`. `keepFull` gets each pulled exchange's whole tool record; the packets keep trimmed copies. `files` gets other
- * JSON files the caller keeps in the repo (path → what to do with the parsed file), like the note marks.
+ * JSON files the caller keeps in the repo (path → what to do with the parsed file, null if it doesn't parse), like the
+ * note marks and settings.json, each read only when it changed since this browser last read it.
  */
 export async function pull(env: Env, log: LogTurn[], packets: Packets, canMerge = () => true, keepFull?: (key: string, steps: Step[]) => void, files: Record<string, (json: unknown) => void> = {}): Promise<number> {
   const repo = savedRepo(env);
@@ -405,7 +411,13 @@ export async function pull(env: Env, log: LogTurn[], packets: Packets, canMerge 
   if (read<string>(env, PULLED_KEY) === head) return 0;
   const { tree } = await gh(env, `${base}/git/trees/${head}?recursive=1`);
   const blobJson = async (sha: string) => JSON.parse(new TextDecoder().decode(Uint8Array.from(atob((await gh(env, `${base}/git/blobs/${sha}`)).content.replace(/\s/g, "")), (c) => c.charCodeAt(0))));
-  for (const f of tree as { path: string; sha: string; type: string }[]) if (f.type === "blob" && Object.hasOwn(files, f.path)) files[f.path]!(await blobJson(f.sha).catch(() => null));
+  const seen = read<Record<string, string>>(env, WHOLE_FILES_KEY) ?? {};
+  for (const f of tree as { path: string; sha: string; type: string }[]) {
+    if (f.type !== "blob" || !Object.hasOwn(files, f.path) || seen[f.path] === f.sha) continue;
+    files[f.path]!(await blobJson(f.sha).catch(() => null));
+    seen[f.path] = f.sha;
+    write(env, WHOLE_FILES_KEY, seen);
+  }
   const skip = new Set(read<string[]>(env, SKIP_KEY) ?? []);
   // A deleted day's old-format folder is never fetched.
   const skipFolders = new Set([...skip].filter(isDayId).map((d) => `turns/${slug(d)}/`));

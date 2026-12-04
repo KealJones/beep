@@ -29,9 +29,9 @@ export { NO_WEB_NOTE } from "@beep/core";
 export const providerNotes = (opts: Pick<TurnOptions, "provider">) => (opts.provider && !opts.provider.serverTools ? [NO_WEB_NOTE] : []);
 
 export const VOICE_NOTE =
-  "You're on a voice call: your reply is read aloud. Keep it short and spoken, with no lists, links, code or markdown. Their message was dictated by speech recognition, so words may be misheard (\"get\" for \"git\"): read it charitably and only ask if it's truly unclear.";
+  "You're on a voice call: your reply is read aloud. Keep it short and spoken, with no lists, links, code or markdown. Their message was dictated by speech recognition, so words may be misheard (\"get\" for \"git\"): read it charitably and answer what they meant without pointing out the word you reread, unless the other reading would change your answer. Only ask if it's truly unclear. Words often misheard come with a hint, like `\"get hub\" (commonly mistranscribed; likely \"GitHub\")`: usually go with the likely word, but they may really have said what was heard.";
 
-export const MODELS = ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"];
+export { MODELS } from "./settings.ts";
 
 /** The local day, like "2026/11/30 (Mon)": the system prompt's "Today is", and the chat's day headers. Sessions come from the turn log's 30-minute gaps. */
 export const dayLabel = (now: Date): string => coreDayLabel(now);
@@ -82,6 +82,8 @@ export interface TurnOptions {
   offers?: Ledger;
   /** Cancels the turn: the call throws and history is left as it was. Background jobs it started keep running. */
   signal?: AbortSignal;
+  /** The app's settings, for the shell's `beep config`. Left out, the command says there are none here. */
+  settings?: ToolContext["settings"];
   /** The reviewer gate (Settings, off by default): a cheaper model checks the reply before it's shown (reviewTurn). */
   review?: boolean;
   /** The chat's hooks: bash runs the ones a command matches, after the same permission check; add_hook adds to them. */
@@ -243,6 +245,7 @@ async function turnOnce(log: LogTurn[], message: string, opts: TurnOptions): Pro
   // The message is written as sent, the reply as it finished; the reply's topic names go on the message.
   const sent = newTurn("user", message + attachedNote(opts.attachments), now);
   if (named) sent.topics = named;
+  if (opts.voice) sent.voice = true;
   const reply = newTurn("assistant", answer, opts.now ?? new Date(), sent.id);
   log.splice(0, log.length, ...orderLog([...log, sent, reply]));
   desk?.done();
@@ -565,6 +568,8 @@ async function gated(name: string, input: Record<string, unknown>, perms: Permis
     if (r !== "ask") return r === "allow";
     return Boolean(await prompt({ tool: "github_write", ...ask }));
   };
+  // A settings change that loosens permissions or raises the cap asks every time, under every preset.
+  const approveSetting = opts.approve ? (ask: { label: string; detail: string }) => opts.approve!({ tool: "settings", ...ask, fresh: true }) : undefined;
   const job = opts.approveJob;
   return runTool(name, input, {
     ...ctx,
@@ -574,6 +579,8 @@ async function gated(name: string, input: Record<string, unknown>, perms: Permis
     hooks: opts.hooks,
     saveHooks: opts.saveHooks,
     firing,
+    settings: opts.settings,
+    approveSetting,
   });
 }
 
