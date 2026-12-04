@@ -31,7 +31,7 @@ Evidence so far: hand-built packets let a frontier model pass 12/12 recall tests
 Some of these ideas have since shown up elsewhere, so for the record (dates are commits):
 
 - **Nov 25, 2026**: repo started on the one-endless-chat idea ([08dea89](https://github.com/KealJones/beep/commit/08dea89)).
-- **Nov 27, 2026**: side threads. Branch off any message, talk it out, and the wrap-up lands back in the main chat ([78f8705](https://github.com/KealJones/beep/commit/78f8705)).
+- **Nov 27, 2026**: side threads. Branch off any message, talk it out, and the wrap-up lands back in the main chat. Every word said in the thread stays in the main chat's searchable history, so packets and search can still reach it ([78f8705](https://github.com/KealJones/beep/commit/78f8705)).
 - **Dec 4, 2026**: Claude's new projects launched, running your asks as parallel threads from one chat.
 
 Same instinct, different bet: Beep has no projects or separate chats at all. Everything is one conversation, and the packet pulls in whatever each turn needs.
