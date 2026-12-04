@@ -88,4 +88,4 @@ Benchmark runs are published with code, configs, per-question logs and token usa
 
 ## Deviations
 
-None yet.
+- **2026-12-04, before any run: the drawn 1M conversations are kept whatever their size.** The rule above replaced a 1M conversation over 950K tokens. It was there for one arm, full context (A), which puts the whole history in one request. The Claude Code arms compact on their own (near 400K) and Beep sends only its packet, so none of them needs it. And the dry run showed most of the drawn five are over 950K (core's rough estimates: 7 ~835K, 3 ~1,036K, 15 ~1,157K, 1 ~1,217K, 14 ~1,659K), so replacing them would have kept only the split's smallest histories, the opposite of what H3 is about. Instead, arm A gets what the harness already gives an Opus reader: the newest ~800K tokens of history, with the oldest turns dropped and its prompt saying so, as a chat app with no compaction would cut them. Arm A on 1M is reported as truncated to fit, with how much of each history it saw.
