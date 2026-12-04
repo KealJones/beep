@@ -129,6 +129,8 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
   background: linear-gradient(135deg, #6a85ff, #b06bff); color: #fff; font-weight: 700; font-size: 0.85rem; letter-spacing: 0.02em;
 }
 .name { font-weight: 650; font-size: 0.98rem; }
+/* The "BEEP" wordmark, from the title of the 1954 printing of Blish's story; docs/brand has the source files. */
+.wordmark { display: block; height: 0.8rem; width: auto; fill: currentColor; margin-bottom: 3px; }
 .presence { font-size: 0.75rem; color: var(--muted); }
 .presence.typing { color: var(--accent); }
 
