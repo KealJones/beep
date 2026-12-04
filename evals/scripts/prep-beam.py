@@ -11,6 +11,7 @@ Uses only the standard library and the datasets-server rows API, one conversatio
 
   python3 evals/scripts/prep-beam.py            # all three splits: 100K, 500K, 1M
   python3 evals/scripts/prep-beam.py 100K       # one split
+Rerun it after a rate limit: finished splits are skipped and a half-done one picks up where it stopped.
 """
 import ast
 import json
@@ -28,17 +29,32 @@ OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "be
 MARKER = re.compile(r"\s*->->\s*([^\s,]+\s*,\s*[^\s,]+)\s*")
 
 
-def get(url):
-    for attempt in range(6):
+def get(url, tries=10):
+    for attempt in range(tries):
         try:
             with urllib.request.urlopen(url, timeout=120) as r:
                 return json.load(r)
         except Exception as e:  # rate limits and dropped connections: wait and try again
-            if attempt == 5:
+            if attempt == tries - 1:
                 raise
-            wait = 2 ** attempt
+            # The server's Retry-After when it sends one, else doubling up to two minutes (about 9 minutes in all).
+            after = getattr(e, "headers", None) and e.headers.get("Retry-After")
+            wait = int(after) if after and after.isdigit() else min(2 ** attempt, 120)
             print(f"  {e}; retrying in {wait}s", file=sys.stderr)
             time.sleep(wait)
+
+
+def lines(path):
+    """Complete lines in a file (a half-written last line is cut off), or 0 if it isn't there."""
+    if not os.path.exists(path):
+        return 0
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    whole = text[: text.rfind("\n") + 1]
+    if whole != text:
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(whole)
+    return whole.count("\n")
 
 
 def strip(content):
@@ -77,8 +93,15 @@ def main():
         if total != SPLITS[split]:
             print(f"{split}: the dataset has {total} conversations, expected {SPLITS[split]}", file=sys.stderr)
         path = os.path.join(OUT, f"{split}.jsonl")
-        with open(path + ".part", "w", encoding="utf-8") as f:
-            for i in range(total):
+        if lines(path) == total:
+            print(f"{split}: already here, skipped (delete {split}.jsonl to fetch it again)", file=sys.stderr)
+            continue
+        # A run that stopped partway (a rate limit) left its conversations in .part: keep them and carry on.
+        done = lines(path + ".part")
+        if done:
+            print(f"{split}: picking up at {done + 1}/{total}", file=sys.stderr)
+        with open(path + ".part", "a", encoding="utf-8") as f:
+            for i in range(done, total):
                 page = first if i == 0 else get(ROWS.format(split=split, i=i))
                 if page["rows"][0].get("truncated_cells"):
                     raise ValueError(f"{split} row {i}: the rows API truncated {page['rows'][0]['truncated_cells']}")
