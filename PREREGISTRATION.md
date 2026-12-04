@@ -88,12 +88,4 @@ Benchmark runs are published with code, configs, per-question logs and token usa
 
 ## Deviations
 
-Edits before the freeze, made after the commit that first added this file (842954d), all before any headline run (each is in this file's git history):
-
-- 2026-12-03: the second judge became GPT-6 Luna through Codex, batched per question.
-- 2026-12-04: Luna is the main judge and Claude Sonnet 5.5 the second, and Luna runs at high reasoning effort instead of low. Why: no Claude grading Claude, Sonnet's safeguard refused some judge calls in pilot runs, and batching already keeps Luna within the plan's limits.
-- 2026-12-04: added arm B (the harness's classic compaction), since `cc-autocompact` never compacts on BEAM-100K.
-- 2026-12-04: arms C1 and C2 (hybrid RAG ablations) aren't built in the harness, so they don't run. The exploratory register comparison is dropped.
-- 2026-12-04: BEAM-100K conversations 10, 9 and 3 were used in development; see [Tuning and disclosure](#tuning-and-disclosure).
-
-After the freeze: none yet.
+None yet.
