@@ -124,15 +124,10 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
   border-bottom: 1px solid var(--line);
 }
 .who { flex: 1; display: flex; align-items: center; justify-content: center; gap: 10px; }
-.avatar {
-  width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; flex: none;
-  background: linear-gradient(135deg, #6a85ff, #b06bff); color: #fff; font-weight: 700; font-size: 0.85rem; letter-spacing: 0.02em;
-}
 .name { font-weight: 650; font-size: 0.98rem; }
 /* The "BEEP" wordmark, from the title of the 1954 printing of Blish's story; docs/brand has the source files. */
-.wordmark { display: block; height: 0.8rem; width: auto; fill: currentColor; margin-bottom: 3px; }
+.wordmark { display: block; height: 1.05rem; width: auto; fill: currentColor; }
 .presence { font-size: 0.75rem; color: var(--muted); }
-.presence.typing { color: var(--accent); }
 
 /* The composer floats over the bottom of the log; main.ts keeps --composer-h at its height so the last message scrolls clear. */
 .log { flex: 1; overflow-y: auto; padding: 16px 16px calc(var(--composer-h, 72px) + 8px); display: flex; flex-direction: column; }
@@ -188,7 +183,6 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .typing-dots i:nth-child(3) { animation-delay: 0.3s; }
 
 .empty { margin: auto; text-align: center; color: var(--muted); max-width: 320px; }
-.empty .avatar { width: 64px; height: 64px; font-size: 1.3rem; margin: 0 auto 12px; }
 .empty h1 { font-size: 1.15rem; color: var(--fg); margin: 0 0 4px; }
 .empty p { margin: 0; font-size: 0.9rem; }
 
@@ -209,6 +203,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .composer > * { max-width: 720px; margin-inline: auto; }
 .status { margin: 0 auto 6px; min-height: 0; font-size: 0.82rem; color: var(--danger); text-align: center; }
 .status:empty { display: none; }
+.call-state { margin: 0 auto 6px; font-size: 0.82rem; color: var(--accent); text-align: center; }
 .pill {
   display: flex; align-items: center; gap: 6px; padding: 6px 6px 6px 14px;
   border: 1px solid var(--line); border-radius: 22px; background: var(--panel); box-shadow: var(--shadow);
