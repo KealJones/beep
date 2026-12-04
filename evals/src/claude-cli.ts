@@ -6,7 +6,7 @@
 // Not --bare: its help says it reads only ANTHROPIC_API_KEY, never the plan's login.
 
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { costOf, type Usage } from "@beep/core";
@@ -214,6 +214,8 @@ export class ClaudeCliModel implements ModelClient {
     const started = Date.now();
     try {
       const r = await claudeOnce(this.args(req, systemFile), { input: renderMessages(req), cwd: this.cwd, bin: this.bin, env: { ...QUIET_ENV, CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(req.maxTokens) } });
+      // BEEP_CLI_RAW=<file>: every raw reply, for checking what the model actually wrote.
+      if (process.env.BEEP_CLI_RAW) appendFileSync(process.env.BEEP_CLI_RAW, `=== ${req.purpose ?? ""}\n${r.text}\n\n`);
       return { ...replyFrom(req, r.text, `toolu_${r.sessionId.slice(-12) || "cli"}`, r.usage, r.durationMs || Date.now() - started), cost: r.cost, reportedCost: r.reportedCost };
     } catch (e) {
       if (e instanceof ClaudeCliFatal) this.fatal = e;

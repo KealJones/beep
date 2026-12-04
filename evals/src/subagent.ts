@@ -57,8 +57,9 @@ export function replyFrom(req: ModelRequest, text: string, id: string, usage: Mo
         return c && typeof c.name === "string" ? [{ name: c.name, input: (c.input ?? {}) as Record<string, unknown> }] : [];
       })
     : [];
-  const invoked = canCall(req) && !calls.length ? invokeOf(text) : undefined;
-  if (invoked) calls.push(invoked);
+  // Calls in Claude's own <invoke> format: the first alone, or all of them beside <tool_call> lines (a look-back mixes the two).
+  const invoked = canCall(req) ? invokesOf(text) : [];
+  calls.push(...(calls.length ? invoked : invoked.slice(0, 1)));
   if (calls.length) {
     const toolCalls = calls.map((c, i) => ({ id: i ? `${id}_${i}` : id, ...c }));
     return { text: "", toolCalls, content: toolCalls.map((c) => ({ type: "tool_use" as const, ...c })), usage, latencyMs };
@@ -99,22 +100,22 @@ export function repairJson(s: string): string {
 }
 
 /**
- * A call written in Claude's own tool format (<invoke name="x"><parameter name="k">v</parameter></invoke>) instead of the
- * <tool_call> line: the first one, since a round runs one call. Values that read as JSON (arrays, numbers) are parsed.
+ * Calls written in Claude's own tool format (<invoke name="x"><parameter name="k">v</parameter></invoke>) instead of
+ * the <tool_call> line. Values that read as JSON (arrays, numbers) are parsed.
  */
-function invokeOf(text: string): { name: string; input: Record<string, unknown> } | undefined {
-  const m = /<invoke name="([^"]+)">([\s\S]*?)<\/invoke>/.exec(text);
-  if (!m) return undefined;
-  const input: Record<string, unknown> = {};
-  for (const p of m[2]!.matchAll(/<parameter name="([^"]+)">([\s\S]*?)<\/parameter>/g)) {
-    const v = p[2]!;
-    try {
-      input[p[1]!] = /^\s*[[{\d-]/.test(v) ? JSON.parse(v) : v;
-    } catch {
-      input[p[1]!] = v;
+function invokesOf(text: string): { name: string; input: Record<string, unknown> }[] {
+  return [...text.matchAll(/<invoke name="([^"]+)">([\s\S]*?)<\/invoke>/g)].map((m) => {
+    const input: Record<string, unknown> = {};
+    for (const p of m[2]!.matchAll(/<parameter name="([^"]+)">([\s\S]*?)<\/parameter>/g)) {
+      const v = p[2]!;
+      try {
+        input[p[1]!] = /^\s*[[{\d-]/.test(v) ? JSON.parse(v) : v;
+      } catch {
+        input[p[1]!] = v;
+      }
     }
-  }
-  return { name: m[1]!, input };
+    return { name: m[1]!, input };
+  });
 }
 
 const canCall = (req: ModelRequest) => !!req.tools?.length && req.toolChoice !== "none";

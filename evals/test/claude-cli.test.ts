@@ -168,3 +168,10 @@ test("a tool call with an unescaped quote or a raw newline in a string is repair
   const text = '<tool_call>{"name": "remember", "input": {"topic": "css", "value": "Bootstrap"}}</tool_call>\n<tool_call>{"name": "gist", "input": {"gist": "Chose "Bootstrap" over Foundation"}}</tool_call>';
   assert.deepEqual(replyFrom(req, text, "t", { input: 0, output: 0 }, 0).toolCalls.map((c) => c.name), ["remember", "gist"]);
 });
+
+test("a gist written in <invoke> form beside <tool_call> lines is kept", async () => {
+  const { replyFrom } = await import("../src/subagent.ts");
+  const req = { model: "m", messages: [], tools: [{ name: "gist", input_schema: { type: "object" } }] } as unknown as ModelRequest;
+  const text = '<tool_call>{"name": "remember", "input": {"topic": "css", "value": "Bootstrap"}}</tool_call>\n<invoke name="gist"><parameter name="gist">Asked about Bootstrap</parameter></invoke>';
+  assert.deepEqual(replyFrom(req, text, "t", { input: 0, output: 0 }, 0).toolCalls.map((c) => [c.name, c.input]), [["remember", { topic: "css", value: "Bootstrap" }], ["gist", { gist: "Asked about Bootstrap" }]]);
+});
