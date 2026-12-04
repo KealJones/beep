@@ -54,7 +54,7 @@ test("one codex call per question, with every rubric item and every arm's answer
     assert.ok(c.cwd.startsWith(tmpdir()));
   }
   const args = calls[0]!.args;
-  for (const a of ["exec", "--json", "--ephemeral", "--skip-git-repo-check", "--ignore-user-config", 'model_reasoning_effort="low"', 'web_search="disabled"', "--output-schema", "-"]) assert.ok(args.includes(a), a);
+  for (const a of ["exec", "--json", "--ephemeral", "--skip-git-repo-check", "--ignore-user-config", 'model_reasoning_effort="high"', 'web_search="disabled"', "--output-schema", "-"]) assert.ok(args.includes(a), a);
   assert.equal(args[args.indexOf("-m") + 1], "gpt-6-luna");
   assert.equal(args[args.indexOf("--sandbox") + 1], "read-only");
   assert.ok(args.some((a) => a.startsWith("model_instructions_file=")));

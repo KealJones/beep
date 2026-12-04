@@ -1,7 +1,7 @@
 // A second, non-Claude judge for BEAM, on a ChatGPT plan through the Codex CLI (`codex exec`), with no API key. Built to
 // spend as little of the plan as it can: one call per question, with every rubric item and every arm's answer to that
 // question in it (answers labeled A, B, C... in an order shuffled per question, so the judge can't tell arms apart), a
-// JSON Schema for the reply (--output-schema), low reasoning effort, no tools, no web search, no user config, and a short
+// JSON Schema for the reply (--output-schema), high reasoning effort, no tools, no web search, no user config, and a short
 // instructions file in place of Codex's own (model_instructions_file, config reference). Each call's usage from
 // turn.completed goes into judged-codex.jsonl, and summary-codex.md sums it.
 //
@@ -122,7 +122,7 @@ export function codexArgs(o: { model: string; schemaFile: string; instructionsFi
     "never",
     "-m",
     o.model,
-    ...c('model_reasoning_effort="low"'),
+    ...c('model_reasoning_effort="high"'),
     ...c('model_reasoning_summary="none"'),
     ...c('web_search="disabled"'),
     ...c("features.shell_tool=false"),
@@ -411,7 +411,7 @@ export function codexSummary(answers: Judgeable[], lines: JudgedLine[], o: { mod
   return [
     `# BEAM, rejudged by ${models} through Codex`,
     "",
-    `Judge: ${models} through \`codex exec\` on a ChatGPT plan, at low reasoning effort, not BEAM's GPT-4.1 mini. BEAM's rubric guidance word for word, but ${o.each ? "one call per answer with all its rubric items" : "one call per question with all its rubric items and every arm's answer, labeled A, B, C... in an order shuffled per question so the judge can't tell arms apart"}, where BEAM makes one call per rubric item. Scores are BEAM's (each item 1, 0.5 or 0, averaged per question); a failed or empty answer scores 0 without a call, and answers lost to an outage are left out. The Claude judge's score is whatever each answers.jsonl recorded.`,
+    `Judge: ${models} through \`codex exec\` on a ChatGPT plan, at high reasoning effort, not BEAM's GPT-4.1 mini. BEAM's rubric guidance word for word, but ${o.each ? "one call per answer with all its rubric items" : "one call per question with all its rubric items and every arm's answer, labeled A, B, C... in an order shuffled per question so the judge can't tell arms apart"}, where BEAM makes one call per rubric item. Scores are BEAM's (each item 1, 0.5 or 0, averaged per question); a failed or empty answer scores 0 without a call, and answers lost to an outage are left out. The Claude judge's score is whatever each answers.jsonl recorded.`,
     "",
     "| Arm | Answers scored | Codex score | Codex vs Claude judge, same answers (n) | Rubric items both judged | Exact agreement | Cohen's kappa (0, 0.5, 1) | Not scored by codex |",
     "| --- | --- | --- | --- | --- | --- | --- | --- |",
