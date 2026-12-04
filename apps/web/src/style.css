@@ -113,6 +113,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .icon[aria-pressed="true"] { background: var(--accent); color: var(--surface, #fff); }
 .days .icon { color: var(--muted); padding: 4px; }
 .days .icon svg { width: 16px; height: 16px; }
+.note-edit { flex: 1; font: inherit; padding: 4px 6px; }
 .scrim { display: none; }
 
 /* Chat */

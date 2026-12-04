@@ -22,7 +22,7 @@ export function turnProfile(opts: Pick<TurnOptions, "permissions" | "packetAs" |
 }
 
 /** The tools a turn defines on its provider: web search and fetch run on Anthropic's side, so other providers aren't offered them. */
-export const turnTools = (opts: Pick<TurnOptions, "model" | "provider">) => toolDefs(opts.model).filter((d) => !opts.provider || opts.provider.serverTools || !("type" in d));
+export const turnTools = (opts: Pick<TurnOptions, "model" | "provider" | "memory">) => toolDefs(opts.model).filter((d) => (!opts.provider || opts.provider.serverTools || !("type" in d)) && (opts.memory !== false || d.name !== REMEMBER_TOOL.name));
 // Said on a provider without Anthropic's server tools (#27); core's, so the eval reader on such a provider says it too.
 export { NO_WEB_NOTE } from "@beep/core";
 /** The system prompt's notes for the turn's provider. */
@@ -37,6 +37,8 @@ export { MODELS } from "./settings.ts";
 export const dayLabel = (now: Date): string => coreDayLabel(now);
 
 export interface TurnOptions {
+  /** Settings → Memory. Off: the model isn't offered the remember tool (main.ts also keeps saved notes out). */
+  memory?: boolean;
   /** The Anthropic key, used when there's no `provider`. */
   apiKey: string;
   model: string;
@@ -308,7 +310,7 @@ export async function runModel(
   const doFetch = opts.fetch ?? fetch;
   const provider = opts.provider ?? anthropicProvider(opts.apiKey);
   // Web search and fetch run on Anthropic's side, so other providers aren't offered them.
-  const defs = toolDefs(opts.model).filter((d) => provider.serverTools || !("type" in d));
+  const defs = toolDefs(opts.model).filter((d) => (provider.serverTools || !("type" in d)) && (opts.memory !== false || d.name !== REMEMBER_TOOL.name));
   const perms = opts.permissions ?? { ...DEFAULT_PERMISSIONS, preset: "auto" as const, capPerHour: Infinity };
   const only = Array.isArray(tools) ? tools : undefined;
   const approved = more.approved ?? new Set<string>();
@@ -515,14 +517,18 @@ export async function reviewTurn(draft: ModelRun, ctx: ReviewContext): Promise<M
  * in order, each with the notes saved so far, returning the notes and rules they saved. Like the reply check, it needs the Anthropic key, so
  * it runs only when the chat's provider is Claude, and only under the hourly spending cap. Undefined when it didn't run.
  */
-export async function lookBackSession(session: Session, known: Note[], opts: Pick<TurnOptions, "apiKey" | "provider" | "fetch" | "spend" | "permissions">): Promise<Note[] | undefined> {
+/** Added to the look-back's prompt when Settings → "Remember personal topics" is on (off by default, as the evals run). */
+export const PERSONAL_OK = " The user turned on remembering personal matters: save health, religion, politics and similar details too, when they'd help in later chats.";
+
+export async function lookBackSession(session: Session, known: Note[], opts: Pick<TurnOptions, "apiKey" | "provider" | "fetch" | "spend" | "permissions"> & { personal?: boolean }): Promise<Note[] | undefined> {
   if (!opts.apiKey || (opts.provider && !opts.provider.metered)) return undefined;
   const cap = (opts.permissions ?? DEFAULT_PERMISSIONS).capPerHour;
   const saved: Note[] = [];
   for (const r of lookBackStretches(session)) {
     // Over the cap partway through: what's saved so far is kept, and the session counts as looked back.
     if (opts.spend && spentLastHour(opts.spend.log) >= cap) return saved.length ? saved : undefined;
-    const res = await post(opts as TurnOptions, lookBackRequest(session, [...known, ...saved], r));
+    const req = lookBackRequest(session, [...known, ...saved], r);
+    const res = await post(opts as TurnOptions, opts.personal ? { ...req, system: req.system + PERSONAL_OK } : req);
     const body: { content?: ReplyBlock[]; usage?: Usage; error?: { message?: string } } | null = await res.json().catch(() => null);
     if (!res.ok) throw new Error(body?.error?.message ?? `Anthropic API error ${res.status}`);
     opts.spend?.record({ at: Date.now(), usd: costOf(LOOK_BACK_MODEL, body?.usage) });
