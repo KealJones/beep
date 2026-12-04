@@ -171,13 +171,23 @@ export function install() {
     track("exception", { message: scrub(r?.message ?? r), stack: scrub(r?.stack, true), unhandled: true });
   });
   const s = store();
-  for (const key of Object.keys(s ?? {}).filter((k) => k.startsWith(ALIVE))) {
+  const died = (key: string, raw: string) => {
     try {
-      const last = JSON.parse(s!.getItem(key) ?? "{}") as { t?: number; doing?: string; hidden?: boolean };
-      if (Date.now() - (last.t ?? 0) < 60_000) continue; // another open tab, still beating
+      const last = JSON.parse(raw) as { t?: number; doing?: string; hidden?: boolean };
       s!.removeItem(key);
       if (last.doing && !last.hidden) track("tab_died", { doing: last.doing, quietFor: Math.round((Date.now() - (last.t ?? 0)) / 1000) });
     } catch {}
+  };
+  for (const key of Object.keys(s ?? {}).filter((k) => k.startsWith(ALIVE))) {
+    const raw = s!.getItem(key) ?? "{}";
+    let fresh = false;
+    try {
+      fresh = Date.now() - ((JSON.parse(raw) as { t?: number }).t ?? 0) < 60_000;
+    } catch {}
+    // A beat under a minute old may be another open tab, or the tab this load replaced: iOS reloads a killed tab
+    // within seconds. Look again after its next beat was due (every 20 s); unchanged means it died.
+    if (fresh) setTimeout(() => s!.getItem(key) === raw && died(key, raw), 25_000);
+    else died(key, raw);
   }
   beat();
   setInterval(beat, 20_000);

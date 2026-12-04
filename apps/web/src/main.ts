@@ -3,7 +3,7 @@
 import { byDay, compareCost, dayOf, MINUTE, priceOf, searchResults, loopStates, rebuildLedger, sessionsOf, tapOffer, topicTree, turnKeys, updateLedger, WELCOME, type CostTurn, type Ledger, type LogTurn, type LoopState, type TopicArea, type TopicMark, type TopicThread, type TurnRef } from "@beep/core";
 import { ATTACHED, dayLabel, lookBackSession, MODELS, packetRecord, PROFILE, replyText, rounds, sendTurn, trimSteps, type Ask, type Attachment, type Step } from "./chat.ts";
 import { hostOf, presetById, PRESETS, profileOf, providerOf } from "./presets.ts";
-import { downloadLocal, hasWebGPU, localFile, localStatus, NO_WEBGPU, sizeOf } from "./local.ts";
+import { downloadInWorker, hasWebGPU, localFile, localStatus, NO_WEBGPU, sizeOf } from "./local.ts";
 import * as Files from "./files.ts";
 import * as P from "./permissions.ts";
 import * as T from "./threads.ts";
@@ -349,7 +349,7 @@ localButton.addEventListener("click", async () => {
   localButton.hidden = true;
   localProgress.hidden = false;
   try {
-    await downloadLocal(m, (done, total) => {
+    await downloadInWorker(m, (done, total) => {
       localProgress.value = done / total;
       $("local-status").textContent = `Downloading ${m.name}: ${sizeOf(done)} of ${sizeOf(total)}. Keep this page open.`;
     });

@@ -51,7 +51,6 @@ export async function localStatus(m: LocalFile, t?: TildeLib): Promise<{ stored:
  * before anything downloads and the cached file after; a file that doesn't match is deleted.
  */
 export async function downloadLocal(m: LocalFile, onProgress: (done: number, total: number) => void, signal?: AbortSignal, t?: TildeLib) {
-  if (!hasWebGPU()) throw new Error(NO_WEBGPU);
   t ??= await loadTilde<TildeLib>();
   const source = t.httpSource(m.url);
   await source.read(0, 1);
@@ -62,6 +61,22 @@ export async function downloadLocal(m: LocalFile, onProgress: (done: number, tot
     await t.removeCachedFile(m.url);
     throw new Error(`The downloaded file didn't come out at ${m.bytes} bytes, so it was deleted. Try again.`);
   }
+}
+
+/**
+ * downloadLocal in a worker, which the page ends when it's done. The download passes 1 GB through memory, and iPhone
+ * Safari didn't give it back: a message sent right after a download killed the tab before the model reached the GPU.
+ * Ending the worker frees all of it.
+ */
+export function downloadInWorker(m: LocalFile, onProgress: (done: number, total: number) => void): Promise<void> {
+  if (!hasWebGPU()) return Promise.reject(new Error(NO_WEBGPU));
+  const w = new Worker(new URL("./download-worker.ts", import.meta.url), { type: "module" });
+  return new Promise<void>((resolve, reject) => {
+    w.onmessage = ({ data }: MessageEvent<{ progress?: [number, number]; error?: string }>) =>
+      data.progress ? onProgress(...data.progress) : data.error ? reject(new Error(data.error)) : resolve();
+    w.onerror = (e) => reject(new Error(e.message || "the download worker didn't start"));
+    w.postMessage(m.id);
+  }).finally(() => w.terminate());
 }
 
 const loaded = new Map<string, Promise<TildeModel>>();
