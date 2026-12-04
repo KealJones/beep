@@ -17,6 +17,11 @@ export interface ModelRequest {
   purpose: "reader" | "summarizer" | "judge" | "look-back";
   /** Repeat number. The API ignores it (runs vary anyway); the subagent backend keys answers by it. */
   seed?: number;
+  /**
+   * The full arm's transcript: the first message starts with it, the same for every question on one history. The
+   * claude-cli backend sends it once as a session turn and asks each question on a fork, so it's read from cache.
+   */
+  cachePrefix?: string;
 }
 
 export interface ModelResponse {
