@@ -129,7 +129,7 @@ export function render(req: ModelRequest): string {
 export function renderSystem(req: ModelRequest): string {
   // Same bytes as before when there's nothing to call, so answers written for tool-free prompts still match.
   const tools = canCall(req)
-    ? `\n\n[tools]\nYou may call one of these tools instead of answering. To call one, reply with only this line: <tool_call>{"name": "<tool name>", "input": {<arguments>}}</tool_call>\n\n${req.tools!.map((t) => `${t.name}: ${t.description ?? ""}\nInput schema: ${JSON.stringify(t.input_schema)}`).join("\n\n")}`
+    ? `\n\n[tools]\nYou may call these tools instead of answering, as many as you need in one reply, as the API allows. To call one, reply with this line, one line per call and nothing else: <tool_call>{"name": "<tool name>", "input": {<arguments>}}</tool_call>\n\n${req.tools!.map((t) => `${t.name}: ${t.description ?? ""}\nInput schema: ${JSON.stringify(t.input_schema)}`).join("\n\n")}`
     : "";
   return `${req.system}${tools}`;
 }
