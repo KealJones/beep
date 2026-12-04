@@ -175,3 +175,36 @@ test("a gist written in <invoke> form beside <tool_call> lines is kept", async (
   const text = '<tool_call>{"name": "remember", "input": {"topic": "css", "value": "Bootstrap"}}</tool_call>\n<invoke name="gist"><parameter name="gist">Asked about Bootstrap</parameter></invoke>';
   assert.deepEqual(replyFrom(req, text, "t", { input: 0, output: 0 }, 0).toolCalls.map((c) => [c.name, c.input]), [["remember", { topic: "css", value: "Bootstrap" }], ["gist", { gist: "Asked about Bootstrap" }]]);
 });
+
+test("the full arm's transcript goes in once as a saved session turn; each question forks it, so the history is read from cache", async () => {
+  const log = useFake();
+  const { TRANSCRIPT_ASK } = await import("../src/claude-cli.ts");
+  const prefix = "Past chats:\n\n[2024/03/15] user: My first sprint ends on March 29.";
+  const ask = (question: string, p = prefix) => req({ messages: [{ role: "user", content: `${p}\n\n${question}` }], cachePrefix: p });
+  const model = new ClaudeCliModel();
+  const a = await model.complete(ask("When does my first sprint end?"));
+  const b = await model.complete(ask("What did I say about the sprint?"));
+  const calls = log();
+  assert.equal(calls.length, 3, "one ingest, then one fork per question");
+  const [ingest, q1, q2] = calls;
+  // The ingest is saved (no --no-session-persistence), named, and its compaction window sits past any transcript.
+  assert.ok(!ingest!.args.includes("--no-session-persistence") && ingest!.args.includes("--session-id"));
+  assert.equal(ingest!.args[ingest!.args.indexOf("--autocompact") + 1], "1000k");
+  assert.equal(ingest!.stdin, renderMessages({ ...ask(""), messages: [{ role: "user", content: prefix + TRANSCRIPT_ASK }] }));
+  const id = ingest!.args[ingest!.args.indexOf("--session-id") + 1];
+  for (const [q, text] of [[q1, "When does my first sprint end?"], [q2, "What did I say about the sprint?"]] as const) {
+    assert.equal(q!.args[q!.args.indexOf("--resume") + 1], id);
+    assert.ok(q!.args.includes("--fork-session") && q!.args.includes("--no-session-persistence"), "forks aren't saved");
+    assert.equal(q!.args[q!.args.indexOf("--autocompact") + 1], "1000k");
+    assert.equal(q!.stdin, renderMessages({ ...ask(""), messages: [{ role: "user", content: text }] }), "only the question goes on stdin");
+  }
+  // The ingest's cost rides on the first question alone.
+  assert.ok(a.cost! > b.cost!);
+  // Another transcript gets its own session; a request without the hint runs as before.
+  await model.complete(ask("Anything else?", "Past chats:\n\n[2024/04/05] user: The API averages 250ms."));
+  await model.complete(req());
+  const more = log().slice(3);
+  assert.equal(more.length, 3);
+  assert.ok(more[0]!.args.includes("--session-id") && more[0]!.args[more[0]!.args.indexOf("--session-id") + 1] !== id);
+  assert.ok(!more[2]!.args.includes("--resume") && more[2]!.args.includes("--no-session-persistence"));
+});

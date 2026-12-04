@@ -6,6 +6,7 @@
 // Not --bare: its help says it reads only ANTHROPIC_API_KEY, never the plan's login.
 
 import { spawn, spawnSync } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
 import { appendFileSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -207,16 +208,45 @@ export class ClaudeCliModel implements ModelClient {
     return ["-p", "--output-format", "json", "--model", req.model, "--system-prompt-file", systemFile, "--tools", "", "--strict-mcp-config", "--no-session-persistence", ...(req.effort ? ["--effort", req.effort] : [])];
   }
 
+  /** Full-arm transcripts sent as a session turn, by model, system prompt and transcript: made once, forked per question. */
+  private sessions = new Map<string, Promise<ClaudeResult>>();
+
   async complete(req: ModelRequest): Promise<ModelResponse> {
     if (this.fatal) throw this.fatal;
     const systemFile = join(this.files, `${process.pid}-${Math.random().toString(36).slice(2)}.txt`);
     writeFileSync(systemFile, renderSystem(req));
     const started = Date.now();
+    const env = { ...QUIET_ENV, CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(req.maxTokens) };
     try {
-      const r = await claudeOnce(this.args(req, systemFile), { input: renderMessages(req), cwd: this.cwd, bin: this.bin, env: { ...QUIET_ENV, CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(req.maxTokens) } });
+      let args = this.args(req, systemFile);
+      let input = renderMessages(req);
+      let ingest: ClaudeResult | undefined;
+      const head = req.messages[0];
+      const prefix = req.cachePrefix;
+      // The full arm: its transcript goes in once as a saved session turn, and each question resumes it on a fork that
+      // isn't saved. As one fresh message per question, the cache mark sat at a different end every time, so each
+      // question rewrote the whole history (100K pilot: ~294K tokens of cache writes a question, $2.37 instead of ~$0.15).
+      if (prefix && head?.role === "user" && typeof head.content === "string" && head.content.startsWith(prefix)) {
+        const key = createHash("sha256").update(`${req.model}\n${renderSystem(req)}\n${prefix}`).digest("hex");
+        let made = this.sessions.get(key);
+        if (!made) {
+          const id = randomUUID();
+          const ingestArgs = [...args.filter((a) => a !== "--no-session-persistence"), "--session-id", id, ...NO_COMPACT];
+          made = claudeOnce(ingestArgs, { input: renderMessages({ ...req, messages: [{ role: "user", content: prefix + TRANSCRIPT_ASK }] }), cwd: this.cwd, bin: this.bin, env: { ...env, CLAUDE_CODE_MAX_OUTPUT_TOKENS: "1000" } }).then((r) => ({ ...r, sessionId: id }));
+          this.sessions.set(key, made);
+          made.catch(() => this.sessions.delete(key));
+          // Its cost goes with the question that made it, so a run counts it once.
+          ingest = await made;
+        }
+        const session = await made;
+        args = [...args, "--resume", session.sessionId, "--fork-session", ...NO_COMPACT];
+        input = renderMessages({ ...req, messages: [{ role: "user", content: head.content.slice(prefix.length).trim() }, ...req.messages.slice(1)] });
+      }
+      const r = await claudeOnce(args, { input, cwd: this.cwd, bin: this.bin, env });
       // BEEP_CLI_RAW=<file>: every raw reply, for checking what the model actually wrote.
       if (process.env.BEEP_CLI_RAW) appendFileSync(process.env.BEEP_CLI_RAW, `=== ${req.purpose ?? ""}\n${r.text}\n\n`);
-      return { ...replyFrom(req, r.text, `toolu_${r.sessionId.slice(-12) || "cli"}`, r.usage, r.durationMs || Date.now() - started), cost: r.cost, reportedCost: r.reportedCost };
+      const usage = ingest ? addUsage(r.usage, ingest.usage) : r.usage;
+      return { ...replyFrom(req, r.text, `toolu_${r.sessionId.slice(-12) || "cli"}`, usage, r.durationMs || Date.now() - started), cost: r.cost + (ingest?.cost ?? 0), reportedCost: r.reportedCost + (ingest?.reportedCost ?? 0) };
     } catch (e) {
       if (e instanceof ClaudeCliFatal) this.fatal = e;
       throw e;
@@ -225,6 +255,12 @@ export class ClaudeCliModel implements ModelClient {
     }
   }
 }
+
+/** Asked after the full arm's transcript when it goes in on its own, since the question comes in the next turn. */
+export const TRANSCRIPT_ASK = "\n\n(That's all of our past chats. Reply with one short sentence; my question comes in my next message.)";
+/** Compaction's window past any transcript the full arm sends (fullTokensFor caps Opus at 800K), so it's never summarized. */
+const NO_COMPACT = ["--autocompact", "1000k"];
+const addUsage = (a: Usage, b: Usage): Usage => ({ input: a.input + b.input, output: a.output + b.output, cacheRead: (a.cacheRead ?? 0) + (b.cacheRead ?? 0), cacheWrite: (a.cacheWrite ?? 0) + (b.cacheWrite ?? 0), cacheWrite1h: (a.cacheWrite1h ?? 0) + (b.cacheWrite1h ?? 0) });
 
 /** `claude --version`, for the run's header and the preregistration; undefined when there's no claude. */
 export function claudeVersion(bin = "claude"): string | undefined {
