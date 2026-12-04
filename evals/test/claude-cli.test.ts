@@ -1,0 +1,177 @@
+// The claude-cli backend against a fake `claude` on PATH (fixtures/fake-claude), and against the JSON a real
+// `claude -p "say ok" --output-format json --tools ""` printed on a machine that wasn't logged in (Claude Code 2.1.334).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { costOf, PROFILES } from "@beep/core";
+import { checkResult, ClaudeCliFatal, ClaudeCliModel, parseResult } from "../src/claude-cli.ts";
+import { isOutage, type ModelRequest } from "../src/model.ts";
+import { renderMessages, renderSystem } from "../src/subagent.ts";
+import { runEval, summarize } from "../src/run.ts";
+import type { Question } from "../src/longmemeval.ts";
+import { useFake } from "./fake-claude.ts";
+
+// Trimmed from the real smoke call: what an unauthenticated `claude -p` prints (exit code 1).
+const NOT_LOGGED_IN = `{"duration_api_ms":0,"stop_reason":"stop_sequence","session_id":"d6120a1e-01a9-41d3-86e9-6a4200ab9099","total_cost_usd":0,"usage":{"input_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":0,"cache_creation":{"ephemeral_1h_input_tokens":0,"ephemeral_5m_input_tokens":0},"iterations":[]},"modelUsage":{},"permission_denials":[],"terminal_reason":"api_error","is_error":true,"num_turns":1,"subtype":"success","api_error_status":null,"result":"Authentication error · This may be a temporary network issue, please try again","type":"result","duration_ms":333}`;
+
+test("the real not-logged-in result reads as a fatal login error, at no cost", () => {
+  const r = parseResult(NOT_LOGGED_IN);
+  assert.equal(r.isError, true);
+  assert.equal(r.reportedCost, 0);
+  assert.deepEqual(r.usage, { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0 });
+  assert.throws(() => checkResult(r), ClaudeCliFatal);
+});
+
+test("usage sums every model Claude Code called and prices each at list price, cache reads and 1-hour writes apart", () => {
+  const out = JSON.stringify({
+    type: "result",
+    subtype: "success",
+    is_error: false,
+    result: "ok",
+    session_id: "s",
+    total_cost_usd: 0.5,
+    usage: {},
+    modelUsage: {
+      "claude-opus-5-5": { inputTokens: 1000, outputTokens: 100, cacheReadInputTokens: 50_000, cacheCreationInputTokens: 2000, cacheCreationEphemeral1hInputTokens: 2000, costUSD: 0.4 },
+      "claude-haiku-5-5": { inputTokens: 300, outputTokens: 20, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, costUSD: 0.1 },
+    },
+  });
+  const r = parseResult(out);
+  assert.deepEqual(r.usage, { input: 1300, output: 120, cacheRead: 50_000, cacheWrite: 0, cacheWrite1h: 2000 });
+  const opus = costOf("claude-opus-5-5", { input: 1000, output: 100, cacheRead: 50_000, cacheWrite: 0, cacheWrite1h: 2000 });
+  assert.ok(Math.abs(r.cost - opus - costOf("claude-haiku-5-5", { input: 300, output: 20 })) < 1e-12);
+  assert.equal(r.reportedCost, 0.5);
+});
+
+test("a stream-json run's result and its compaction boundaries are both read", () => {
+  const lines = [{ type: "system", subtype: "init" }, { type: "system", subtype: "compact_boundary", compact_metadata: { trigger: "auto", pre_tokens: 380_000 } }, { type: "result", subtype: "success", is_error: false, result: "Got it.", session_id: "s", total_cost_usd: 0, modelUsage: {} }];
+  const r = parseResult(lines.map((l) => JSON.stringify(l)).join("\n"));
+  assert.equal(r.text, "Got it.");
+  assert.equal(r.compactions, 1);
+});
+
+test("a usage limit or API error is an outage, left out of accuracy, not a wrong answer", () => {
+  const r = { ...parseResult(NOT_LOGGED_IN), text: "Claude usage limit reached. Your limit will reset at 5pm." };
+  assert.throws(() => checkResult(r), (e) => isOutage(e));
+});
+
+const req = (o: Partial<ModelRequest> = {}): ModelRequest => ({ model: "claude-haiku-5-5", system: "Be brief.", messages: [{ role: "user", content: "Where is my sister moving?" }], maxTokens: 4000, purpose: "reader", ...o });
+
+test("each call is one `claude -p` with no tools, no MCP, no saved session, the rendered system prompt and the messages on stdin", async () => {
+  const log = useFake();
+  process.env.ANTHROPIC_API_KEY = "sk-test-not-used";
+  const tools = [{ name: "search_history", description: "Search past chats.", input_schema: { type: "object" as const, properties: { query: { type: "string" } } } }];
+  const request = req({ tools, toolChoice: "auto" });
+  const res = await new ClaudeCliModel().complete(request);
+  // The fake answers a request that offers tools with a <tool_call> line, which comes back as a real tool call.
+  assert.deepEqual(res.toolCalls.map((c) => [c.name, c.input]), [["search_history", { query: "sister" }]]);
+  const [call] = log();
+  assert.ok(call);
+  for (const a of ["-p", "--output-format", "json", "--model", "claude-haiku-5-5", "--strict-mcp-config", "--no-session-persistence"]) assert.ok(call.args.includes(a), a);
+  assert.equal(call.args[call.args.indexOf("--tools") + 1], "");
+  assert.ok(!call.args.includes("--bare"), "--bare never reads the plan's login");
+  assert.equal(call.stdin, renderMessages(request));
+  assert.match(renderSystem(request), /<tool_call>/);
+  assert.equal(call.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS, "1");
+  assert.equal(call.env.CLAUDE_CODE_MAX_OUTPUT_TOKENS, "4000");
+  assert.equal(call.env.ANTHROPIC_API_KEY, undefined, "runs on the plan, never on an API key");
+  delete process.env.ANTHROPIC_API_KEY;
+  assert.deepEqual(readdirSync(call.cwd), [], "runs in an empty folder, so no CLAUDE.md or project settings are found");
+  assert.ok(res.reportedCost! > 0 && res.cost! > 0);
+});
+
+test("not logged in: the first call fails with a clear message and later calls fail at once without running claude", async () => {
+  const log = useFake();
+  process.env.FAKE_CLAUDE_MODE = "auth";
+  const model = new ClaudeCliModel();
+  await assert.rejects(model.complete(req()), /log in/);
+  await assert.rejects(model.complete(req()), ClaudeCliFatal);
+  assert.equal(log().length, 1);
+  delete process.env.FAKE_CLAUDE_MODE;
+});
+
+test("a missing claude binary is a clear, fatal error", async () => {
+  await assert.rejects(new ClaudeCliModel({ bin: "claude-not-installed-here" }).complete(req()), /No `claude` on PATH/);
+});
+
+test("the harness runs end to end on claude-cli: reader, BEAM's rubric judge, nugget scores averaged", async () => {
+  useFake();
+  const q: Question = {
+    id: "beam-100K-1-information_extraction-0",
+    type: "information_extraction",
+    question: "Where is my sister moving?",
+    date: "2024/04/25 (Thu) 00:00",
+    answer: "Denver",
+    rubric: ["LLM response should state: Denver", "LLM response should state: next month"],
+    abstention: false,
+    sessions: [{ id: "chat-1", date: "2024/04/01 (Mon) 00:00", turns: [{ role: "user", content: "my sister is moving to Denver next month" }] }],
+    evidence: { sessions: [], turns: [] },
+  };
+  const answers = await runEval([q], { arms: ["packet-notools"], reader: "claude-haiku-5-5", judgeModel: "claude-sonnet-5-5", profile: PROFILES.claude, concurrency: 1, model: new ClaudeCliModel() });
+  const [a] = answers;
+  assert.equal(a!.error, undefined);
+  assert.equal(a!.answer, "Denver");
+  // The fake judge gives every rubric item 0.5.
+  assert.equal(a!.score, 0.5);
+  assert.equal(a!.pass, false);
+  assert.equal(summarize(answers, ["packet-notools"])[0]!.accuracy, 0.5);
+  assert.ok(a!.calls.every((c) => c.reportedCost !== undefined && c.cost > 0));
+});
+
+test("an answer that ran past the output cap comes back whole from stream-json, not just its last piece", async () => {
+  const { parseResult } = await import("../src/claude-cli.ts");
+  const line = (o: unknown) => JSON.stringify(o);
+  const out = [
+    line({ type: "assistant", message: { content: [{ type: "text", text: "Let me look. " }, { type: "tool_use", id: "t", name: "x", input: {} }] } }),
+    line({ type: "assistant", message: { content: [{ type: "text", text: "Part one, cut at the cap and contin" }] } }),
+    line({ type: "assistant", message: { content: [{ type: "text", text: "ued in a second message." }] } }),
+    line({ type: "result", subtype: "success", is_error: false, result: "ued in a second message.", session_id: "s", usage: {}, modelUsage: {} }),
+  ].join("\n");
+  assert.equal(parseResult(out).text, "Part one, cut at the cap and continued in a second message.");
+});
+
+test("a tool call in Claude's own <invoke> format runs as a call, the first one only, not as the answer", async () => {
+  const { replyFrom } = await import("../src/subagent.ts");
+  const req = { model: "m", system: "", messages: [], tools: [{ name: "search_history", description: "", input_schema: { type: "object" as const } }], maxTokens: 10, purpose: "reader" as const };
+  const text = '<invoke name="search_history">\n<parameter name="query">Carla</parameter>\n<parameter name="limit">5</parameter>\n</invoke>\n\n<invoke name="bash">\n<parameter name="command">ls</parameter>\n</invoke>\nThe searches came back blank.';
+  const r = replyFrom(req, text, "id", { input: 0, output: 0 }, 0);
+  assert.deepEqual(r.toolCalls, [{ id: "id", name: "search_history", input: { query: "Carla", limit: 5 } }]);
+  assert.equal(r.text, "");
+});
+
+test("the result is found when a build prints another object or text on the same line, or the object over several lines", () => {
+  const result = { type: "result", subtype: "success", is_error: false, result: "hi {not json} \"quoted\"", usage: { input_tokens: 5, output_tokens: 1 } };
+  for (const out of [
+    `{"type":"notice","text":"update available {soon}"}${JSON.stringify(result)}\n`,
+    `starting… ${JSON.stringify(result)} done`,
+    JSON.stringify(result, null, 2),
+    `${JSON.stringify({ type: "system" })}\n${JSON.stringify(result)}\n`,
+  ])
+    assert.equal(parseResult(out).text, result.result);
+});
+
+test("several <tool_call> lines in one reply come back as several calls; a broken one is skipped", async () => {
+  const { replyFrom } = await import("../src/subagent.ts");
+  const req = { model: "m", system: "s", messages: [], tools: [{ name: "remember", input_schema: { type: "object" } }], maxTokens: 10, purpose: "look-back" } as never;
+  const text = '<tool_call>{"name": "remember", "input": {"topic": "editing", "value": "AI tools first, manual last"}}</tool_call>\n<tool_call>{"name": "remember", "input": {"topic": "sessions", "value": "30-minute bursts"}}</tool_call>\n<tool_call>{"name": oops}</tool_call>';
+  const r = replyFrom(req, text, "toolu_x", { input: 1, output: 1 }, 0);
+  assert.deepEqual(r.toolCalls.map((c) => [c.id, c.input.topic]), [["toolu_x", "editing"], ["toolu_x_1", "sessions"]]);
+});
+
+test("a tool call with an unescaped quote or a raw newline in a string is repaired, not dropped", async () => {
+  const { parseCall, replyFrom } = await import("../src/subagent.ts");
+  assert.deepEqual(parseCall('{"name": "gist", "input": {"gist": "Said "I prefer Bootstrap", then asked about Sass"}}'), { name: "gist", input: { gist: 'Said "I prefer Bootstrap", then asked about Sass' } });
+  assert.deepEqual(parseCall('{"name": "gist", "input": {"gist": "line one\nline two"}}'), { name: "gist", input: { gist: "line one\nline two" } });
+  assert.equal(parseCall("{not json"), undefined);
+  const req = { model: "m", messages: [], tools: [{ name: "gist", input_schema: { type: "object" } }] } as unknown as ModelRequest;
+  const text = '<tool_call>{"name": "remember", "input": {"topic": "css", "value": "Bootstrap"}}</tool_call>\n<tool_call>{"name": "gist", "input": {"gist": "Chose "Bootstrap" over Foundation"}}</tool_call>';
+  assert.deepEqual(replyFrom(req, text, "t", { input: 0, output: 0 }, 0).toolCalls.map((c) => c.name), ["remember", "gist"]);
+});
+
+test("a gist written in <invoke> form beside <tool_call> lines is kept", async () => {
+  const { replyFrom } = await import("../src/subagent.ts");
+  const req = { model: "m", messages: [], tools: [{ name: "gist", input_schema: { type: "object" } }] } as unknown as ModelRequest;
+  const text = '<tool_call>{"name": "remember", "input": {"topic": "css", "value": "Bootstrap"}}</tool_call>\n<invoke name="gist"><parameter name="gist">Asked about Bootstrap</parameter></invoke>';
+  assert.deepEqual(replyFrom(req, text, "t", { input: 0, output: 0 }, 0).toolCalls.map((c) => [c.name, c.input]), [["remember", { topic: "css", value: "Bootstrap" }], ["gist", { gist: "Asked about Bootstrap" }]]);
+});

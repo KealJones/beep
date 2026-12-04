@@ -334,3 +334,9 @@ test("a subagent answer can be a tool call", async () => {
   assert.equal(res.toolCalls[0]?.name, "search_history");
   assert.deepEqual(res.toolCalls[0]?.input, { query: "sister" });
 });
+
+test("the full arm gets Opus 5.5's 1M window, other readers the 200K one", async () => {
+  const { fullTokensFor, FULL_TOKENS, FULL_TOKENS_1M } = await import("../src/arms.ts");
+  assert.equal(fullTokensFor("claude-opus-5-5"), FULL_TOKENS_1M);
+  assert.equal(fullTokensFor("claude-haiku-5-5"), FULL_TOKENS);
+});

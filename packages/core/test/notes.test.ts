@@ -3,6 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildPacket, messagePrompt, PROFILES, REMEMBERED, rememberNote, rememberResult, type Session } from "../src/index.ts";
 import { extractNotes, groupNotes, notesFromTurn, renderGroup } from "../src/notes.ts";
+import { NOTES } from "../src/packet.ts";
 import { filler } from "./fixtures.ts";
 
 const ref = { sessionId: "s", turn: 0 };
@@ -38,7 +39,7 @@ test("a matching note rides in before retrieved history; an off-topic message ge
   const history: Session[] = [...filler, { id: "bbq", date: "2023/06/30 (Fri) 05:15", turns: [{ role: "user", content: "I'm currently obsessed with Kansas City Masterpiece BBQ sauce on my ribs." }, { role: "assistant", content: "Nice pick." }] }];
   const hit = buildPacket({ history, message: "what BBQ sauce am I obsessed with lately?", profile: PROFILES.claude });
   assert.equal(hit.notes.length, 1);
-  assert.ok(hit.text.indexOf("Notes on what the user said") < hit.text.indexOf("Retrieved history"));
+  assert.ok(hit.text.indexOf(NOTES) < hit.text.indexOf("Retrieved history"));
   assert.match(hit.text, /Kansas City Masterpiece BBQ sauce on my ribs \(obsessed with, 2023\/06\/30\)/);
   for (const message of ["what's the capital of Mongolia?", "obsessed!"]) {
     const off = buildPacket({ history, message, profile: PROFILES.claude });
@@ -71,7 +72,7 @@ const saved = rememberNote({ topic: "coffee order", value: "oat milk flat white"
 
 test("a remembered note rides in the notes section like a rule note, and the newest value wins whichever path saved it", () => {
   const packet = buildPacket({ history: coffee, message: "what's my coffee order?", profile: PROFILES.claude, notes: [saved] });
-  assert.match(packet.text, /Notes on what the user said they like or asked you to remember/);
+  assert.ok(packet.text.includes(NOTES));
   assert.match(packet.text, /- coffee order: oat milk flat white \(remembered, 2026\/04\/02\); earlier: black drip coffee \(favorite, 2026\/03\/20\)/);
   // Left out (removed in the app), it's gone and the rule note is the newest again.
   const without = buildPacket({ history: coffee, message: "what's my coffee order?", profile: PROFILES.claude });

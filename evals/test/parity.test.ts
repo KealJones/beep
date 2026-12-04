@@ -56,7 +56,8 @@ test("the web chat and the packet arm send the same system text, tools and messa
 
   const model = new Capture();
   await runArm("packet", question, { model, reader, profile: PROFILES.claude });
-  const evalReq = model.reqs[0]!;
+  // The look-back reads the history first (core's lookBackRequest, which the app sends as is); the reader's call is what's compared.
+  const evalReq = model.reqs.find((r) => r.purpose === "reader")!;
 
   assert.equal(evalReq.system, app.system[0].text);
   assert.deepEqual(evalReq.tools!.map((t) => t.name), app.tools.map((t: { name: string }) => t.name));

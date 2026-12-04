@@ -17,8 +17,12 @@ export interface SavedNote extends Note {
   thread?: string;
 }
 
-/** Note key → whether it's removed, and when that was last set (the latest setting wins on a merge). */
-export type NoteMarks = Record<string, { removed: boolean; at: number }>;
+/** Note key → whether it's removed, the value it was edited to if it was, and when that was last set (the latest wins on a merge). */
+export type NoteMarks = Record<string, { removed: boolean; at: number; value?: string }>;
+
+/** Notes with their edits applied and the removed ones left out. */
+const marked = <N extends SavedNote>(notes: N[], marks: NoteMarks): N[] =>
+  notes.filter((n) => !marks[n.key]?.removed).map((n) => (marks[n.key]?.value ? { ...n, value: marks[n.key]!.value! } : n));
 
 /** The file the marks go to in the GitHub repo. */
 export const MARKS_FILE = "note-marks.json";
@@ -57,7 +61,7 @@ export function rememberedNotes(log: readonly LogTurn[], packets: Packets, threa
     t.turns.flatMap((turn, i) => (t.steps?.[turn.id] ? notesFromSteps(t.steps[turn.id], turn.id, threadSessionId(t), i, t.day).map((n) => ({ ...n, thread: t.id })) : [])),
   );
   // Turn IDs sort in the order they were written.
-  return [...main, ...side].filter((n) => !marks[n.key]?.removed).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  return marked([...main, ...side], marks).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
 
 /**
@@ -73,7 +77,33 @@ export function marksUpload(marks: NoteMarks, lastSent: string | null, pulled: b
 export function mergeMarks(into: NoteMarks, from: NoteMarks): NoteMarks {
   for (const [key, mark] of Object.entries(from ?? {})) {
     if (typeof mark?.removed !== "boolean" || typeof mark.at !== "number") continue;
-    if (!into[key] || into[key]!.at < mark.at) into[key] = { removed: mark.removed, at: mark.at };
+    if (!into[key] || into[key]!.at < mark.at) into[key] = { removed: mark.removed, at: mark.at, ...(typeof mark.value === "string" && mark.value ? { value: mark.value } : {}) };
+  }
+  return into;
+}
+
+/** What the look-back (core's lookback.ts) has done: the sessions it read, by ID, and the notes and rules it saved. */
+export interface LookBack {
+  done: string[];
+  notes: Note[];
+}
+
+/** The file it goes to in the GitHub repo, so every device knows what's been read and keeps the same notes. */
+export const LOOK_BACK_FILE = "look-back.json";
+
+/** The look-back's notes as saved notes, so the notes list shows them and a removal mark holds. Keyed by their session. */
+export const lookBackSaved = (lb: LookBack, marks: NoteMarks = {}): SavedNote[] =>
+  marked(lb.notes.map((n) => ({ ...n, key: noteKey(n.from.sessionId, n), id: n.from.sessionId })), marks);
+
+/** Two look-backs as one, in place: every session either read, and every note either saved, once. Bad input is ignored. */
+export function mergeLookBack(into: LookBack, from: unknown): LookBack {
+  const other = from as Partial<LookBack> | null;
+  for (const id of Array.isArray(other?.done) ? other.done : []) if (typeof id === "string" && !into.done.includes(id)) into.done.push(id);
+  const keys = new Set(into.notes.map((n) => noteKey(n.from.sessionId, n)));
+  for (const n of Array.isArray(other?.notes) ? other.notes : []) {
+    if (typeof n?.topic !== "string" || typeof n.value !== "string" || typeof n.from?.sessionId !== "string") continue;
+    const key = noteKey(n.from.sessionId, n);
+    if (!keys.has(key)) keys.add(key), into.notes.push(n);
   }
   return into;
 }

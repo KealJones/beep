@@ -64,6 +64,14 @@ test("signs in with the device flow and refuses a public repo", async () => {
   assert.equal(GH.savedRepo(env), null);
 });
 
+test("a message said on a call is saved as voice, so it can be told apart later", () => {
+  const ask = { ...newTurn("user", "push it", new Date("2026-11-28T12:00:00.000Z")), voice: true };
+  const answer = newTurn("assistant", "done", new Date("2026-11-28T12:00:05.000Z"), ask.id);
+  const files = GH.changedFiles([ask, answer], {}, new Set());
+  assert.equal(JSON.parse(files[turnFile(ask)]!).turns[0].voice, true);
+  assert.match(Object.entries(files).find(([path]) => path.startsWith("days/"))![1], /\*\*You \(voice\)\*\*\n\npush it/);
+});
+
 test("packet labels say when nothing matched and how many turns went raw", () => {
   assert.equal(GH.packetLabel({ text: "Earlier chat history was left out to fit.", tokens: 9, raw: 2 }), "empty packet, nothing older matched · plus the last 2 turns sent raw");
   assert.equal(GH.packetLabel({ text: "notice\n\nRetrieved:\nstuff", tokens: 40, raw: 0 }), "packet · 40 tokens · no turns sent raw");

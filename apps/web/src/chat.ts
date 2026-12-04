@@ -1,7 +1,7 @@
 // One chat turn: build the packet from history, send it to the model, and add both turns to history.
 // No DOM here, so the test can run it in Node with a fake fetch.
 
-import { anthropicProvider, dayLabel as coreDayLabel, estimateTokens, hooksIn, messagePrompt, newTurn, NO_WEB_NOTE, orderLog, parseHook, PROFILES, REMEMBER_TOOL, REVIEW_MODEL, reviewNote, reviewRequest, REVISE_NOTE, ruleSources, runTurn, sessionsOf, splitTopics, systemPrompt, type CallGist, type CostCall, type Embed, type Hook, type Jobs, type Ledger, type LogTurn, type Msg, type Note, type Profile, type Provider, type ReplyBlock, type Session, type Task, type TopicMark, type TopicSettings, type TurnError, type Welcome, type WelcomeOptions } from "@beep/core";
+import { anthropicProvider, dayLabel as coreDayLabel, estimateTokens, hooksIn, LOOK_BACK_MODEL, lookBackNotes, lookBackRequest, lookBackStretches, messagePrompt, newTurn, NO_WEB_NOTE, orderLog, parseHook, PROFILES, REMEMBER_TOOL, REVIEW_MODEL, reviewNote, reviewRequest, REVISE_NOTE, ruleSources, runTurn, sessionsOf, splitTopics, systemPrompt, type CallGist, type CostCall, type Embed, type Hook, type Jobs, type Ledger, type LogTurn, type Msg, type Note, type Profile, type Provider, type ReplyBlock, type Session, type Task, type TopicMark, type TopicSettings, type TurnError, type Welcome, type WelcomeOptions } from "@beep/core";
 import { bashRule, costOf, usageOf, decide, DEFAULT_PERMISSIONS, githubRule, offeredTools, siteOf, spentLastHour, type Permissions, type Spend, type Usage } from "./permissions.ts";
 import { fileIndex, filesLabel, gapList, runTool, saveOutput, toolDefs, type ToolContext, type ToolRun } from "./tools.ts";
 import * as Telemetry from "./telemetry.ts";
@@ -22,21 +22,23 @@ export function turnProfile(opts: Pick<TurnOptions, "permissions" | "packetAs" |
 }
 
 /** The tools a turn defines on its provider: web search and fetch run on Anthropic's side, so other providers aren't offered them. */
-export const turnTools = (opts: Pick<TurnOptions, "model" | "provider">) => toolDefs(opts.model).filter((d) => !opts.provider || opts.provider.serverTools || !("type" in d));
+export const turnTools = (opts: Pick<TurnOptions, "model" | "provider" | "memory">) => toolDefs(opts.model).filter((d) => (!opts.provider || opts.provider.serverTools || !("type" in d)) && (opts.memory !== false || d.name !== REMEMBER_TOOL.name));
 // Said on a provider without Anthropic's server tools (#27); core's, so the eval reader on such a provider says it too.
 export { NO_WEB_NOTE } from "@beep/core";
 /** The system prompt's notes for the turn's provider. */
 export const providerNotes = (opts: Pick<TurnOptions, "provider">) => (opts.provider && !opts.provider.serverTools ? [NO_WEB_NOTE] : []);
 
 export const VOICE_NOTE =
-  "You're on a voice call: your reply is read aloud. Keep it short and spoken, with no lists, links, code or markdown. Their message was dictated by speech recognition, so words may be misheard (\"get\" for \"git\"): read it charitably and only ask if it's truly unclear.";
+  "You're on a voice call: your reply is read aloud. Keep it short and spoken, with no lists, links, code or markdown. Their message was dictated by speech recognition, so words may be misheard (\"get\" for \"git\"): read it charitably and answer what they meant without pointing out the word you reread, unless the other reading would change your answer. Only ask if it's truly unclear. Words often misheard come with a hint, like `\"get hub\" (commonly mistranscribed; likely \"GitHub\")`: usually go with the likely word, but they may really have said what was heard.";
 
-export const MODELS = ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"];
+export { MODELS } from "./settings.ts";
 
 /** The local day, like "2026/11/30 (Mon)": the system prompt's "Today is", and the chat's day headers. Sessions come from the turn log's 30-minute gaps. */
 export const dayLabel = (now: Date): string => coreDayLabel(now);
 
 export interface TurnOptions {
+  /** Settings → Memory. Off: the model isn't offered the remember tool (main.ts also keeps saved notes out). */
+  memory?: boolean;
   /** The Anthropic key, used when there's no `provider`. */
   apiKey: string;
   model: string;
@@ -82,6 +84,8 @@ export interface TurnOptions {
   offers?: Ledger;
   /** Cancels the turn: the call throws and history is left as it was. Background jobs it started keep running. */
   signal?: AbortSignal;
+  /** The app's settings, for the shell's `beep config`. Left out, the command says there are none here. */
+  settings?: ToolContext["settings"];
   /** The reviewer gate (Settings, off by default): a cheaper model checks the reply before it's shown (reviewTurn). */
   review?: boolean;
   /** The chat's hooks: bash runs the ones a command matches, after the same permission check; add_hook adds to them. */
@@ -243,6 +247,7 @@ async function turnOnce(log: LogTurn[], message: string, opts: TurnOptions): Pro
   // The message is written as sent, the reply as it finished; the reply's topic names go on the message.
   const sent = newTurn("user", message + attachedNote(opts.attachments), now);
   if (named) sent.topics = named;
+  if (opts.voice) sent.voice = true;
   const reply = newTurn("assistant", answer, opts.now ?? new Date(), sent.id);
   log.splice(0, log.length, ...orderLog([...log, sent, reply]));
   desk?.done();
@@ -305,7 +310,7 @@ export async function runModel(
   const doFetch = opts.fetch ?? fetch;
   const provider = opts.provider ?? anthropicProvider(opts.apiKey);
   // Web search and fetch run on Anthropic's side, so other providers aren't offered them.
-  const defs = toolDefs(opts.model).filter((d) => provider.serverTools || !("type" in d));
+  const defs = toolDefs(opts.model).filter((d) => (provider.serverTools || !("type" in d)) && (opts.memory !== false || d.name !== REMEMBER_TOOL.name));
   const perms = opts.permissions ?? { ...DEFAULT_PERMISSIONS, preset: "auto" as const, capPerHour: Infinity };
   const only = Array.isArray(tools) ? tools : undefined;
   const approved = more.approved ?? new Set<string>();
@@ -507,6 +512,31 @@ export async function reviewTurn(draft: ModelRun, ctx: ReviewContext): Promise<M
   }
 }
 
+/**
+ * The look-back (core's lookback.ts) for one session that went quiet: a call to Claude Haiku per stretch of the session,
+ * in order, each with the notes saved so far, returning the notes and rules they saved. Like the reply check, it needs the Anthropic key, so
+ * it runs only when the chat's provider is Claude, and only under the hourly spending cap. Undefined when it didn't run.
+ */
+/** Added to the look-back's prompt when Settings → "Remember personal topics" is on (off by default, as the evals run). */
+export const PERSONAL_OK = " The user turned on remembering personal matters: save health, religion, politics and similar details too, when they'd help in later chats.";
+
+export async function lookBackSession(session: Session, known: Note[], opts: Pick<TurnOptions, "apiKey" | "provider" | "fetch" | "spend" | "permissions"> & { personal?: boolean }): Promise<Note[] | undefined> {
+  if (!opts.apiKey || (opts.provider && !opts.provider.metered)) return undefined;
+  const cap = (opts.permissions ?? DEFAULT_PERMISSIONS).capPerHour;
+  const saved: Note[] = [];
+  for (const r of lookBackStretches(session)) {
+    // Over the cap partway through: what's saved so far is kept, and the session counts as looked back.
+    if (opts.spend && spentLastHour(opts.spend.log) >= cap) return saved.length ? saved : undefined;
+    const req = lookBackRequest(session, [...known, ...saved], r);
+    const res = await post(opts as TurnOptions, opts.personal ? { ...req, system: req.system + PERSONAL_OK } : req);
+    const body: { content?: ReplyBlock[]; usage?: Usage; error?: { message?: string } } | null = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(body?.error?.message ?? `Anthropic API error ${res.status}`);
+    opts.spend?.record({ at: Date.now(), usd: costOf(LOOK_BACK_MODEL, body?.usage) });
+    saved.push(...lookBackNotes(body?.content ?? [], session, [...known, ...saved], r));
+  }
+  return saved;
+}
+
 const textOf = (content: ReplyBlock[]) => content.filter((b) => b.type === "text").map((b) => b.text).join("");
 
 /** Runs one tool call if the settings allow it, asking first when they say to. */
@@ -544,6 +574,8 @@ async function gated(name: string, input: Record<string, unknown>, perms: Permis
     if (r !== "ask") return r === "allow";
     return Boolean(await prompt({ tool: "github_write", ...ask }));
   };
+  // A settings change that loosens permissions or raises the cap asks every time, under every preset.
+  const approveSetting = opts.approve ? (ask: { label: string; detail: string }) => opts.approve!({ tool: "settings", ...ask, fresh: true }) : undefined;
   const job = opts.approveJob;
   return runTool(name, input, {
     ...ctx,
@@ -553,6 +585,8 @@ async function gated(name: string, input: Record<string, unknown>, perms: Permis
     hooks: opts.hooks,
     saveHooks: opts.saveHooks,
     firing,
+    settings: opts.settings,
+    approveSetting,
   });
 }
 

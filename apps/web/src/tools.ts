@@ -16,6 +16,7 @@ import * as GH from "./github.ts";
 import { runGit } from "./gitcli.js";
 import { runGh } from "./ghcli.js";
 import * as ops from "./gitops.ts";
+import { CONFIG_HELP, runConfig, type ApproveSetting, type Settings } from "./settings.ts";
 import { followLinks, normalize, openDisk, resolve, WorkspaceFs, written, type Disk } from "./workspace.ts";
 
 /** Where /home used to be kept (a path → text map in localStorage). Read once to move the files to the disk, then removed. */
@@ -40,6 +41,7 @@ export const HELP: Record<string, string> = {
   esbuild  esbuild's own CLI (esbuild-wasm, same version as the lockfile's esbuild)
   npx      npx <pkg> [args]: a package's bin (prettier, eslint, …) at the lockfile's version, else latest
   bc       echo "5*5/129" | bc -l: maths with decimals and %
+  beep     beep config ls|get|set|reset|device: this app's settings, when the user asks to change one (man beep-config)
 Everything else is ordinary bash: cat, ls, grep, sed, awk, find, head, tail, wc, sort, jq, pipes, loops.
 For anything these don't cover, push a branch and read CI with gh run list / gh run view
 (there is no gh run watch).
@@ -142,6 +144,8 @@ For a web search use the web_search tool; for a page curl can't reach, the web_f
   It can't run what needs a child process, a native addon, or a server that listens.`,
   bc: `echo "EXPR" | bc -l   (or bc "EXPR"): maths with decimals; also 15% of 240, $1,200 * 3, sqrt(2).
   bash's own $((…)) is whole numbers only.`,
+  beep: CONFIG_HELP,
+  "beep-config": CONFIG_HELP,
 };
 
 export interface ToolContext {
@@ -181,6 +185,10 @@ export interface ToolContext {
   approveJob?: (jobId: string, ask: ops.Ask, signal: AbortSignal) => Promise<boolean>;
   /** Strips TypeScript types for node (esbuild-wasm in the page when left out; tests pass Node's own). */
   transform?: (code: string, path: string) => Promise<string>;
+  /** The app's settings, for `beep config`. */
+  settings?: Settings;
+  /** Asks the user before a settings change that loosens permissions or raises the spending cap. Absent: those are refused. */
+  approveSetting?: ApproveSetting;
   /** Stops the command (the stop button): just-bash at its next statement. */
   signal?: AbortSignal;
 }
@@ -554,8 +562,8 @@ function commands(defineCommand: JustBash["defineCommand"], ctx: ToolContext, di
   const doFetch = ctx.fetch ?? fetch;
   const cmd = (name: string, run: (argv: string[], c: Ctx) => Promise<Result>) =>
     defineCommand(name, async (argv: string[], c: unknown) =>
-      // git commit -h and git log -h aren't asking for help, and npx prettier --help asks prettier.
-      (name === "npx" ? ["--help", "-h"].includes(argv[0]!) : argv.includes("--help") || argv.includes("-h")) && !(name === "git" && ["commit", "log"].includes(argv[0]!))
+      // git commit -h and git log -h aren't asking for help, npx prettier --help asks prettier, and beep reads its own (a value may well contain "-h").
+      (name === "npx" ? ["--help", "-h"].includes(argv[0]!) : argv.includes("--help") || argv.includes("-h")) && name !== "beep" && !(name === "git" && ["commit", "log"].includes(argv[0]!))
         ? say(HELP[name]!.trim())
         : run(argv, c as Ctx),
     );
@@ -732,7 +740,13 @@ function commands(defineCommand: JustBash["defineCommand"], ctx: ToolContext, di
     return say(HELP[page ?? "all"].trim());
   });
 
-  return [git, gh, curl, wiki, history, node, npm, npx, tsc, esbuild, bc, man];
+  const beep = cmd("beep", async (argv) => {
+    if (argv[0] !== "config") return argv[0] && !["help", "--help", "-h"].includes(argv[0]) ? fail("usage: beep config ls|get|set|reset|device (man beep-config)") : say(CONFIG_HELP);
+    if (!ctx.settings) return fail("beep config: no settings here.");
+    return runConfig(argv.slice(1), ctx.settings, ctx.approveSetting);
+  });
+
+  return [git, gh, curl, wiki, history, node, npm, npx, tsc, esbuild, bc, man, beep];
 }
 
 /** A page's readable text: no scripts, styles or hidden parts. Browser only (DOMParser). */

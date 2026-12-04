@@ -237,7 +237,7 @@ test("a judge failure keeps the reader's answer and everything already paid for"
   assert.match(a!.answer, /Denver/);
   assert.ok(a!.error);
   assert.equal(a!.pass, false);
-  assert.deepEqual(a!.calls.map((c) => c.purpose), ["reader", "judge"]);
+  assert.deepEqual(a!.calls.map((c) => c.purpose).filter((p) => p !== "look-back"), ["reader", "judge"]);
 });
 
 test("every arm's reader gets the app's answer cap (the profile's), and the summarizer and judge the generous one", async () => {
@@ -248,7 +248,7 @@ test("every arm's reader gets the app's answer cap (the profile's), and the summ
     const readers = model.calls.filter((c) => c.purpose === "reader");
     assert.ok(readers.length >= opts(model).arms.length);
     assert.ok(readers.every((c) => c.maxTokens === profile.answerTokens));
-    assert.ok(model.calls.filter((c) => c.purpose !== "reader").every((c) => c.maxTokens === MAX_OUTPUT));
+    assert.ok(model.calls.filter((c) => c.purpose === "summarizer" || c.purpose === "judge").every((c) => c.maxTokens === MAX_OUTPUT));
   }
 });
 
@@ -490,4 +490,23 @@ test("a refused key or a timeout is an outage, not a wrong answer", async () => 
     const [answer] = await runEval([question], { ...opts(failing), arms: ["full"] });
     assert.equal(answer!.outage, true, `status ${status}`);
   }
+});
+
+test("cost per question three ways: as billed, every prompt token uncached, every one a cache read", async () => {
+  const { summarize } = await import("../src/run.ts");
+  const call = { purpose: "reader" as const, model: "claude-opus-5-5", input: 2, output: 100, cacheRead: 1000, cacheWrite: 0, cacheWrite1h: 10_000, cost: 0, latencyMs: 0 };
+  const [row] = summarize([{ questionId: "q", type: "t", arm: "packet", repeat: 0, answer: "a", calls: [call], contextTokens: 0, toolCalls: 0, chains: 0, queries: [], pass: true, judgeReply: "" }] as never, ["packet"]);
+  // 11,002 prompt tokens and 100 out on Opus 5.5 ($4 in, $0.20 cache read, $20 out).
+  assert.equal(row!.costUncached.toFixed(6), ((11_002 * 4 + 100 * 20) / 1e6).toFixed(6));
+  assert.equal(row!.costAllCached.toFixed(6), ((11_002 * 0.2 + 100 * 20) / 1e6).toFixed(6));
+});
+
+test("the packet arms run the look-back once per history and share it, as one chat would", async () => {
+  const model = new StandIn();
+  const answers = await runEval([question], { ...opts(model), arms: ["packet", "packet-notools"] });
+  const made = model.calls.filter((c) => c.purpose === "look-back");
+  assert.equal(made.length, question.sessions.length, "one call per session, made once");
+  const [first, second] = answers.map((a) => a.calls.filter((c) => c.purpose === "look-back"));
+  assert.equal(first!.length, made.length);
+  assert.ok(second!.every((c) => c.reused), "the second arm's copy counts as reused");
 });

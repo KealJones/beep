@@ -3,10 +3,10 @@
 // tools (core's lookups among them), so `compaction` stays the classic approach and `compaction-search` is the fair comparison.
 
 import type Anthropic from "@anthropic-ai/sdk";
-import { messagePrompt, NO_WEB_NOTE, RECALL_HINT, runTurn, sessionTime, splitTopics, systemPrompt, topicSystem, turnLookups, estimateTokens, HISTORY_NOTICE, type Msg, type Profile, type Provider, type ReplyBlock, type Session, type ToolDef, type TurnLookups } from "@beep/core";
+import { lookBackNotes, lookBackRequest, lookBackStretches, messagePrompt, NO_WEB_NOTE, SESSION_GAP, sessionsToLookBack, type Note, RECALL_HINT, runTurn, sessionTime, splitTopics, systemPrompt, topicSystem, turnLookups, estimateTokens, HISTORY_NOTICE, type Msg, type Profile, type Provider, type ReplyBlock, type Session, type ToolDef, type TurnLookups } from "@beep/core";
 import { embedderFor } from "./embedder.ts";
 import type { Question } from "./longmemeval.ts";
-import { BilledError, costOf, type ModelClient, type ModelRequest } from "./model.ts";
+import { BilledError, costOf, type ModelClient, type ModelRequest, type ModelResponse } from "./model.ts";
 import { emptyDisk, READER_TOOLS, runReaderTool } from "./tools.ts";
 
 export type ArmName = "full" | "compaction" | "compaction-search" | "packet" | "packet-tools" | "packet-notrust" | "packet-norules" | "packet-noabout" | "packet-notools" | "bare";
@@ -36,6 +36,8 @@ export interface ArmConfig {
    * arm still reports the summary's cost as its own; later copies are marked reused, so run totals count it once.
    */
   summaries?: Map<string, Promise<{ context: string; calls: Call[] }>>;
+  /** The look-back's notes by history and repeat, shared the same way as `summaries`. */
+  lookBacks?: Map<string, Promise<{ notes: Note[]; calls: Call[] }>>;
 }
 
 export interface Call {
@@ -43,7 +45,13 @@ export interface Call {
   model: string;
   input: number;
   output: number;
+  /** Cache tokens, when the backend reports them (claude-cli). `input` is then the uncached part. */
+  cacheRead?: number;
+  cacheWrite?: number;
+  cacheWrite1h?: number;
   cost: number;
+  /** The backend's own cost estimate (Claude Code's total_cost_usd), beside the list price in `cost`. */
+  reportedCost?: number;
   /** A shared compaction summary another arm already paid for: in this arm's own cost, not again in the run's total. */
   reused?: boolean;
   latencyMs: number;
@@ -89,10 +97,12 @@ export function firstMessages(
   arm: Exclude<ArmName, "compaction" | "compaction-search">,
   q: Question,
   profile: Profile,
+  fullTokens = FULL_TOKENS,
+  notes?: Note[],
 ): { messages: Anthropic.MessageParam[]; contextTokens: number; lookups?: TurnLookups; search?: (query: string) => string; prefetch?: number } {
   switch (arm) {
     case "full": {
-      const { context, cut } = fitFull(q.sessions);
+      const { context, cut } = fitFull(q.sessions, fullTokens);
       const head = cut ? "Past chats (the oldest were left out to fit the context window):" : "Past chats:";
       return { messages: [{ role: "user", content: `${head}\n\n${context}\n\n${q.question}` }], contextTokens: estimateTokens(context) };
     }
@@ -105,7 +115,7 @@ export function firstMessages(
       // A real chat's question (#30) is asked in its own session, so that session's latest turns go word for word.
       // `now` runs the app's current-session rule; LongMemEval's turns carry no times, so no chat is current and each
       // question opens a new one.
-      const lookups = messagePrompt({ system: "", history: q.sessions, message: q.question, profile, currentSessionId: q.current, now: askedAt(q), embed: embedderFor(profile), topics: { now: sessionTime({ id: q.date }), welcome: {} } });
+      const lookups = messagePrompt({ system: "", history: q.sessions, message: q.question, profile, currentSessionId: q.current, now: askedAt(q), embed: embedderFor(profile), notes, topics: { now: sessionTime({ id: q.date }), welcome: {} } });
       const { tokens, prompt } = lookups;
       // `prefetch`: how many of the messages at the end are the prefetched calls, which runTurn gets apart, as in the app,
       // so a fresh context can leave them out when they don't fit.
@@ -113,17 +123,17 @@ export function firstMessages(
     }
     // Ablations: the same packet with one part of its head left out. The builder drops it, so the freed tokens go back to the budget.
     case "packet-notrust":
-      return firstMessages("packet", q, { ...profile, trustNote: false });
+      return firstMessages("packet", q, { ...profile, trustNote: false }, fullTokens, notes);
     case "packet-norules":
-      return firstMessages("packet", q, { ...profile, standingRules: false });
+      return firstMessages("packet", q, { ...profile, standingRules: false }, fullTokens, notes);
     case "packet-noabout":
-      return firstMessages("packet", q, { ...profile, about: undefined });
+      return firstMessages("packet", q, { ...profile, about: undefined }, fullTokens, notes);
     // The packet alone, no tool calls at all: the reader answers from what it was handed.
     case "packet-notools":
-      return firstMessages("packet", q, { ...profile, maxToolRounds: 0 });
+      return firstMessages("packet", q, { ...profile, maxToolRounds: 0 }, fullTokens, notes);
     // Ablation, not what the app runs: the packet's lookups as real tool calls after the message instead of in the block.
     case "packet-tools":
-      return firstMessages("packet", q, { ...profile, packetAs: "tools" });
+      return firstMessages("packet", q, { ...profile, packetAs: "tools" }, fullTokens, notes);
     case "bare": {
       const notice = HISTORY_NOTICE(q.sessions.map((s) => s.date ?? "").filter(Boolean).sort()[0] ?? "", profile.maxToolRounds > 0, profile.recallHint);
       return { messages: [{ role: "user", content: `${notice}\n\n${q.question}` }], contextTokens: estimateTokens(notice) };
@@ -146,7 +156,14 @@ export async function runArm(arm: ArmName, q: Question, cfg: ArmConfig): Promise
       return await readerLoop(reader, calls, [{ role: "user", content: `${note}\n\n${context}\n\n${q.question}` }], estimateTokens(`${note}\n\n${context}`), q, undefined, false);
     }
     if (arm === "packet-notools") cfg = { ...cfg, profile: { ...cfg.profile, maxToolRounds: 0 } };
-    const { messages, contextTokens, lookups, prefetch } = firstMessages(arm, q, cfg.profile);
+    // The packet arms get the look-back's notes, as the web chat's packet does (not on a local reader: the app runs it only on Claude).
+    let notes: Note[] | undefined;
+    if (arm.startsWith("packet") && !cfg.provider) {
+      const made = await lookBack(q, cfg);
+      calls.push(...made.calls);
+      notes = made.notes;
+    }
+    const { messages, contextTokens, lookups, prefetch } = firstMessages(arm, q, cfg.profile, fullTokensFor(cfg.reader), notes);
     // `full` is the goal post with the whole history, so it isn't held to the profile's window.
     return await readerLoop(cfg, calls, messages, contextTokens, q, lookups, arm !== "full", prefetch);
   } catch (err) {
@@ -155,6 +172,30 @@ export async function runArm(arm: ArmName, q: Question, cfg: ArmConfig): Promise
     const e = err instanceof Error ? err : new Error(String(err));
     throw Object.assign(new Error(e.message), e, { name: e.name, calls });
   }
+}
+
+/**
+ * The look-back (core's lookback.ts) over the question's history, as the web chat runs it: one call per session that has
+ * gone quiet by the time the question is asked, oldest first, each told the notes saved so far. Questions on the same
+ * history share it, like the compaction summaries; later copies count it as reused.
+ */
+export function lookBack(q: Question, cfg: ArmConfig): Promise<{ notes: Note[]; calls: Call[] }> {
+  const key = `${q.historyKey ?? q.id}#${cfg.seed ?? 0}`;
+  const cached = cfg.lookBacks?.get(key);
+  if (cached) return cached.then((made) => ({ ...made, calls: made.calls.map((c) => ({ ...c, reused: true })) }));
+  const own: Call[] = [];
+  const made = (async () => {
+    const notes: Note[] = [];
+    for (const s of sessionsToLookBack(q.sessions, () => false, askedAt(q) ?? new Date(), SESSION_GAP))
+      for (const r of lookBackStretches(s)) {
+        const body = lookBackRequest(s, notes, r);
+        const res = await call(cfg, own, { model: body.model, system: body.system, messages: body.messages, tools: body.tools as Anthropic.Tool[], maxTokens: body.max_tokens, purpose: "look-back" });
+        notes.push(...lookBackNotes(res.toolCalls.map((c) => ({ type: "tool_use", name: c.name, input: c.input })), s, notes, r));
+      }
+    return { notes, calls: own };
+  })();
+  cfg.lookBacks?.set(key, made);
+  return made;
 }
 
 function summarize(q: Question, cfg: ArmConfig): Promise<{ context: string; calls: Call[] }> {
@@ -244,11 +285,11 @@ async function readerLoop(cfg: ArmConfig, calls: Call[], messages: Anthropic.Mes
 }
 
 async function call(cfg: ArmConfig, calls: Call[], req: ModelRequest) {
-  const record = (usage: { input: number; output: number }, latencyMs: number) =>
-    calls.push({ purpose: req.purpose, model: req.model, ...usage, cost: costOf(req.model, usage), latencyMs });
+  const record = (usage: ModelResponse["usage"], latencyMs: number, cost = costOf(req.model, usage), reportedCost?: number) =>
+    calls.push({ purpose: req.purpose, model: req.model, ...usage, cost, ...(reportedCost !== undefined ? { reportedCost } : {}), latencyMs });
   try {
     const res = await cfg.model.complete({ ...req, seed: cfg.seed });
-    record(res.usage, res.latencyMs);
+    record(res.usage, res.latencyMs, res.cost, res.reportedCost);
     return res;
   } catch (err) {
     // A cut-off or refused answer is still billed.
@@ -299,10 +340,14 @@ async function compact(sessions: Session[], cfg: ArmConfig, calls: Call[]): Prom
  * comes back as an API error counted as an outage, not a wrong answer (model.ts isOutage).
  */
 export const FULL_TOKENS = 160_000;
+/** The same headroom on a 1M window, for readers that have one (Opus 5.5), so the full arm holds BEAM-500K whole. */
+export const FULL_TOKENS_1M = 800_000;
+const WINDOW_1M = new Set(["claude-opus-5-5"]);
+export const fullTokensFor = (reader: string) => (WINDOW_1M.has(reader) ? FULL_TOKENS_1M : FULL_TOKENS);
 
-function fitFull(sessions: Session[]): { context: string; cut: boolean } {
+function fitFull(sessions: Session[], fullTokens = FULL_TOKENS): { context: string; cut: boolean } {
   // Newest turns first, until the next one wouldn't fit; a history that fits renders exactly as before.
-  let room = FULL_TOKENS;
+  let room = fullTokens;
   let cut = false;
   const kept: Session[] = [];
   for (let i = sessions.length - 1; i >= 0 && !cut; i--) {

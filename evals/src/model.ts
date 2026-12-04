@@ -2,6 +2,7 @@
 // a stand-in with the same shape, so every arm runs the same code either way.
 
 import Anthropic from "@anthropic-ai/sdk";
+import type { Usage } from "@beep/core";
 
 export interface ModelRequest {
   model: string;
@@ -13,7 +14,7 @@ export interface ModelRequest {
   maxTokens: number;
   effort?: "low" | "medium" | "high";
   /** What the call is for, so costs and the estimate can be broken down. */
-  purpose: "reader" | "summarizer" | "judge";
+  purpose: "reader" | "summarizer" | "judge" | "look-back";
   /** Repeat number. The API ignores it (runs vary anyway); the subagent backend keys answers by it. */
   seed?: number;
 }
@@ -23,8 +24,13 @@ export interface ModelResponse {
   toolCalls: { id: string; name: string; input: Record<string, unknown> }[];
   /** The raw blocks, passed back unchanged on the next call of a tool loop. */
   content: Anthropic.ContentBlockParam[];
-  usage: { input: number; output: number };
+  /** `input` is the uncached part; the claude-cli backend also reports cache reads and writes. */
+  usage: Usage;
   latencyMs: number;
+  /** List-price cost when the backend works it out itself (several models in one call); else costOf(model, usage). */
+  cost?: number;
+  /** What the backend itself estimated (Claude Code's total_cost_usd), kept beside the list price. */
+  reportedCost?: number;
 }
 
 /** A call that was billed but gave no usable answer. Carries its usage so the cost isn't lost. */

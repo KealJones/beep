@@ -26,6 +26,8 @@ export interface Question {
   /** When it's asked, to the millisecond (real chats: the time of the turn it stands in for). Else `date` is read as the time. */
   asked?: string;
   evidence: { sessions: string[]; turns: string[] };
+  /** BEAM: the question's rubric items, each scored 1, 0.5 or 0 by the judge and averaged (judge.ts). */
+  rubric?: string[];
 }
 
 interface RawTurn {

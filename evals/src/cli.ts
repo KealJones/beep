@@ -18,17 +18,21 @@ import { badQueryQuestions, badQueryTable, checkCases, loadCases, type CaseCheck
 import { clozeQuestions, draftQuestions, handQuestions, loadCandidates, loadHandWritten, loadPicked, padChat } from "./real-chats.ts";
 import { SubagentModel } from "./subagent.ts";
 import { DEFAULT_MODEL, DEFAULT_URL, LFM3_GGUF, LOCAL_APIS, localReader, type LocalApi } from "./local.ts";
+import { BEAM_SEED, BEAM_SPLITS, beamOrder, beamQuestions, loadBeamFile, pickConversations } from "./beam.ts";
+import { ClaudeCliModel, claudeVersion } from "./claude-cli.ts";
+import { beamQuestionsFor, codexJudgeAnswers, codexLogin, DEFAULT_CODEX_MODEL, loadAnswerFiles } from "./codex-judge.ts";
 
 const ROOT = new URL("../..", import.meta.url).pathname;
 const DATA = join(ROOT, "evals/data/longmemeval/longmemeval_s_cleaned.json");
 const SLICE = join(ROOT, "evals/slices/longmemeval-s-dev50.json");
 const HELD_OUT_SLICE = join(ROOT, "evals/slices/longmemeval-s-heldout100.json");
 const BAD_QUERY = join(ROOT, "evals/sets/bad-query/cases.json");
-const SETS = ["longmemeval", "bad-query", "real-chats", "locomo", "locomo-all"];
+const SETS = ["longmemeval", "bad-query", "real-chats", "locomo", "locomo-all", "beam"];
+const BEAM_DATA = join(ROOT, "evals/data/beam");
 const RESULTS = join(ROOT, "evals/results");
 const LOCOMO = join(ROOT, "evals/data/locomo/locomo10.json");
 const PROFILE_NAMES = Object.values(PROFILES).map((p) => p.name);
-const COST_CAVEATS = "Cost caveats: Haiku 5.5 bills prompts over 100K tokens at 5x, which every full-history call crosses; prompt caching isn't modeled, though in a long chat a cached history costs about a tenth; each question pays for its own compaction summaries, which a real chat spreads over many turns.";
+const COST_CAVEATS = "Cost caveats: a model with a long-prompt price (Haiku 5.5, past 100K tokens) bills every full-history call at it; prompt caching isn't modeled, though in a long chat a cached history costs about a tenth; each question pays for its own compaction summaries, which a real chat spreads over many turns.";
 const SWEEP = [1000, 1500, 2000, 2500, 3000, 4000, 6000, 8000];
 
 const usage = `Usage: beep eval <command> [options]
@@ -40,13 +44,22 @@ Commands:
   run        Answer and judge the set's questions. --backend subagent (default) runs on a Claude plan through
              subagents; --backend api uses ANTHROPIC_API_KEY and stops if the estimate passes --max-cost;
              --backend local runs LFM3 1.7B on llama.cpp, Ollama or LM Studio as the reader (free; the judge is
-             the API unless --judge-backend none).
+             the API unless --judge-backend none); --backend claude-cli runs reader and judge through
+             Claude Code's \`claude -p\` on a Claude plan, priced at list prices from the tokens it reports.
+  rejudge    Judge existing BEAM answers again with codex, running no reader: eval rejudge --judge-backend codex
+             <answers.jsonl or run folder>... --out <dir>. Takes answers.jsonl from eval run and from
+             evals/beam/session.ts alike; every arm's answer to a question goes in one codex call. Writes
+             judged-codex.jsonl and summary-codex.md (codex beside the Claude judge, with their agreement).
 
 Options:
   --set <name>         longmemeval (default), bad-query (dev questions reworded so the packet's prefetched search
                        misses; api backend only), real-chats (needs --chats) or locomo (LoCoMo conv-26's 152
                        questions as the MemoryTax paper ran them; evals/scripts/fetch-locomo.sh) or locomo-all
                        (all ten LoCoMo conversations as one ~244K-token history; --limit picks a fixed spread, default 100)
+                       or beam (BEAM, from evals/scripts/prep-beam.py; --split 100K, 500K or 1M, default 100K;
+                       --limit n takes the first n conversations in the order seeded with ${BEAM_SEED})
+  --conversations <ids> beam: these conversation ids (comma-separated) instead of the seeded pick
+  --types <names>      beam: only these question types (comma-separated, e.g. event_ordering,summarization)
   --chats <dir>        real-chats: the unzipped private chats (picked/*.json, pain/candidates.jsonl, questions.jsonl)
   --questions <kind>   real-chats: hand (questions.jsonl, the default when it exists) or cloze (built from the chats)
   --draft              real-chats: write questions.draft.jsonl, stubs from the pain-mined moments to hand-write
@@ -59,11 +72,17 @@ Options:
   --split <name>       dev (default, the 50 tuning questions) or held-out (the rest minus any that share evidence with dev and the 100 the held-out recall check saw: 337, for headline numbers)
   --limit <n>          A smaller stratified pick of the split
   --repeats <n>        Run every question n times; intervals then cover run-to-run noise (default 1)
-  --backend <name>     subagent (default), api, or local
+  --backend <name>     subagent (default), api, local, or claude-cli
+  --concurrency <n>    claude-cli: answers at a time (default 1)
+  --claude <bin>       claude-cli: the Claude Code binary to run (default claude), like a build logged in to another account
   --local-api <name>   With --backend local: ${LOCAL_APIS.join(", ")} (default llamacpp)
   --local-url <url>    The server (default ${Object.entries(DEFAULT_URL).map(([k, v]) => `${v} for ${k}`).join(", ")})
   --local-model <name> The model's name in Ollama or LM Studio (default ${DEFAULT_MODEL}; llama.cpp ignores it)
-  --judge-backend <b>  api (default: the judge on ANTHROPIC_API_KEY) or none (keep the answers, judge nothing, spend nothing)
+  --judge-backend <b>  api (default: the judge on ANTHROPIC_API_KEY, or on claude -p with --backend claude-cli), none (keep
+                       the answers, judge nothing, spend nothing) or codex (beam only: GPT through the Codex CLI on a
+                       ChatGPT plan, one call per question once every answer is in; see codex-judge.ts)
+  --judge-model <m>    codex judge's model (default ${DEFAULT_CODEX_MODEL})
+  --judge-each         codex judge: one call per answer instead of every arm's answer to a question in one call
   --no-tools           No search tool for any arm (the subagent backend can now answer with tool calls too)
   --out <dir>          Where a run writes its prompts, answers and summary
   --max-cost <usd>     Refuse an API run whose estimate is higher, and stop starting new answers once a run has spent it (default 5)`;
@@ -83,6 +102,7 @@ const OPTIONS = {
   limit: { type: "string" },
   repeats: { type: "string", default: "1" },
   backend: { type: "string", default: "subagent" },
+  claude: { type: "string", default: "claude" },
   "local-api": { type: "string", default: "llamacpp" },
   "local-url": { type: "string" },
   "local-model": { type: "string", default: DEFAULT_MODEL },
@@ -90,11 +110,17 @@ const OPTIONS = {
   "no-tools": { type: "boolean", default: false },
   out: { type: "string" },
   "max-cost": { type: "string", default: "5" },
+  conversations: { type: "string" },
+  types: { type: "string" },
+  concurrency: { type: "string", default: "1" },
+  "judge-model": { type: "string", default: DEFAULT_CODEX_MODEL },
+  "judge-each": { type: "boolean", default: false },
 } as const;
 
 export async function main(argv: string[]): Promise<number> {
   const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: OPTIONS });
   const command = positionals[0];
+  if (command === "rejudge") return rejudge(positionals.slice(1), values);
   if (!command || !["recall", "estimate", "run"].includes(command)) {
     console.log(usage);
     return command ? 1 : 0;
@@ -108,7 +134,7 @@ export async function main(argv: string[]): Promise<number> {
     console.error(`Unknown set ${values.set}: use ${SETS.join(", ")}.`);
     return 1;
   }
-  if (values.set !== "longmemeval" && (values.split !== "dev" || (values.limit && values.set !== "locomo-all"))) {
+  if (values.set !== "longmemeval" && values.set !== "beam" && (values.split !== "dev" || (values.limit && values.set !== "locomo-all"))) {
     console.error(`--split and --limit are for the longmemeval set; ${values.set} has its own questions.`);
     return 1;
   }
@@ -117,6 +143,7 @@ export async function main(argv: string[]): Promise<number> {
     return 1;
   }
   if (values.set === "real-chats") return realChats(command, values, picked);
+  if (values.set === "beam") return beam(command, values, picked);
   if (values.set === "locomo-all") {
     if (!existsSync(LOCOMO)) {
       console.error(`No LoCoMo data at ${LOCOMO}. Run evals/scripts/fetch-locomo.sh first.`);
@@ -227,10 +254,23 @@ async function armsCommand(command: string, values: Values, picked: Profile | un
   const repeats = Number(values.repeats);
   const unknown = arms.filter((a) => !ARMS.includes(a));
   // An unpriced model would make every estimate $0 and slip past --max-cost, so it stops here.
-  const judged = values["judge-backend"] !== "none";
-  if (!["api", "none"].includes(values["judge-backend"])) {
-    console.error(`Unknown judge backend ${values["judge-backend"]}: use api or none.`);
+  const judged = values["judge-backend"] === "api";
+  const codex = values["judge-backend"] === "codex";
+  if (!["api", "none", "codex"].includes(values["judge-backend"])) {
+    console.error(`Unknown judge backend ${values["judge-backend"]}: use api, none or codex.`);
     return 1;
+  }
+  if (codex && (!dev.every((q) => q.rubric?.length) || (command === "run" && values.backend === "subagent"))) {
+    console.error("--judge-backend codex scores BEAM's rubric (--set beam) after every answer is in, so it doesn't run with the subagent backend. Nothing was run.");
+    return 1;
+  }
+  if (codex && command === "run") {
+    try {
+      console.error(`Codex judge ${values["judge-model"]}: ${codexLogin()}`);
+    } catch (e) {
+      console.error(`${(e as Error).message} Nothing was run.`);
+      return 1;
+    }
   }
   const unpriced = [...(local ? [] : [values.reader]), ...(judged ? [values.judge] : [])].filter((m) => !PRICES[m]);
   if (unpriced.length) {
@@ -254,9 +294,10 @@ async function armsCommand(command: string, values: Values, picked: Profile | un
       return 1;
     }
   }
-  const base = { arms, reader: local ? "lfm3-1.7b" : values.reader, judgeModel: values.judge, profile, concurrency: 4, repeats };
+  const codexJudge = codex ? { model: values["judge-model"], each: values["judge-each"] } : undefined;
+  const base = { arms, reader: local ? "lfm3-1.7b" : values.reader, judgeModel: values.judge, profile, concurrency: 4, repeats, judged, codexJudge };
   // A local reader costs nothing, so it's estimated as Haiku only to size the judge's prompts; only the judge's share counts.
-  const estimate = summarize(await runEval(dev, { ...base, ...(local ? { reader: "claude-haiku-5-5" } : {}), model: new EstimatingModel(true) }), arms);
+  const estimate = summarize(await runEval(dev, { ...base, ...(local ? { reader: "claude-haiku-5-5" } : {}), model: new EstimatingModel(true), codexJudge: undefined }), arms);
   const estimatedTotal = estimate.reduce((a, r) => a + r.totalCost, 0);
   const estimateErrors = estimate.reduce((a, r) => a + r.errors, 0);
   if (estimateErrors) {
@@ -266,7 +307,7 @@ async function armsCommand(command: string, values: Values, picked: Profile | un
 
   if (command === "estimate") {
     // The cap uses the ceiling. The no-search floor shows how much of the gap between arms is the ceiling's assumption.
-    const floor = summarize(await runEval(dev, { ...base, model: new EstimatingModel(false) }), arms);
+    const floor = summarize(await runEval(dev, { ...base, model: new EstimatingModel(false), codexJudge: undefined }), arms);
     const floorTotal = floor.reduce((a, r) => a + r.totalCost, 0);
     const report = [
       `# Cost estimate: ${dev.length} ${set.name} questions × ${repeats} run(s), ${profile.name} profile`,
@@ -307,9 +348,10 @@ async function armsCommand(command: string, values: Values, picked: Profile | un
     console.log(summaryTable(rows));
     return 0;
   }
+  if (values.backend === "claude-cli") return runClaudeCli(dev, base, { name: set.name, judged, out: values.out, concurrency: values.concurrency, estimate: estimatedTotal, bin: values.claude });
   if (local) return runLocal(dev, base, { api: values["local-api"] as LocalApi, url: values["local-url"], model: values["local-model"], judged, maxCost: values["max-cost"], out: values.out, split: values.split, judgeEstimate: estimate.reduce((a, r) => a + r.judgeCostPerQuestion * r.questions, 0) });
   if (values.backend !== "api") {
-    console.error(`Unknown backend ${values.backend}: use subagent, api or local.`);
+    console.error(`Unknown backend ${values.backend}: use subagent, api, local or claude-cli.`);
     return 1;
   }
   if (!process.env.ANTHROPIC_API_KEY) {
@@ -335,11 +377,11 @@ async function armsCommand(command: string, values: Values, picked: Profile | un
   writeSummary(
     outDir,
     rows,
-    `# ${set.name} run: ${dev.length} questions × ${values.repeats} run(s), ${profile.name} profile\n\nBackend: Anthropic API. Reader ${values.reader}, judge ${values.judge} reading LongMemEval's own judge prompts, ${tools}. ${COST_CAVEATS}${stopped}${set.extra ? `\n\n${set.extra(answers, profile)}` : ""}`,
-    true,
+    `# ${set.name} run: ${dev.length} questions × ${values.repeats} run(s), ${profile.name} profile\n\nBackend: Anthropic API. Reader ${values.reader}, ${judged ? `judge ${values.judge} reading LongMemEval's own judge prompts` : codex ? `judged by ${values["judge-model"]} through Codex (summary-codex.md)` : "**not judged**"}, ${tools}. ${COST_CAVEATS}${stopped}${set.extra ? `\n\n${set.extra(answers, profile)}` : ""}`,
+    judged,
     answers,
   );
-  console.log(summaryTable(rows));
+  console.log(summaryTable(rows, judged));
   console.error(`Answers and summary in ${outDir}`);
   return 0;
 }
@@ -402,6 +444,110 @@ Reader: ${LFM3_GGUF.name} (${LFM3_GGUF.file}, the app's file) through core's loc
   console.log(summaryTable(rows, o.judged));
   console.error(`Answers and summary in ${outDir}`);
   return 0;
+}
+
+/**
+ * Reader and judge through `claude -p` on a Claude plan (claude-cli.ts). Nothing is billed to an API key; the cost columns
+ * price the tokens Claude Code reports at list prices, and Claude Code's own estimate is summed beside them.
+ */
+async function runClaudeCli(dev: Question[], base: Omit<RunOptions, "model">, o: { name: string; judged: boolean; out?: string; concurrency: string; estimate: number; bin: string }): Promise<number> {
+  const concurrency = Number(o.concurrency);
+  if (!Number.isInteger(concurrency) || concurrency < 1) {
+    console.error("--concurrency must be a whole number of 1 or more.");
+    return 1;
+  }
+  const version = claudeVersion(o.bin);
+  if (!version) {
+    console.error(`No \`${o.bin}\` on PATH. Install Claude Code (or pass --claude with yours), run it once and log in with your Claude plan, then run this again.`);
+    return 1;
+  }
+  const outDir = o.out ?? join(ROOT, "evals/runs", `claude-cli-${new Date().toISOString().replace(/[:.]/g, "-")}`);
+  const judgeName = o.judged ? base.judgeModel : base.codexJudge ? `${base.codexJudge.model} through Codex` : "none";
+  console.error(`Claude Code ${version}, reader ${base.reader}, judge ${judgeName}, ${concurrency} at a time. List-price estimate $${o.estimate.toFixed(2)} (not billed: the plan's usage limits apply instead). Writing to ${outDir}`);
+  const model = new ClaudeCliModel({ bin: o.bin });
+  const answers = await runEval(dev, { ...base, model, judged: o.judged, concurrency, outDir });
+  if (model.fatal) {
+    console.error(model.fatal.message);
+    return 1;
+  }
+  const rows = summarize(answers, base.arms);
+  const reported = answers.reduce((t, a) => t + a.calls.reduce((c, x) => c + (x.reused ? 0 : (x.reportedCost ?? 0)), 0), 0);
+  writeSummary(
+    outDir,
+    rows,
+    `# ${o.name} run: ${dev.length} questions × ${base.repeats ?? 1} run(s), ${base.profile.name} profile\n\nBackend: \`claude -p\` (Claude Code ${version}) on a Claude plan, not billed per token. Reader ${base.reader}, judge ${judgeName}${base.codexJudge ? " (summary-codex.md)" : ""}. Arm cost is the list price of the tokens Claude Code reported, its cache writes and reads included (it writes every prompt to the 1-hour cache, at twice the input price); No cache and All cached price every prompt token as uncached input and as a cache read, so arms compare apart from how the backend caches; Claude Code's own estimate for the run is $${reported.toFixed(2)}.${o.judged || base.codexJudge ? "" : " **Not judged** (--judge-backend none)."}`,
+    o.judged,
+    answers,
+  );
+  console.log(summaryTable(rows, o.judged));
+  console.error(`Answers and summary in ${outDir}`);
+  return 0;
+}
+
+/**
+ * `eval rejudge`: answers.jsonl files from eval run and beam/session.ts, judged again with codex, no reader run. Every
+ * arm's answer to a question goes in one call (--judge-each: one per answer).
+ */
+async function rejudge(paths: string[], values: Values): Promise<number> {
+  if (values["judge-backend"] !== "codex" || !paths.length) {
+    console.error("Usage: beep eval rejudge --judge-backend codex <answers.jsonl or run folder>... [--out <dir>] [--judge-model <m>] [--judge-each]");
+    return 1;
+  }
+  try {
+    const answers = loadAnswerFiles(paths);
+    const questions = beamQuestionsFor(answers, BEAM_DATA);
+    const out = resolve(values.out ?? join(ROOT, "evals/runs", `rejudge-codex-${new Date().toISOString().replace(/[:.]/g, "-")}`));
+    console.error(`Codex: ${codexLogin()}. ${answers.length} answers to ${new Set(answers.map((a) => a.questionId)).size} questions, arms ${[...new Set(answers.map((a) => a.arm))].join(", ")}; judge ${values["judge-model"]}. Writing to ${out}`);
+    console.log(await codexJudgeAnswers(answers, questions, { out, model: values["judge-model"], each: values["judge-each"] }));
+    return 0;
+  } catch (e) {
+    console.error((e as Error).message);
+    return 1;
+  }
+}
+
+/** BEAM (beam.ts): one split, its conversations picked by --conversations or the seeded order. Never tuned on, so no recall. */
+async function beam(command: string, values: Values, picked: Profile | undefined): Promise<number> {
+  const split = values.split === "dev" ? "100K" : values.split;
+  if (!(BEAM_SPLITS as readonly string[]).includes(split)) {
+    console.error(`Unknown BEAM split ${split}: use ${BEAM_SPLITS.join(", ")}.`);
+    return 1;
+  }
+  const file = join(BEAM_DATA, `${split}.jsonl`);
+  if (!existsSync(file)) {
+    console.error(`No BEAM data at ${file}. Run python3 evals/scripts/prep-beam.py ${split} first.`);
+    return 1;
+  }
+  if (command === "recall") {
+    console.error("Recall is a LongMemEval tuning check, and nothing is tuned on BEAM; run eval estimate or run on beam.");
+    return 1;
+  }
+  const limit = values.limit ? Number(values.limit) : undefined;
+  if (limit !== undefined && (!Number.isInteger(limit) || limit < 1)) {
+    console.error("--limit must be a whole number of 1 or more.");
+    return 1;
+  }
+  const all = loadBeamFile(file);
+  let conversations;
+  try {
+    conversations = pickConversations(all, { conversations: values.conversations?.split(",").map((s) => s.trim()).filter(Boolean), limit });
+  } catch (e) {
+    console.error((e as Error).message);
+    return 1;
+  }
+  console.error(`BEAM-${split}: conversations ${conversations.map((c) => c.conversation_id).join(", ")} (seeded order ${beamOrder(all.map((c) => c.conversation_id)).join(", ")}, seed ${BEAM_SEED}).`);
+  const types = values.types?.split(",").map((s) => s.trim()).filter(Boolean);
+  const questions = conversations.flatMap(beamQuestions).filter((q) => !types?.length || types.includes(q.type));
+  if (!questions.length) {
+    console.error(`No questions of type ${types!.join(", ")}.`);
+    return 1;
+  }
+  return armsCommand(command, values, picked, questions, {
+    name: `BEAM-${split}`,
+    arms: ["packet", "packet-notools"],
+    estimateFile: () => undefined,
+    subagentOut: (p) => join(ROOT, "evals/runs", `beam-${split}-${p}`),
+  });
 }
 
 /** The bad-query set: checked free before anything else, so a paid run never starts on a case that doesn't test anything. */

@@ -38,6 +38,8 @@
           <div id="topic-page" class="topic-page topic-tree" hidden></div>
           <h2>What Beep remembers</h2>
           <ol id="notes" class="days"></ol>
+          <h2>Timeline</h2>
+          <ol id="timeline" class="days"></ol>
         </section>
 
         <section id="panel-loops" role="tabpanel" aria-labelledby="tab-loops" hidden>
@@ -169,6 +171,10 @@
         <p class="hint">How much past chat each message brings. Small fits models of about 4B parameters or fewer.</p>
         <label>Recent turns sent word for word <select id="raw-turns"></select></label>
         <p class="hint">The packet searches everything else, so 0 tests the packet alone.</p>
+        <label>Memory <select id="memory"></select></label>
+        <p class="hint">Beep saves what you ask it to remember. It also reads each chat once it goes quiet (half an hour without a message, or when a new one starts) and saves your preferences, choices and standing rules, plus a one-line timeline of what each stretch was about. Nothing shows under a reply for those, so they're in the sidebar under What Beep remembers and Timeline, where you can edit or remove any of them. Off: nothing new is saved, and saved notes and the timeline stay out of replies. Standing rules still apply.</p>
+        <label>Remember personal topics <select id="remember-personal"></select></label>
+        <p class="hint">Health, religion, politics and the like. Off: the look-back skips them unless you ask it to remember one.</p>
         <label>Check replies before showing them <select id="review"></select></label>
         <p class="hint">Haiku reads each reply next to your message and standing rules. If it broke a rule or missed something you asked, the model gets one try to fix it. Costs an extra call or two a turn, inside the spending cap.</p>
         <label>Topics go quiet after <select id="topic-quiet"></select></label>
@@ -208,6 +214,11 @@
         </details>
         <h3>Save to GitHub</h3>
         <div id="gh" aria-live="polite"></div>
+        <details class="rules">
+          <summary>Which settings sync</summary>
+          <p class="hint">Settings go to your chats repo as settings.json and come back on your other devices. Tick one to keep it on this device only. Keys never leave this browser.</p>
+          <div id="sync-rules"></div>
+        </details>
         <div class="dialog-actions"><button value="close" class="primary">Done</button></div>
       </form>
     </dialog>
