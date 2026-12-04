@@ -315,3 +315,20 @@ test("the pointer cap is filled by rank, gate probability, cosine or both", () =
   // With no cosine, cosine and mix fall back to rank.
   assert.deepEqual([...pickPointers(units.map(({ rank, p }) => ({ rank, p })), "cosine", 1)], [0]);
 });
+
+test("embedding recall brings in a turn that means the same thing with none of the words", () => {
+  const history = [
+    ...filler,
+    chat({ id: "match", date: "2026/03/01 (Sun) 18:00", turns: [{ role: "user", content: "watched Manchester United with my brother, a siblings day out" }, { role: "assistant", content: "Sounds fun!" }] }),
+    chat({ id: "gift", date: "2026/03/08 (Sun) 18:00", turns: [{ role: "user", content: "I bought my sister a necklace for her birthday" }, { role: "assistant", content: "She'll love it." }] }),
+  ];
+  // Family words point one way, everything else the other.
+  const embed = (text: string) => (/sister|brother|sibling/i.test(text) ? new Float32Array([1, 0.1]) : new Float32Array([0, 1]));
+  const message = "how many siblings do I have?";
+  const on = buildPacket({ history, message, profile: PROFILES.claude, embed });
+  assert.match(on.text, /necklace/);
+  assert.match(on.text, /matched similar meaning/);
+  assert.doesNotMatch(buildPacket({ history, message, profile: { ...PROFILES.claude, embedRecall: undefined }, embed }).text, /necklace/);
+  // Nothing found by words, nothing added by meaning: an off-topic message stays empty.
+  assert.doesNotMatch(buildPacket({ history, message: "write me a haiku about rain", profile: PROFILES.claude, embed }).text, /necklace/);
+});

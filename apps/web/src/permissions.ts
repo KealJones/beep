@@ -55,7 +55,7 @@ export function siteRule(p: Permissions, host: string | null): Rule | undefined 
 }
 
 /**
- * Package installs, which download code and run its install scripts (in real Node's container): npm/pnpm/yarn install,
+ * Package installs, which download code and run its install scripts: npm/pnpm/yarn install,
  * ci, add, update, dlx, a bare `yarn`, and npx or npm exec told to fetch a package (-y, --yes, -p, --package before
  * the package's name). Erring toward asking: `npm test -- --grep install` asks too.
  */
