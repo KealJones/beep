@@ -25,8 +25,8 @@ SPLITS = {"100K": 20, "500K": 35, "1M": 35}
 ROWS = "https://datasets-server.huggingface.co/rows?dataset=Mohammadta/BEAM&config=default&split={split}&offset={i}&length=1"
 INFO = "https://huggingface.co/api/datasets/Mohammadta/BEAM"
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "beam")
-# A marker ends a user turn: " ->-> 1,1", or " ->-> 8,N/A" for a few. Taken off wherever it is.
-MARKER = re.compile(r"\s*->->\s*([^\s,]+\s*,\s*[^\s,]+)\s*")
+# A marker ends a user turn: " ->-> 1,1", " ->-> 8,N/A" for a few, or " ->-> 10," with the second number missing (1M). Taken off wherever it is.
+MARKER = re.compile(r"\s*->->\s*([^\s,]+\s*,\s*[^\s,]*)\s*")
 
 
 def get(url, tries=10):
