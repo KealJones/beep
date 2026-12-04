@@ -46,8 +46,8 @@ test("on the small profile a big output is saved whole to /tmp/out, the model re
   assert.match(r1.log[0]!.gist, /^1 \| 2 · 6,000 lines, ~[\d,]+ tokens · saved at \/tmp\/out\/1\.txt$/);
   // Told up front that the window is small, in the system prompt.
   assert.match(first.sent[0]!.system, /Your context window is small: 6,000 tokens/);
-  // The app's tools on a provider without server tools (the shared list grew with #24, #23, #45, #22, #26 and #21), then #37's own.
-  assert.deepEqual(first.sent[0]!.tools!.map((t) => t.name), [...toolDefs("").filter((d) => !("type" in d)).map((d) => d.name), "checkpoint", "plan"]);
+  // The app's tools on a provider without server tools (the shared list grew with #24, #23, #45, #22, #26 and #21; web search and fetch run in the app), then #37's own.
+  assert.deepEqual(first.sent[0]!.tools!.map((t) => t.name), [...toolDefs("").map((d) => d.name), "checkpoint", "plan"]);
 
   // "continue": the last reply's calls arrive as a recent_calls call the model already made, not as the user's words.
   const second = fake(() => say("Picking up from the saved count."));

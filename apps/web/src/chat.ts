@@ -1,9 +1,9 @@
 // One chat turn: build the packet from history, send it to the model, and add both turns to history.
 // No DOM here, so the test can run it in Node with a fake fetch.
 
-import { anthropicProvider, dayLabel as coreDayLabel, estimateTokens, hooksIn, LOOK_BACK_MODEL, lookBackNotes, lookBackRequest, lookBackStretches, messagePrompt, newTurn, NO_WEB_NOTE, orderLog, parseHook, PROFILES, REMEMBER_TOOL, REVIEW_MODEL, reviewNote, reviewRequest, REVISE_NOTE, ruleSources, runTurn, sessionsOf, splitTopics, systemPrompt, type CallGist, type CostCall, type Embed, type Hook, type Jobs, type Ledger, type LogTurn, type Msg, type Note, type Profile, type Provider, type ReplyBlock, type Session, type Task, type TopicMark, type TopicSettings, type TurnError, type Welcome, type WelcomeOptions } from "@beep/core";
-import { bashRule, costOf, usageOf, decide, DEFAULT_PERMISSIONS, githubRule, offeredTools, siteOf, spentLastHour, type Permissions, type Spend, type Usage } from "./permissions.ts";
-import { fileIndex, filesLabel, gapList, runTool, saveOutput, toolDefs, type ToolContext, type ToolRun } from "./tools.ts";
+import { anthropicProvider, dayLabel as coreDayLabel, estimateTokens, hooksIn, LOOK_BACK_MODEL, lookBackNotes, lookBackRequest, lookBackStretches, messagePrompt, newTurn, orderLog, parseHook, PROFILES, REMEMBER_TOOL, REVIEW_MODEL, reviewNote, reviewRequest, REVISE_NOTE, ruleSources, runTurn, sessionsOf, splitTopics, systemPrompt, type CallGist, type CostCall, type Embed, type Hook, type Jobs, type Ledger, type LogTurn, type Msg, type Note, type Profile, type Provider, type ReplyBlock, type Session, type Task, type TopicMark, type TopicSettings, type TurnError, type Welcome, type WelcomeOptions } from "@beep/core";
+import { bashRule, costOf, usageOf, decide, DEFAULT_PERMISSIONS, githubRule, offeredTools, siteOf, siteRule, spentLastHour, type Permissions, type Spend, type Usage } from "./permissions.ts";
+import { fileIndex, filesLabel, gapList, providerDefs, runTool, saveOutput, toolDefs, type ToolContext, type ToolRun } from "./tools.ts";
 import * as Telemetry from "./telemetry.ts";
 
 // The "best guess" trust note is off here: the R&D loop's 50-question run found it about tripled searches and doubled tokens with no accuracy gain.
@@ -21,12 +21,12 @@ export function turnProfile(opts: Pick<TurnOptions, "permissions" | "packetAs" |
   return { ...base, rawTurns: rawTurns ?? base.rawTurns, packetAs: blocked ? "block" : (opts.packetAs ?? base.packetAs) };
 }
 
-/** The tools a turn defines on its provider: web search and fetch run on Anthropic's side, so other providers aren't offered them. */
-export const turnTools = (opts: Pick<TurnOptions, "model" | "provider" | "memory">) => toolDefs(opts.model).filter((d) => (!opts.provider || opts.provider.serverTools || !("type" in d)) && (opts.memory !== false || d.name !== REMEMBER_TOOL.name));
-// Said on a provider without Anthropic's server tools (#27); core's, so the eval reader on such a provider says it too.
-export { NO_WEB_NOTE } from "@beep/core";
-/** The system prompt's notes for the turn's provider. */
-export const providerNotes = (opts: Pick<TurnOptions, "provider">) => (opts.provider && !opts.provider.serverTools ? [NO_WEB_NOTE] : []);
+/** The tools a turn defines on its provider: web search and fetch are Anthropic's on Claude and ours elsewhere (providerDefs). */
+export const turnTools = (opts: Pick<TurnOptions, "model" | "provider" | "memory">) =>
+  providerDefs(toolDefs(opts.model), !opts.provider || opts.provider.serverTools).filter((d) => opts.memory !== false || d.name !== REMEMBER_TOOL.name);
+
+/** Whether the turn's web search and fetch are ours (providerDefs) rather than Anthropic's. */
+export const ownWeb = (opts: Pick<TurnOptions, "provider">) => Boolean(opts.provider && !opts.provider.serverTools);
 
 export const VOICE_NOTE =
   "You're on a voice call: your reply is read aloud. Keep it short and spoken, with no lists, links, code or markdown. Their message was dictated by speech recognition, so words may be misheard (\"get\" for \"git\"): read it charitably and answer what they meant without pointing out the word you reread, unless the other reading would change your answer. Only ask if it's truly unclear. Words often misheard come with a hint, like `\"get hub\" (commonly mistranscribed; likely \"GitHub\")`: usually go with the likely word, but they may really have said what was heard.";
@@ -226,7 +226,7 @@ async function turnOnce(log: LogTurn[], message: string, opts: TurnOptions): Pro
   const history = sessionsOf(log);
   const searchable = opts.extraSessions?.length ? [...history, ...opts.extraSessions] : history;
   // core's systemPrompt, the code the evals run, describing the tools the turn defines.
-  const system = systemPrompt({ tools: turnTools(opts), today, notes: [...providerNotes(opts), ...(opts.voice ? [VOICE_NOTE] : [])] });
+  const system = systemPrompt({ tools: turnTools(opts), today, notes: opts.voice ? [VOICE_NOTE] : [], ownWeb: ownWeb(opts) });
   // core's messagePrompt, the code the evals run: it picks the current session from `now` (30-minute gaps), and a
   // packet that found nothing older isn't sent at all.
   const desk = opts.jobs?.at("main");
@@ -309,8 +309,7 @@ export async function runModel(
 ): Promise<ModelRun> {
   const doFetch = opts.fetch ?? fetch;
   const provider = opts.provider ?? anthropicProvider(opts.apiKey);
-  // Web search and fetch run on Anthropic's side, so other providers aren't offered them.
-  const defs = toolDefs(opts.model).filter((d) => (provider.serverTools || !("type" in d)) && (opts.memory !== false || d.name !== REMEMBER_TOOL.name));
+  const defs = turnTools({ ...opts, provider });
   const perms = opts.permissions ?? { ...DEFAULT_PERMISSIONS, preset: "auto" as const, capPerHour: Infinity };
   const only = Array.isArray(tools) ? tools : undefined;
   const approved = more.approved ?? new Set<string>();
@@ -541,17 +540,20 @@ const textOf = (content: ReplyBlock[]) => content.filter((b) => b.type === "text
 
 /** Runs one tool call if the settings allow it, asking first when they say to. */
 async function gated(name: string, input: Record<string, unknown>, perms: Permissions, approved: Set<string>, opts: TurnOptions, ctx: ToolContext) {
-  // The web stand-ins: an OK turns the real tool on for the rest of this turn.
-  if (name === "ask_web_search" || name === "ask_web_fetch") {
-    const web = name.slice(4);
+  // Web search and fetch: the stand-ins on Claude (an OK turns Anthropic's tool on for the rest of this turn), and our
+  // own tools elsewhere, which ask here, once a turn for search and once a site for pages.
+  if (name === "ask_web_search" || name === "ask_web_fetch" || name === "web_search" || name === "web_fetch") {
+    const web = name.replace(/^ask_/, "");
+    if (web === "web_fetch" && input.url && !/^https?:\/\//i.test(String(input.url))) input = { ...input, url: `https://${input.url}` };
     const site = web === "web_fetch" ? siteOf(String(input.url ?? "")) : null;
     const what = web === "web_fetch" ? String(input.url ?? "") : `“${input.query ?? ""}”`;
     const label = web === "web_fetch" ? `asked to read ${what}` : `asked to search the web for ${what}`;
     if (web === "web_fetch" && !site) return { output: "That isn't a web address.", isError: true, label };
     const rule = decide(perms, web, input);
-    const ok = rule === "allow" || (rule === "ask" && (await opts.approve?.({ tool: web, label: web === "web_fetch" ? `Read ${site}?` : "Search the web?", detail: what, ...(site ? { site } : {}) })));
+    const ok = rule === "allow" || approved.has(site ?? "web_search") || (rule === "ask" && (await opts.approve?.({ tool: web, label: web === "web_fetch" ? `Read ${site}?` : "Search the web?", detail: what, ...(site ? { site } : {}) })));
     if (!ok) return { output: rule === "deny" ? "The user's settings block this." : "The user said no.", isError: true, label };
     approved.add(site ?? "web_search");
+    if (name === web) return runTool(name, input, { ...ctx, signal: opts.signal, webBlocked: (url) => siteRule(perms, siteOf(url)) === "deny" });
     return { output: `Allowed. ${web} is on now${site ? ` for ${site}` : ""}: call it.`, isError: false, label };
   }
   // A hook that doesn't hold up is refused before anyone's asked about it.

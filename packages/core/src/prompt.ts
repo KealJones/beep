@@ -138,7 +138,7 @@ export interface MessagePromptInput extends Omit<BuildPacketInput, "code"> {
   lastCalls?: CallGist[];
 }
 
-/** A system prompt note on a provider without Anthropic's server tools (#27), so the model knows it can't reach the web. */
+/** A system prompt note for an eval reader with no web tools (#27), so the model knows it can't reach the web. */
 export const NO_WEB_NOTE = "You can't search the web or read web pages here.";
 
 /** The output cap on a reply to the user: the profile's answerTokens. The web chat and the eval reader both use it. */
@@ -206,13 +206,15 @@ export interface SystemPromptInput {
   today: string;
   /** Notes that go between the prompt and the date, like the voice-call note or a side thread's. */
   notes?: string[];
+  /** Web search and fetch run in the app (on providers without Anthropic's server tools), so there's no Anthropic sandbox to mention. */
+  ownWeb?: boolean;
 }
 
 /**
  * The system prompt, the same code for every entry point: the web chat, its side threads and every eval arm. Each
  * sentence is kept whole, so an edit to one is an edit here.
  */
-export function systemPrompt({ tools, today, notes = [] }: SystemPromptInput): string {
+export function systemPrompt({ tools, today, notes = [], ownWeb = false }: SystemPromptInput): string {
   const has = (name: string) => tools.some((t) => t.name === name);
   const web = has("web_search") && has("web_fetch") ? "web search and fetch" : has("web_search") ? "web search" : has("web_fetch") ? "web fetch" : "";
   const kinds = [
@@ -227,7 +229,7 @@ export function systemPrompt({ tools, today, notes = [] }: SystemPromptInput): s
     "Use it when it helps.",
     "If it doesn't say and you don't know, say so instead of guessing.",
     list ? `You also have tools: ${list}.` : "",
-    has("bash") && web ? "Web search and fetch can run code in Anthropic's own sandbox: that's a different computer from your bash shell, so files made there aren't in your /home, /repos or /tmp." : "",
+    has("bash") && web && !ownWeb ? "Web search and fetch can run code in Anthropic's own sandbox: that's a different computer from your bash shell, so files made there aren't in your /home, /repos or /tmp." : "",
     has("bash") ? "When you work in a repo under /repos, check its git status before you start there, commit after each working step, and push to the agent/ branch you're working on: unpushed work is only in this browser, so another device won't have it, clearing site data deletes it, and /tmp is gone when the page closes." : "",
     "Write like you're texting a friend: plain and conversational, no headings or tables.",
     has(HOOK_TOOL.name) ? HOOK_NOTE : "",
