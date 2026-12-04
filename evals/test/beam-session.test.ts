@@ -40,9 +40,9 @@ test("ingest makes one session per arm group, then each question runs on its own
   assert.equal(code, 0);
   const calls = log();
   const ingest = calls.filter((c) => c.args.includes("stream-json") && !c.args.includes("--fork-session"));
-  // Two ingests (autocompact, shared with cc-search, and automemory), two BEAM sessions each.
-  assert.equal(ingest.length, 4);
-  const [first, second] = ingest.filter((c) => c.args.includes("")); // --tools "": the autocompact group
+  // Three ingests (autocompact, automemory, and cc-search's own, with the search tool from the first chat), two BEAM sessions each.
+  assert.equal(ingest.length, 6);
+  const [first, second] = ingest.filter((c) => c.args.includes("") && !c.args.includes("--mcp-config")); // --tools "": the autocompact group
   assert.ok(first!.args.includes("--session-id"));
   assert.equal(second!.args[second!.args.indexOf("--resume") + 1], first!.args[first!.args.indexOf("--session-id") + 1]);
   assert.match(first!.stdin, /^Our chat on 2024\/03\/15 \(Fri\) 00:00 \(1 of 2\):\n\nuser: My first sprint ends on March 29\./);
@@ -59,6 +59,14 @@ test("ingest makes one session per arm group, then each question runs on its own
   assert.equal(search.length, 4);
   assert.match(search[0]!.args[search[0]!.args.indexOf("--mcp-config") + 1]!, /search-mcp\.ts/);
   assert.equal(search[0]!.args[search[0]!.args.indexOf("--allowedTools") + 1], "mcp__beep__search_history");
+  // cc-search asks on its own session, ingested with the same tool list, so its questions can read the prompt cache.
+  const searchIngest = ingest.filter((c) => c.args.includes("--mcp-config"));
+  assert.equal(searchIngest.length, 2);
+  assert.equal(searchIngest[0]!.args[searchIngest[0]!.args.indexOf("--mcp-config") + 1], search[0]!.args[search[0]!.args.indexOf("--mcp-config") + 1]);
+  const searchSession = searchIngest[0]!.args[searchIngest[0]!.args.indexOf("--session-id") + 1];
+  assert.notEqual(searchSession, first!.args[first!.args.indexOf("--session-id") + 1]);
+  assert.ok(search.every((c) => c.args[c.args.indexOf("--resume") + 1] === searchSession));
+  assert.ok(search.every((c) => c.args.filter((a) => a === "--mcp-config").length === 1), "the search flags once, not twice");
   assert.equal(questions[0]!.env.CLAUDE_CODE_MAX_OUTPUT_TOKENS, "4000");
   assert.equal(ingest[0]!.env.CLAUDE_CODE_MAX_OUTPUT_TOKENS, undefined, "no cap on ingest, where compaction summaries are written");
   assert.match(questions[0]!.stdin, /^Today is 2024\/04\/05 \(Fri\)\.\n\nWhen does my first sprint end\?/);
