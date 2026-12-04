@@ -32,42 +32,46 @@ export type TildeLib = {
   Tilde: { load(url: string, o: { ctx: number }): Promise<TildeModel> };
   httpSource(url: string): ByteSource;
   cacheFile(url: string, o: { size: number; source: ByteSource; onProgress: (done: number, total: number) => void; signal?: AbortSignal }): Promise<void>;
-  cachedFileInfo(key: string, cacheName: string, o?: { size?: number }): Promise<{ size: number; stored: number; complete: boolean }>;
   removeCachedFile(key: string): Promise<void>;
 };
 
+// Tilde's cache layout (cache.js at the pinned commit): 16 MB pieces, then a size record written last.
+const PIECE = 16 << 20;
+type PieceCache = Pick<Cache, "keys" | "match">;
+
 /**
  * How much of the file this browser has. Complete only once a download finished at the expected size: cacheFile
- * records the size last, and loading never writes this file's pieces.
+ * records the size last, and loading never writes this file's pieces. Counted from the cache's keys, not Tilde's
+ * cachedFileInfo: that matches every piece, and on iPhone Safari a match reads the piece's whole body into the page.
+ * Right after a download that came to 2 GB per message and iOS killed the tab before the model loaded.
  */
-export async function localStatus(m: LocalFile, t?: TildeLib): Promise<{ stored: number; complete: boolean }> {
-  t ??= await loadTilde<TildeLib>();
-  const [have, done] = await Promise.all([t.cachedFileInfo(m.url, "tilde-v1", { size: m.bytes }), t.cachedFileInfo(m.url, "tilde-v1")]);
-  return { stored: have.stored, complete: done.complete && done.size === m.bytes };
+export async function localStatus(m: LocalFile, cache?: PieceCache): Promise<{ stored: number; complete: boolean }> {
+  cache ??= await caches.open("tilde-v1");
+  const prefix = `https://tilde.cache/${encodeURIComponent(m.url)}/`;
+  const have = new Set((await cache.keys()).map((r) => r.url));
+  let stored = 0;
+  for (let i = 0; i * PIECE < m.bytes; i++) if (have.has(`${prefix}${PIECE}/${i}`)) stored += Math.min(PIECE, m.bytes - i * PIECE);
+  const size = Number(await (await cache.match(prefix + "size"))?.text()) || 0;
+  return { stored, complete: size === m.bytes && stored === m.bytes };
 }
 
 /**
  * Downloads the file into the browser's cache, picking up where an earlier try stopped. The server's size is checked
  * before anything downloads and the cached file after; a file that doesn't match is deleted.
  */
-export async function downloadLocal(m: LocalFile, onProgress: (done: number, total: number) => void, signal?: AbortSignal, t?: TildeLib) {
+export async function downloadLocal(m: LocalFile, onProgress: (done: number, total: number) => void, signal?: AbortSignal, t?: TildeLib, cache?: PieceCache) {
   t ??= await loadTilde<TildeLib>();
   const source = t.httpSource(m.url);
   await source.read(0, 1);
   if (source.size !== m.bytes) throw new Error(`The server's copy of ${m.name} is ${source.size} bytes, not the ${m.bytes} expected`);
   await t.cacheFile(m.url, { size: m.bytes, source, onProgress, signal });
-  const done = await t.cachedFileInfo(m.url, "tilde-v1");
-  if (!done.complete || done.size !== m.bytes) {
+  if (!(await localStatus(m, cache)).complete) {
     await t.removeCachedFile(m.url);
     throw new Error(`The downloaded file didn't come out at ${m.bytes} bytes, so it was deleted. Try again.`);
   }
 }
 
-/**
- * downloadLocal in a worker, which the page ends when it's done. The download passes 1 GB through memory, and iPhone
- * Safari didn't give it back: a message sent right after a download killed the tab before the model reached the GPU.
- * Ending the worker frees all of it.
- */
+/** downloadLocal in a worker, which the page ends when it's done, so the 1 GB the download passes through goes with it. */
 export function downloadInWorker(m: LocalFile, onProgress: (done: number, total: number) => void): Promise<void> {
   if (!hasWebGPU()) return Promise.reject(new Error(NO_WEBGPU));
   const w = new Worker(new URL("./download-worker.ts", import.meta.url), { type: "module" });
@@ -91,7 +95,7 @@ export async function loadLocal(m: LocalFile): Promise<TildeModel> {
   const ready = (async () => {
     if (!hasWebGPU()) throw new Error(NO_WEBGPU);
     const t = await loadTilde<TildeLib>();
-    if (!(await localStatus(m, t)).complete) throw new Error(`Download ${m.name} in Settings first.`);
+    if (!(await localStatus(m)).complete) throw new Error(`Download ${m.name} in Settings first.`);
     // The window the small-local profile is sized for.
     return t.Tilde.load(m.url, { ctx: PROFILES.smallLocal.contextWindow });
   })();

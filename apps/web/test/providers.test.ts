@@ -227,23 +227,30 @@ test("without WebGPU the on-device model says so, and nothing loads", async () =
 });
 
 /** A fake of Tilde's cache functions over one in-memory file: `serverSize` is what the server says, `writes` what lands. */
+// Tilde's cache layout: 16 MB pieces, then the size record, written last when every piece is there.
 function fakeCache(serverSize: number, writes = serverSize) {
-  const cache = { stored: 0, size: 0 };
+  const PIECE = 16 << 20;
+  const entries = new Map<string, string>();
   const removed: string[] = [];
+  const matched: string[] = [];
+  const prefix = (url: string) => `https://tilde.cache/${encodeURIComponent(url)}/`;
+  const cache = {
+    keys: async () => [...entries.keys()].map((url) => ({ url })),
+    match: async (url: string) => (matched.push(url), entries.has(url) ? new Response(entries.get(url)) : undefined),
+  } as unknown as Cache;
   const t = {
     httpSource: () => ({ size: 0, async read() { this.size = serverSize; return new Uint8Array(1); } }),
-    cacheFile: async (_url: string, o: { size: number; onProgress: (d: number, t: number) => void }) => {
-      cache.stored = writes;
-      cache.size = o.size;
+    cacheFile: async (url: string, o: { size: number; onProgress: (d: number, t: number) => void }) => {
+      for (let i = 0; i * PIECE < writes; i++) entries.set(`${prefix(url)}${PIECE}/${i}`, "");
+      if (writes === o.size) entries.set(prefix(url) + "size", String(o.size));
       o.onProgress(writes, o.size);
     },
-    cachedFileInfo: async (_k: string, _c: string, o?: { size?: number }) => {
-      const size = cache.size || o?.size || 0;
-      return { size, stored: cache.stored, complete: !!size && cache.stored === size };
+    removeCachedFile: async (url: string) => {
+      removed.push(url);
+      for (const k of [...entries.keys()]) if (k.startsWith(prefix(url))) entries.delete(k);
     },
-    removeCachedFile: async (k: string) => (removed.push(k), (cache.stored = cache.size = 0)),
   } as unknown as TildeLib;
-  return { t, removed };
+  return { t, cache, removed, matched };
 }
 
 test("the download checks the file's size before and after, and deletes a file that came out wrong", async () => {
@@ -253,17 +260,19 @@ test("the download checks the file's size before and after, and deletes a file t
   try {
     const m = LOCAL_MODELS[0]!;
     const ok = fakeCache(m.bytes);
-    await downloadLocal(m, () => {}, undefined, ok.t);
-    assert.deepEqual(await localStatus(m, ok.t), { stored: m.bytes, complete: true });
+    await downloadLocal(m, () => {}, undefined, ok.t, ok.cache);
+    assert.deepEqual(await localStatus(m, ok.cache), { stored: m.bytes, complete: true });
+    // Only the size record is read: on iPhone Safari a match reads a 16 MB piece into the page.
+    assert.ok(ok.matched.length && ok.matched.every((u) => u.endsWith("/size")));
     // The server says another size: nothing downloads.
     const moved = fakeCache(m.bytes + 1);
-    await assert.rejects(downloadLocal(m, () => {}, undefined, moved.t), /server's copy of LFM3 1\.7B is 1049615681 bytes, not the 1049615680 expected/);
-    assert.deepEqual(await localStatus(m, moved.t), { stored: 0, complete: false });
+    await assert.rejects(downloadLocal(m, () => {}, undefined, moved.t, moved.cache), /server's copy of LFM3 1\.7B is 1049615681 bytes, not the 1049615680 expected/);
+    assert.deepEqual(await localStatus(m, moved.cache), { stored: 0, complete: false });
     // It finished short: deleted, and not counted as downloaded.
     const short = fakeCache(m.bytes, m.bytes - 16);
-    await assert.rejects(downloadLocal(m, () => {}, undefined, short.t), /didn't come out at 1049615680 bytes, so it was deleted/);
+    await assert.rejects(downloadLocal(m, () => {}, undefined, short.t, short.cache), /didn't come out at 1049615680 bytes, so it was deleted/);
     assert.deepEqual(short.removed, [m.url]);
-    assert.equal((await localStatus(m, short.t)).complete, false);
+    assert.equal((await localStatus(m, short.cache)).complete, false);
   } finally {
     if (had) Object.defineProperty(g, "navigator", had);
     else delete g.navigator;
