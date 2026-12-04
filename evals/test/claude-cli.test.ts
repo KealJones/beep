@@ -158,3 +158,13 @@ test("several <tool_call> lines in one reply come back as several calls; a broke
   const r = replyFrom(req, text, "toolu_x", { input: 1, output: 1 }, 0);
   assert.deepEqual(r.toolCalls.map((c) => [c.id, c.input.topic]), [["toolu_x", "editing"], ["toolu_x_1", "sessions"]]);
 });
+
+test("a tool call with an unescaped quote or a raw newline in a string is repaired, not dropped", async () => {
+  const { parseCall, replyFrom } = await import("../src/subagent.ts");
+  assert.deepEqual(parseCall('{"name": "gist", "input": {"gist": "Said "I prefer Bootstrap", then asked about Sass"}}'), { name: "gist", input: { gist: 'Said "I prefer Bootstrap", then asked about Sass' } });
+  assert.deepEqual(parseCall('{"name": "gist", "input": {"gist": "line one\nline two"}}'), { name: "gist", input: { gist: "line one\nline two" } });
+  assert.equal(parseCall("{not json"), undefined);
+  const req = { model: "m", messages: [], tools: [{ name: "gist", input_schema: { type: "object" } }] } as unknown as ModelRequest;
+  const text = '<tool_call>{"name": "remember", "input": {"topic": "css", "value": "Bootstrap"}}</tool_call>\n<tool_call>{"name": "gist", "input": {"gist": "Chose "Bootstrap" over Foundation"}}</tool_call>';
+  assert.deepEqual(replyFrom(req, text, "t", { input: 0, output: 0 }, 0).toolCalls.map((c) => c.name), ["remember", "gist"]);
+});

@@ -57,6 +57,9 @@ export type Stretch = { start: number; end: number };
 
 const sentLength = (t: Session["turns"][number]) => (t.role === "user" ? t.content.length : Math.min(t.content.length, ASSISTANT_CHARS));
 
+/** Cut to `max` characters at a word, with an ellipsis, so a long gist doesn't end mid-word. */
+const clip = (s: string, max: number) => (s.length <= max ? s : `${s.slice(0, s.lastIndexOf(" ", max - 1)).replace(/[,;:]$/, "")}…`);
+
 /** The session cut into stretches of about LOOK_BACK_STRETCH_CHARS, each ending on an assistant turn when it can. */
 export function lookBackStretches(session: Session, chars = LOOK_BACK_STRETCH_CHARS): Stretch[] {
   const out: Stretch[] = [];
@@ -136,7 +139,7 @@ export function lookBackNotes(
       continue;
     }
     if (b.name === GIST_TOOL.name) {
-      const gist = typeof input.gist === "string" ? input.gist.replace(/\s+/g, " ").trim().slice(0, 400) : "";
+      const gist = typeof input.gist === "string" ? clip(input.gist.replace(/\s+/g, " ").trim(), 400) : "";
       if (gist && !out.some((n) => n.cue === GIST_CUE)) out.push({ topic: GIST_CUE, value: gist, cue: GIST_CUE, date: session.date?.slice(0, 10), from: { sessionId: session.id, turn } });
       continue;
     }

@@ -105,3 +105,9 @@ test("the look-back's gist comes back as one note per stretch, and the packet sh
   assert.ok(!packet.text.includes("Notes on") && !packet.text.includes("What the user told you they prefer"));
   assert.deepEqual(timelineLines([s1, s2], notes, 1), []);
 });
+
+test("a long gist is cut at a word with an ellipsis, not mid-word", () => {
+  const s = { id: "s", date: "2024-03-15", turns: [{ role: "user", content: "hi" }, { role: "assistant", content: "ok" }] } as Session;
+  const [n] = lookBackNotes([{ type: "tool_use", name: "gist", input: { gist: "word ".repeat(100) } }], s, []);
+  assert.ok(n!.value.length <= 400 && n!.value.endsWith("word…"), n!.value);
+});

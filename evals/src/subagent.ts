@@ -52,12 +52,9 @@ export const REFUSED = "<refused>";
 export function replyFrom(req: ModelRequest, text: string, id: string, usage: ModelResponse["usage"], latencyMs: number): ModelResponse {
   const calls = canCall(req)
     ? [...text.matchAll(/<tool_call>\s*(\{[\s\S]*?\})\s*<\/tool_call>/g)].flatMap((m) => {
-        try {
-          const c = JSON.parse(m[1]!) as { name?: unknown; input?: unknown };
-          return typeof c.name === "string" ? [{ name: c.name, input: (c.input ?? {}) as Record<string, unknown> }] : [];
-        } catch {
-          return [];
-        }
+        const c = parseCall(m[1]!);
+        if (!c) console.warn(`[tool_call] unreadable, dropped: ${m[1]!.slice(0, 300)}`);
+        return c && typeof c.name === "string" ? [{ name: c.name, input: (c.input ?? {}) as Record<string, unknown> }] : [];
       })
     : [];
   const invoked = canCall(req) && !calls.length ? invokeOf(text) : undefined;
@@ -67,6 +64,38 @@ export function replyFrom(req: ModelRequest, text: string, id: string, usage: Mo
     return { text: "", toolCalls, content: toolCalls.map((c) => ({ type: "tool_use" as const, ...c })), usage, latencyMs };
   }
   return { text, toolCalls: [], content: [{ type: "text", text }], usage, latencyMs };
+}
+
+/** A <tool_call> line's JSON, repaired when the model left a raw newline or an unescaped quote inside a string (a gist quoting the user). */
+export function parseCall(s: string): { name?: unknown; input?: unknown } | undefined {
+  for (const t of [s, repairJson(s)]) {
+    try {
+      return JSON.parse(t);
+    } catch {}
+  }
+  return undefined;
+}
+
+/** Escapes raw newlines and quotes inside strings: a quote counts as closing only when `:` `}` `]` or a comma and the next value comes next. */
+export function repairJson(s: string): string {
+  let out = "";
+  let inString = false;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i]!;
+    if (!inString) {
+      if (ch === '"') inString = true;
+      out += ch;
+    } else if (ch === "\\") {
+      out += ch + (s[++i] ?? "");
+    } else if (ch === "\n" || ch === "\r") {
+      out += "\\n";
+    } else if (ch === '"') {
+      const closes = /^\s*([:}\]]|$|,\s*(["{[\d-]|true\b|false\b|null\b))/.test(s.slice(i + 1));
+      out += closes ? '"' : '\\"';
+      if (closes) inString = false;
+    } else out += ch;
+  }
+  return out;
 }
 
 /**
