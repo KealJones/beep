@@ -237,7 +237,6 @@ dialog input, dialog select, dialog textarea { display: block; width: 100%; marg
 dialog [hidden] { display: none; }
 dialog label.check { display: flex; align-items: center; gap: 8px; }
 dialog label.check input { display: inline-block; width: auto; margin: 0; }
-#real-node-reload { margin-top: 8px; }
 dialog h3 { margin: 20px 0 0; padding-top: 14px; border-top: 1px solid var(--line); font-size: 0.95rem; }
 dialog a { color: var(--accent); }
 .gh-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }

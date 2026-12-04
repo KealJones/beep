@@ -18,10 +18,19 @@ import { loadEmbedder } from "./embedder.ts";
 import * as Sounds from "./sounds.ts";
 import { renderMarkdown } from "./markdown.ts";
 import { embedModelOf, profileFor, PROFILES, type Embed } from "@beep/core";
-import { REAL_NODE_KEY, realNodeState, setRealNode, startIsolation } from "./isolation.ts";
+import * as Telemetry from "./telemetry.ts";
 
-// Settings → Real Node: isolates the page (or undoes it) first, since that may mean a reload.
-const isolating = startIsolation();
+// Anonymous crash and usage reports (Settings → Privacy): uncaught errors, and a tab that died mid-work last time.
+Telemetry.install();
+
+// Real Node (StackBlitz's WebContainer) is gone: unregister its isolation worker for anyone who had it on, reloading
+// if it still controlled this page, so the page stops being cross-origin isolated.
+void navigator.serviceWorker?.getRegistrations().then(async (regs) => {
+  const old = regs.filter((r) => [r.active, r.waiting, r.installing].some((w) => w?.scriptURL.includes("/coi-sw.js")));
+  for (const r of old) await r.unregister();
+  for (const k of ["beep:real-node", "beep:real-node-coep"]) localStorage.removeItem(k);
+  if (old.length && navigator.serviceWorker.controller?.scriptURL.includes("/coi-sw.js")) location.reload();
+}).catch(() => {});
 
 // The evals' embedding veto runs here too. Loading starts now; a send waits for it, and a failed load is retried next send.
 const embedReady = new Map<string, Promise<Embed | undefined>>();
@@ -478,21 +487,11 @@ $("show-key").addEventListener("click", (e) => {
   (e.currentTarget as HTMLElement).textContent = show ? "Hide" : "Show";
   (e.currentTarget as HTMLElement).setAttribute("aria-pressed", String(show));
 });
-// Real Node: the checkbox saves at once; the page follows after a reload.
-const realNodeBox = $<HTMLInputElement>("real-node");
-const realNodeReload = $<HTMLButtonElement>("real-node-reload");
-const showRealNode = () => {
-  $("real-node-state").textContent = realNodeState();
-  // Shown when the page doesn't match the setting yet.
-  realNodeReload.hidden = realNodeBox.checked === Boolean(globalThis.crossOriginIsolated);
-};
-realNodeBox.checked = localStorage.getItem(REAL_NODE_KEY) === "on";
-realNodeBox.addEventListener("change", () => {
-  setRealNode(realNodeBox.checked);
-  showRealNode();
-});
-realNodeReload.addEventListener("click", () => location.reload());
-void isolating.then(showRealNode);
+// Privacy: anonymous reports, on unless turned off; the section stays hidden in a build with nowhere to send them.
+const telemetryBox = $<HTMLInputElement>("telemetry");
+$("privacy").hidden = !Telemetry.configured;
+telemetryBox.checked = localStorage.getItem(Telemetry.TELEMETRY_KEY) !== "off";
+telemetryBox.addEventListener("change", () => localStorage.setItem(Telemetry.TELEMETRY_KEY, telemetryBox.checked ? "on" : "off"));
 
 $("open-settings").addEventListener("click", () => settings.showModal());
 settings.addEventListener("close", () => {
@@ -1538,6 +1537,7 @@ function placeJobs() {
 function jobChanged(job: Job) {
   if (job.status === "running") localStorage.setItem("beep:job-id", job.id);
   else {
+    Telemetry.jobEnded(job);
     if (job.thread) job.threadAt = threads.find((t) => t.id === job.thread)?.turns.length ?? 0;
     // During a reply the record waits at the bottom, and takes its place once that reply is saved.
     if (replying()) log.append(jobCard(job));
