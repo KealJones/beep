@@ -4,7 +4,7 @@
 // --answers <dir> reads a subagent run's answers instead of calling claude -p (point it at a copy: it clears <dir>/pending).
 
 import { parseArgs } from "node:util";
-import { buildPacket, NOTES, profileByName, RULE_CUE } from "@beep/core";
+import { buildPacket, GIST_CUE, NOTES, profileByName, RULE_CUE, TIMELINE } from "@beep/core";
 import { askedAt, lookBack } from "../src/arms.ts";
 import { beamQuestions, loadBeamFile, pickConversations } from "../src/beam.ts";
 import { ClaudeCliModel } from "../src/claude-cli.ts";
@@ -33,12 +33,14 @@ for (const c of pickConversations(loadBeamFile(`evals/data/beam/${values.split}.
   if (!qs.length) continue;
   const { notes, calls } = await lookBack(qs[0]!, { model, reader: "", profile, lookBacks });
   if ("fatal" in model && model.fatal) throw model.fatal;
-  console.log(`\n== conversation ${c.conversation_id}: ${calls.length} look-back calls, ${notes.length} saved`);
-  for (const n of notes) console.log(`  ${n.cue === RULE_CUE ? "rule" : "note"} [${n.date ?? "?"}] ${n.cue === RULE_CUE ? "" : `${n.topic}: `}${n.value}`);
+  const gists = notes.filter((n) => n.cue === GIST_CUE).length;
+  const rules = notes.filter((n) => n.cue === RULE_CUE).length;
+  console.log(`\n== conversation ${c.conversation_id}: ${calls.length} look-back calls (one per stretch), ${gists} gists, ${notes.length - gists - rules} notes, ${rules} rules`);
+  for (const n of notes) console.log(`  ${n.cue === RULE_CUE ? "rule" : n.cue === GIST_CUE ? "gist" : "note"} [${n.date ?? "?"}] ${n.cue ? "" : `${n.topic}: `}${n.value}`);
   for (const q of qs) {
     const text = buildPacket({ history: q.sessions, message: q.question, profile, currentSessionId: q.current, now: askedAt(q), embed, notes }).text;
     // The packet's Notes and rules sections: from their heading to the next blank line.
-    const sections = [...text.matchAll(/^[^\n]*\n(?:.+\n?)*/gm)].map((m) => m[0].trim()).filter((s) => s.startsWith(NOTES) || s.startsWith("Standing rules from"));
+    const sections = [...text.matchAll(/^[^\n]*\n(?:.+\n?)*/gm)].map((m) => m[0].trim()).filter((s) => s.startsWith(NOTES) || s.startsWith(TIMELINE) || s.startsWith("Standing rules from"));
     console.log(`\n-- ${q.id}: ${q.question.slice(0, 120)}`);
     console.log(sections.length ? sections.join("\n") : "  (no notes or rules in the packet)");
   }

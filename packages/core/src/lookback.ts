@@ -42,7 +42,7 @@ export const GIST_TOOL = {
 
 export const LOOK_BACK_MODEL = REVIEW_MODEL;
 /** Output cap: a handful of remember calls. */
-export const LOOK_BACK_TOKENS = 1500;
+export const LOOK_BACK_TOKENS = 4000;
 /** The assistant's turns are context for what the user took up, so each keeps only its start. */
 const ASSISTANT_CHARS = 600;
 /**
