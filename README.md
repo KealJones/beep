@@ -1,4 +1,9 @@
-# Beep
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/beep-wordmark-light.svg">
+    <img src="docs/brand/beep-wordmark.svg" alt="Beep" width="240">
+  </picture>
+</h1>
 
 One endless chat that never compacts.
 
