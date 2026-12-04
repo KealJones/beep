@@ -166,7 +166,8 @@ type Def = { name: string; [k: string]: unknown };
 /**
  * The tools to offer this round. Web search and fetch run on Anthropic's side, so the app can't pause them mid-call:
  * when one needs asking, the model gets a stand-in (ask_web_search, ask_web_fetch) whose call shows the ask, and an
- * approval turns the real tool on for the rest of the turn. `approved` holds "web_search" and approved hosts.
+ * approval turns the real tool on for the rest of the turn. `approved` holds "web_search" and approved hosts. Our own
+ * web tools (no `type`, on other providers) can pause, so they're offered as they are and ask when called.
  */
 export function offeredTools(defs: Def[], p: Permissions, approved: Set<string>): Def[] {
   const out: Def[] = [];
@@ -174,7 +175,8 @@ export function offeredTools(defs: Def[], p: Permissions, approved: Set<string>)
   for (const d of defs) {
     const rule = decide(p, d.name);
     if (rule === "deny") continue;
-    if (d.name === "web_search") {
+    if (!("type" in d)) out.push(d);
+    else if (d.name === "web_search") {
       const blocked = hosts(["deny"]);
       if (rule === "allow" || approved.has("web_search")) out.push({ ...d, ...(blocked.length ? { blocked_domains: blocked } : {}) });
       else out.push(stub("ask_web_search", "Search the web. The user is asked first; if they allow it, web_search turns on and you call it.", "query"));
