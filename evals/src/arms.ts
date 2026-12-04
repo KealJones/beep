@@ -99,12 +99,12 @@ export function firstMessages(
   profile: Profile,
   fullTokens = FULL_TOKENS,
   notes?: Note[],
-): { messages: Anthropic.MessageParam[]; contextTokens: number; lookups?: TurnLookups; search?: (query: string) => string; prefetch?: number } {
+): { messages: Anthropic.MessageParam[]; contextTokens: number; lookups?: TurnLookups; search?: (query: string) => string; prefetch?: number; cachePrefix?: string } {
   switch (arm) {
     case "full": {
       const { context, cut } = fitFull(q.sessions, fullTokens);
       const head = cut ? "Past chats (the oldest were left out to fit the context window):" : "Past chats:";
-      return { messages: [{ role: "user", content: `${head}\n\n${context}\n\n${q.question}` }], contextTokens: estimateTokens(context) };
+      return { messages: [{ role: "user", content: `${head}\n\n${context}\n\n${q.question}` }], contextTokens: estimateTokens(context), cachePrefix: `${head}\n\n${context}` };
     }
     case "packet": {
       // core's messagePrompt with the profile as is: exactly what the web chat sends, which builds a packet on every
@@ -163,9 +163,9 @@ export async function runArm(arm: ArmName, q: Question, cfg: ArmConfig): Promise
       calls.push(...made.calls);
       notes = made.notes;
     }
-    const { messages, contextTokens, lookups, prefetch } = firstMessages(arm, q, cfg.profile, fullTokensFor(cfg.reader), notes);
+    const { messages, contextTokens, lookups, prefetch, cachePrefix } = firstMessages(arm, q, cfg.profile, fullTokensFor(cfg.reader), notes);
     // `full` is the goal post with the whole history, so it isn't held to the profile's window.
-    return await readerLoop(cfg, calls, messages, contextTokens, q, lookups, arm !== "full", prefetch);
+    return await readerLoop(cfg, calls, messages, contextTokens, q, lookups, arm !== "full", prefetch, cachePrefix);
   } catch (err) {
     // Calls made before the failure were still paid for, so they go with the error. A new error each time,
     // since a shared summary's failure reaches two arms.
@@ -227,7 +227,7 @@ function summarize(q: Question, cfg: ArmConfig): Promise<{ context: string; call
  * `windowed` holds it to the profile's window, so a round that won't fit carries on in a fresh context as in the app;
  * the `full` and compaction arms aren't, since what they measure is a reader that has the whole history or the summary.
  */
-async function readerLoop(cfg: ArmConfig, calls: Call[], messages: Anthropic.MessageParam[], contextTokens: number, q: Question, lookups?: TurnLookups, windowed = true, prefetch = 0): Promise<ArmResult> {
+async function readerLoop(cfg: ArmConfig, calls: Call[], messages: Anthropic.MessageParam[], contextTokens: number, q: Question, lookups?: TurnLookups, windowed = true, prefetch = 0, cachePrefix?: string): Promise<ArmResult> {
   const { maxToolRounds } = cfg.profile;
   // Once searches run out the tools stay defined, since earlier turns use them, but the model can only answer.
   // A tool_use already in the messages (a prefetched lookup) needs the tool defined even with no searches left.
@@ -270,6 +270,7 @@ async function readerLoop(cfg: ArmConfig, calls: Call[], messages: Anthropic.Mes
         // core's replyTokens, the app's answer cap.
         maxTokens: req.maxTokens,
         purpose: "reader",
+        ...(cachePrefix ? { cachePrefix } : {}),
         ...(req.tools ? { tools: req.tools as unknown as Anthropic.Tool[], toolChoice: req.toolChoice ?? ("auto" as const) } : {}),
       });
       return { content: res.content as ReplyBlock[], stop_reason: res.toolCalls.length ? "tool_use" : "end_turn" };

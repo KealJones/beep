@@ -105,7 +105,7 @@ const form = $<HTMLFormElement>("form");
 const input = $<HTMLTextAreaElement>("input");
 const send = $<HTMLButtonElement>("send");
 const status = $("status");
-const presence = $("presence");
+const callState = $("call-state");
 const keyInput = $<HTMLInputElement>("key");
 const modelSelect = $<HTMLSelectElement>("model");
 const settings = $<HTMLDialogElement>("settings");
@@ -1576,7 +1576,7 @@ function renderLog() {
   if (!logReady && !chatLog.length) return; // Still opening: no "empty chat" flash.
   if (!chatLog.length) {
     const empty = el("div", "empty");
-    empty.append(el("div", "avatar", "B"), el("h1", "", "One chat, forever"), el("p", "", "Text like you would a friend. Every reply gets a fresh packet of what matters from everything you've said, and you can peek at it under each message."));
+    empty.append(el("h1", "", "One chat, forever"), el("p", "", "Text like you would a friend. Every reply gets a fresh packet of what matters from everything you've said, and you can peek at it under each message."));
     log.append(empty);
   }
   refreshLoops();
@@ -1591,8 +1591,6 @@ function setStatus(text: string) {
 }
 
 function showTyping(on: boolean) {
-  presence.textContent = on ? "typing…" : "remembers everything";
-  presence.classList.toggle("typing", on);
   log.querySelector(".typing-row")?.remove();
   if (!on) return;
   const row = el("div", "row assistant typing-row");
@@ -2166,8 +2164,8 @@ function endCall() {
   callButton.setAttribute("aria-pressed", "false");
   callButton.setAttribute("aria-label", "Start a voice call");
   // A reply on its way keeps going after hang up, just not read aloud, so its typing bubble and tool calls stay.
-  if (log.querySelector(".typing-row")) presence.textContent = "typing…";
-  else showTyping(false);
+  if (!log.querySelector(".typing-row")) showTyping(false);
+  callState.hidden = true;
   showHeard("");
   sync();
 }
@@ -2297,8 +2295,8 @@ callButton.addEventListener("click", () => {
     spoken: () => saveToGitHub(),
     heard: (text) => showHeard(fixHeard(text)),
     state: (s, detail) => {
-      presence.textContent = detail ? `${CALL_STATES[s]} ${detail}` : CALL_STATES[s];
-      presence.classList.add("typing");
+      callState.textContent = detail ? `${CALL_STATES[s]} ${detail}` : CALL_STATES[s];
+      callState.hidden = false;
       if (s !== "loading" && callButton.classList.contains("pending")) {
         callButton.classList.remove("pending");
         callButton.setAttribute("aria-pressed", "true");
