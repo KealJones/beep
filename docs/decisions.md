@@ -2,6 +2,10 @@
 
 Newest first. Each entry says what was decided and, where it matters, what it replaced.
 
+## 2026-12-04
+
+- **You control what Beep remembers.** A note in the sidebar can be edited in place as well as removed; the edit rides on the note's mark (its key stays), so it syncs like a removal and the latest change wins. The look-back's gists get their own Timeline list instead of showing up as notes, and edit and remove the same way. Settings → Memory (on by default) turns it off: no remember tool, no look-back, and only the standing rules reach the packet. Its hint says how the look-back works, since its saves show up in the sidebar and not under a reply. Settings → Remember personal topics (off by default) lets the look-back save health, religion, politics and the like; it's one sentence added to the look-back's prompt in the web app, so with it off the request is core's, byte for byte, as the evals run it (a test holds that). Not built: an incognito chat that saves nothing at all.
+
 ## 2026-12-02
 
 - **Open offers live in an offers ledger** (format in [architecture.md](architecture.md#the-turn-log-format)). Each offer a reply makes is appended as its own record (a stable id, the reply's turn ID, the text, when) with an append-only list of status events: what happens to it is added as turns come in, never worked out again from the whole history. The user's taps (keep it, start fresh, reopen) are events too, and the old `beep:loop-marks` taps move in on first load. The ledger is caught up from the last turn it read, so a long chat isn't re-read every message; `rebuildLedger(log, taps)` rebuilds it (the safety valve, and how an existing chat gets its first one), and a test holds the two equal. Finding offers stays the word-cue detector for now, behind one function (`detectOffers`) for a classifier to replace. It lives in IndexedDB next to the log, in the GitHub repo as `offers.json` (merged by replaying both sides' taps on the merged log), and in the CLI's folder; the web chat, the CLI and the evals all read it through core's `turnView`. Replaces `trackLoops` re-walking the history every turn, and the registers' own copy of open offers.

@@ -18,7 +18,7 @@ import { loadEmbedder } from "./embedder.ts";
 import * as Sounds from "./sounds.ts";
 import { FILE as SETTINGS_FILE, PERMISSION_SETTINGS, permissionsOf, providerSetting, Settings, SETTINGS } from "./settings.ts";
 import { renderMarkdown } from "./markdown.ts";
-import { embedModelOf, profileFor, PROFILES, SESSION_GAP, sessionsToLookBack, type Embed } from "@beep/core";
+import { embedModelOf, GIST_CUE, profileFor, PROFILES, RULE_CUE, SESSION_GAP, sessionsToLookBack, type Embed } from "@beep/core";
 import * as Telemetry from "./telemetry.ts";
 
 // Anonymous crash and usage reports (Settings → Privacy): uncaught errors, and a tab that died mid-work last time.
@@ -185,6 +185,9 @@ const lookBack: R.LookBack = R.mergeLookBack({ done: [], notes: [] }, load("beep
 const saveLookBack = () => localStorage.setItem("beep:look-back", JSON.stringify(lookBack));
 /** The remembered notes the packet gets: the main chat's, the side threads' and the look-back's, minus the removed ones. */
 const keptNotes = () => [...R.rememberedNotes(chatLog, packets, threads, noteMarks), ...R.lookBackSaved(lookBack, noteMarks)];
+/** Settings → Memory. Off: nothing new is saved and the packet gets only the standing rules. */
+const memoryOn = () => config.get("memory") !== false;
+const packetNotes = () => (memoryOn() ? keptNotes() : keptNotes().filter((n) => n.cue === RULE_CUE));
 let lookingBack = false;
 /**
  * Reads the main chat's sessions that went quiet and haven't been read, oldest first, a couple at a time (after each
@@ -192,13 +195,13 @@ let lookingBack = false;
  * Claude only (lookBackSession); a failed one is tried again next time.
  */
 async function lookBackNow() {
-  if (lookingBack) return;
+  if (lookingBack || !memoryOn()) return;
   lookingBack = true;
   try {
     const done = new Set(lookBack.done);
     // shortcut: two sessions per run; a backlog of hundreds takes that many replies or reloads to clear.
     for (const s of sessionsToLookBack(sessionsOf(chatLog), (s) => done.has(s.id), new Date(), SESSION_GAP).slice(0, 2)) {
-      const saved = await lookBackSession(s, keptNotes(), { ...connection(), spend, permissions: perms });
+      const saved = await lookBackSession(s, keptNotes(), { ...connection(), spend, permissions: perms, personal: config.get("remember-personal") === true });
       if (!saved) break;
       lookBack.notes.push(...saved);
       lookBack.done.push(s.id);
@@ -397,6 +400,14 @@ const reviewSelect = $<HTMLSelectElement>("review");
 reviewSelect.append(new Option("Off", ""), new Option("On", "on"));
 reviewSelect.value = config.get("review") ? "on" : "";
 reviewSelect.addEventListener("change", () => config.set("review", reviewSelect.value === "on"));
+
+// Memory on/off and the look-back's personal topics: synced settings, shown as Off/On like the reviewer.
+for (const name of ["memory", "remember-personal"] as const) {
+  const sel = $<HTMLSelectElement>(name);
+  sel.append(new Option("Off", ""), new Option("On", "on"));
+  sel.value = config.get(name) ? "on" : "";
+  sel.addEventListener("change", () => (config.set(name, sel.value === "on"), renderSidebar()));
+}
 
 // When topics go quiet and get archived (core's topicTree), counted in days since a topic last came up.
 for (const [id, days] of [["topic-quiet", [3, 7, 14]], ["topic-archive", [14, 30, 60, 90]]] as const) {
@@ -867,27 +878,14 @@ function renderSidebar() {
   renderResults();
   renderLoops();
 
-  // Remembered notes, newest first: each opens the message it came from, and the bin removes it.
-  const notes = keptNotes().reverse();
-  $("notes").replaceChildren(...notes.map((n) => {
-    const li = el("li");
-    const go = btn("go", `${n.topic}: ${n.value}`);
-    go.append(el("small", "", ` · ${n.date ?? ""}`));
-    // A side thread's note opens its thread, since its turns have no row in the main chat.
-    const thread = n.thread && threads.find((t) => t.id === n.thread);
-    go.addEventListener("click", () => {
-      if (!thread) return jumpTo(n.id);
-      if (narrow.matches) setSidebar(false);
-      showThread(thread);
-    });
-    const del = btn("icon");
-    del.setAttribute("aria-label", `Remove the note ${n.topic}`);
-    del.innerHTML = BIN;
-    del.addEventListener("click", () => markNote(n.key, true));
-    li.append(go, del);
-    return li;
-  }));
+  // Remembered notes, newest first, and the look-back's timeline: each opens where it came from, the pencil edits it
+  // and the bin removes it.
+  const all = keptNotes().reverse();
+  const notes = all.filter((n) => n.cue !== GIST_CUE);
+  $("notes").replaceChildren(...notes.map((n) => noteRow(n, `${n.topic}: ${n.value}`)));
+  $("timeline").replaceChildren(...all.filter((n) => n.cue === GIST_CUE).map((n) => noteRow(n, n.value)));
   if (!notes.length) $("notes").append(el("li", "hint", "When you ask Beep to remember something, it shows up here."));
+  if (!$("timeline").children.length) $("timeline").append(el("li", "hint", "After a chat goes quiet, a line for each stretch of it shows up here."));
 
   // Data
   // shortcut: counts the log and the shell's saved files, not packets or the shell's clones in IndexedDB; add navigator.storage.estimate() if that matters.
@@ -916,6 +914,45 @@ function renderSidebar() {
   }));
 }
 
+/** One remembered note in the sidebar: opens where it came from, edits in place, and the bin removes it. */
+function noteRow(n: R.SavedNote, text: string) {
+  const li = el("li");
+  const go = btn("go", text);
+  go.append(el("small", "", ` · ${n.date ?? ""}`));
+  // A side thread's note opens its thread, since its turns have no row in the main chat.
+  const thread = n.thread && threads.find((t) => t.id === n.thread);
+  go.addEventListener("click", () => {
+    if (!thread) return jumpTo(n.id);
+    if (narrow.matches) setSidebar(false);
+    showThread(thread);
+  });
+  const edit = btn("icon");
+  edit.setAttribute("aria-label", `Edit the note ${n.topic}`);
+  edit.innerHTML = PENCIL;
+  edit.addEventListener("click", () => {
+    const box = Object.assign(el("input", "note-edit") as HTMLInputElement, { value: n.value });
+    box.setAttribute("aria-label", `New value for ${n.topic}`);
+    let done = false;
+    const finish = (save: boolean) => {
+      if (done) return;
+      done = true;
+      const value = box.value.replace(/\s+/g, " ").trim();
+      if (save && value && value !== n.value) editNote(n.key, value);
+      else renderSidebar();
+    };
+    box.addEventListener("keydown", (e) => (e.key === "Enter" ? finish(true) : e.key === "Escape" ? finish(false) : undefined));
+    box.addEventListener("blur", () => finish(true));
+    li.replaceChildren(box);
+    box.focus();
+  });
+  const del = btn("icon");
+  del.setAttribute("aria-label", `Remove the note ${n.topic}`);
+  del.innerHTML = BIN;
+  del.addEventListener("click", () => markNote(n.key, true));
+  li.append(go, edit, del);
+  return li;
+}
+
 /** Takes turns out of this browser's chat for good, and keeps a pull from bringing them back. */
 function forget(turns: LogTurn[]) {
   const gone = new Set(turns.map((t) => t.id));
@@ -926,10 +963,19 @@ function forget(turns: LogTurn[]) {
 }
 
 const BIN = `<svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>`;
+const PENCIL = `<svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16v4zM14 6l4 4"/></svg>`;
+
+/** Changes a remembered note's value for later packets, everywhere it shows. Its key stays, so the edit syncs like a removal. */
+function editNote(key: string, value: string) {
+  noteMarks[key] = { removed: false, value, at: Date.now() };
+  saveMarks();
+  for (const chip of document.querySelectorAll<HTMLElement>(".note-chip")) if (chip.dataset.note === key) chip.dispatchEvent(new Event("redraw"));
+  renderSidebar();
+}
 
 /** Removes a remembered note from later packets, or puts it back, everywhere it shows. */
 function markNote(key: string, removed: boolean) {
-  noteMarks[key] = { removed, at: Date.now() };
+  noteMarks[key] = { ...noteMarks[key], removed, at: Date.now() };
   saveMarks();
   for (const chip of document.querySelectorAll<HTMLElement>(".note-chip")) if (chip.dataset.note === key) chip.dispatchEvent(new Event("redraw"));
   renderSidebar();
@@ -1374,7 +1420,10 @@ function addTurn(turn: LogTurn, animate: boolean) {
 function noteChip(n: R.SavedNote) {
   const chip = btn("replies note-chip");
   chip.dataset.note = n.key;
-  const show = () => (chip.textContent = noteMarks[n.key]?.removed ? `Removed “${n.topic}: ${n.value}” from notes · Put it back` : `Remembered “${n.topic}: ${n.value}” · Remove`);
+  const show = () => {
+    const value = noteMarks[n.key]?.value ?? n.value;
+    chip.textContent = noteMarks[n.key]?.removed ? `Removed “${n.topic}: ${value}” from notes · Put it back` : `Remembered “${n.topic}: ${value}” · Remove`;
+  };
   chip.addEventListener("click", () => markNote(n.key, !noteMarks[n.key]?.removed));
   chip.addEventListener("redraw", show);
   show();
@@ -1786,7 +1835,7 @@ async function reply(message: string, files: Attachment[], voice: boolean, conn:
       lastCalls: before?.log, lastTask: before?.task,
       permissions: perms, approve: approver(log, signal), spend,
       extraSessions: T.threadSessions(threads), note: T.threadsNote(threads, today),
-      attachments: files, mutedRules, notes: keptNotes(), offers, signal, settings: config, hooks, saveHooks, jobs, approveJob,
+      attachments: files, mutedRules, notes: packetNotes(), memory: memoryOn(), offers, signal, settings: config, hooks, saveHooks, jobs, approveJob,
       topicMarks, topicSettings: topicTimes(), welcome: await welcomeOptions(),
     });
     saveJobs(); // The results it carried are marked seen now.
@@ -2012,7 +2061,7 @@ async function threadReply(t: T.Thread, message: string, files: Attachment[], co
     await offersLoaded;
     const began = Date.now();
     const { steps, message: sent } = await T.sendThreadTurn(t, chatLog, threads, message, {
-      ...conn, permissions: perms, approve: approver(threadLog), spend, attachments: files, mutedRules, notes: keptNotes(), offers, embed: await embedder(), settings: config, review: reviewSelect.value === "on", hooks, saveHooks,
+      ...conn, permissions: perms, approve: approver(threadLog), spend, attachments: files, mutedRules, notes: packetNotes(), memory: memoryOn(), offers, embed: await embedder(), settings: config, review: reviewSelect.value === "on", hooks, saveHooks,
       topicMarks, topicSettings: topicTimes(),
       onStep: (steps) => live.update(steps), jobs, approveJob,
     });
@@ -2316,6 +2365,7 @@ config.onChange((name, origin) => {
   }
   if (name === "raw-turns") rawSelect.value = String(Math.min(Number(v), currentProfile().rawTurns));
   if (name === "review") reviewSelect.value = v ? "on" : "";
+  if (name === "memory" || name === "remember-personal") $<HTMLSelectElement>(name).value = v ? "on" : "";
   if (name === "topic-quiet" || name === "topic-archive" || name === "welcome-hours") {
     const sel = $<HTMLSelectElement>(name);
     const unit = name === "welcome-hours" ? "hours" : "days";

@@ -152,3 +152,43 @@ test("the look-back asks Haiku once, records the spend, and reads back what it s
   assert.equal(await lookBackSession(session, [], { apiKey: "k", fetch, spend: { log: [{ at: Date.now(), usd: 99 }], record: () => {} }, permissions: DEFAULT_PERMISSIONS }), undefined);
   assert.equal(sent.length, 1);
 });
+
+test("Remember personal topics: the look-back's prompt says so only when it's on; off sends core's prompt as is", async () => {
+  const { lookBackSession, PERSONAL_OK } = await import("../src/chat.ts");
+  const { lookBackRequest } = await import("@beep/core");
+  const session = { id: "a", date: "2026/04/10", turns: [{ role: "user" as const, content: "I'm vegetarian and I'm managing my blood pressure" }] };
+  const sent: { system: string }[] = [];
+  const fetch = (async (_url: string, init: { body: string }) => {
+    sent.push(JSON.parse(init.body));
+    return new Response(JSON.stringify({ content: [{ type: "text", text: "" }], stop_reason: "end_turn", usage: { input_tokens: 1, output_tokens: 1 } }));
+  }) as unknown as typeof globalThis.fetch;
+  await lookBackSession(session, [], { apiKey: "k", fetch, permissions: DEFAULT_PERMISSIONS });
+  await lookBackSession(session, [], { apiKey: "k", fetch, permissions: DEFAULT_PERMISSIONS, personal: true });
+  const core = lookBackRequest(session, []).system;
+  assert.equal(sent[0]!.system, core);
+  assert.equal(sent[1]!.system, core + PERSONAL_OK);
+});
+
+test("Memory off: the model isn't offered the remember tool; on (the default) it is", async () => {
+  const { turnTools } = await import("../src/chat.ts");
+  const names = (memory?: boolean) => turnTools({ model: "claude-sonnet-5-5", memory }).map((d) => d.name);
+  assert.ok(names().includes("remember"));
+  assert.ok(names(true).includes("remember"));
+  assert.ok(!names(false).includes("remember"));
+  assert.deepEqual(names(false), names().filter((n) => n !== "remember"));
+});
+
+test("an edited note keeps its key, shows its new value in both lists, syncs by latest change, and a removal keeps the edit", () => {
+  const mine: R.LookBack = { done: ["a"], notes: [{ topic: "editor", value: "AI tools first", cue: "", from: { sessionId: "a", turn: 0 }, date: "2026/04/10" }] };
+  const [n] = R.lookBackSaved(mine);
+  const marks: NoteMarks = { [n!.key]: { removed: false, value: "AI tools for the first pass only", at: 5 } };
+  assert.deepEqual(R.lookBackSaved(mine, marks).map((x) => [x.key, x.value]), [[n!.key, "AI tools for the first pass only"]]);
+  // Another device's older plain mark loses; a newer removal wins and still carries the value if it had one.
+  mergeMarks(marks, { [n!.key]: { removed: true, at: 3 } });
+  assert.equal(marks[n!.key]!.value, "AI tools for the first pass only");
+  mergeMarks(marks, { [n!.key]: { removed: true, at: 9, value: "AI tools for the first pass only" } });
+  assert.deepEqual(R.lookBackSaved(mine, marks), []);
+  // Junk from the repo is ignored.
+  mergeMarks(marks, { x: { removed: false, at: 10, value: 7 } } as unknown as NoteMarks);
+  assert.equal(marks.x!.value, undefined);
+});
