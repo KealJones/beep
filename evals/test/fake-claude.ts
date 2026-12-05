@@ -6,7 +6,7 @@ import type { BeamConversation } from "../src/beam.ts";
 
 export const FAKE = new URL("./fixtures/fake-claude", import.meta.url).pathname;
 /** The fake on PATH, a config dir of its own and a log of every call; returns the log's reader. */
-export function useFake(): () => { args: string[]; stdin: string; cwd: string; env: Record<string, string> }[] {
+export function useFake(): () => { args: string[]; stdin: string; cwd: string; env: Record<string, string>; answers?: any[]; mcp?: any }[] {
   const dir = mkdtempSync(join(tmpdir(), "fake-claude-"));
   process.env.PATH = `${FAKE}:${process.env.PATH}`;
   process.env.CLAUDE_CONFIG_DIR = join(dir, "config");
