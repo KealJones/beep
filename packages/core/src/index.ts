@@ -18,7 +18,7 @@ export { detectOffers, emptyLedger, rebuildLedger, updateLedger, tapOffer, tapsO
 export { SymbolIndex, indexSource, identifiersIn, languageOf, lookupSymbols, type SymbolDef, type SymbolItem, type SymbolKind, type SymbolLookup, type SymbolBudget, type SourceFile } from "./symbols.ts";
 export { UNIT_FEATURES, UNIT_WEIGHTS, unitProbability } from "./gate.ts";
 export { formatTopic, parseTopic, sessionTime, splitTopics, topicList, topicSystem, topicTree, welcomeBack, SAME_TOPIC, STATUS_NOTE, TOPIC_LIST, TOPIC_SETTINGS, TOPICS_NOTE, WELCOME, type TopicArea, type TopicMark, type TopicName, type TopicOptions, type TopicSettings, type TopicState, type TopicStatus, type TopicThread, type TopicTree, type Welcome, type WelcomeOptions } from "./topics.ts";
-export { staticEmbedder, fileEmbedder, embedModelOf, EMBED_FILES, wordPiece, readSafetensors, cosine, type Embed } from "./embed.ts";
+export { staticEmbedder, fileEmbedder, embedModelOf, EMBED_FILES, wordPiece, readSafetensors, cosine, queryPieces, querySimilarity, type Embed, type QueryPieces } from "./embed.ts";
 export { timeWindow, timeDigest, DIGEST, type TimeWindow } from "./when.ts";
 export { isTallyQuestion, tallySearch, TALLY_FEATURES } from "./tally.ts";
 export { compareCost, costOf, priceOf, promptTokens, PRICES, MINUTE, type CostCall, type CostTurn, type CostTotals, type Usage } from "./cost.ts";

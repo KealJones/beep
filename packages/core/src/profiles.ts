@@ -82,6 +82,11 @@ export interface Profile {
    * ones that share its words, behind the same bar (needs `embed`). Absent: off.
    */
   noteRecall?: { k: number; floor: number };
+  /**
+   * Meaning search also scores by pieces of the message (overlapping word windows, no punctuation needed, so voice
+   * transcripts split too), mixed with the whole message by `blend`. Used by the veto, embedding recall and note recall. Absent: off.
+   */
+  queryPieces?: { sizes: number[]; blend: number };
   /** About-you lines (about.ts): user sentences the intent classifier reads as facts, preferences, events, ongoing things or corrections, matched to the message (needs `embed`). Absent: off. */
   about?: { tokens: number; minP: number; minCover?: number; expand?: { floor: number; k: number } };
   /** Tokens for the timeline of the look-back's gists (one line per stretch of past chat), behind the same gate as the rest. Absent: off. */

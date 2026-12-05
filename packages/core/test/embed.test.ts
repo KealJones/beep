@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { cosine, readSafetensors, staticEmbedder, wordPiece } from "../src/embed.ts";
+import { cosine, queryPieces, querySimilarity, readSafetensors, staticEmbedder, wordPiece } from "../src/embed.ts";
 import { buildPacket } from "../src/packet.ts";
 import { PROFILES } from "../src/profiles.ts";
 
@@ -48,4 +48,24 @@ test("staticEmbedder averages known token rows, drops unknowns and normalizes", 
   assert.ok(Math.abs(v[0]! - Math.SQRT1_2) < 1e-6 && Math.abs(v[1]! - Math.SQRT1_2) < 1e-6);
   assert.ok(Math.abs(cosine(embed("hello"), embed("world"))) < 1e-9);
   assert.deepEqual([...embed("zzz")], [0, 0]);
+});
+
+test("queryPieces makes overlapping word windows with no punctuation needed, last one flush with the end", () => {
+  assert.deepEqual(queryPieces("a b c d e", [2]), ["a b", "b c", "c d", "d e"]);
+  assert.deepEqual(queryPieces("a b c d e f g", [4]), ["a b c d", "c d e f", "d e f g"]);
+  // A message no longer than the window is already one piece.
+  assert.deepEqual(queryPieces("a b c", [3, 5]), []);
+});
+
+test("querySimilarity blends the whole message's cosine with its best piece's", () => {
+  // Fake embedder: "sisters" points one way, everything else the other.
+  const embed = (t: string) => new Float32Array(t.includes("sisters") ? [1, 0] : [0, 1]);
+  const query = "how many siblings do I have three sisters right";
+  assert.equal(querySimilarity(embed, query)("my sisters"), 1);
+  const turn = "my brother";
+  assert.equal(querySimilarity(embed, query)(turn), 0);
+  // The whole message reads as "sisters", but the window "how many siblings" reads like "my brother".
+  assert.equal(querySimilarity(embed, query, { sizes: [3], blend: 1 })(turn), 1);
+  assert.equal(querySimilarity(embed, query, { sizes: [3], blend: 0.5 })(turn), 0.5);
+  assert.equal(querySimilarity(embed, query, { sizes: [3], blend: 0 })(turn), 0);
 });

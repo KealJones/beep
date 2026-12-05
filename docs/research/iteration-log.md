@@ -2,6 +2,15 @@
 
 One entry per idea tried by the hourly packet R&D loop. Newest run first. Numbers are dev unless marked held-out. Backlog: [prefetch-ideas-ranked.md](prefetch-ideas-ranked.md).
 
+## Query pieces: splitting the message for meaning search: 2026-12-05, not kept
+
+Asked on a voice call: split the message into phrases for the meaning search, since voice transcripts have no reliable sentence ends. Dev only, free.
+
+- **Tried:** `queryPieces` / `querySimilarity` in embed.ts: overlapping word windows (split on spaces only, half a window apart) of sizes 3, 5, 8, 3+6, 4+8 and 6+12, each scored by `(1 - blend) × whole-message cosine + blend × best piece`, blend 0.3 / 0.5 / 1. Behind `profile.queryPieces` (off), used by the embedding veto, embedding recall and note recall. Sweep `evals/loop/query-pieces.ts`, every arm on the dev questions as written and with every punctuation mark stripped (voice-like).
+- **Numbers:** claude all-evidence 83.0% / readable 85.1% at every setting except 3-word windows at blend 1 (80.9 / 83.0%, loses "How many years older is my grandma than me?"), tokens 4,031 → 4,093-4,549. small-local 68.1 → 70.2% at 8:0.5, 4/8 and some others (+1, the weddings question), but that question is 9 words, so its 8-word windows are nearly the whole message: jitter at the top-5 cut, not a phrase effect. On the should-be-empty tiers small-local's best arms added false inclusions (t3 0.98 → 1.02-1.13, t3 empty 80.9 → 78.7% at 4/8:0.3 and 5:0.5) and cut answerable precision 22.0 → 21.5-22.0%.
+- **Punctuation:** stripping every mark changed nothing for the current search: claude 83.0 / 85.1%, small-local 68.1% both ways. The embedder averages word pieces and BM25 drops punctuation, so neither leans on sentence ends today.
+- **Why not kept:** no claude gain, one small-local question that isn't a real phrase hit, more tokens and more false inclusions; short windows lost the one buried-aside question they were meant to help. Code on branch `claude/project-thread-zfk8di`, not merged.
+
 ## Held-out check of the dev-tuned bars: 2026-11-30
 
 The milestone check the backlog kept deferring. Free recall on 100 held-out questions (slice and overfit rule committed before the run), at main's shipped settings, each bar turned off in turn. Held-out, run once; nothing retuned. [Results](../../evals/results/longmemeval-s-heldout100-check.md).

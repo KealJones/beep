@@ -144,6 +144,47 @@ export function cosine(a: Float32Array, b: Float32Array): number {
   return s;
 }
 
+/** How a message is split for meaning search: overlapping word windows of each size, mixed with the whole message. */
+export interface QueryPieces {
+  sizes: number[];
+  /** 0 scores by the whole message only, 1 by its best piece only. */
+  blend: number;
+}
+
+/**
+ * Overlapping word windows of each size, half a window apart, last window flush with the end. Words are split on
+ * spaces only, so a voice transcript with no punctuation splits the same as typed text. Texts no longer than a size
+ * give no windows of that size (the whole message already is one).
+ */
+export function queryPieces(text: string, sizes: number[]): string[] {
+  const words = text.split(/\s+/).filter(Boolean);
+  const out = new Set<string>();
+  for (const n of sizes) {
+    if (n < 1 || words.length <= n) continue;
+    const step = Math.max(1, Math.ceil(n / 2));
+    for (let i = 0; ; i += step) {
+      const start = Math.min(i, words.length - n);
+      out.add(words.slice(start, start + n).join(" "));
+      if (start + n >= words.length) break;
+    }
+  }
+  return [...out];
+}
+
+/** A text's cosine to the message: the whole message's, or with pieces, (1 - blend) × whole + blend × best piece. */
+export function querySimilarity(embed: Embed, query: string, pieces?: QueryPieces): (text: string) => number {
+  const q = embed(query);
+  const parts = pieces && pieces.blend > 0 ? queryPieces(query, pieces.sizes).map(embed) : [];
+  if (!parts.length) return (text) => cosine(q, embed(text));
+  const b = pieces!.blend;
+  return (text) => {
+    const v = embed(text);
+    let best = -Infinity;
+    for (const p of parts) best = Math.max(best, cosine(p, v));
+    return (1 - b) * cosine(q, v) + b * best;
+  };
+}
+
 /**
  * The model files every entry point loads, pinned to the revision the evals were tuned on. The evals read them from
  * disk (evals/scripts/fetch-embedders.sh, whose embedders.sha256 a test keeps equal to this), the web chat fetches

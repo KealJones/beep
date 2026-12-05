@@ -14,7 +14,7 @@ import { unitProbability } from "./gate.ts";
 import { contentWords, estimateTokens, type Stemmer } from "./text.ts";
 import { lookupSymbols, type SymbolIndex, type SymbolItem } from "./symbols.ts";
 import { aboutLine, pickAbout, type AboutLine } from "./about.ts";
-import { cosine, type Embed } from "./embed.ts";
+import { querySimilarity, type Embed, type QueryPieces } from "./embed.ts";
 import { GIST_CUE, RULE_CUE } from "./lookback.ts";
 import { timeDigest, timeWindow } from "./when.ts";
 import { loopLines, maskTurns, rebuildLedger, turnLoops, updateLedger, type Ledger, type LoopsDue, type LoopState } from "./loops.ts";
@@ -250,7 +250,7 @@ export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(i
     idfOf = idf;
     // Embedding gate: the message's cosine to a unit (whole, or its best turn) vetoes units under embedFloor and, when the
     // weights carry one more entry than the search's features, is one more unit-gate feature.
-    const sim = embed && profile.embedSim ? unitSimilarity(embed, resolution.query, profile.embedSim) : undefined;
+    const sim = embed && profile.embedSim ? unitSimilarity(embed, resolution.query, profile.embedSim, profile.queryPieces) : undefined;
     if (sim && hits.length && (profile.unitWeights?.length ?? 0) > hits[0]!.features.length + 1) for (const h of hits) h.features = [...h.features, sim(h.hit.item)];
     // The absolute bar asks whether history holds anything strong enough to answer at all. It judges the best unit
     // only: per unit, it cut the weaker second piece multi-session questions need (P02 dev sweep).
@@ -279,11 +279,11 @@ export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(i
         .map((x) => x.g);
       // A preference rarely shares the message's words ("prefer AI tools for the first edits" for "how should I approach
       // editing?"), so the closest notes by meaning come in too.
-      const q = embed && profile.noteRecall ? embed(resolution.query) : undefined;
+      const q = embed && profile.noteRecall ? querySimilarity(embed, resolution.query, profile.queryPieces) : undefined;
       const byMeaning = q
         ? all
             .filter((g) => !byWords.includes(g))
-            .map((g) => ({ g, sim: cosine(q, embed!(renderGroup(g))) }))
+            .map((g) => ({ g, sim: q(renderGroup(g)) }))
             .filter((x) => x.sim >= profile.noteRecall!.floor)
             .sort((a, b) => b.sim - a.sim)
             .slice(0, profile.noteRecall!.k)
@@ -370,12 +370,12 @@ export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(i
   // and only when the BM25 units found something (evals/loop/embed-recall.ts: on dev +8.5 all-evidence on claude for about 400 tokens).
   // Every user turn is embedded once: fileEmbedder caches per text, so later messages pay only the cosines.
   if (gateOpen && embed && profile.embedRecall && (chosen.length || pointed.length)) {
-    const q = embed(resolution.query);
+    const q = querySimilarity(embed, resolution.query, profile.queryPieces);
     const covered = (sid: string, t: number) => [...chosen, ...pointed].some((c) => c.segment.sessionId === sid && t >= c.segment.start && t <= c.segment.end);
     const near = history
       .flatMap((session) => session.turns.map((turn, t) => ({ session, turn, t })))
       .filter(({ session, turn, t }) => turn.role === "user" && !(session.id === current?.id && t >= recentStart) && !covered(session.id, t))
-      .map((x) => ({ ...x, sim: cosine(q, embed(x.turn.content)) }))
+      .map((x) => ({ ...x, sim: q(x.turn.content) }))
       .filter((x) => x.sim >= profile.embedRecall!.floor)
       .sort((a, b) => b.sim - a.sim)
       .slice(0, profile.embedRecall.k);
@@ -519,13 +519,13 @@ export function searchUnits(history: Session[], query: string, segmentTokens: nu
 }
 
 /** The message's cosine to a unit, memoized per unit: the whole unit's text, or its best turn's ("maxsim"). */
-export function unitSimilarity(embed: Embed, query: string, mode: "segment" | "maxsim") {
-  const q = embed(query);
+export function unitSimilarity(embed: Embed, query: string, mode: "segment" | "maxsim", pieces?: QueryPieces) {
+  const q = querySimilarity(embed, query, pieces);
   const memo = new Map<Segment, number>();
   return (seg: Segment): number => {
     let s = memo.get(seg);
     if (s === undefined) {
-      s = mode === "maxsim" ? Math.max(...seg.turns.map((t) => cosine(q, embed(t.content)))) : cosine(q, embed(seg.turns.map((t) => t.content).join("\n")));
+      s = mode === "maxsim" ? Math.max(...seg.turns.map((t) => q(t.content))) : q(seg.turns.map((t) => t.content).join("\n"));
       memo.set(seg, s);
     }
     return s;
@@ -701,7 +701,7 @@ export interface SearchSkip {
 /** The units search_history returns, best first, with their marks. */
 export function searchResults(history: Session[], query: string, profile: Profile, embed?: Embed, skip?: SearchSkip): SearchResult[] {
   const { hits } = searchUnits(maskTurns(history, skip?.hide ?? []), query, profile.segmentTokens, skip?.sessionId, skip?.from ?? 0, profile.stemmer, profile.gateKey);
-  return markResults(hits, profile, embed && profile.embedSim ? unitSimilarity(embed, query, profile.embedSim) : undefined);
+  return markResults(hits, profile, embed && profile.embedSim ? unitSimilarity(embed, query, profile.embedSim, profile.queryPieces) : undefined);
 }
 
 /**
