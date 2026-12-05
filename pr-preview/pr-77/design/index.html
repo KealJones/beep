@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>The design behind Beep</title>
+<meta name="description" content="A 1954 sci-fi story gave my AI chat its name, its wordmark and its sound.">
+<meta property="og:title" content="The design behind Beep">
+<meta property="og:description" content="A 1954 sci-fi story gave my AI chat its name, its wordmark and its sound.">
+<meta property="og:image" content="https://kealjones.com/beep/design/futura-over-print.jpg">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Jost:ital,wght@0,400;0,600;1,400&display=swap" rel="stylesheet">
+<style>
+/* A pulp magazine page: paper ground, warm ink, one signal red, Jost (a free Futura cousin, fitting). */
+:root{color-scheme:light dark;--bg:light-dark(#f3ecdf,#1d1b18);--ink:light-dark(#2b2a28,#f1ece2);--mute:light-dark(#6f6a61,#a8a297);--line:light-dark(#d8d0c2,#3b3732);--red:#e0452b;--paper:#fbfaf7}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:18px/1.65 Jost,system-ui,sans-serif;overflow-x:clip}
+main{max-width:720px;margin:0 auto;padding:clamp(28px,6vw,72px) max(5vw,18px) 80px}main:has(+.gen){padding-bottom:4px}
+a{color:inherit;text-decoration-color:var(--red);text-underline-offset:3px;text-decoration-thickness:2px}
+.mark{display:block;width:min(420px,78%);fill:var(--ink);margin-bottom:28px}
+h1{font-size:clamp(34px,6vw,52px);line-height:1.05;margin:0 0 8px;text-wrap:balance}
+.by{color:var(--mute);font-size:15px;margin:0 0 36px}
+h2{font-size:clamp(26px,4vw,34px);line-height:1.1;margin:56px 0 12px;text-wrap:balance}
+h3{font-size:22px;line-height:1.2;margin:40px 0 8px}
+p{margin:0 0 18px}
+.aside{font-style:italic;color:var(--mute)}
+figure{margin:24px 0 28px}
+figure img{display:block;width:100%;height:auto;border-radius:10px;background:var(--paper)}
+figure.clear img{background:transparent}
+figcaption{font-size:14px;color:var(--mute);margin-top:8px}
+ul{padding-left:1.2em}li{margin-bottom:8px}
+.spoiler{display:inline-block;font-size:14px;color:var(--mute);border:1px dashed var(--line);border-radius:999px;padding:2px 12px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+@media (prefers-color-scheme:dark){figure.clear img{filter:invert(.92) hue-rotate(180deg)}}
+</style></head><body><main>
+
+<svg class="mark" viewBox="0 0 3044 772" role="img" aria-label="Beep"><path fill-rule="evenodd" d="M0.0,16.0Q0.0,0 16.0,0.0L304.0,0.0Q320.0,0 336.0,0.0C450.0,0 552.0,90 552.0,226C552.0,305 522.0,352 488.0,377C556.0,410 587.0,452 587.0,527C587.0,680 482.0,772 340.0,772L16.0,772.0Q0.0,772 0.0,756.0ZM200.0,178.0Q200.0,170 208.0,170.0C328.0,170 360.0,188.48000000000002 360.0,236C360.0,283.52 328.0,302 212.0,302L208.0,302.0Q200.0,302 200.0,294.0ZM200.0,460.0Q200.0,452 208.0,452.0C344.0,452 380.0,473 380.0,527C380.0,581 344.0,602 212.0,602L208.0,602.0Q200.0,602 200.0,594.0ZM905.0,16.0Q905.0,0 921.0,0.0L1345.0,0.0Q1361.0,0 1361.0,16.0L1361.0,154.0Q1361.0,170 1345.0,170.0L1121.0,170.0Q1105.0,170 1105.0,186.0L1105.0,280.0Q1105.0,296 1121.0,296.0L1345.0,296.0Q1361.0,296 1361.0,312.0L1361.0,450.0Q1361.0,466 1345.0,466.0L1121.0,466.0Q1105.0,466 1105.0,482.0L1105.0,586.0Q1105.0,602 1121.0,602.0L1345.0,602.0Q1361.0,602 1361.0,618.0L1361.0,756.0Q1361.0,772 1345.0,772.0L921.0,772.0Q905.0,772 905.0,756.0ZM1679.0,16.0Q1679.0,0 1695.0,0.0L2119.0,0.0Q2135.0,0 2135.0,16.0L2135.0,154.0Q2135.0,170 2119.0,170.0L1895.0,170.0Q1879.0,170 1879.0,186.0L1879.0,280.0Q1879.0,296 1895.0,296.0L2119.0,296.0Q2135.0,296 2135.0,312.0L2135.0,450.0Q2135.0,466 2119.0,466.0L1895.0,466.0Q1879.0,466 1879.0,482.0L1879.0,586.0Q1879.0,602 1895.0,602.0L2119.0,602.0Q2135.0,602 2135.0,618.0L2135.0,756.0Q2135.0,772 2119.0,772.0L1695.0,772.0Q1679.0,772 1679.0,756.0ZM2453.0,16.0Q2453.0,0 2469.0,0.0L2737.0,0.0Q2753.0,0 2769.0,0.0C2903.0,0 3044.0,110 3044.0,281C3044.0,457 2923.0,562 2753.0,562L2669.0,562.0Q2653.0,562 2653.0,578.0L2653.0,756.0Q2653.0,772 2637.0,772.0L2469.0,772.0Q2453.0,772 2453.0,756.0ZM2653.0,178.0Q2653.0,170 2661.0,170.0C2813.0,170 2853.0,201.07999999999998 2853.0,281C2853.0,360.92 2813.0,392 2665.0,392L2661.0,392.0Q2653.0,392 2653.0,384.0Z"/></svg>
+<h1>The design behind Beep</h1>
+<p class="by">Keal Jones · December 2026 · <a href="../">Try Beep</a></p>
+
+<p class="spoiler">Spoilers ahead for a 72-year-old sci-fi story.</p>
+
+<p>I went to art school for graphic design, not computer science, so when I build something I can't leave the name and the logo for later. Beep is an AI chat named after an idea from a 1954 sci-fi story: "Beep" by James Blish. So, what is the "beep"? It's a tiny burst that carries everything that's ever been said and ever will be said. And my project Beep works the same way: instead of resending your whole AI chat conversation every message, it sends a small packet with exactly what that one message needs, pulled from everything you've ever said to it. This post is about the other half: what it looks like and what it sounds like. <span class="aside">Don't get your hopes up too high, this is a pretty mild wordmark design lol</span></p>
+
+<h2>The name, the wordmark and the beep</h2>
+
+<p>Beep is named after a James Blish story that ran in <i>Galaxy Science Fiction</i> in February 1954. In it, a faster-than-light radio called the <b><i>Dirac Communicator</i></b> puts out a short <b>beep</b> at the start of every transmission. Eventually someone figures out the beep isn't noise: it carries every message ever sent, including the ones nobody's sent yet, packed into a fraction of a second. That's essentially the whole idea of my app. One tiny burst carrying everything that matters <span class="aside">(for the agent... not like the service agent but like... you know what I mean, if you read the story that is...)</span>.</p>
+
+<p>The wordmark is a clean redraw of the story's title lettering in that February 1954 issue of Galaxy. Heavy, squared-off capitals with soft corners, spaced way out exactly as seen in the original magazine.</p>
+
+<figure><img src="title-1954.jpg" alt="The title BEEP as printed in Galaxy Science Fiction, February 1954" width="1600" height="659" loading="lazy">
+<figcaption>Scan: <a href="https://archive.org/details/galaxymagazine-1954-02/page/6/mode/2up">Galaxy Magazine, February 1954</a>, uploaded to the Internet Archive by The Pulp Librarian.</figcaption></figure>
+
+<p>Here it is in all its futura~esk glory... it's not exactly futura bold like you'd expect but it's close... but kinda custom, or maybe it's just a weird scan? Idk, but the P and B in that spread ain't QUITE right.</p>
+
+<p>The final product:</p>
+<figure class="clear"><img src="wordmark.svg" alt="The Beep wordmark" width="3044" height="772" loading="lazy"></figure>
+
+<h3>From scan to wordmark</h3>
+<p>It started as a raw trace of the scan: wobbly edges, ink spread, paper texture and all.</p>
+<figure class="clear"><img src="raw-trace.svg" alt="The raw vector trace of the 1954 title: wobbly edges, ink spread and all" width="3049" height="789" loading="lazy"></figure>
+<p>Then I rebuilt every letter clean on top of it, keeping the 1954 shapes and losing the press damage.</p>
+<figure><img src="wordmark-over-print.jpg" alt="The cleaned-up wordmark outlined in red over the 1954 Galaxy print" width="1600" height="659" loading="lazy"></figure>
+<figure><img src="trace-under-wordmark.png" alt="The raw trace in red under the cleaned-up wordmark's outline" width="1600" height="533" loading="lazy"></figure>
+
+<p>You might be laughing at me right now, "HAHAHA IT'S CLEARLY FUTURA BOLD YOU FOOL" ... yeah I thought so too...</p>
+
+<h2>How not-Futura it is</h2>
+<p>At a glance it reads as Futura Bold, and up close it nearly is. Lay it over real Futura Bold at the same cap height: same stem and bar weights, almost the same widths. The differences are all in the details. Soft corners instead of sharp ones. A P whose bowl drops way lower (562 of 772, where Futura's stops at 516). A B whose waist sits lower and upper bowl is a touch wider.</p>
+<figure><img src="wordmark-vs-futura.png" alt="The Beep wordmark in grey with Futura Bold outlined in red at the same cap height" width="1600" height="533" loading="lazy"></figure>
+<p>And here's plain Futura Bold over the original 1954 print. Watch the P: the printed bowl hangs way below Futura's, and the B's waist sits lower too.</p>
+<figure><img src="futura-over-print.jpg" alt="Futura Bold outlined in red over the 1954 Galaxy print of the title" width="1600" height="659" loading="lazy"></figure>
+<p>Could some of that just be the paper, the press or the not-perfect scan? Totally. Ink spreading on cheap pulp rounds corners and fattens strokes, and scans warp. But I don't think a press drops a P's bowl that far, and honestly, real Futura or mangled Futura, it's the vibe I wanted.</p>
+
+<h3>The numbers inside it</h3>
+<p>The clean version has its own rules, straight from the SVG:</p>
+<ul>
+<li><b>Stems 200, bars 170.</b> Vertical strokes are heavier than horizontal ones, so they look the same weight. Futura Bold uses these exact weights.</li>
+<li><b>The E's lower counter is bigger than its upper one</b> (136 vs 126), so the letter doesn't look top-heavy.</li>
+<li><b>The P's bowl drops to 562 of 772,</b> almost three quarters of the way down. That's the big, low bowl that makes it look hand-lettered.</li>
+<li><b>The same 318-unit gap between every pair of letters,</b> and the same 16-unit corner radius on every corner.</li>
+</ul>
+<figure><img src="numbers.png" alt="Construction diagram of the Beep wordmark with stem, bar, counter, gap and bowl measurements" width="1600" height="475" loading="lazy"></figure>
+
+<h3>The counters</h3>
+<p>This is where I strayed from Futura on purpose. Futura's counters (the holes in the B and P) run straight out of the stem, turn a perfect half-circle, then run straight back. In the Beep wordmark every counter is one single curve: it leaves the stem and sweeps all the way around back to it, with no straight runs. The bowls feel looser and more hand-drawn because of it.</p>
+<figure><img src="counters.png" alt="Close-up of the B and P with stems aligned: the Beep wordmark outlined in red over Futura Bold in grey" width="1600" height="1152" loading="lazy"></figure>
+
+<h2>But that's not all!</h2>
+<p>I didn't just steal the idea and the logo, oh no no, I stole the beep itself. Type something below and hit Beep:</p>
+</main>
+<section class="gen" id="beep"><style>.gen{max-width:720px;margin:0 auto;padding:0 max(5vw,18px) 24px}.gen{--card:light-dark(#fbfaf7,#2a2723);--off:var(--line)}.gen .notes{grid-template-columns:repeat(2,minmax(0,1fr))}.gen .n .v{font-size:22px}
+.box{background:var(--card);border-radius:18px;padding:18px;box-shadow:0 1px 0 var(--off)}
+textarea{width:100%;min-height:96px;font:inherit;font-size:17px;color:var(--ink);background:transparent;border:2px solid var(--off);border-radius:12px;padding:12px 14px;resize:vertical}
+textarea:focus-visible,button:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+.row{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-top:12px}
+button{font:600 18px Jost,system-ui,sans-serif;min-height:48px;padding:0 26px;border:0;border-radius:999px;background:var(--red);color:#fff;cursor:pointer}
+button:active{transform:translateY(1px)}
+.hint{color:var(--mute);font-size:14px}
+
+.keys{position:relative;display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:4px;margin:28px 0 8px;height:clamp(150px,28vw,220px)}
+.k{border-radius:0 0 10px 10px;background:#fff;border:2px solid var(--ink);display:flex;flex-direction:column;justify-content:flex-end;align-items:center;padding-bottom:8px;font-size:clamp(11px,2.2vw,15px);color:#2b2a28;transition:background .12s,transform .12s}
+.k.no{background:var(--off);color:var(--mute);border-color:var(--mute)}
+.k b{font-weight:600}.k i{font-style:normal;font-size:.85em;color:#77736b}
+.k.on{background:var(--red);color:#fff;transform:translateY(4px)}.k.on i{color:#fff}
+.blk{position:absolute;top:0;width:calc(10% * .55);height:58%;background:var(--mute);border:2px solid var(--ink);border-radius:0 0 6px 6px;transform:translateX(-50%);pointer-events:none}
+.notes{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-top:18px}
+.n{background:var(--card);border-radius:14px;padding:12px 14px}
+.n .t{color:var(--mute);font-size:14px}.n .v{font-size:clamp(20px,4vw,28px);font-weight:600}.n .v span{color:var(--red)}
+.hash{font-family:ui-monospace,Menlo,monospace;font-size:13px;color:var(--mute);overflow-wrap:anywhere;margin-top:14px}
+@media(max-width:600px){.notes{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style><div class="box">
+<label for="msg" class="hint">Your message</label>
+<textarea id="msg">hi</textarea>
+<div class="row"><button id="go" type="button">Beep</button><span class="hint">or press ⌘/Ctrl + Enter · turn your sound on</span></div>
+</div><div class="keys" id="keys" aria-hidden="true"></div>
+<p class="hint">Only 8 keys can play: a C pentatonic scale, so any four of them sound fine together.</p>
+<div class="notes" id="notes"></div>
+<p class="hash" id="hash"></p></section><script>
+{
+// Same as apps/web/src/sounds.ts: SCALE, 70 ms apart, 80 ms long, triangle waves, volume 0.05.
+const SCALE = [262, 294, 330, 392, 440, 523, 587, 659];
+const WHITES = [["C4",0],["D4",1],["E4",2],["F4",-1],["G4",3],["A4",4],["B4",-1],["C5",5],["D5",6],["E5",7]];
+const BLACK_AFTER = [0,1,3,4,5,7,8];
+const keys = document.getElementById("keys"), notesEl = document.getElementById("notes"), hashEl = document.getElementById("hash"), msg = document.getElementById("msg");
+keys.innerHTML = WHITES.map(([n, s]) => `<div class="k${s < 0 ? " no" : ""}" data-s="${s}"><i>${s < 0 ? "✕" : s}</i><b>${n}</b></div>`).join("")
+  + BLACK_AFTER.map(i => `<div class="blk" style="left:${(i + 1) * 10}%"></div>`).join("");
+const name = s => WHITES.find(w => w[1] === s)[0];
+let ctx = null, current = [];
+async function digest(text) {
+  return new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
+}
+async function update() {
+  const h = await digest(msg.value);
+  current = [0, 1, 2, 3].map(i => h[i] % SCALE.length);
+  notesEl.innerHTML = current.map((s, i) => `<div class="n"><div class="t">note ${i + 1} · byte ${h[i]}</div><div class="v">÷ 8 leaves ${s} → <span>${name(s)}</span></div></div>`).join("");
+  hashEl.textContent = "SHA-256: " + [...h].map(b => b.toString(16).padStart(2, "0")).join("");
+}
+function light(s, on) {
+  const k = keys.querySelector(`.k[data-s="${s}"]`);
+  if (k) k.classList.toggle("on", on);
+}
+async function play() {
+  await update();
+  try {
+    ctx ??= new AudioContext();
+    await ctx.resume();
+  } catch { return; }
+  const vol = 0.05, t0 = ctx.currentTime + 0.02;
+  current.forEach((s, i) => {
+    const at = i * 0.07, len = 0.08;
+    const osc = ctx.createOscillator(), gain = ctx.createGain();
+    osc.type = "triangle";
+    osc.frequency.value = SCALE[s];
+    gain.gain.setValueAtTime(0, t0 + at);
+    gain.gain.linearRampToValueAtTime(vol, t0 + at + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t0 + at + len);
+    osc.connect(gain).connect(ctx.destination);
+    osc.start(t0 + at);
+    osc.stop(t0 + at + len + 0.02);
+    // The keys light a little longer than the notes ring, so the eye can follow the tune.
+    setTimeout(() => light(s, true), (at + 0.02) * 1000);
+    setTimeout(() => light(s, false), (at + 0.02) * 1000 + 220);
+  });
+}
+document.getElementById("go").addEventListener("click", play);
+msg.addEventListener("input", update);
+msg.addEventListener("keydown", e => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); play(); } });
+update();
+}
+</script>
+<main style="padding-top:0">
+<p>The first message after half an hour of quiet plays four quick notes, and those notes come from a SHA-256 hash of the entire conversation. Every chat has its own little tune, and it changes with every message, the same way Blish's beep was every message ever sent, past and future.</p>
+<p>The notes sit on a pentatonic scale over about an octave and a half, so any hash comes out as a melody and never a clash.</p>
+<figure><img src="hash-to-tune.png" alt="How a hash becomes the beep: 8 allowed piano keys from C4 to E5, and the chat &quot;hi&quot; turning into E5, G4, G4, D5" width="1600" height="900" loading="lazy"></figure>
+<p>And they're triangle waves, so even the low notes come through a phone speaker.</p>
+<figure><img src="sine-vs-triangle.png" alt="Sine vs triangle: the triangle's quieter higher copies get through a phone speaker" width="1800" height="680" loading="lazy"></figure>
+
+<h2>That's it, really</h2>
+<p>Fair warning if you go try it: the app itself looks like pretty much every other chat app. Message box at the bottom, replies above, a sidebar. That's on purpose. All the interesting stuff happens in the beep, the little packet built fresh for every message, and you never have to look at it (unless you want to: the sidebar shows everything it remembers).</p>
+<p>Try the app at <a href="../">kealjones.com/beep</a> or read the code at <a href="https://github.com/KealJones/beep">github.com/KealJones/beep</a>.</p>
+</main>
+</body></html>
