@@ -382,7 +382,9 @@ async function askOne(q: Question, arm: CcArm, o: Options & { cumulative: boolea
   const fork = readSession(findSessionFile(r.sessionId, state.cwd));
   const calls: Answer["calls"] = [{ purpose: "reader", model: o.model, ...step.usage, cost: step.cost, reportedCost: step.reportedCost, latencyMs: Date.now() - started }];
   const extra = { sessionId: r.sessionId, accounting: step.accounting, compactions: Math.max(0, fork.compactions - ingested.compactions) };
-  const result = { ...base, ...extra, answer: r.text, calls, toolCalls: Math.max(0, fork.toolUses - ingested.toolUses) };
+  // The stream counts this question's calls itself; the session file is a fallback, and on 500K it wasn't found (0 calls
+  // logged while conversation 3's questions read twice their session, a search and an answer).
+  const result = { ...base, ...extra, answer: r.text, calls, toolCalls: Math.max(r.toolUses, fork.toolUses - ingested.toolUses) };
   if (!r.text) return { ...result, pass: false, judgeReply: "", error: "Empty answer: the reader returned no text." };
   if (!o.judgeClient || !o.judgeModel) return { ...result, pass: false, judgeReply: "(not judged)" };
   try {

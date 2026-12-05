@@ -31,6 +31,8 @@ export interface ClaudeResult {
   terminalReason?: string;
   /** compact_boundary events in a stream-json run (always 0 for --output-format json, which prints only the result). */
   compactions: number;
+  /** tool_use blocks the model wrote in a stream-json run (0 for --output-format json). */
+  toolUses: number;
 }
 
 /** Claude Code's ModelUsage (code.claude.com/docs/en/agent-sdk/typescript#modelusage). */
@@ -130,6 +132,7 @@ export function parseResult(stdout: string): ClaudeResult {
     apiErrorStatus: (r.api_error_status as number | null | undefined) ?? undefined,
     terminalReason: r.terminal_reason as string | undefined,
     compactions: events.filter((e) => e.type === "system" && e.subtype === "compact_boundary").length,
+    toolUses: events.reduce((n, e) => n + (e.type === "assistant" ? ((e.message as { content?: { type: string }[] } | undefined)?.content ?? []).filter((b) => b.type === "tool_use").length : 0), 0),
   };
 }
 
