@@ -1,9 +1,9 @@
 // Sequence questions ("what order did I bring these up in", "which came first"). The packet's retrieved units are the few
 // most relevant slices, which is the wrong shape for a question about a whole sequence: it needs every event, in chat
-// order. So when a message reads like one, the packet adds a section: the user turns that match it, one short line each,
-// oldest first with their turn IDs, plus the first and last IDs so the model can read the whole stretch with
-// search_history. It's a piece of the packet, not a mode: the rest of the packet is built as before, since one message
-// can ask several things.
+// order. So when a message reads like one, the packet adds a section: the first and last user turns that match it, one
+// short line each with their turn IDs, and a line saying to read everything between them with search_history (without
+// the tool, every match, oldest first). It's a piece of the packet, not a mode: the rest of the packet is built as
+// before, since one message can ask several things.
 //
 // Detection is by meaning, not grammar: the message (and each of its sentences) is compared with the centroid of a few
 // example ordering questions and the centroid of a few other questions about past chats, using the profile's static
@@ -43,10 +43,15 @@ export const OTHER_EXAMPLES = [
 ];
 
 /** The section's heading, word for word. */
-export const SEQUENCE = "This message asks about an order of events. The user turns that match it, in chat order (oldest first), each with its turn ID (it may not be every one):";
-/** The line under the section naming the turn IDs that bracket every match, and, with the tool, how to read between them. */
+export const SEQUENCE = "This message asks about an order of events. User turns that match it, oldest first, with their turn IDs:";
+/**
+ * The line under the section. With the tool, only the first and last matches are listed, so it says to read between
+ * them; without it, every match is listed.
+ */
 export const SEQUENCE_SPAN = (first: string, last: string, canSearch = true) =>
-  `Every match above lies between [${first}] and [${last}]${canSearch ? `; search_history from [${first}] to [${last}] reads that whole stretch word for word, in order.` : "."}`;
+  canSearch
+    ? `These are only the first and last matches, not the whole list. Before answering, read everything between them with search_history from [${first}] to [${last}].`
+    : `Every match above lies between [${first}] and [${last}]; it may not be every event.`;
 
 const centroid = (embed: Embed, texts: readonly string[]): Float32Array => {
   const vs = texts.map((t) => embed(t));
@@ -91,7 +96,8 @@ export interface SequenceEntry {
 
 /**
  * The section's lines for a message already judged a sequence question: every user turn the tally search finds for it
- * (one piece per turn, however weak: an event often shares one word with the question), then the closest by meaning, kept in that order while they fit, then shown in chat order. Empty
+ * (one piece per turn, however weak: an event often shares one word with the question), then the closest by meaning,
+ * kept in that order while they fit, then shown in chat order. With the tool, only the first and last of those. Empty
  * when nothing matches.
  */
 export function sequenceLines(
@@ -144,6 +150,9 @@ export function sequenceLines(
   }
   if (!kept.length) return { lines: [], entries: [] };
   kept.sort((a, b) => place.get(a.sessionId)! - place.get(b.sessionId)! || a.turn - b.turn);
+  // With the tool, a partial list read as the whole answer (BEAM-500K conv 7: no searches with it, 1.5 without), so
+  // only the two ends go in and the reader reads the stretch between them.
+  if (canSearch && kept.length > 2) kept.splice(1, kept.length - 2);
   const entries = kept.map((p) => ({ sessionId: p.sessionId, turn: p.turn, id: keyOf(p.sessionId, p.turn) }));
   return { lines: [...kept.map(line), SEQUENCE_SPAN(entries[0]!.id, entries.at(-1)!.id, canSearch)], entries };
 }

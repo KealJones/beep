@@ -74,7 +74,7 @@ test("the meaning detector reads ordering questions as ordering and other questi
   }
 });
 
-test("an ordering question gets the planted events in chat order, bracketed by the first and last", { skip }, () => {
+test("an ordering question gets the first and last planted events and the stretch between them to read", { skip }, () => {
   const e = embed();
   for (const s of stories) {
     const history = chat(s, 0);
@@ -82,12 +82,28 @@ test("an ordering question gets the planted events in chat order, bracketed by t
     for (const message of s.ordering) {
       const p = buildPacket({ history, message, profile, embed: e, now: new Date("2026/12/01") });
       assert.ok(p.text.includes(SEQUENCE), `no sequence section for: ${message}`);
-      const listed = p.sequence.map((x) => x.id);
-      // The first and last planted events are listed, and the span line names exactly them, so reading from one to the
-      // other covers every event, including one worded too unlike the question to be listed itself.
-      assert.ok(listed.includes(ids[0]!) && listed.includes(ids.at(-1)!), `first or last event missing for: ${message}`);
+      // Only the two ends are listed, and the span line names exactly them, so reading from one to the other covers
+      // every event, including one worded too unlike the question to be found itself.
+      assert.deepEqual(p.sequence.map((x) => x.id), [ids[0], ids.at(-1)], `wrong ends for: ${message}`);
       const section = p.text.slice(p.text.indexOf(SEQUENCE));
+      assert.ok(section.indexOf(`[${ids[0]}]`) < section.indexOf(`[${ids.at(-1)}]`), `ends out of order for: ${message}`);
       assert.ok(section.includes(SEQUENCE_SPAN(ids[0]!, ids.at(-1)!)), `wrong span for: ${message}`);
+    }
+  }
+});
+
+test("without the search tool, an ordering question gets the planted events listed in chat order", { skip }, () => {
+  const e = embed();
+  const noTools = { ...profile, maxToolRounds: 0 };
+  for (const s of stories) {
+    const history = chat(s, 0);
+    const ids = history.flatMap((h, i) => (h.id.startsWith("event-") ? [passageKey(h.id, 0, history[i]!.turns[0])] : []));
+    for (const message of s.ordering) {
+      const p = buildPacket({ history, message, profile: noTools, embed: e, now: new Date("2026/12/01") });
+      assert.ok(p.text.includes(SEQUENCE), `no sequence section for: ${message}`);
+      const listed = p.sequence.map((x) => x.id);
+      const section = p.text.slice(p.text.indexOf(SEQUENCE));
+      assert.ok(section.includes(SEQUENCE_SPAN(ids[0]!, ids.at(-1)!, false)), `wrong span for: ${message}`);
       // The planted events that are listed come in the order they happened, in the entries and in the text.
       const at = ids.map((id) => listed.indexOf(id)).filter((i) => i >= 0);
       assert.deepEqual([...at].sort((a, b) => a - b), at, `events out of order for: ${message}`);
