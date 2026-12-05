@@ -23,19 +23,21 @@ Paired bootstrap, Luna scores (10,000 resamples, 95% interval; `evals/scripts/be
 | search only | +20.5 | +13.2 to +28.1 | 40 / 8 |
 | packet, tools off | +0.3 | −2.0 to +2.4 | 9 / 9 |
 
+McNemar's exact test on fully correct answers (preregistered): vs `cc-search` 11/5, p = 0.21; vs auto-memory 12/9, p = 0.66; vs auto-compact 20/4, p = 0.0015.
+
 **H1 holds** under both judges (Sonnet: +2.0, −4.1 to +8.5). One Beep answer (conversation 3, abstention 1) was lost to an outage and is left out, so Beep's pairs are 99.
 
 ## Cost per correct answer
 
-From the run's token counts at list prices, Sonnet-scored (Luna scores every arm higher, which lowers every arm's cost by a similar share):
+From the run's token counts at list prices, Luna-scored:
 
 | Pricing | Beep packet | `cc-search` | auto-memory | auto-compact |
 | --- | --- | --- | --- | --- |
-| As run | $0.18 | $0.71 | $0.72 | $1.32 |
-| Every input token a cache miss | $0.14 | $3.69 | $3.58 | $2.89 |
-| Every input token a cache hit | $0.05 | $0.24 | $0.24 | $0.21 |
+| As run | $0.16 | $0.63 | $0.65 | $1.15 |
+| Every input token a cache miss | $0.13 | $3.26 | $3.23 | $2.52 |
+| Every input token a cache hit | $0.05 | $0.21 | $0.22 | $0.19 |
 
-**H2 holds against every Claude Code arm** under both pricings, with every ratio's interval excluding 1. Beep's figure counts its look-back pass (Haiku) once per question rather than once per conversation, so it's overstated. Full context ran only on conversation 7, cut to the newest history that fits: 66.8% (Luna) against the packet's 89.7% there.
+**H2 holds against every Claude Code arm** under both pricings, with every ratio's interval excluding 1. Beep's look-back pass (Haiku), like Claude Code's ingest, is spread over each conversation's 20 questions. Full context ran only on conversation 7, cut to the newest history that fits: 66.8% (Luna) against the packet's 89.7% there.
 
 ## Tool calls and time
 
