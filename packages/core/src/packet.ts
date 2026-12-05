@@ -18,6 +18,7 @@ import { cosine, type Embed } from "./embed.ts";
 import { GIST_CUE, RULE_CUE } from "./lookback.ts";
 import { timeDigest, timeWindow } from "./when.ts";
 import { loopLines, maskTurns, rebuildLedger, turnLoops, updateLedger, type Ledger, type LoopsDue, type LoopState } from "./loops.ts";
+import { SEQUENCE, sequenceLines, sequenceScore, type SequenceEntry } from "./sequence.ts";
 
 export interface BuildPacketInput {
   history: Session[];
@@ -94,6 +95,8 @@ export interface Packet {
   rules: string[];
   /** Open loops this packet brings back or recaps, and archived turns it keeps out (loops.ts). */
   loops: LoopsDue;
+  /** The turns the sequence section lists, in chat order (sequence.ts, profile.sequence). Empty when it isn't one. */
+  sequence: SequenceEntry[];
 }
 
 /** Mentions the search tool only when the model has one, so no arm is told about a tool it can't use. */
@@ -243,6 +246,13 @@ export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(i
   // the code lines, so a full packet can't squeeze it out. Over the cap, evenly spaced lines stay.
   const timeline = gateOpen && profile.timeline ? timelineLines(history, notes, Math.min(profile.timeline, budget - estimateTokens(`\n\n${TIMELINE}\n`))) : [];
   if (timeline.length) budget -= estimateTokens(["", "", TIMELINE, ...timeline].join("\n"));
+  // A message about an order of events gets the matching user turns listed oldest first, with the turn IDs that bracket
+  // them (sequence.ts). Taken before the retrieved pieces too; the rest of the packet is built as usual.
+  const sequence =
+    gateOpen && embed && profile.sequence && sequenceScore(message, embed) >= profile.sequence.floor
+      ? sequenceLines(history, resolution.query, { ...profile.sequence, tokens: Math.min(profile.sequence.tokens, budget) }, (id, i) => passageKey(id, i, history.find((s) => s.id === id)?.turns[i]), current?.id, recentStart, embed, profile.stemmer, canSearch)
+      : { lines: [], entries: [] };
+  if (sequence.lines.length) budget -= estimateTokens(["", "", SEQUENCE, ...sequence.lines].join("\n"));
 
   if (gateOpen) {
     const seen = new Set<string>();
@@ -399,12 +409,12 @@ export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(i
   chosen.sort((a, b) => order(history, a.segment).localeCompare(order(history, b.segment)));
   pointed.sort((a, b) => order(history, a.segment).localeCompare(order(history, b.segment)));
   const body = chosen.map((c) => renderSegment(c.segment, registers, c.confidence, c.hit.matched, history));
-  const headLines = [...head, ...codeLines, ...(noteLines.length ? ["", NOTES, ...noteLines] : []), ...(about.length ? ["", ABOUT, ...about.map(aboutLine)] : []), ...(timeline.length ? ["", TIMELINE, ...timeline] : []), ...digest];
+  const headLines = [...head, ...codeLines, ...(noteLines.length ? ["", NOTES, ...noteLines] : []), ...(about.length ? ["", ABOUT, ...about.map(aboutLine)] : []), ...(timeline.length ? ["", TIMELINE, ...timeline] : []), ...(sequence.lines.length ? ["", SEQUENCE, ...sequence.lines] : []), ...digest];
   const text = [
     ...headLines,
     ...(body.length ? ["", RETRIEVED, ...body] : []),
     ...(pointed.length ? ["", POINTERS, ...pointed.map((p) => p.line)] : []),
-    ...(gateOpen && profile.notFound && hasOlder && !body.length && !pointed.length && !noteLines.length && !codeLines.length && !about.length && !timeline.length && !digest.length ? notFoundLine(message) : []),
+    ...(gateOpen && profile.notFound && hasOlder && !body.length && !pointed.length && !noteLines.length && !codeLines.length && !about.length && !timeline.length && !sequence.lines.length && !digest.length ? notFoundLine(message) : []),
   ].join("\n");
   const shown = ({ segment, hit, confidence }: Pick<(typeof chosen)[number], "segment" | "hit" | "confidence">): PacketSegment => ({
     sessionId: segment.sessionId,
@@ -429,6 +439,7 @@ export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(i
     code: symbols?.items ?? [],
     rules: profile.standingRules !== false ? registers.rules.map((r) => r.text) : [],
     loops: due,
+    sequence: sequence.entries,
   };
 }
 

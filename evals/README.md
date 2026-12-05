@@ -26,6 +26,7 @@ Three packet variants run only when `--arms` names them. Each changes one thing,
 | `packet-notrust` | No "best guess" trust note (`trustNote: false`). The claude profile has it off since 2026-11-27, matching the web chat, so on claude this is the same as `packet` |
 | `packet-norules` | No standing-rules register in the packet (`standingRules: false`); the `read_registers` tool still lists them. On the dev slice, 21 of 50 packets carry one on both profiles |
 | `packet-noabout` | No about-you lines in the packet (`about` off, `packages/core/src/about.ts`); everything else as `packet`. |
+| `packet-nosequence` | No sequence section (`sequence` off, `packages/core/src/sequence.ts`); everything else as `packet`. |
 | `packet-notools` | No tool calls at all (`maxToolRounds: 0`): the reader answers from what it was handed. With no search to open them, the packet also changes a little: its history notice says there's no search, and medium-confidence units come in whole instead of as pointer lines. |
 
 ### Where the evals still differ from the app

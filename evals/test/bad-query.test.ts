@@ -97,6 +97,9 @@ test("a run records the reader's own queries, and the summary says whether one o
   const base = { arms: ["packet" as const], reader: "claude-haiku-5-5", judgeModel: "claude-opus-5-5", profile, concurrency: 1 };
   const good = await runEval(qs, { ...base, model: new Searcher("play attended community theater") });
   assert.deepEqual(good[0]!.queries, Array(profile.maxToolRounds).fill("play attended community theater"));
+  // The transcript keeps each call's input and what came back.
+  assert.deepEqual(good[0]!.tools!.map((t) => t.input), good[0]!.queries!.map((query) => ({ query })));
+  assert.ok(good[0]!.tools!.every((t) => t.name === "search_history" && t.output.length > 0));
   assert.match(badQueryTable(good, qs, profile), /\| vague \| 1 \| 100% \| 100% \| 100% \| 100% \|/);
   const bad = await runEval(qs, { ...base, model: new Searcher("show name") });
   assert.match(badQueryTable(bad, qs, profile), /\| vague \| 1 \| 100% \| 100% \| 0% \| 100% \|/);

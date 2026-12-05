@@ -9,11 +9,11 @@ import type { Question } from "./longmemeval.ts";
 import { BilledError, costOf, type ModelClient, type ModelRequest, type ModelResponse } from "./model.ts";
 import { emptyDisk, READER_TOOLS, runReaderTool } from "./tools.ts";
 
-export type ArmName = "full" | "compaction" | "compaction-search" | "packet" | "packet-tools" | "packet-notrust" | "packet-norules" | "packet-noabout" | "packet-notools" | "bare";
+export type ArmName = "full" | "compaction" | "compaction-search" | "packet" | "packet-tools" | "packet-notrust" | "packet-norules" | "packet-noabout" | "packet-nosequence" | "packet-notools" | "bare";
 /** The five main arms, run when --arms isn't given. */
 export const DEFAULT_ARMS: ArmName[] = ["full", "compaction", "compaction-search", "packet", "bare"];
 /** Every arm: the main five plus packet variants that each change one thing. The variants are ablations, not what the app runs. */
-export const ARMS: ArmName[] = [...DEFAULT_ARMS, "packet-tools", "packet-notrust", "packet-norules", "packet-noabout", "packet-notools"];
+export const ARMS: ArmName[] = [...DEFAULT_ARMS, "packet-tools", "packet-notrust", "packet-norules", "packet-noabout", "packet-nosequence", "packet-notools"];
 
 /** Output cap for the summarizer and the judge, generous since a cut-off there is a measurement error. The reader gets the app's cap (core's replyTokens). */
 export const MAX_OUTPUT = 16_000;
@@ -67,6 +67,8 @@ export interface ArmResult {
   chains?: number;
   /** The reader's own search queries, in order (not the packet's prefetched one). */
   queries?: string[];
+  /** Every tool call the reader made, in order, with its input and what came back. */
+  tools?: { name: string; input: Record<string, unknown>; output: string }[];
 }
 
 /**
@@ -128,6 +130,8 @@ export function firstMessages(
       return firstMessages("packet", q, { ...profile, standingRules: false }, fullTokens, notes);
     case "packet-noabout":
       return firstMessages("packet", q, { ...profile, about: undefined }, fullTokens, notes);
+    case "packet-nosequence":
+      return firstMessages("packet", q, { ...profile, sequence: undefined }, fullTokens, notes);
     // The packet alone, no tool calls at all: the reader answers from what it was handed.
     case "packet-notools":
       return firstMessages("packet", q, { ...profile, maxToolRounds: 0 }, fullTokens, notes);
@@ -237,6 +241,7 @@ async function readerLoop(cfg: ArmConfig, calls: Call[], messages: Anthropic.Mes
   // The question's own shell disk, made on its first bash call.
   let disk: ReturnType<typeof emptyDisk> | undefined;
   const queries: string[] = [];
+  const used: NonNullable<ArmResult["tools"]> = [];
   const provider = cfg.provider;
   // On a provider without Anthropic's server tools (the local LFM3 reader), the web chat offers no web tools and says
   // so (#27); the reader does the same.
@@ -275,14 +280,16 @@ async function readerLoop(cfg: ArmConfig, calls: Call[], messages: Anthropic.Mes
       });
       return { content: res.content as ReplyBlock[], stop_reason: res.toolCalls.length ? "tool_use" : "end_turn" };
     },
-    runTool: (c) => {
+    runTool: async (c) => {
       // The reader's own search queries (#30), not the packet's prefetched one.
       if (c.name === "search_history") queries.push(String(c.input.query ?? ""));
-      return runReaderTool(c.name, c.input, { lookups: found, disk: () => (disk ??= emptyDisk()), profile: cfg.profile });
+      const r = await runReaderTool(c.name, c.input, { lookups: found, disk: () => (disk ??= emptyDisk()), profile: cfg.profile });
+      used.push({ name: c.name, input: c.input, output: r.output });
+      return r;
     },
   });
   // The hidden topics line (when the profile names topics) comes off the answer before it's judged, with the app's own splitTopics.
-  return { answer: splitTopics(out.answer).reply.trim(), calls, contextTokens, toolCalls: out.toolCalls, chains: out.chains, queries };
+  return { answer: splitTopics(out.answer).reply.trim(), calls, contextTokens, toolCalls: out.toolCalls, chains: out.chains, queries, tools: used };
 }
 
 async function call(cfg: ArmConfig, calls: Call[], req: ModelRequest) {

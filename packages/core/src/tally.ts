@@ -60,6 +60,8 @@ export function tallySearch(
   units: readonly { hit: Hit<Segment>; score: number; features: number[] }[] = [],
   unitWeights?: readonly number[],
   stemmer: Stemmer = "suffix",
+  /** A piece scoring under this share of the best one is dropped. */
+  minShare = MIN_SHARE,
 ) {
   const index = new Bm25<{ session: Session; turn: number; at: number; all: string[] }>();
   for (const session of history) {
@@ -92,7 +94,7 @@ export function tallySearch(
     }
   });
   const segTop = Math.max(0, ...units.map((u) => u.score));
-  const pieces = hits.filter((h) => h.score / top >= MIN_SHARE);
+  const pieces = hits.filter((h) => h.score / top >= minShare);
   const turns = new Set(pieces.map((h) => `${h.item.session.id}#${h.item.turn}`)).size;
   const seen = new Set<string>();
   const out: { hit: Hit<Segment>; confidence: number; features: number[] }[] = [];

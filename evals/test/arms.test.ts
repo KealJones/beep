@@ -82,7 +82,7 @@ test("packet: the packet's search sits in the <packet> block ahead of the questi
 
 test("packet-tools: the packet's search is a real search_history call after the question, and running it again gives the same text", () => {
   const tools = { ...profile, packetAs: "tools" as const };
-  const packet = buildPacket({ history: question.sessions, message: question.question, profile: tools });
+  const packet = buildPacket({ history: question.sessions, message: question.question, profile: tools, embed: embedderFor(profile) });
   const { messages, contextTokens, lookups } = firstMessages("packet-tools", question, profile);
   assertValidRequest(messages);
   assert.deepEqual(messages.map((m) => m.role), ["user", "user", "assistant", "user"]);
@@ -308,7 +308,7 @@ test("the eval packet arm sends the app's welcome back after a long gap, timed f
 });
 
 test("packet-noabout and packet-notools are labeled ablations of packet", () => {
-  assert.ok(ARMS.includes("packet-noabout") && ARMS.includes("packet-notools"));
+  assert.ok(ARMS.includes("packet-noabout") && ARMS.includes("packet-nosequence") && ARMS.includes("packet-notools"));
   assert.ok(!DEFAULT_ARMS.includes("packet-noabout") && !DEFAULT_ARMS.includes("packet-notools"));
 });
 
