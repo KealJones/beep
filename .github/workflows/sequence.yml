@@ -10,6 +10,10 @@ on:
       - evals/beam/sequence.ts
       - .github/workflows/sequence.yml
   workflow_dispatch:
+    inputs:
+      show:
+        description: "Instead of the check: lay out these BEAM-500K questions (ids, comma-separated) with evals/beam/show.ts"
+        required: false
 
 permissions:
   contents: read
@@ -40,7 +44,16 @@ jobs:
           python3 evals/scripts/prep-beam.py 100K
           python3 evals/scripts/prep-beam.py 500K
           evals/scripts/fetch-embedders.sh
+      - name: Show questions
+        if: inputs.show
+        env:
+          SHOW: ${{ inputs.show }}
+        run: |
+          for id in ${SHOW//,/ }; do
+            node --experimental-strip-types --no-warnings evals/beam/show.ts --split 500K --question "$id" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
       - name: Sequence section on BEAM
+        if: ${{ !inputs.show }}
         run: |
           for split in 100K 500K; do
             node --experimental-strip-types --no-warnings evals/beam/sequence.ts --split "$split" | tee -a "$GITHUB_STEP_SUMMARY"

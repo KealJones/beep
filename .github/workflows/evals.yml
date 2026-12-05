@@ -148,7 +148,7 @@ jobs:
           cat evals/runs/actions/summary.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null \
             || echo "No summary, so the run stopped before answering. See the Run step's log." >> "$GITHUB_STEP_SUMMARY"
           # Each answer in the log too, since artifacts can be hard to reach.
-          jq -r '"\(.questionId) \(.arm) score \(.score // .pass) searches \(.toolCalls) \(.queries // [] | tostring)\n  \(.answer | gsub("\\s+"; " ") | .[0:1200])\n  judge: \(.judgeReply | gsub("\\s+"; " ") | .[0:600])"' evals/runs/actions/answers.jsonl 2>/dev/null || true
+          jq -r '"\(.questionId) \(.arm) score \(.score // .pass) searches \(.toolCalls) \(.queries // [] | tostring)\n  \(.answer | gsub("\\s+"; " ") | .[0:1200])\n  judge: \(.judgeReply | gsub("\\s+"; " ") | .[0:600])\(.tools // [] | map("\n  tool \(.name) \(.input | tostring)\n    -> \(.output | gsub("\\s+"; " ") | .[0:3000])") | join(""))"' evals/runs/actions/answers.jsonl 2>/dev/null || true
       - name: Upload results
         if: always()
         uses: actions/upload-artifact@v4
