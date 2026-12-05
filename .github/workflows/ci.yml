@@ -17,6 +17,13 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      # The sequence test runs the real meaning model (packages/core/test/sequence.test.ts).
+      - name: Cache embedders
+        uses: actions/cache@v4
+        with:
+          path: evals/data/models
+          key: embedders-${{ hashFiles('evals/scripts/embedders.sha256') }}
+      - run: evals/scripts/fetch-embedders.sh
       - run: npm run typecheck
       - run: npm test
       - run: npm run build -w @beep/web

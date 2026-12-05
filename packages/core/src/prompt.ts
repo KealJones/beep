@@ -57,8 +57,8 @@ export const packetEmpty = (text: string) => !text.includes("\n");
 export const SEARCH_TOOL = {
   name: "search_history",
   description:
-    "Search all past chats with the user. Returns the best-matching passages with their dates; every turn shows its ID in brackets. " +
-    "To read the chat word for word instead, give a turn ID: `around` it (with `before` and `after`, how many turns each side, 3 by default), or `from` one ID `to` another. `from` and `to` also take a date and time like 2026/12/01 14:30 (a date alone covers the whole day); an empty `from` means the earliest turn, an empty or missing `to` the latest. " +
+    "Search all past chats with the user. Returns the best-matching passages with their dates, ranked by match, not in chat order; every turn shows its ID in brackets. " +
+    "To read the chat word for word instead, give a turn ID: `around` it (with `before` and `after`, how many turns each side, 3 by default), or `from` one ID `to` another, which is how to see what came in what order. `from` and `to` also take a date and time like 2026/12/01 14:30 (a date alone covers the whole day); an empty `from` means the earliest turn, an empty or missing `to` the latest. " +
     "You get one search's worth. For more, run it in bash, where it has no limit into a file: `search_history --from \"\" > /tmp/all.md`, then grep it.",
   input_schema: {
     type: "object" as const,

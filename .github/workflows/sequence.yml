@@ -1,0 +1,48 @@
+# Free check of the sequence section (packages/core/src/sequence.ts) on BEAM's 100K and 500K questions:
+# evals/beam/sequence.ts, results on the run's summary page. No API calls. Report only: it never fails on the numbers.
+name: Sequence
+
+on:
+  pull_request:
+    paths:
+      - packages/core/src/sequence.ts
+      - packages/core/src/profiles.ts
+      - evals/beam/sequence.ts
+      - .github/workflows/sequence.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sequence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Cache BEAM
+        uses: actions/cache@v4
+        with:
+          path: evals/data/beam
+          key: beam-100K-500K-${{ hashFiles('evals/scripts/prep-beam.py') }}
+      - name: Cache embedders
+        uses: actions/cache@v4
+        with:
+          path: evals/data/models
+          key: embedders-${{ hashFiles('evals/scripts/embedders.sha256') }}
+      - name: Fetch data
+        run: |
+          python3 evals/scripts/prep-beam.py 100K
+          python3 evals/scripts/prep-beam.py 500K
+          evals/scripts/fetch-embedders.sh
+      - name: Sequence section on BEAM
+        run: |
+          for split in 100K 500K; do
+            node --experimental-strip-types --no-warnings evals/beam/sequence.ts --split "$split" >> "$GITHUB_STEP_SUMMARY"
+            echo >> "$GITHUB_STEP_SUMMARY"
+          done

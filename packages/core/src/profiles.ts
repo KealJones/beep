@@ -1,6 +1,7 @@
 // Per-model settings. Defaults are starting points; the evals sweep them per model.
 
 import type { KeyDenoise } from "./segments.ts";
+import type { SequenceOptions } from "./sequence.ts";
 import type { Stemmer } from "./text.ts";
 
 export type PointerPick = "rank" | "gate" | "cosine" | "mix";
@@ -86,6 +87,11 @@ export interface Profile {
   about?: { tokens: number; minP: number; minCover?: number; expand?: { floor: number; k: number } };
   /** Tokens for the timeline of the look-back's gists (one line per stretch of past chat), behind the same gate as the rest. Absent: off. */
   timeline?: number;
+  /**
+   * Sequence questions (sequence.ts): when the message reads like one by meaning (sequenceScore at `floor` or above), a
+   * section listing the user turns that match it in chat order, with the first and last turn IDs. Needs `embed`. Absent: off.
+   */
+  sequence?: SequenceOptions;
   /** How many of the model's own latest answers in this chat go in the registers. */
   recentAnswers: number;
   /** Whether a per-turn gate can skip retrieval for messages that need none, like "thanks". */
@@ -185,6 +191,10 @@ export const PROFILES = {
     // percentile), so it's the top k over a low floor.
     noteRecall: { k: 20, floor: 0.25 },
     timeline: 1600,
+    // On LongMemEval-S's 500 questions it fires on 8, all about order: 6 of the 7 "what is the order of ..." (0.17 to
+    // 0.25; the miss lists its events word for word), one "which three events happened in order" and one "which happened
+    // first, A or B?". Nothing else scores over 0.1. The recall floor is embedRecall's.
+    sequence: { floor: 0.11, tokens: 1200, words: 40, recall: { k: 10, floor: 0.4 } },
     // evals/loop/about.ts on dev: about-you lines reached 38 of 47 questions' evidence (37 without), temporal 11 of 13
     // (10 without), for about 260 tokens.
     about: { tokens: 600, minP: 0.5, minCover: 0.08, expand: { floor: 0.6, k: 5 } },

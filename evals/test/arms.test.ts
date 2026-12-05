@@ -82,7 +82,7 @@ test("packet: the packet's search sits in the <packet> block ahead of the questi
 
 test("packet-tools: the packet's search is a real search_history call after the question, and running it again gives the same text", () => {
   const tools = { ...profile, packetAs: "tools" as const };
-  const packet = buildPacket({ history: question.sessions, message: question.question, profile: tools });
+  const packet = buildPacket({ history: question.sessions, message: question.question, profile: tools, embed: embedderFor(profile) });
   const { messages, contextTokens, lookups } = firstMessages("packet-tools", question, profile);
   assertValidRequest(messages);
   assert.deepEqual(messages.map((m) => m.role), ["user", "user", "assistant", "user"]);
