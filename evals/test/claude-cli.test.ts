@@ -209,6 +209,30 @@ test("the full arm's transcript goes in once as a saved session turn; each quest
   assert.ok(!more[2]!.args.includes("--resume") && more[2]!.args.includes("--no-session-persistence"));
 });
 
+test("a long full-arm transcript goes in over several turns of one saved session, the last asking for the question", async () => {
+  const { transcriptTurns, TURN_CHARS, MORE_ASK, TRANSCRIPT_ASK } = await import("../src/claude-cli.ts");
+  assert.deepEqual(transcriptTurns("a\n\nbb\n\nccc", 6), ["a\n\nbb", "ccc"]);
+  assert.deepEqual(transcriptTurns("x".repeat(10), 4), ["x".repeat(10)], "a paragraph longer than a turn stays whole");
+  const log = useFake();
+  const chat = (i: number) => `[2024/0${i}/01] user: ${"word ".repeat(TURN_CHARS / 10)}`;
+  const prefix = ["Past chats:", chat(1), chat(2), chat(3)].join("\n\n");
+  const turns = transcriptTurns(prefix);
+  assert.ok(turns.length >= 2 && turns.every((t) => t.length <= TURN_CHARS));
+  const model = new ClaudeCliModel();
+  await model.complete(req({ messages: [{ role: "user", content: `${prefix}\n\nWhen did I start?` }], cachePrefix: prefix }));
+  const calls = log();
+  assert.equal(calls.length, turns.length + 1);
+  const id = calls[0]!.args[calls[0]!.args.indexOf("--session-id") + 1];
+  for (const [i, c] of calls.slice(0, -1).entries()) {
+    assert.ok(!c.args.includes("--no-session-persistence") && !c.args.includes("--fork-session"), "ingest turns are saved, not forked");
+    if (i) assert.equal(c.args[c.args.indexOf("--resume") + 1], id);
+    assert.ok(c.stdin.endsWith(i === turns.length - 1 ? TRANSCRIPT_ASK : MORE_ASK));
+  }
+  const q = calls.at(-1)!;
+  assert.ok(q.args.includes("--fork-session") && q.args[q.args.indexOf("--resume") + 1] === id);
+  assert.ok(q.stdin.endsWith("When did I start?"));
+});
+
 test("a stream-json run counts the tool calls the model made (a search, then the answer)", async () => {
   const { parseResult } = await import("../src/claude-cli.ts");
   const lines = [
