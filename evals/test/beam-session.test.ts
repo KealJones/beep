@@ -137,16 +137,16 @@ test("a session file's compactions and tool calls are counted", () => {
   assert.deepEqual(readSession(undefined), { compactions: 0, toolUses: 0, lines: 0 });
 });
 
-test("the search server speaks MCP and runs Beep's search_history over the conversation", () => {
+test("the search server speaks MCP and runs Beep's search_history over the conversation", async () => {
   const handle = searchServer(data(), "7");
-  assert.equal((handle({ id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } }) as { result: { serverInfo: { name: string } } }).result.serverInfo.name, "beep");
-  assert.equal(handle({ method: "notifications/initialized" }), undefined);
-  const list = handle({ id: 2, method: "tools/list" }) as { result: { tools: { name: string; inputSchema: unknown }[] } };
+  assert.equal((await handle({ id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } }) as { result: { serverInfo: { name: string } } }).result.serverInfo.name, "beep");
+  assert.equal(await handle({ method: "notifications/initialized" }), undefined);
+  const list = await handle({ id: 2, method: "tools/list" }) as { result: { tools: { name: string; inputSchema: unknown }[] } };
   assert.deepEqual(list.result.tools.map((t) => t.name), ["search_history"]);
-  const found = handle({ id: 3, method: "tools/call", params: { name: "search_history", arguments: { query: "dashboard API response time" } } }) as { result: { content: { text: string }[]; isError: boolean } };
+  const found = await handle({ id: 3, method: "tools/call", params: { name: "search_history", arguments: { query: "dashboard API response time" } } }) as { result: { content: { text: string }[]; isError: boolean } };
   assert.equal(found.result.isError, false);
   assert.match(found.result.content[0]!.text, /250ms/);
-  assert.equal((handle({ id: 4, method: "nope" }) as { error: { code: number } }).error.code, -32601);
+  assert.equal((await handle({ id: 4, method: "nope" }) as { error: { code: number } }).error.code, -32601);
 });
 
 test("cc-automemory keeps Claude Code's own prompt and adds ours; the other arms replace it", async () => {

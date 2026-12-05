@@ -19,7 +19,7 @@ import readline from "node:readline/promises";
 import { parseArgs } from "node:util";
 import * as git from "isomorphic-git";
 import http from "isomorphic-git/http/node";
-import { compareCost, costOf, EMBED_FILES, estimateTokens, gistOf, isTurnId, MINUTE, type CostTurn, mergeTurns, migrateDays, orderLog, rebuildLedger, updateLedger, type Embed, type LogTurn, type Provider, type Session } from "@beep/core";
+import { compareCost, costOf, EMBED_FILES, LOOKUP_TOOLS, estimateTokens, gistOf, isTurnId, MINUTE, type CostTurn, mergeTurns, migrateDays, orderLog, rebuildLedger, updateLedger, type Embed, type LogTurn, type Provider, type Session } from "@beep/core";
 import { MODELS, packetRecord, PROFILE, sendTurn, type AgentTurn, type Ask, type Step, type TurnResult } from "@beep/web/chat";
 import { DEFAULT_PERMISSIONS, PRESETS, remember, type Permissions, type Preset, type Spend } from "@beep/web/permissions";
 import { changedFiles, packetLabel, type Packets } from "@beep/web/github";
@@ -193,6 +193,7 @@ export async function chat(argv: string[], io: ChatIO = {}): Promise<number> {
 
     /** An ask, answered at the prompt; refused when there's no one to ask. */
     const approve = async (ask: Ask): Promise<boolean> => {
+      if (midLine) out.write("\n"), (midLine = false); // Asked mid-reply on Claude Code.
       say(`  ${ask.label}`, "bold");
       if (ask.detail) say(indent(ask.detail));
       if (!interactive) return say("  Not allowed: nothing here can answer an ask (run in a terminal, or use --ask auto).", "dim"), false;
@@ -252,10 +253,11 @@ export async function chat(argv: string[], io: ChatIO = {}): Promise<number> {
         const embed = await embedder();
         const agent = args.code
           ? {
-              tools: [],
+              // Beep's lookups, served to Claude Code over MCP, so the system prompt names them the way the web chat's does.
+              tools: LOOKUP_TOOLS,
               run: (t: AgentTurn) =>
                 runCode(t, {
-                  bin: args.claude || undefined, cwd, plan, write, approve: codeAsk,
+                  bin: args.claude || undefined, cwd, plan, write, approve: codeAsk, tools: LOOKUP_TOOLS,
                   extra: [...(args.model ? ["--model", args.model] : []), ...args.extra],
                   onModel: (m) => (codeModel = m),
                   onStep: (s) => (s.running ? line(`  · ${stepLine(s)}`, "dim") : line(`    ${gistOf(s.output ?? "", { isError: s.isError })}`, "dim")),

@@ -43,6 +43,24 @@ async function streaming() {
       out({ type: "assistant", parent_tool_use_id: null, message: { id: "m2", content: [{ type: "tool_use", id: "tu2", name: "TodoWrite", input: { todos: [{ content: "say hi", status: "completed" }, { content: "say bye", status: "pending" }] } }], usage: usage(50, 9100) } });
       out({ type: "user", parent_tool_use_id: null, message: { content: [{ type: "tool_result", tool_use_id: "tu2", content: "Todos have been modified successfully." }] } });
     }
+    if (process.env.FAKE_CLAUDE_MODE === "mcp") {
+      // Beep's tools over its HTTP MCP server, the way Claude Code reaches a "type": "http" server.
+      const url = JSON.parse(flag("--mcp-config") ?? "{}").mcpServers?.beep?.url;
+      let rpc = 0;
+      const post = async (method, params) => {
+        const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", ...(method.startsWith("notifications/") ? {} : { id: ++rpc }), method, params }) });
+        return r.status === 200 ? (await r.json()).result : r.status;
+      };
+      entry.mcp = { init: await post("initialize", { protocolVersion: "2025-06-18" }), initialized: await post("notifications/initialized"), list: await post("tools/list") };
+      const input = JSON.parse(process.env.FAKE_CLAUDE_MCP_INPUT ?? '{"query":"Biscuit"}');
+      const tool = process.env.FAKE_CLAUDE_MCP_TOOL ?? "search_history";
+      out({ type: "assistant", parent_tool_use_id: null, message: { id: "m1", content: [{ type: "tool_use", id: "tu1", name: `mcp__beep__${tool}`, input }], usage: usage(100, 9000) } });
+      out({ type: "control_request", request_id: "r1", request: { subtype: "can_use_tool", tool_name: `mcp__beep__${tool}`, input, tool_use_id: "tu1" } });
+      entry.answers.push(await next());
+      const called = await post("tools/call", { name: tool, arguments: input });
+      entry.mcp.call = called;
+      out({ type: "user", parent_tool_use_id: null, message: { content: [{ type: "tool_result", tool_use_id: "tu1", content: called.content, ...(called.isError ? { is_error: true } : {}) }] } });
+    }
     const reply = process.env.FAKE_CLAUDE_REPLY ?? "Denver";
     // In uneven pieces, so a hidden topics line can arrive split.
     out({ type: "stream_event", parent_tool_use_id: null, event: { type: "content_block_start", index: 0 } });

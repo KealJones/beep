@@ -125,6 +125,8 @@ export interface AgentTurn {
   messages: unknown[];
   message: string;
   signal?: AbortSignal;
+  /** Runs one of `agent.tools` the way Beep's own loop does: the user's permission settings, asking through `approve`. */
+  tool: (name: string, input: Record<string, unknown>) => Promise<ToolRun>;
 }
 export type AgentRun = Pick<ModelRun, "answer" | "steps" | "calls" | "log" | "task">;
 
@@ -254,7 +256,7 @@ async function turnOnce(log: LogTurn[], message: string, opts: TurnOptions): Pro
   // The reviewer's revision pass (#23) starts from the turn's first context, prefetched calls included.
   const first = [...messages, ...prompt.prefetch];
   const run = opts.agent
-    ? await opts.agent.run({ system: prompt.system, messages: first, message, signal: opts.signal })
+    ? await opts.agent.run({ system: prompt.system, messages: first, message, signal: opts.signal, tool: (name, input) => gated(name, input, permsOf(opts), new Set(), opts, toolCtx) })
     : await reviewTurn(await runModel(prompt.system, messages, opts, toolCtx, true, { prefetch: prompt.prefetch, request: message }), { rules: packet.rules, message, system: prompt.system, messages: first, opts, toolCtx });
   const { steps, calls, log: gists, task } = run;
   // The hidden topics line comes off before the reply is shown, saved, synced or read aloud; its names go on the user turn.
@@ -329,7 +331,7 @@ export async function runModel(
   const provider = opts.provider ?? anthropicProvider(opts.apiKey);
   // Web search and fetch run on Anthropic's side, so other providers aren't offered them.
   const defs = toolDefs(opts.model).filter((d) => (provider.serverTools || !("type" in d)) && (opts.memory !== false || d.name !== REMEMBER_TOOL.name));
-  const perms = opts.permissions ?? { ...DEFAULT_PERMISSIONS, preset: "auto" as const, capPerHour: Infinity };
+  const perms = permsOf(opts);
   const only = Array.isArray(tools) ? tools : undefined;
   const approved = more.approved ?? new Set<string>();
   const steps: Step[] = [];
@@ -556,6 +558,9 @@ export async function lookBackSession(session: Session, known: Note[], opts: Pic
 }
 
 const textOf = (content: ReplyBlock[]) => content.filter((b) => b.type === "text").map((b) => b.text).join("");
+
+/** The permissions a turn runs under: the user's, or (the evals, no settings) everything allowed. */
+const permsOf = (opts: TurnOptions): Permissions => opts.permissions ?? { ...DEFAULT_PERMISSIONS, preset: "auto", capPerHour: Infinity };
 
 /** Runs one tool call if the settings allow it, asking first when they say to. */
 async function gated(name: string, input: Record<string, unknown>, perms: Permissions, approved: Set<string>, opts: TurnOptions, ctx: ToolContext) {

@@ -4,9 +4,9 @@ import os from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import { test } from "node:test";
-import type { LogTurn } from "@beep/core";
+import { LOOKUP_TOOLS, SEARCH_TOOL, type LogTurn } from "@beep/core";
 import { chat, type ChatIO } from "../src/chat.ts";
-import { liveFilter, planGist, updatePlan, type Plan } from "../src/claude-code.ts";
+import { liveFilter, lookupServer, planGist, updatePlan, type Plan } from "../src/claude-code.ts";
 import { useFake } from "../../../evals/test/fake-claude.ts";
 
 const now = new Date(2026, 11, 5, 12);
@@ -160,4 +160,77 @@ test("the plan follows TodoWrite, the Task tools and ExitPlanMode, and drops out
   assert.match(planGist(plan)!.gist, /^1\. refactor/);
   updatePlan(plan, "TodoWrite", { todos: [{ content: "a", status: "in_progress" }] });
   assert.equal(planGist(plan)?.gist, "[>] a");
+});
+
+const biscuit = (dir: string) => fs.writeFileSync(path.join(dir, "history.json"), JSON.stringify([{ id: "2026/11/20 (Fri)", date: "2026/11/20 (Fri)", turns: [{ role: "user", content: "My dog Biscuit hates the vacuum." }, { role: "assistant", content: "Poor Biscuit." }] }]));
+
+test("Claude Code gets Beep's lookups over MCP: the same tools, run in Beep against this turn's history", async () => {
+  const calls = useFake();
+  process.env.FAKE_CLAUDE_MODE = "mcp";
+  try {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "beep-code-"));
+    biscuit(dir);
+    const r = run(["--once", "What does Biscuit hate?"], { dir });
+    assert.equal(await r.done, 0, r.text());
+    const [call] = calls();
+    const config = JSON.parse(call!.args[call!.args.indexOf("--mcp-config") + 1]!);
+    assert.equal(config.mcpServers.beep.type, "http");
+    assert.match(config.mcpServers.beep.url, /^http:\/\/127\.0\.0\.1:\d+\/mcp\/[\w-]+$/);
+    assert.equal(call!.mcp.init.serverInfo.name, "beep");
+    assert.equal(call!.mcp.initialized, 202);
+    assert.deepEqual(call!.mcp.list.tools.map((t: { name: string }) => t.name), LOOKUP_TOOLS.map((t) => t.name));
+    assert.equal(call!.mcp.list.tools[0].description, SEARCH_TOOL.description, "core's own description, as the web chat and evals send it");
+    // Claude Code's own ask is answered yes; Beep's settings decide when the call runs (search_history is allowed by default).
+    assert.equal(call!.answers![0].response.response.behavior, "allow");
+    assert.doesNotMatch(r.text(), /Allow|Search your past chats\?/);
+    assert.equal(call!.mcp.call.isError, false);
+    assert.match(call!.mcp.call.content[0].text, /Biscuit hates the vacuum/);
+    // Shown and logged under Beep's name for the tool, so the next turn's recent_calls reads like the web chat's.
+    assert.match(r.text(), /search_history\(“Biscuit”\)/);
+    const log: LogTurn[] = read(dir, "log.json");
+    assert.match(read(dir, "packets.json")[log.at(-2)!.id].log[0].call, /^search_history\(/);
+  } finally {
+    delete process.env.FAKE_CLAUDE_MODE;
+  }
+});
+
+test("the range read and the user's settings: a turn ID range reads word for word, and a blocked tool stays blocked", async () => {
+  const calls = useFake();
+  process.env.FAKE_CLAUDE_MODE = "mcp";
+  process.env.FAKE_CLAUDE_MCP_INPUT = JSON.stringify({ from: "", to: "" });
+  try {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "beep-code-"));
+    biscuit(dir);
+    const r = run(["--once", "What happened first?"], { dir });
+    assert.equal(await r.done, 0, r.text());
+    assert.match(calls()[0]!.mcp.call.content[0].text, /My dog Biscuit hates the vacuum\.[\s\S]*Poor Biscuit\./);
+
+    fs.writeFileSync(path.join(dir, "permissions.json"), JSON.stringify({ tools: { search_history: "deny" } }));
+    const again = run(["--once", "And then?"], { dir });
+    assert.equal(await again.done, 0, again.text());
+    const blocked = calls()[1]!.mcp.call;
+    assert.equal(blocked.isError, true);
+    assert.match(blocked.content[0].text, /settings block/);
+  } finally {
+    delete process.env.FAKE_CLAUDE_MODE;
+    delete process.env.FAKE_CLAUDE_MCP_INPUT;
+  }
+});
+
+test("the lookup server only answers at its own address, and only for the tools it lists", async () => {
+  const ran: string[] = [];
+  const server = await lookupServer([SEARCH_TOOL], async (name) => (ran.push(name), { output: "found", isError: false, label: name }));
+  try {
+    const post = (url: string, body: unknown) => fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    assert.equal((await post(server.url.replace(/[\w-]+$/, "wrong"), { jsonrpc: "2.0", id: 1, method: "ping" })).status, 404);
+    assert.equal((await fetch(server.url)).status, 405);
+    assert.equal((await fetch(server.url, { method: "POST", body: "{" })).status, 400);
+    const bash = await (await post(server.url, { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "bash", arguments: { command: "rm -rf /" } } })).json();
+    assert.equal(bash.result.isError, true);
+    const ok = await (await post(server.url, { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "search_history", arguments: { query: "x" } } })).json();
+    assert.deepEqual(ok.result, { content: [{ type: "text", text: "found" }], isError: false });
+    assert.deepEqual(ran, ["search_history"]);
+  } finally {
+    await server.close();
+  }
 });

@@ -7,11 +7,14 @@
 // Permission asks arrive as control_request can_use_tool and are answered on stdin (code.claude.com/docs/en/agent-sdk/user-input).
 
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { callText, gistOf, type CallGist, type CostCall } from "@beep/core";
+import { mcpReply, type McpMessage, type McpTool } from "@beep/evals/mcp";
 import { renderMessages } from "@beep/evals/subagent";
 import type { AgentRun, AgentTurn, Step } from "@beep/web/chat";
 
@@ -45,6 +48,44 @@ export interface CodeOptions {
   onModel?: (model: string) => void;
   /** The plan carried between turns: Claude Code's todo list or plan, kept here as the turn updates it. */
   plan: Plan;
+  /** Beep's own tools, offered to Claude Code as the MCP server "beep" and run through `turn.tool`. */
+  tools?: readonly McpTool[];
+}
+
+/** Claude Code's name for one of Beep's tools on the "beep" server. */
+const MCP_PREFIX = "mcp__beep__";
+/** A tool call's name as Beep knows it: Beep's own tools lose their MCP prefix. */
+const ownName = (name: string) => (name.startsWith(MCP_PREFIX) ? name.slice(MCP_PREFIX.length) : name);
+
+/**
+ * Serves `tools` to Claude Code as an MCP server over HTTP on localhost, for one turn. Each call runs in this process
+ * through `call`, so it reads the same turn the packet did. The URL carries a random path, so only this turn's Claude
+ * Code finds it.
+ */
+export async function lookupServer(tools: readonly McpTool[], call: AgentTurn["tool"]) {
+  const secret = `/mcp/${randomUUID()}`;
+  const server = http.createServer(async (req, res) => {
+    // Streamable HTTP: requests come as POSTs and are answered as JSON; no stream to open, so a GET is refused (405).
+    if (req.url !== secret) return void res.writeHead(404).end();
+    if (req.method !== "POST") return void res.writeHead(405, { allow: "POST" }).end();
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    let msg: McpMessage;
+    try {
+      msg = JSON.parse(body);
+    } catch {
+      return void res.writeHead(400).end();
+    }
+    const out = await mcpReply(msg, tools, async (name, input) => {
+      const r = await call(name, input).catch((e) => ({ output: String(e?.message ?? e), isError: true }));
+      return { text: r.output, isError: r.isError };
+    });
+    if (!out) return void res.writeHead(202).end();
+    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(out));
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const { port } = server.address() as { port: number };
+  return { url: `http://127.0.0.1:${port}${secret}`, close: () => new Promise<void>((r) => (server.close(() => r()), server.closeAllConnections())) };
 }
 
 /** A plan in progress, as the last TodoWrite, Task tools or ExitPlanMode left it. */
@@ -109,13 +150,14 @@ export function liveFilter(write: (s: string) => void) {
 }
 
 /** The argv for one turn. The system prompt goes in a file: it could pass argv's size limit. */
-export function codeArgs(systemFile: string, hookFile: string, extra: string[] = []): string[] {
+export function codeArgs(systemFile: string, hookFile: string, extra: string[] = [], mcpUrl?: string): string[] {
   // Stop's hook input has the session's cwd, so a turn that moved into another folder ends with Beep knowing it.
   const settings = { hooks: { Stop: [{ hooks: [{ type: "command", command: `cat > ${JSON.stringify(hookFile)}` }] }] } };
   return [
     "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
     "--permission-prompt-tool", "stdio", "--no-session-persistence",
     "--append-system-prompt-file", systemFile, "--settings", JSON.stringify(settings),
+    ...(mcpUrl ? ["--mcp-config", JSON.stringify({ mcpServers: { beep: { type: "http", url: mcpUrl } } })] : []),
     ...extra,
   ];
 }
@@ -129,7 +171,8 @@ export async function runCode(turn: AgentTurn, o: CodeOptions): Promise<AgentRun
   const systemFile = path.join(tmp, "system.txt");
   const hookFile = path.join(tmp, "stop.json");
   fs.writeFileSync(systemFile, turn.system);
-  const child = spawn(o.bin ?? "claude", codeArgs(systemFile, hookFile, o.extra), { cwd: o.cwd.dir, stdio: ["pipe", "pipe", "pipe"] });
+  const lookups = o.tools?.length ? await lookupServer(o.tools, turn.tool) : undefined;
+  const child = spawn(o.bin ?? "claude", codeArgs(systemFile, hookFile, o.extra, lookups?.url), { cwd: o.cwd.dir, stdio: ["pipe", "pipe", "pipe"] });
   let stderr = "";
   child.stderr.on("data", (d) => (stderr += d));
   const exited = new Promise<number | null>((r) => child.on("close", (code) => r(code)));
@@ -171,7 +214,8 @@ export async function runCode(turn: AgentTurn, o: CodeOptions): Promise<AgentRun
             byMessage.set(m.id, { at: Date.now(), input: m.usage.input_tokens ?? 0, output: m.usage.output_tokens ?? 0, cacheRead: m.usage.cache_read_input_tokens ?? 0, cacheWrite: m.usage.cache_creation_input_tokens ?? 0, ...(top ? {} : { model: m.model ?? "subagent" }) });
           for (const b of m.content ?? []) {
             if (b.type !== "tool_use" || !top) continue;
-            const step: Step = { tool: b.name, id: b.id, input: b.input ?? {}, label: b.name === "TodoWrite" ? "updated the todo list" : callText(b.name === "Bash" ? "bash" : b.name, b.input ?? {}), running: true };
+            const name = ownName(b.name);
+            const step: Step = { tool: name, id: b.id, input: b.input ?? {}, label: name === "TodoWrite" ? "updated the todo list" : callText(name === "Bash" ? "bash" : name, b.input ?? {}), running: true };
             steps.push(step);
             o.onStep(step);
           }
@@ -188,7 +232,8 @@ export async function runCode(turn: AgentTurn, o: CodeOptions): Promise<AgentRun
           }
         } else if (ev.type === "control_request" && ev.request?.subtype === "can_use_tool") {
           const r = ev.request;
-          const answer = await o.approve({ tool: r.tool_name, input: r.input ?? {}, description: r.description, suggestions: r.permission_suggestions }).catch(() => "no" as const);
+          // Beep's own tools ask (or not) through Beep's permission settings when they run, the way Beep's loop does.
+          const answer = String(r.tool_name).startsWith(MCP_PREFIX) ? ("yes" as const) : await o.approve({ tool: r.tool_name, input: r.input ?? {}, description: r.description, suggestions: r.permission_suggestions }).catch(() => "no" as const);
           const response =
             answer === "no"
               ? { behavior: "deny", message: "The user said no." }
@@ -207,6 +252,7 @@ export async function runCode(turn: AgentTurn, o: CodeOptions): Promise<AgentRun
   } finally {
     turn.signal?.removeEventListener("abort", stop);
     live.end();
+    await lookups?.close();
   }
 
   // Where the turn ended up, for the next turn to start in.
