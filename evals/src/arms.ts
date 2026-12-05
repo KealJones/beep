@@ -9,11 +9,11 @@ import type { Question } from "./longmemeval.ts";
 import { BilledError, costOf, type ModelClient, type ModelRequest, type ModelResponse } from "./model.ts";
 import { emptyDisk, READER_TOOLS, runReaderTool } from "./tools.ts";
 
-export type ArmName = "full" | "compaction" | "compaction-search" | "packet" | "packet-tools" | "packet-notrust" | "packet-norules" | "packet-noabout" | "packet-notools" | "bare";
+export type ArmName = "full" | "compaction" | "compaction-search" | "packet" | "packet-tools" | "packet-notrust" | "packet-norules" | "packet-noabout" | "packet-nosequence" | "packet-notools" | "bare";
 /** The five main arms, run when --arms isn't given. */
 export const DEFAULT_ARMS: ArmName[] = ["full", "compaction", "compaction-search", "packet", "bare"];
 /** Every arm: the main five plus packet variants that each change one thing. The variants are ablations, not what the app runs. */
-export const ARMS: ArmName[] = [...DEFAULT_ARMS, "packet-tools", "packet-notrust", "packet-norules", "packet-noabout", "packet-notools"];
+export const ARMS: ArmName[] = [...DEFAULT_ARMS, "packet-tools", "packet-notrust", "packet-norules", "packet-noabout", "packet-nosequence", "packet-notools"];
 
 /** Output cap for the summarizer and the judge, generous since a cut-off there is a measurement error. The reader gets the app's cap (core's replyTokens). */
 export const MAX_OUTPUT = 16_000;
@@ -128,6 +128,8 @@ export function firstMessages(
       return firstMessages("packet", q, { ...profile, standingRules: false }, fullTokens, notes);
     case "packet-noabout":
       return firstMessages("packet", q, { ...profile, about: undefined }, fullTokens, notes);
+    case "packet-nosequence":
+      return firstMessages("packet", q, { ...profile, sequence: undefined }, fullTokens, notes);
     // The packet alone, no tool calls at all: the reader answers from what it was handed.
     case "packet-notools":
       return firstMessages("packet", q, { ...profile, maxToolRounds: 0 }, fullTokens, notes);

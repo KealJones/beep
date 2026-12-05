@@ -11,7 +11,7 @@ on:
         options: [claude, small-local]
         default: claude
       arms:
-        description: Arms, comma separated (full, compaction, compaction-search, packet, bare; ablations packet-tools, packet-notrust, packet-norules, packet-noabout, packet-notools)
+        description: Arms, comma separated (full, compaction, compaction-search, packet, bare; ablations packet-tools, packet-notrust, packet-norules, packet-noabout, packet-nosequence, packet-notools)
         type: string
         default: packet,bare
       limit:
@@ -42,8 +42,12 @@ on:
       set:
         description: Question set. longmemeval (split and limit apply), locomo (LoCoMo conv-26, 152 questions, as in the MemoryTax paper) locomo-all (all ten conversations as one ~244K-token history; limit picks a fixed spread) or locomo-pi (the conv-26 questions answered by the Pi coding agent, evals/pi; reader, judge and max_cost apply)
         type: choice
-        options: [longmemeval, locomo, locomo-all, locomo-pi]
+        options: [longmemeval, locomo, locomo-all, locomo-pi, beam]
         default: longmemeval
+      beam:
+        description: "For set beam: split:conversations:types, like 500K:7,3:event_ordering (blank conversations or types for all)"
+        type: string
+        default: "500K::event_ordering"
       no_tools:
         description: No search tool for any arm (full context as the MemoryTax paper ran it)
         type: boolean
@@ -84,8 +88,14 @@ jobs:
       - name: Fetch embedders (checked by sha256)
         run: evals/scripts/fetch-embedders.sh
       - name: Fetch LoCoMo (checked by sha256)
-        if: inputs.set != 'longmemeval'
+        if: inputs.set != 'longmemeval' && inputs.set != 'beam'
         run: evals/scripts/fetch-locomo.sh
+
+      - name: Fetch BEAM
+        if: inputs.set == 'beam'
+        env:
+          BEAM: ${{ inputs.beam }}
+        run: python3 evals/scripts/prep-beam.py "${BEAM%%:*}"
 
       # locomo-pi: Pi 1.1.0, the version the MemoryTax paper ran, on the same 152 questions (evals/pi/run.mjs).
       - name: Install Pi
@@ -122,12 +132,15 @@ jobs:
           JUDGE: ${{ inputs.judge }}
           SET: ${{ inputs.set }}
           NO_TOOLS: ${{ inputs.no_tools }}
+          BEAM: ${{ inputs.beam }}
         run: |
+          IFS=: read -r beam_split beam_convs beam_types <<< "$BEAM"
           node --experimental-strip-types --no-warnings apps/cli/src/main.ts eval run \
             --backend api --out evals/runs/actions \
             --profile "$PROFILE" --arms "$ARMS" --repeats "$REPEATS" \
             --reader "$READER" --judge "$JUDGE" --max-cost "$MAX_COST" --set "$SET" $([ "$NO_TOOLS" = true ] && echo --no-tools) \
-            $([ "$SET" = longmemeval ] && echo --split "$SPLIT" ${LIMIT:+--limit "$LIMIT"}) $([ "$SET" = locomo-all ] && echo ${LIMIT:+--limit "$LIMIT"})
+            $([ "$SET" = longmemeval ] && echo --split "$SPLIT" ${LIMIT:+--limit "$LIMIT"}) $([ "$SET" = locomo-all ] && echo ${LIMIT:+--limit "$LIMIT"}) \
+            $([ "$SET" = beam ] && echo --split "$beam_split" ${beam_convs:+--conversations "$beam_convs"} ${beam_types:+--types "$beam_types"})
 
       - name: Job summary
         if: always()

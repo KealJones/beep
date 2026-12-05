@@ -43,6 +43,6 @@ jobs:
       - name: Sequence section on BEAM
         run: |
           for split in 100K 500K; do
-            node --experimental-strip-types --no-warnings evals/beam/sequence.ts --split "$split" >> "$GITHUB_STEP_SUMMARY"
+            node --experimental-strip-types --no-warnings evals/beam/sequence.ts --split "$split" | tee -a "$GITHUB_STEP_SUMMARY"
             echo >> "$GITHUB_STEP_SUMMARY"
           done

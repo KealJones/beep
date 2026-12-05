@@ -308,7 +308,7 @@ test("the eval packet arm sends the app's welcome back after a long gap, timed f
 });
 
 test("packet-noabout and packet-notools are labeled ablations of packet", () => {
-  assert.ok(ARMS.includes("packet-noabout") && ARMS.includes("packet-notools"));
+  assert.ok(ARMS.includes("packet-noabout") && ARMS.includes("packet-nosequence") && ARMS.includes("packet-notools"));
   assert.ok(!DEFAULT_ARMS.includes("packet-noabout") && !DEFAULT_ARMS.includes("packet-notools"));
 });
 
