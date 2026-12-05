@@ -156,3 +156,15 @@ test("cc-automemory keeps Claude Code's own prompt and adds ours; the other arms
   assert.ok(!baseArgs(o, "automemory", "/s.txt", "/mem").includes("--system-prompt-file"));
   assert.ok(baseArgs(o, "autocompact", "/s.txt").includes("--system-prompt-file"));
 });
+
+test("compactions are counted from the context shrinking when Claude Code's records show none (500K, conversation 3's real ingest)", async () => {
+  const { contextDrops } = await import("../beam/session.ts");
+  const k = (n: number) => ({ input: 3, cacheRead: n * 1000 - 3 });
+  // cc-autocompact on 500K conversation 3, chat by chat: one compaction, after the sixth chat.
+  assert.equal(contextDrops([67, 136, 203, 281, 349, 416, 127, 195, 249, 317].map(k)), 1);
+  // Conversation 7's: two.
+  assert.equal(contextDrops([127, 201, 282, 385, 478, 211, 330, 422, 199, 293].map(k)), 2);
+  // An auto-memory chat that just wrote fewer files (722K to 509K summed over its calls) isn't one; 804K to 198K is.
+  assert.equal(contextDrops([582, 722, 509, 804, 198].map(k)), 1);
+  assert.equal(contextDrops([]), 0);
+});

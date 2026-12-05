@@ -232,3 +232,17 @@ test("a long full-arm transcript goes in over several turns of one saved session
   assert.ok(q.args.includes("--fork-session") && q.args[q.args.indexOf("--resume") + 1] === id);
   assert.ok(q.stdin.endsWith("When did I start?"));
 });
+
+test("a stream-json run counts the tool calls the model made (a search, then the answer)", async () => {
+  const { parseResult } = await import("../src/claude-cli.ts");
+  const lines = [
+    { type: "assistant", message: { content: [{ type: "tool_use", name: "mcp__beep__search_history", input: { query: "sprint" } }] } },
+    { type: "user", message: { content: [{ type: "tool_result", content: "…" }] } },
+    { type: "assistant", message: { content: [{ type: "text", text: "March 29." }] } },
+    { type: "result", subtype: "success", result: "March 29.", session_id: "s", usage: {}, total_cost_usd: 0 },
+  ];
+  const r = parseResult(lines.map((l) => JSON.stringify(l)).join("\n"));
+  assert.equal(r.toolUses, 1);
+  assert.equal(r.text, "March 29.");
+  assert.equal(parseResult(JSON.stringify(lines.at(-1))).toolUses, 0, "plain json output has no stream to count");
+});
