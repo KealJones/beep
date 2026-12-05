@@ -2,8 +2,11 @@
 // and prints what Claude Code reports next to our own count: once as a plain one-shot call with none of the harness in
 // the way, then the way the full arm sends it (chat-sized turns of a saved session). Nothing is judged or saved.
 //
-//   node --experimental-strip-types evals/scripts/token-check.ts 100K 12 [--claude clause] [--plain-only]
-import { mkdtempSync, realpathSync } from "node:fs";
+//   node --experimental-strip-types evals/scripts/token-check.ts 100K 12 [--claude clause] [--plain-only] [--dry-run]
+//
+// Every stdin it sends is saved first, in evals/runs/token-check-<split>-<id>/, so you can read exactly what went in.
+// --dry-run saves them and calls nothing.
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -16,7 +19,7 @@ import { claudeOnce, QUIET_ENV, transcriptTurns, type ClaudeResult } from "../sr
 // As the full arm sends it (claude-cli.ts keeps its own copy unexported).
 const NO_COMPACT = ["--autocompact", "1000k"];
 
-const { values, positionals } = parseArgs({ allowPositionals: true, options: { claude: { type: "string", default: "claude" }, "plain-only": { type: "boolean", default: false } } });
+const { values, positionals } = parseArgs({ allowPositionals: true, options: { claude: { type: "string", default: "claude" }, "plain-only": { type: "boolean", default: false }, "dry-run": { type: "boolean", default: false } } });
 const [split = "100K", id = "12"] = positionals;
 const READER = "claude-opus-5-5";
 // A path to the binary runs from a temp folder, so make it absolute.
@@ -31,7 +34,16 @@ const k = (n: number) => `${Math.round(n / 1000).toLocaleString()}K`;
 const prompt = (r: ClaudeResult) => r.usage.input + r.usage.cacheRead + r.usage.cacheWrite + r.usage.cacheWrite1h;
 const show = (label: string, r: ClaudeResult) =>
   console.log(`  ${label}: prompt ${k(prompt(r))} tokens (input ${k(r.usage.input)}, cache read ${k(r.usage.cacheRead)}, cache write ${k(r.usage.cacheWrite + r.usage.cacheWrite1h)}), output ${r.usage.output}, models ${Object.keys(r.models).join(", ") || "-"}`);
+const out = join(import.meta.dirname, "..", "runs", `token-check-${split}-${id}`);
+mkdirSync(out, { recursive: true });
+let n = 0;
 const run = async (label: string, args: string[], input: string, cwd: string) => {
+  const file = join(out, `${String(++n).padStart(2, "0")}-${label.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "")}.txt`);
+  writeFileSync(file, `# claude ${args.map((a) => (/\s/.test(a) || !a ? JSON.stringify(a) : a)).join(" ")}\n# stdin below, exactly as sent (${input.length.toLocaleString()} characters)\n\n${input}`);
+  if (values["dry-run"]) {
+    console.log(`  ${label}: saved, not sent (${file})`);
+    return { usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0 } } as ClaudeResult;
+  }
   try {
     const r = await claudeOnce(args, { input, cwd, bin, env: QUIET_ENV });
     show(label, r);
@@ -62,4 +74,5 @@ if (!values["plain-only"]) {
   }
   await run("fork with a question", [...base, "--resume", session, "--fork-session", "--no-session-persistence", ...NO_COMPACT], "Reply OK.", dir);
 }
-console.log("\nA prompt near the estimate means one copy; near twice it means the transcript went in twice. On a resumed session, Claude Code may report the session's running total, not just that call.");
+console.log(`\nEverything sent is in ${out}.`);
+console.log("A prompt near the estimate means one copy; near twice it means the transcript went in twice. On a resumed session, Claude Code may report the session's running total, not just that call.");
