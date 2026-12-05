@@ -19,7 +19,7 @@ import readline from "node:readline/promises";
 import { parseArgs } from "node:util";
 import * as git from "isomorphic-git";
 import http from "isomorphic-git/http/node";
-import { EMBED_FILES, isTurnId, mergeTurns, migrateDays, orderLog, rebuildLedger, updateLedger, type Embed, type LogTurn, type Session } from "@beep/core";
+import { EMBED_FILES, isTurnId, mergeTurns, migrateDays, orderLog, rebuildLedger, updateLedger, type Embed, type LogTurn, type Provider, type Session } from "@beep/core";
 import { MODELS, packetRecord, PROFILE, sendTurn, type Ask, type Step, type TurnResult } from "@beep/web/chat";
 import { DEFAULT_PERMISSIONS, PRESETS, remember, type Permissions, type Preset, type Spend } from "@beep/web/permissions";
 import { changedFiles, packetLabel, type Packets } from "@beep/web/github";
@@ -27,6 +27,7 @@ import { isLedger, rekey } from "@beep/web/store";
 import { loadEmbedder } from "@beep/web/embedder";
 import type { Disk } from "@beep/web/workspace";
 import { guardedFetch } from "./fetch.ts";
+import { claudeProvider } from "./claude.ts";
 
 export const USAGE = `Usage: beep chat [options]
 
@@ -40,8 +41,10 @@ Options:
                      risky (deleting or overwriting files, GitHub writes) or auto (never, except
                      GitHub writes the web app always asks about). Default: preset in permissions.json, else risky
   --packet           Show each turn's whole packet and its lookups, not just a summary line
+  --claude <bin>     Run on your Claude plan through Claude Code (\`<bin> -p\`, usually \`claude\`), even with a key set
 
-The key comes from ANTHROPIC_API_KEY. In the chat, /exit or Ctrl-D quits; Ctrl-C stops a turn.
+With ANTHROPIC_API_KEY set, it uses the API; without one, it runs on your Claude plan through \`claude -p\`, the
+way the evals do, so Claude Code has to be installed and logged in. In the chat, /exit or Ctrl-D quits; Ctrl-C stops a turn.
 The tools (curl, wiki, git, gh) refuse loopback, private, link-local and cloud-metadata addresses unless you
 allow that one call, whatever the preset, since unlike a browser page a terminal could read them.`;
 
@@ -82,22 +85,24 @@ export async function chat(argv: string[], io: ChatIO = {}): Promise<number> {
 
   let args;
   try {
-    args = parseArgs({ args: argv, options: { once: { type: "string" }, dir: { type: "string" }, model: { type: "string" }, ask: { type: "string" }, packet: { type: "boolean" }, help: { type: "boolean", short: "h" } } }).values;
+    args = parseArgs({ args: argv, options: { once: { type: "string" }, dir: { type: "string" }, model: { type: "string" }, ask: { type: "string" }, packet: { type: "boolean" }, claude: { type: "string" }, help: { type: "boolean", short: "h" } } }).values;
   } catch (e) {
     say(`${(e as Error).message}\n\n${USAGE}`);
     return 1;
   }
   if (args.help) return say(USAGE), 0;
   if (args.ask && !(args.ask in PRESETS)) return say(`--ask takes ${Object.keys(PRESETS).join(", ")}.`), 1;
-  const apiKey = (io.env ?? process.env).ANTHROPIC_API_KEY;
-  if (!apiKey) return say("Set ANTHROPIC_API_KEY first."), 1;
+  const key = (io.env ?? process.env).ANTHROPIC_API_KEY;
+  // No key, or --claude: the plan through `claude -p`. Nothing in the turn reads the key then (no review, no look-back here).
+  const provider = key && args.claude === undefined ? undefined : claudeProvider(args.claude || undefined);
+  const apiKey = provider ? "" : key!;
 
   const dir = path.resolve(args.dir ?? path.join(os.homedir(), ".beep"));
   fs.mkdirSync(dir, { recursive: true });
   const unlock = lock(dir);
   if (typeof unlock === "string") return say(unlock), 1;
   try {
-    return await run(dir, apiKey, args);
+    return await run(dir, apiKey, provider, args);
   } catch (e) {
     say((e as Error).message);
     return 1;
@@ -105,7 +110,7 @@ export async function chat(argv: string[], io: ChatIO = {}): Promise<number> {
     unlock();
   }
 
-  async function run(dir: string, apiKey: string, args: { once?: string; model?: string; ask?: string; packet?: boolean }): Promise<number> {
+  async function run(dir: string, apiKey: string, provider: Provider | undefined, args: { once?: string; model?: string; ask?: string; packet?: boolean }): Promise<number> {
     const file = (name: string) => path.join(dir, name);
     // A file that's there but can't be read stops everything here, before anything is written over it.
     const { log, packets, synced } = openFolder(file);
@@ -185,7 +190,7 @@ export async function chat(argv: string[], io: ChatIO = {}): Promise<number> {
       try {
         const embed = await embedder();
         result = await sendTurn(log, message, {
-          apiKey, model, now: io.now?.(), fetch: doFetch, toolFetch, store, disk, embed, permissions: perms, approve, spend, mutedRules, offers, signal: running.signal,
+          apiKey, provider, model, now: io.now?.(), fetch: doFetch, toolFetch, store, disk, embed, permissions: perms, approve, spend, mutedRules, offers, signal: running.signal,
           // Each tool call shows once it's done, so long turns show their progress.
           onStep: (steps) => steps.filter((s) => !s.running && s.output !== undefined).forEach(show),
         });
