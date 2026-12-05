@@ -19,8 +19,8 @@ import readline from "node:readline/promises";
 import { parseArgs } from "node:util";
 import * as git from "isomorphic-git";
 import http from "isomorphic-git/http/node";
-import { EMBED_FILES, isTurnId, mergeTurns, migrateDays, orderLog, rebuildLedger, updateLedger, type Embed, type LogTurn, type Provider, type Session } from "@beep/core";
-import { MODELS, packetRecord, PROFILE, sendTurn, type Ask, type Step, type TurnResult } from "@beep/web/chat";
+import { compareCost, costOf, EMBED_FILES, estimateTokens, gistOf, isTurnId, MINUTE, type CostTurn, mergeTurns, migrateDays, orderLog, rebuildLedger, updateLedger, type Embed, type LogTurn, type Provider, type Session } from "@beep/core";
+import { MODELS, packetRecord, PROFILE, sendTurn, type AgentTurn, type Ask, type Step, type TurnResult } from "@beep/web/chat";
 import { DEFAULT_PERMISSIONS, PRESETS, remember, type Permissions, type Preset, type Spend } from "@beep/web/permissions";
 import { changedFiles, packetLabel, type Packets } from "@beep/web/github";
 import { isLedger, rekey } from "@beep/web/store";
@@ -28,6 +28,7 @@ import { loadEmbedder } from "@beep/web/embedder";
 import type { Disk } from "@beep/web/workspace";
 import { guardedFetch } from "./fetch.ts";
 import { claudeProvider } from "./claude.ts";
+import { runCode, tokensOf, type CodeAnswer, type CodeAsk, type Plan } from "./claude-code.ts";
 
 export const USAGE = `Usage: beep chat [options]
 
@@ -42,11 +43,29 @@ Options:
                      GitHub writes the web app always asks about). Default: preset in permissions.json, else risky
   --packet           Show each turn's whole packet and its lookups, not just a summary line
   --claude <bin>     Run on your Claude plan through Claude Code (\`<bin> -p\`, usually \`claude\`), even with a key set
+  --code             Let Claude Code do each turn with its own tools (what \`beep\` alone runs; see \`beep --help\`)
 
 With ANTHROPIC_API_KEY set, it uses the API; without one, it runs on your Claude plan through \`claude -p\`, the
 way the evals do, so Claude Code has to be installed and logged in. In the chat, /exit or Ctrl-D quits; Ctrl-C stops a turn.
 The tools (curl, wiki, git, gh) refuse loopback, private, link-local and cloud-metadata addresses unless you
 allow that one call, whatever the preset, since unlike a browser page a terminal could read them.`;
+
+export const CODE_USAGE = `Usage: beep [options] [-- <claude options>]
+
+One endless Claude Code session that never compacts. Each message runs as a fresh \`claude -p\` with a packet built
+from the whole history in place of the transcript, so a turn costs about the same on day 30 as on day 1. Claude Code
+does the work with its own tools, settings and permission prompts, on your Claude plan. Every turn is kept in ~/.beep,
+so \`beep\` from any folder picks the same chat back up, working in the folder you ran it from.
+
+Options:
+  --once "message"   Send one message, print the answer and exit
+  --dir <folder>     Where the history lives (default ~/.beep)
+  --model <name>     Passed to Claude Code (default: its own)
+  --claude <bin>     The Claude Code to run (default \`claude\`)
+  --packet           Show each turn's whole packet
+
+Anything after \`--\` goes to \`claude\` as it is, like \`beep -- --permission-mode acceptEdits\`.
+In the chat, /exit or Ctrl-D quits; Ctrl-C stops a turn (nothing from it is saved).`;
 
 export interface ChatIO {
   /** The Anthropic API and the search model's download; global fetch when left out. */
@@ -61,6 +80,8 @@ export interface ChatIO {
   /** The search model; loaded from --dir/models (fetched once) when left out. */
   loadEmbed?: () => Promise<Embed | undefined>;
   now?: () => Date;
+  /** Where Claude Code starts (--code); the process's cwd when left out. */
+  cwd?: string;
 }
 
 /**
@@ -83,19 +104,23 @@ export async function chat(argv: string[], io: ChatIO = {}): Promise<number> {
     void out.write((tty && style ? `\x1b[${style === "dim" ? 2 : 1}m${s}\x1b[22m` : s) + "\n");
   };
 
-  let args;
+  let args: { once?: string; dir?: string; model?: string; ask?: string; packet?: boolean; claude?: string; code?: boolean; help?: boolean; extra: string[] };
   try {
-    args = parseArgs({ args: argv, options: { once: { type: "string" }, dir: { type: "string" }, model: { type: "string" }, ask: { type: "string" }, packet: { type: "boolean" }, claude: { type: "string" }, help: { type: "boolean", short: "h" } } }).values;
+    const parsed = parseArgs({ args: argv, allowPositionals: true, options: { once: { type: "string" }, dir: { type: "string" }, model: { type: "string" }, ask: { type: "string" }, packet: { type: "boolean" }, claude: { type: "string" }, code: { type: "boolean" }, help: { type: "boolean", short: "h" } } });
+    // In --code, what comes after `--` goes to `claude` as it is.
+    if (parsed.positionals.length && !parsed.values.code) throw new Error(`Unexpected argument '${parsed.positionals[0]}'.`);
+    args = { ...parsed.values, extra: parsed.positionals };
   } catch (e) {
-    say(`${(e as Error).message}\n\n${USAGE}`);
+    say(`${(e as Error).message}\n\n${argv.includes("--code") ? CODE_USAGE : USAGE}`);
     return 1;
   }
-  if (args.help) return say(USAGE), 0;
+  if (args.help) return say(args.code ? CODE_USAGE : USAGE), 0;
   if (args.ask && !(args.ask in PRESETS)) return say(`--ask takes ${Object.keys(PRESETS).join(", ")}.`), 1;
   const key = (io.env ?? process.env).ANTHROPIC_API_KEY;
   // No key, or --claude: the plan through `claude -p`. Nothing in the turn reads the key then (no review, no look-back here).
-  const provider = key && args.claude === undefined ? undefined : claudeProvider(args.claude || undefined);
-  const apiKey = provider ? "" : key!;
+  // --code needs no key either: Claude Code runs the turn on the plan it's logged in to.
+  const provider = args.code || (key && args.claude === undefined) ? undefined : claudeProvider(args.claude || undefined);
+  const apiKey = provider || args.code ? "" : key!;
 
   const dir = path.resolve(args.dir ?? path.join(os.homedir(), ".beep"));
   fs.mkdirSync(dir, { recursive: true });
@@ -110,7 +135,7 @@ export async function chat(argv: string[], io: ChatIO = {}): Promise<number> {
     unlock();
   }
 
-  async function run(dir: string, apiKey: string, provider: Provider | undefined, args: { once?: string; model?: string; ask?: string; packet?: boolean }): Promise<number> {
+  async function run(dir: string, apiKey: string, provider: Provider | undefined, args: { once?: string; model?: string; ask?: string; packet?: boolean; code?: boolean; claude?: string; extra: string[] }): Promise<number> {
     const file = (name: string) => path.join(dir, name);
     // A file that's there but can't be read stops everything here, before anything is written over it.
     const { log, packets, synced } = openFolder(file);
@@ -182,29 +207,81 @@ export async function chat(argv: string[], io: ChatIO = {}): Promise<number> {
     // Every preset asks before a tool reaches a local address, and "always" isn't offered.
     const toolFetch = io.toolFetch ?? guardedFetch((url, address) => approve({ tool: "local_network", label: "Read a local or private network address?", detail: `${url} (${address})`, fresh: true }));
 
+    // --code: Claude Code does each turn. Where it works and its plan carry from turn to turn (the plan across runs too).
+    const cwd = { dir: io.cwd ?? process.cwd() };
+    const plan = readJson<Plan>(file("plan.json"), { items: [] });
+    let codeModel = args.model ?? "claude-code";
+    // The reply streams in, so a tool line or ask may need to start a line of its own first.
+    let midLine = false;
+    let streamed = false;
+    const write = (text: string) => void (text && (out.write(visible(text)), (midLine = !text.endsWith("\n")), (streamed = true)));
+    const line = (text: string, style?: "dim" | "bold") => (midLine && (out.write("\n"), (midLine = false)), say(text, style));
+    /** A Claude Code permission ask (or its AskUserQuestion), answered at the prompt the way its own prompt would be. */
+    const codeAsk = async (ask: CodeAsk): Promise<CodeAnswer> => {
+      if (!interactive) return line("  Not allowed: nothing here can answer an ask (run in a terminal, or pass Claude Code a permission mode after --).", "dim"), "no";
+      if (ask.tool === "AskUserQuestion" && Array.isArray(ask.input.questions)) {
+        const answers: Record<string, string> = {};
+        for (const q of ask.input.questions as { question?: string; options?: { label?: string }[] }[]) {
+          line(`  ${q.question ?? ""}`, "bold");
+          const options = q.options ?? [];
+          options.forEach((o, i) => say(`    ${i + 1}. ${o.label ?? ""}`));
+          const a = ((await question("  › ", true)) ?? "").trim();
+          if (!a) return "no";
+          answers[q.question ?? ""] = options[Number(a) - 1]?.label ?? a;
+        }
+        return { input: { ...ask.input, answers } };
+      }
+      line(`  Allow ${ask.tool}?`, "bold");
+      say(indent(askDetail(ask)));
+      const always = Boolean(ask.suggestions?.length);
+      const a = ((await question(`  [y] yes${always ? "  [a] yes, and don't ask again" : ""}  [n] no › `, true)) ?? "").trim().toLowerCase();
+      return a === "a" && always ? "always" : a === "y" || a === "yes" ? "yes" : "no";
+    };
+
     const turn = async (message: string): Promise<boolean> => {
       running = new AbortController();
       const shown = new Set<Step>();
       const show = (s: Step) => void (shown.has(s) || (shown.add(s), say(`  ${stepLine(s)}`, "dim")));
+      // The last reply's calls (and any plan it left waiting), as the web chat passes them.
+      const lastAsked = log.findLast((t) => t.role === "user");
+      const before = lastAsked ? packets[lastAsked.id] : undefined;
+      const history = log.reduce((n, t) => n + estimateTokens(t.content), 0);
+      streamed = false;
       let result: TurnResult;
       try {
         const embed = await embedder();
+        const agent = args.code
+          ? {
+              tools: [],
+              run: (t: AgentTurn) =>
+                runCode(t, {
+                  bin: args.claude || undefined, cwd, plan, write, approve: codeAsk,
+                  extra: [...(args.model ? ["--model", args.model] : []), ...args.extra],
+                  onModel: (m) => (codeModel = m),
+                  onStep: (s) => (s.running ? line(`  · ${stepLine(s)}`, "dim") : line(`    ${gistOf(s.output ?? "", { isError: s.isError })}`, "dim")),
+                }),
+            }
+          : undefined;
         result = await sendTurn(log, message, {
           apiKey, provider, model, now: io.now?.(), fetch: doFetch, toolFetch, store, disk, embed, permissions: perms, approve, spend, mutedRules, offers, signal: running.signal,
+          lastCalls: before?.log, lastTask: before?.task, agent,
           // Each tool call shows once it's done, so long turns show their progress.
           onStep: (steps) => steps.filter((s) => !s.running && s.output !== undefined).forEach(show),
         });
       } catch (err) {
+        if (midLine) out.write("\n"), (midLine = false);
         say(running.signal.aborted ? "Stopped. Nothing was saved, so you can send it again." : `Error: ${err instanceof Error ? err.message : err}`);
         return false;
       } finally {
         running = null;
       }
-      result.steps.forEach(show);
+      if (!args.code) result.steps.forEach(show);
+      else if (midLine) out.write("\n"), (midLine = false);
 
       // Saved the way the web chat saves a turn: trimmed copies in packets.json, whole records in turns/.
       const key = result.message.id;
-      packets[key] = packetRecord(result, model);
+      packets[key] = packetRecord(result, args.code ? codeModel : model);
+      if (args.code) writeJson(file("plan.json"), plan);
       writeJson(file("log.json"), log);
       writeJson(file("packets.json"), packets);
       writeJson(file("offers.json"), updateLedger(offers, log));
@@ -220,14 +297,20 @@ export async function chat(argv: string[], io: ChatIO = {}): Promise<number> {
         if (result.packet) say(indent(result.packet), "dim");
         for (const p of result.prefetch) say(`  ${stepLine(p)}\n${indent(p.output ?? "")}`, "dim");
       } else for (const p of result.prefetch) say(`    ${stepLine(p)}`, "dim");
-      say(`\n${result.answer}\n`);
+      if (!args.code) say(`\n${result.answer}\n`);
+      else {
+        // The reply already streamed in; one that didn't (stopped early) is printed whole.
+        if (!streamed) say(result.answer);
+        for (const l of costLines(result, codeModel, history, log, packets)) say(`  ${l}`, "dim");
+        say("");
+      }
       return true;
     };
 
     try {
       if (args.once !== undefined) return (await turn(args.once)) ? 0 : 1;
       embedder().catch(() => {});
-      say(`Beep · ${model} · ${log.length} turns in ${dir} · tools: ${PRESETS[perms.preset].toLowerCase()} · /exit or Ctrl-D to quit`, "dim");
+      say(args.code ? `Beep on Claude Code · ${log.length} turns in ${dir} · working in ${cwd.dir} · /exit or Ctrl-D to quit` : `Beep · ${model} · ${log.length} turns in ${dir} · tools: ${PRESETS[perms.preset].toLowerCase()} · /exit or Ctrl-D to quit`, "dim");
       for (;;) {
         const line = await question(tty ? "› " : "");
         if (line === null || line.trim() === "/exit" || line.trim() === "/quit") break;
@@ -238,6 +321,36 @@ export async function chat(argv: string[], io: ChatIO = {}): Promise<number> {
       rl?.close();
     }
   }
+}
+
+/** What a Claude Code ask is about: its own words, the command, the file, or the input as it is. */
+function askDetail(ask: CodeAsk): string {
+  const i = ask.input;
+  const what = typeof i.command === "string" ? `$ ${i.command}` : typeof i.file_path === "string" ? i.file_path : typeof i.url === "string" ? i.url : typeof i.plan === "string" ? i.plan : JSON.stringify(i, null, 2);
+  return [ask.description, what].filter(Boolean).join("\n");
+}
+
+const k = (n: number) => (n < 1000 ? String(n) : `${(n / 1000).toFixed(n < 10_000 ? 1 : 0)}K`);
+const usd = (n: number) => `$${n < 1 ? n.toFixed(3) : n.toFixed(2)}`;
+
+/**
+ * The turn's tokens and cost, then the chat's: Beep's real bill next to what one long session that resends the whole
+ * chat would cost (core's compareCost, as the web chat's cost meter prices it). At list prices, since a plan doesn't bill per token.
+ */
+export function costLines(result: TurnResult, model: string, history: number, log: LogTurn[], packets: Packets): string[] {
+  const t = tokensOf(result.calls);
+  const spent = result.calls.reduce((n, c) => n + costOf(c.model ?? model, c), 0);
+  const turns: CostTurn[] = log.flatMap((u, i) => {
+    if (u.role !== "user") return [];
+    const p = packets[u.id];
+    return [{ model: p?.model, message: u.content, answer: log[i + 1]?.re === u.id ? log[i + 1]!.content : undefined, context: p?.context, calls: p?.calls }];
+  });
+  // A Claude plan's own turns get the 1-hour cache, so the long session is priced with it.
+  const all = compareCost(turns, { ttl: 60 * MINUTE });
+  return [
+    `${result.calls.length} ${result.calls.length === 1 ? "call" : "calls"} · ${k(t.input + t.cacheRead + t.cacheWrite)} in (${k(t.cacheRead)} cached) · ${k(t.output)} out · ${usd(spent)} · sent ${k(result.context)} tokens in place of ${k(history)} of history`,
+    `${all.turns} ${all.turns === 1 ? "turn" : "turns"} so far: ${usd(all.beep)} here, about ${usd(all.classic)} as one long session · list prices, your plan doesn't bill per token`,
+  ];
 }
 
 /** One line for a tool call: the whole command for bash, the label otherwise. */
