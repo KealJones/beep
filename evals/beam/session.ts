@@ -15,7 +15,7 @@ import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { estimateTokens, PROFILES, type Session } from "@beep/core";
+import { estimateTokens, PROFILES, type Session, type Usage } from "@beep/core";
 import { BEAM_SEED, BEAM_SPLITS, beamOrder, beamQuestions, loadBeamFile, pickConversations } from "../src/beam.ts";
 import { ClaudeCliFatal, ClaudeCliModel, claudeOnce, claudeVersion, QUIET_ENV, type ClaudeResult } from "../src/claude-cli.ts";
 import { judge } from "../src/judge.ts";
@@ -395,6 +395,17 @@ async function askOne(q: Question, arm: CcArm, o: Options & { cumulative: boolea
   }
 }
 
+/**
+ * Compactions seen as the context shrinking: a chat whose prompt is under 60% of the one before (a session only grows
+ * otherwise). Claude Code 2.1.335 left no compact_boundary in its stream or session file on 500K, where every
+ * autocompact ingest fell from 416–479K to 127–211K. Each ingest step's usage sums its calls, so an auto-memory chat
+ * with fewer file writes can look smaller; 60% keeps those out.
+ */
+export function contextDrops(steps: Partial<Usage>[]): number {
+  const prompt = steps.map((u) => (u.input ?? 0) + (u.cacheRead ?? 0) + (u.cacheWrite ?? 0) + (u.cacheWrite1h ?? 0));
+  return prompt.filter((p, i) => i > 0 && p < 0.6 * prompt[i - 1]!).length;
+}
+
 /** Per arm: mean score, what the questions and the ingest cost at list prices, compactions, and cost per correct answer. */
 export function writeSessionSummary(out: string, arms: CcArm[]) {
   const answers = readFileSync(join(out, "answers.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as Answer & { compactions?: number });
@@ -403,9 +414,10 @@ export function writeSessionSummary(out: string, arms: CcArm[]) {
     for (const ingest of ["autocompact", "automemory", "search"]) {
       const f = join(out, conv.name, ingest, "ingest.jsonl");
       if (!existsSync(f)) continue;
-      const steps = readFileSync(f, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as { cost?: number; reportedCost?: number; compactionsInFile?: number });
+      const steps = readFileSync(f, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as { cost?: number; reportedCost?: number; compactionsInFile?: number; usage?: Partial<Usage> });
       const prev = ingests.get(ingest) ?? { cost: 0, reported: 0, compactions: 0 };
-      ingests.set(ingest, { cost: prev.cost + steps.reduce((a, s) => a + (s.cost ?? 0), 0), reported: prev.reported + steps.reduce((a, s) => a + (s.reportedCost ?? 0), 0), compactions: prev.compactions + Math.max(0, ...steps.map((s) => s.compactionsInFile ?? 0)) });
+      const counted = Math.max(0, ...steps.map((s) => s.compactionsInFile ?? 0), contextDrops(steps.map((s) => s.usage ?? {})));
+      ingests.set(ingest, { cost: prev.cost + steps.reduce((a, s) => a + (s.cost ?? 0), 0), reported: prev.reported + steps.reduce((a, s) => a + (s.reportedCost ?? 0), 0), compactions: prev.compactions + counted });
     }
   }
   const rows = arms.map((arm) => {
