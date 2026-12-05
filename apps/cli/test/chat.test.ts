@@ -13,6 +13,7 @@ import { dayLabel } from "@beep/web/chat";
 import { PINNED_SYSTEM } from "../../web/test/pinned.ts";
 import { chat, folderDisk, visible, type ChatIO } from "../src/chat.ts";
 import { guardedFetch, localAddress } from "../src/fetch.ts";
+import { useFake } from "../../../evals/test/fake-claude.ts";
 
 const now = new Date(2026, 10, 30, 12);
 const today = dayLabel(now);
@@ -150,7 +151,7 @@ test("a chat reads messages line by line, each a turn, and the next turn sends t
   assert.equal(read(r.dir, "log.json").length, 4);
 });
 
-test("a failed call prints the error, saves nothing and exits 1; no key or a bad flag exits 1 before any call", async () => {
+test("a failed call prints the error, saves nothing and exits 1; a bad flag exits 1 before any call", async () => {
   const fail = (async () => new Response(JSON.stringify({ error: { message: "invalid x-api-key" } }), { status: 401 })) as unknown as typeof fetch;
   const r = run(["--once", "hi"], { fetch: fail });
   assert.equal(await r.done, 1);
@@ -158,9 +159,28 @@ test("a failed call prints the error, saves nothing and exits 1; no key or a bad
   assert.equal(fs.existsSync(path.join(r.dir, "log.json")), false);
 
   const api = fakeApi(say("x"));
-  assert.equal(await run(["--once", "hi"], { fetch: api.fetch, env: {} }).done, 1);
   assert.equal(await run(["--once", "hi", "--ask", "sometimes"], { fetch: api.fetch }).done, 1);
   assert.equal(api.bodies.length, 0);
+});
+
+test("with no API key it runs on the Claude plan through `claude -p`, the evals' backend, and never sends a key", async () => {
+  const calls = useFake();
+  const api = fakeApi(say("x"));
+  const r = run(["--once", "Where did I move?"], { fetch: api.fetch, env: {} });
+  assert.equal(await r.done, 0);
+  assert.match(r.text(), /Denver/);
+  // The fake searches first, then answers from the tool result: Beep's tools work as text calls.
+  const [first, second, ...more] = calls();
+  assert.deepEqual(more, []);
+  assert.ok(first && second);
+  assert.match(second.stdin, /\(tool result\)/);
+  for (const c of [first, second]) {
+    assert.equal(c.args[c.args.indexOf("--tools") + 1], "", "Claude Code's own tools stay off");
+    assert.equal(c.env.ANTHROPIC_API_KEY, undefined);
+  }
+  assert.equal(api.bodies.length, 0, "nothing went to the API");
+  const log = JSON.parse(fs.readFileSync(path.join(r.dir, "log.json"), "utf8"));
+  assert.match(JSON.stringify(log.at(-1)), /Denver/);
 });
 
 test("the search model is fetched from Hugging Face into the folder; a copy that fails its checksum is dropped and the turn isn't sent", async () => {
