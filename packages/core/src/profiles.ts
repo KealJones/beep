@@ -1,6 +1,7 @@
 // Per-model settings. Defaults are starting points; the evals sweep them per model.
 
 import type { KeyDenoise } from "./segments.ts";
+import type { TangentOptions } from "./tangent.ts";
 import type { Stemmer } from "./text.ts";
 
 export type PointerPick = "rank" | "gate" | "cosine" | "mix";
@@ -86,6 +87,12 @@ export interface Profile {
   about?: { tokens: number; minP: number; minCover?: number; expand?: { floor: number; k: number } };
   /** Tokens for the timeline of the look-back's gists (one line per stretch of past chat), behind the same gate as the rest. Absent: off. */
   timeline?: number;
+  /**
+   * Tangent mode (tangent.ts): a short chain from the message to something older it strongly and surprisingly calls up,
+   * by word, rhyme, meaning or the same stuck-then-fixed shape. TANGENT.tight or TANGENT.loose. Needs `embed`. Absent: off,
+   * in every shipped profile.
+   */
+  tangent?: TangentOptions;
   /** How many of the model's own latest answers in this chat go in the registers. */
   recentAnswers: number;
   /** Whether a per-turn gate can skip retrieval for messages that need none, like "thanks". */

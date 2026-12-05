@@ -5,6 +5,7 @@ export { buildPacket, NOTES, TIMELINE, timelineLines, turnView, TAKING_UP, passa
 export { assemblePrompt, dayLabel, withToday, replyTokens, NO_WEB_NOTE, messagePrompt, packetEmpty, SEARCH_TOOL, RECALL_TOOL, recall, PREFETCH_ID, FILES_PREFETCH_ID, LAST_ROUND_NOTE, withNote, PREFETCH_NOTE, BASH_DESCRIPTION, toolDefs, systemPrompt, LOOKUP_TOOLS, turnLookups, runLookup, type TurnLookups, type SystemPromptInput, type AssembledPrompt, type PromptParts, type MessagePromptInput, type MessagePromptResult, type PromptBlock, type PromptMessage } from "./prompt.ts";
 export { FILES_TOOL, NO_FILES, NO_FILE_MATCHES, FileIndex, FileIndexCache, GitIgnore, codeWords, fileSearch, inScope, listFiles, queryMode, searchFiles, SEARCH_ROOTS, SKIP_DIRS, type FileSearch, type FileSearchInput, type FilesFs, type ListedFile } from "./filesearch.ts";
 export { PROFILES, profileByName, type PointerPick, type Profile } from "./profiles.ts";
+export { findTangent, rhymeKey, seriousScore, tangentLines, TANGENT, TANGENT_HEAD, STUCK_EXAMPLES, FIXED_EXAMPLES, PLAIN_EXAMPLES, SERIOUS_EXAMPLES, LIGHT_EXAMPLES, type Tangent, type TangentInput, type TangentOptions, type TangentStep } from "./tangent.ts";
 export { Bm25, type Hit } from "./bm25.ts";
 export { splitIntoSegments, splitTurn, type Segment } from "./segments.ts";
 export { contentWords, estimateTokens } from "./text.ts";
