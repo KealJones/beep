@@ -17,6 +17,7 @@ import { aboutLine, pickAbout, type AboutLine } from "./about.ts";
 import { cosine, type Embed } from "./embed.ts";
 import { GIST_CUE, RULE_CUE } from "./lookback.ts";
 import { timeDigest, timeWindow } from "./when.ts";
+import { findTangent, TANGENT_HEAD, tangentLines, type TangentStep } from "./tangent.ts";
 import { loopLines, maskTurns, rebuildLedger, turnLoops, updateLedger, type Ledger, type LoopsDue, type LoopState } from "./loops.ts";
 
 export interface BuildPacketInput {
@@ -94,6 +95,8 @@ export interface Packet {
   rules: string[];
   /** Open loops this packet brings back or recaps, and archived turns it keeps out (loops.ts). */
   loops: LoopsDue;
+  /** The tangent chain in the packet (tangent.ts, profile.tangent). Empty when the mode is off or nothing cleared its gate. */
+  tangent: TangentStep[];
 }
 
 /** Mentions the search tool only when the model has one, so no arm is told about a tool it can't use. */
@@ -243,6 +246,14 @@ export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(i
   // the code lines, so a full packet can't squeeze it out. Over the cap, evenly spaced lines stay.
   const timeline = gateOpen && profile.timeline ? timelineLines(history, notes, Math.min(profile.timeline, budget - estimateTokens(`\n\n${TIMELINE}\n`))) : [];
   if (timeline.length) budget -= estimateTokens(["", "", TIMELINE, ...timeline].join("\n"));
+  // Tangent mode: at most one short chain to something older the message strongly calls up (tangent.ts). Taken before
+  // the retrieved pieces too, and spends the same budget.
+  const tangent =
+    gateOpen && embed && profile.tangent
+      ? findTangent({ history, message, embed, options: profile.tangent, currentId: current?.id, stemmer: profile.stemmer, idOf: (id, i) => passageKey(id, i, history.find((s) => s.id === id)?.turns[i]) })
+      : undefined;
+  const tangentText = tangent ? tangentLines(history, tangent, Math.min(profile.tangent!.tokens, budget - estimateTokens(`\n\n${TANGENT_HEAD}\n`))) : [];
+  if (tangentText.length) budget -= estimateTokens(["", "", TANGENT_HEAD, ...tangentText].join("\n"));
 
   if (gateOpen) {
     const seen = new Set<string>();
@@ -399,7 +410,7 @@ export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(i
   chosen.sort((a, b) => order(history, a.segment).localeCompare(order(history, b.segment)));
   pointed.sort((a, b) => order(history, a.segment).localeCompare(order(history, b.segment)));
   const body = chosen.map((c) => renderSegment(c.segment, registers, c.confidence, c.hit.matched, history));
-  const headLines = [...head, ...codeLines, ...(noteLines.length ? ["", NOTES, ...noteLines] : []), ...(about.length ? ["", ABOUT, ...about.map(aboutLine)] : []), ...(timeline.length ? ["", TIMELINE, ...timeline] : []), ...digest];
+  const headLines = [...head, ...codeLines, ...(noteLines.length ? ["", NOTES, ...noteLines] : []), ...(about.length ? ["", ABOUT, ...about.map(aboutLine)] : []), ...(timeline.length ? ["", TIMELINE, ...timeline] : []), ...(tangentText.length ? ["", TANGENT_HEAD, ...tangentText] : []), ...digest];
   const text = [
     ...headLines,
     ...(body.length ? ["", RETRIEVED, ...body] : []),
@@ -429,6 +440,7 @@ export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(i
     code: symbols?.items ?? [],
     rules: profile.standingRules !== false ? registers.rules.map((r) => r.text) : [],
     loops: due,
+    tangent: tangentText.length ? tangent!.steps.slice(0, tangentText.length) : [],
   };
 }
 
