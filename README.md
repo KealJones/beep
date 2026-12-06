@@ -78,11 +78,14 @@ Requires Node 22.6 or newer.
 
 ```sh
 npm install
+npm run cli                                             # one endless Claude Code session (needs Claude Code, logged in)
 npm run cli -- help
 npm run cli -- chat                                     # chat in the terminal, on your Claude plan through `claude -p`
 npm run cli -- chat --once "hi"                         # one turn, then exit
 ANTHROPIC_API_KEY=… npm run cli -- chat                 # the same, on the API instead
 ```
+
+`beep` on its own wraps Claude Code: each message runs as a fresh `claude -p` that gets the packet in place of the transcript, so it never compacts and a turn costs about the same on day 30 as on day 1. Claude Code does the work with its own tools, settings and permission prompts on your plan. The history lives in `~/.beep`, so `beep` from any folder picks the same chat back up, working in the folder you ran it from. Each turn shows its tokens and cost at list prices, and the chat's running total next to what one long session would cost. Anything after `--` goes to `claude`, like `beep -- --permission-mode acceptEdits`.
 
 With no API key, `beep chat` runs every model call through Claude Code (`claude -p`, installed and logged in), the same backend the BEAM evals use, so it counts against your plan's usage limits instead of billing per token. Web search and fetch need the API.
 

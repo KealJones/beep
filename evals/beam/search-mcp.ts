@@ -10,34 +10,16 @@ import { createInterface } from "node:readline";
 import { PROFILES, runLookup, SEARCH_TOOL, turnLookups } from "@beep/core";
 import { embedderFor } from "../src/embedder.ts";
 import { beamSessions, loadBeamFile } from "../src/beam.ts";
+import { mcpReply, type McpMessage } from "../src/mcp.ts";
 
 export function searchServer(file: string, conversationId: string) {
   const conversation = loadBeamFile(file).find((c) => c.conversation_id === conversationId);
   if (!conversation) throw new Error(`No conversation ${conversationId} in ${file}`);
   const profile = PROFILES.claude;
   const lookups = turnLookups({ history: beamSessions(conversation), message: "", profile, embed: embedderFor(profile) });
-  const tool = SEARCH_TOOL;
-
+  const tools = [SEARCH_TOOL];
   /** One JSON-RPC request in, its response out (undefined for a notification). */
-  return (msg: { id?: number | string; method: string; params?: Record<string, unknown> }) => {
-    const reply = (result: unknown) => ({ jsonrpc: "2.0", id: msg.id, result });
-    if (msg.id === undefined) return undefined;
-    switch (msg.method) {
-      case "initialize":
-        return reply({ protocolVersion: msg.params?.protocolVersion ?? "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "beep", version: "0.0.0" } });
-      case "ping":
-        return reply({});
-      case "tools/list":
-        return reply({ tools: [{ name: tool.name, description: tool.description, inputSchema: tool.input_schema }] });
-      case "tools/call": {
-        const { name, arguments: input = {} } = (msg.params ?? {}) as { name?: string; arguments?: Record<string, unknown> };
-        const text = name === tool.name ? runLookup(name, input, lookups) : undefined;
-        return reply(text === undefined ? { content: [{ type: "text", text: `No tool ${name}.` }], isError: true } : { content: [{ type: "text", text }], isError: false });
-      }
-      default:
-        return { jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: `Method not found: ${msg.method}` } };
-    }
-  };
+  return (msg: McpMessage) => mcpReply(msg, tools, (name, input) => ({ text: runLookup(name, input, lookups) ?? "" }));
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
@@ -49,7 +31,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const handle = searchServer(file, id);
   for await (const line of createInterface({ input: process.stdin })) {
     if (!line.trim()) continue;
-    const out = handle(JSON.parse(line));
+    const out = await handle(JSON.parse(line));
     if (out) process.stdout.write(JSON.stringify(out) + "\n");
   }
 }

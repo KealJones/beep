@@ -12,6 +12,8 @@
   },
   "exports": {
     "./cli": "./src/cli.ts",
-    "./claude-cli": "./src/claude-cli.ts"
+    "./claude-cli": "./src/claude-cli.ts",
+    "./subagent": "./src/subagent.ts",
+    "./mcp": "./src/mcp.ts"
   }
 }
