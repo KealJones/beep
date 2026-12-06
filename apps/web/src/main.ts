@@ -2,7 +2,7 @@
 
 import { byDay, compareCost, dayOf, MINUTE, priceOf, searchResults, loopStates, rebuildLedger, sessionsOf, tapOffer, topicTree, turnKeys, updateLedger, WELCOME, type CostTurn, type Ledger, type LogTurn, type LoopState, type TopicArea, type TopicMark, type TopicThread, type TurnRef } from "@beep/core";
 import { ATTACHED, dayLabel, lookBackSession, MODELS, packetRecord, PROFILE, replyText, rounds, sendTurn, trimSteps, type Ask, type Attachment, type Step } from "./chat.ts";
-import { hostOf, presetById, PRESETS, profileOf, providerOf } from "./presets.ts";
+import { presetById, PRESETS, profileOf, providerOf } from "./presets.ts";
 import { downloadInWorker, hasWebGPU, localFile, localStatus, NO_WEBGPU, sizeOf } from "./local.ts";
 import * as Files from "./files.ts";
 import * as P from "./permissions.ts";
@@ -274,39 +274,35 @@ async function loadFirst<T>(load: (key: string) => Promise<T | undefined>, keys:
 
 // ---------- Settings ----------
 
-// Provider, key, base URL and model. Each provider keeps its own key, URL and model (settings.ts providerSetting); Claude's keep their old names.
+// Provider, key and model. Each provider keeps its own key and model (settings.ts providerSetting); Claude's keep their old names.
 const providerSelect = $<HTMLSelectElement>("provider");
-const baseInput = $<HTMLInputElement>("base-url");
 const modelName = $<HTMLInputElement>("model-name");
 const profileSelect = $<HTMLSelectElement>("profile");
 const rawSelect = $<HTMLSelectElement>("raw-turns");
 for (const p of PRESETS) providerSelect.add(new Option(p.name, p.id));
 providerSelect.value = presetById(config.get<string>("provider")).id;
 const preset = () => presetById(providerSelect.value);
-const slot = (what: "key" | "model" | "base") => providerSetting(preset().id, what);
+const slot = (what: "key" | "model") => providerSetting(preset().id, what);
 /** A provider setting's value, or null when it was never set (or the provider has no such setting). */
-const slotValue = (what: "key" | "model" | "base") => (config.defs.has(slot(what)) && config.isSet(slot(what)) ? String(config.get(slot(what))) : null);
-const setSlot = (what: "key" | "model" | "base", v: string) => void (config.defs.has(slot(what)) && config.set(slot(what), v));
+const slotValue = (what: "key" | "model") => (config.defs.has(slot(what)) && config.isSet(slot(what)) ? String(config.get(slot(what))) : null);
+const setSlot = (what: "key" | "model", v: string) => void (config.defs.has(slot(what)) && config.set(slot(what), v));
 const modelValue = () => (preset().models.length ? modelSelect.value : modelName.value.trim());
 const currentProfile = () => profileOf(profileSelect.value, modelValue());
 /** What the model call needs, as sendTurn takes it. */
-const connection = () => ({ apiKey: keyInput.value.trim(), model: modelValue(), provider: providerOf(preset(), keyInput.value.trim(), baseInput.value.trim(), modelValue(), currentProfile().name), profile: currentProfile() });
+const connection = () => ({ apiKey: keyInput.value.trim(), model: modelValue(), provider: providerOf(preset(), keyInput.value.trim(), modelValue(), currentProfile().name), profile: currentProfile() });
 /** Whether the on-device model's file is all in this browser; undefined until checked (a send then says if it isn't). */
 let localReady: boolean | undefined;
 /** What's still missing before a message can go, or "" when nothing is. */
 const missing = () =>
   preset().kind === "local"
     ? !hasWebGPU() ? NO_WEBGPU : localReady === false ? `Download ${localFile(modelValue()).name} in Settings first.` : ""
-    : !keyInput.value.trim() ? `Add your ${preset().keyLabel} in Settings first.` : preset().kind === "openai" && !hostOf(baseInput.value.trim()) ? "Add the provider's base URL in Settings first." : !modelValue() ? "Add a model in Settings first." : "";
+    : !keyInput.value.trim() ? `Add your ${preset().keyLabel} in Settings first.` : !modelValue() ? "Add a model in Settings first." : "";
 
 function showProvider() {
   const p = preset();
   keyInput.value = slotValue("key") ?? "";
   keyInput.placeholder = p.keyPlaceholder;
   $("key-label").textContent = p.keyLabel;
-  baseInput.value = slotValue("base") ?? p.baseUrl;
-  baseInput.placeholder = p.id === "cloudflare" ? "https://<relay>.workers.dev/client/v4/accounts/<account id>/ai/v1" : "https://example.com/v1";
-  $("base-row").hidden = p.kind !== "openai";
   $("key-field").hidden = $("key-hint").hidden = p.kind === "local";
   $("local-row").hidden = p.kind !== "local";
   const note = $("provider-note");
@@ -365,8 +361,7 @@ localButton.addEventListener("click", async () => {
   await showLocal();
 });
 const showKeyHint = () => {
-  const host = preset().kind === "anthropic" ? "api.anthropic.com" : hostOf(baseInput.value.trim());
-  $("key-hint").textContent = `Stays in this browser and goes only to ${host || "the base URL above"}.`;
+  $("key-hint").textContent = "Stays in this browser and goes only to api.anthropic.com.";
 };
 /** The profile picker, with what Auto means for this model, and the raw-turn choices up to the profile's default. */
 function showProfile() {
@@ -389,7 +384,6 @@ function showProfile() {
 }
 providerSelect.addEventListener("change", () => (config.set("provider", providerSelect.value), showProvider()));
 keyInput.addEventListener("input", () => setSlot("key", keyInput.value.trim()));
-baseInput.addEventListener("input", () => (setSlot("base", baseInput.value.trim()), showKeyHint()));
 modelSelect.addEventListener("change", () => (setSlot("model", modelSelect.value), showProfile()));
 modelName.addEventListener("change", () => (setSlot("model", modelName.value.trim()), showProfile()));
 // A new profile starts from its own raw-turn default.
@@ -2356,7 +2350,7 @@ let settingsSave: ReturnType<typeof setTimeout> | undefined;
 config.onChange((name, origin) => {
   const v = config.get(name);
   // The provider's fields: redrawn only when they don't already show it, so typing in a box isn't disturbed.
-  const shown: Record<string, string> = { provider: providerSelect.value, profile: profileSelect.value, [slot("key")]: keyInput.value.trim(), [slot("base")]: baseInput.value.trim(), [slot("model")]: modelValue() };
+  const shown: Record<string, string> = { provider: providerSelect.value, profile: profileSelect.value, [slot("key")]: keyInput.value.trim(), [slot("model")]: modelValue() };
   if (Object.hasOwn(shown, name) && shown[name] !== String(v)) {
     providerSelect.value = presetById(config.get<string>("provider")).id;
     showProvider();
