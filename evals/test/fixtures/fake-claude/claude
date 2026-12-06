@@ -32,13 +32,17 @@ async function tui() {
     }
     return { status: res.status, raw, content: content.map(({ json, ...b }) => (json === undefined ? b : { ...b, input: JSON.parse(json || "{}") })) };
   };
+  // Beep's MCP tools, as Claude Code offers them: whole under mcp__beep__ for an alwaysLoad server, else deferred behind ToolSearch.
+  const server = JSON.parse(flag("--mcp-config") ?? "{}").mcpServers?.beep;
+  const listed = server ? (await (await fetch(server.url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) })).json()).result.tools : [];
+  const tools = [{ name: "Bash" }, ...(server?.alwaysLoad ? listed.map((t) => ({ ...t, name: `mcp__beep__${t.name}` })) : [{ name: "ToolSearch" }, { name: "DeferredToolPlaceholder", defer_loading: true }])];
   const messages = [];
   const shown = [];
   for (const [i, prompt] of JSON.parse(process.env.FAKE_CLAUDE_PROMPTS ?? "[]").entries()) {
     await call({ model: "claude-haiku-5-5", system: "Name this session.", messages: [{ role: "user", content: prompt }] });
     messages.push({ role: "user", content: i ? prompt : [{ type: "text", text: "<system-reminder>\nCLAUDE.md: be brief\n</system-reminder>" }, { type: "text", text: prompt }] });
     for (;;) {
-      const r = await call({ model: "claude-opus-5-5", system: [{ type: "text", text: "You are Claude Code." }], tools: [{ name: "Bash" }], messages });
+      const r = await call({ model: "claude-opus-5-5", system: [{ type: "text", text: "You are Claude Code." }], tools, messages });
       if (r.status !== 200) {
         shown.push(`error ${r.status}: ${r.raw}`);
         break;

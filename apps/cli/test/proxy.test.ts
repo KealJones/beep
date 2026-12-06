@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import { test } from "node:test";
-import type { LogTurn } from "@beep/core";
+import { LOOKUP_TOOLS, type LogTurn } from "@beep/core";
 import { chat } from "../src/chat.ts";
 import { isMain, projectSlug, rewrite, turnStart, writeReplay } from "../src/proxy.ts";
 import { useFake } from "../../../evals/test/fake-claude.ts";
@@ -138,6 +138,11 @@ test("beep runs the real Claude Code through its proxy: Beep's packet in place o
       assert.deepEqual(c.body.messages[0].content[0], REMINDER, "Claude Code's context reminders stay");
     }
     // Turn 2: the "hello" exchange is gone, Beep's rendered turn (packet + prompt) stands in, and both of its calls send the same one.
+    // Every lookup Beep's prompt and packet can name is a loaded tool, not one deferred behind ToolSearch.
+    for (const c of main) {
+      const names = c.body.tools.map((t: { name: string }) => t.name);
+      for (const t of LOOKUP_TOOLS) assert.ok(names.includes(`mcp__beep__${t.name}`), t.name);
+    }
     const [, call1, call2] = main;
     assert.match(call1!.body.messages[0].content.at(-1).text, /\[user\]\nrun something$/);
     assert.equal(call1!.body.messages.length, 1);

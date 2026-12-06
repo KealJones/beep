@@ -175,6 +175,7 @@ test("Claude Code gets Beep's lookups over MCP: the same tools, run in Beep agai
     const [call] = calls();
     const config = JSON.parse(call!.args[call!.args.indexOf("--mcp-config") + 1]!);
     assert.equal(config.mcpServers.beep.type, "http");
+    assert.equal(config.mcpServers.beep.alwaysLoad, true, "loaded whole, not deferred behind ToolSearch");
     assert.match(config.mcpServers.beep.url, /^http:\/\/127\.0\.0\.1:\d+\/mcp\/[\w-]+$/);
     assert.equal(call!.mcp.init.serverInfo.name, "beep");
     assert.equal(call!.mcp.initialized, 202);

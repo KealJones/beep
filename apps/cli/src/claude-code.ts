@@ -88,6 +88,13 @@ export async function lookupServer(tools: readonly McpTool[], call: AgentTurn["t
   return { url: `http://127.0.0.1:${port}${secret}`, close: () => new Promise<void>((r) => (server.close(() => r()), server.closeAllConnections())) };
 }
 
+/**
+ * Claude Code's --mcp-config for the lookup server. alwaysLoad puts Beep's tools in the request whole: Claude Code
+ * otherwise defers MCP tools behind ToolSearch, so the model reads Beep's prompt and packet naming search_history
+ * without having it.
+ */
+export const mcpConfig = (url: string) => JSON.stringify({ mcpServers: { beep: { type: "http", url, alwaysLoad: true } } });
+
 /** A plan in progress, as the last TodoWrite, Task tools or ExitPlanMode left it. */
 export interface Plan {
   items: { id: string; text: string; status: string }[];
@@ -163,7 +170,7 @@ export function codeArgs(systemFile: string, hookFile: string, extra: string[] =
     "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
     "--permission-prompt-tool", "stdio", "--no-session-persistence",
     "--append-system-prompt-file", systemFile, "--settings", JSON.stringify(settings),
-    ...(mcpUrl ? ["--mcp-config", JSON.stringify({ mcpServers: { beep: { type: "http", url: mcpUrl } } })] : []),
+    ...(mcpUrl ? ["--mcp-config", mcpConfig(mcpUrl)] : []),
     ...extra,
   ];
 }

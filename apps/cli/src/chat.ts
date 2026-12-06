@@ -28,7 +28,7 @@ import { loadEmbedder } from "@beep/web/embedder";
 import type { Disk } from "@beep/web/workspace";
 import { guardedFetch } from "./fetch.ts";
 import { claudeProvider } from "./claude.ts";
-import { lookupServer, runCode, tokensOf, type CodeAnswer, type CodeAsk, type Plan } from "./claude-code.ts";
+import { lookupServer, mcpConfig, runCode, tokensOf, type CodeAnswer, type CodeAsk, type Plan } from "./claude-code.ts";
 import { codeProxy, writeReplay, type Agent } from "./proxy.ts";
 import { spawn } from "node:child_process";
 
@@ -348,7 +348,7 @@ export async function chat(argv: string[], io: ChatIO = {}): Promise<number> {
       const resume = writeReplay(log, cwd.dir, env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude"));
       const argv = [
         ...(resume ? ["--resume", resume] : []),
-        "--mcp-config", JSON.stringify({ mcpServers: { beep: { type: "http", url: lookups.url } } }), "--allowedTools", "mcp__beep",
+        "--mcp-config", mcpConfig(lookups.url), "--allowedTools", "mcp__beep",
         ...(args.model ? ["--model", args.model] : []), ...args.extra,
       ];
       say(`beep · ${log.length} turns · working in ${cwd.dir} · claude ${argv.filter((a) => !a.startsWith("{")).join(" ")}`, "dim");
