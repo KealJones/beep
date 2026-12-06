@@ -1019,22 +1019,6 @@ function tapLoop(key: string, status: "kept" | "unkept" | "fresh" | "unfresh" | 
   saveToGitHub();
 }
 
-/** A tap under a reply that brought a loop back: "keep it" on a last call, "start fresh" on a recap of an archived one. */
-function loopChip(l: LoopState, list: "kept" | "fresh") {
-  const chip = btn("replies");
-  const what = l.text.length > 48 ? `${l.text.slice(0, 47).trimEnd()}…` : l.text;
-  // The tap's current setting, read from the ledger, since the chip outlives redraws of the sidebar.
-  const on = () => !!loopState.find((x) => x.key === l.key)?.[list];
-  const show = () =>
-    (chip.textContent = list === "kept" ? (on() ? `Kept: ${what} · Undo` : `Keep it: ${what}`) : on() ? `Starting fresh on: ${what} · Undo` : `Start fresh on: ${what}`);
-  chip.addEventListener("click", () => {
-    tapLoop(l.key, on() ? (list === "kept" ? "unkept" : "unfresh") : list);
-    show();
-  });
-  show();
-  return chip;
-}
-
 // Topics: areas with their threads nested under them, newest first, each with its state. Archived ones show only with
 // the toggle on. Tapping a thread opens its status page and tapping an area lists its threads with their status lines;
 // Done archives a thread at once, Reopen makes it active again.
@@ -1386,12 +1370,6 @@ function addTurn(turn: LogTurn, animate: boolean) {
   // A rule the packet will pin from now on says so under the message, with undo, so a stray "always" can't stick unseen.
   if (role === "user") for (const rule of extractRules(content)) row.append(ruleChip(rule));
   if (role === "user") row.append(...hookChips(content));
-  if (role === "assistant")
-    for (const l of loopState) {
-      const here = (at: TurnRef) => loopTurn(at) === turn.id;
-      if (l.mentions.some((m) => m.lastCall && here(m.at))) row.append(loopChip(l, "kept"));
-      if (l.circled.some(here)) row.append(loopChip(l, "fresh"));
-    }
   const branches = threads.filter((t) => t.parent === row.dataset.key && t.turns.length);
   for (const t of branches) {
     const chip = btn("replies", `${t.turns.length / 2} ${t.turns.length === 2 ? "reply" : "replies"} · ${t.title}`);
