@@ -4,6 +4,7 @@ import { localProvider, NO_ANSWER, openAIProvider, PREFETCH_ID, PROFILES, toolDe
 import { dayLabel, NO_WEB_NOTE, sendTurn } from "../src/chat.ts";
 import { DEFAULT_PERMISSIONS, type Spend } from "../src/permissions.ts";
 import { presetById, PRESETS, profileOf, providerOf } from "../src/presets.ts";
+import relay from "../relay/workers-ai.ts";
 import { downloadLocal, LOCAL_MODELS, localStatus, type TildeLib } from "../src/local.ts";
 import { TILDE } from "../src/tilde.ts";
 
@@ -173,19 +174,20 @@ test("an on-device turn whose forced last round only calls a tool ends with a pl
   assert.equal(result.answer, NO_ANSWER("LFM3 1.7B"));
 });
 
-test("presets: only Claude and LFM3, Claude stays the default, and Auto picks the profile by model", () => {
-  assert.deepEqual(PRESETS.map((p) => p.id), ["anthropic", "local"]);
+test("presets: Claude stays the default, keys go to each preset's own URL, and Auto picks the profile by model", () => {
   assert.equal(presetById(null).id, "anthropic");
   assert.equal(presetById("nope").id, "anthropic");
   for (const p of PRESETS) assert.ok(p.kind === "anthropic" || p.note.includes("Claude-only"), `${p.id} says web tools are Claude-only`);
-  assert.equal(providerOf(presetById("anthropic"), "k").serverTools, true);
-  assert.equal(presetById("groq").id, "anthropic");
+  assert.equal(providerOf(presetById("anthropic"), "k", "").serverTools, true);
+  const groq = providerOf(presetById("groq"), "k", presetById("groq").baseUrl);
+  assert.equal(groq.name, "Groq");
+  assert.equal(groq.serverTools, false);
   const local = presetById("local");
   assert.equal(local.kind, "local");
   assert.equal(local.name, "On this device (LFM3)");
   assert.equal(profileOf("auto", local.models[0]!), PROFILES.smallLocal);
   // Making the provider loads nothing; only a call does.
-  const lfm = providerOf(local, "", local.models[0]!);
+  const lfm = providerOf(local, "", "", local.models[0]!);
   assert.equal(lfm.name, "LFM3 1.7B");
   assert.equal(lfm.serverTools, false);
   assert.equal(lfm.metered, false);
@@ -196,6 +198,27 @@ test("presets: only Claude and LFM3, Claude stays the default, and Auto picks th
   assert.equal(profileOf("auto", "claude-opus-5-5"), PROFILES.claude);
   assert.equal(profileOf("claude", "liquid/lfm-3-1.7b:free"), PROFILES.claude);
   assert.equal(profileOf("small-local", "claude-opus-5-5"), PROFILES.smallLocal);
+});
+
+test("the Workers AI relay passes chat completions through with CORS, and nothing else", async () => {
+  const path = "/client/v4/accounts/0123456789abcdef0123456789abcdef/ai/v1/chat/completions";
+  const seen: { url: string; init: RequestInit }[] = [];
+  const doFetch = (async (url: string, init: RequestInit) => {
+    seen.push({ url, init });
+    return new Response('{"choices":[]}', { status: 200, headers: { "content-type": "application/json" } });
+  }) as unknown as typeof fetch;
+  const pre = await relay.fetch(new Request(`https://r.example${path}`, { method: "OPTIONS" }), undefined, undefined, doFetch);
+  assert.equal(pre.status, 204);
+  assert.equal(pre.headers.get("access-control-allow-origin"), "*");
+  const res = await relay.fetch(new Request(`https://r.example${path}`, { method: "POST", headers: { authorization: "Bearer t" }, body: '{"model":"m"}' }), undefined, undefined, doFetch);
+  assert.equal(res.status, 200);
+  assert.equal(await res.text(), '{"choices":[]}');
+  assert.equal(seen[0]!.url, `https://api.cloudflare.com${path}`);
+  assert.equal((seen[0]!.init.headers as Record<string, string>).authorization, "Bearer t");
+  assert.equal(seen[0]!.init.body, '{"model":"m"}');
+  const other = await relay.fetch(new Request("https://r.example/client/v4/user/tokens/verify", { method: "POST" }), undefined, undefined, doFetch);
+  assert.equal(other.status, 404);
+  assert.equal(seen.length, 1);
 });
 
 test("without WebGPU the on-device model says so, and nothing loads", async () => {

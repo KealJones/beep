@@ -2,10 +2,6 @@
 
 Newest first. Each entry says what was decided and, where it matters, what it replaced.
 
-## 2026-12-06
-
-- **The web app offers only Claude and LFM3 on the device.** The write-ups test Claude, and the other providers were never tested, so the Groq, Gemini, OpenRouter, Cloudflare Workers AI and custom OpenAI-compatible presets are gone, with their base-URL settings and the Workers AI relay. Replaces the 2026-11-30 "Any OpenAI-compatible provider" and "Workers AI goes through a relay" entries. Core's `openAIProvider` stays.
-
 ## 2026-12-04
 
 - **You control what Beep remembers.** A note in the sidebar can be edited in place as well as removed; the edit rides on the note's mark (its key stays), so it syncs like a removal and the latest change wins. The look-back's gists get their own Timeline list instead of showing up as notes, and edit and remove the same way. Settings → Memory (on by default) turns it off: no remember tool, no look-back, and only the standing rules reach the packet. Its hint says how the look-back works, since its saves show up in the sidebar and not under a reply. Settings → Remember personal topics (off by default) lets the look-back save health, religion, politics and the like; it's one sentence added to the look-back's prompt in the web app, so with it off the request is core's, byte for byte, as the evals run it (a test holds that). Not built: an incognito chat that saves nothing at all.
