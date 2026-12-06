@@ -64,3 +64,18 @@ After a week of real use: real-time sorting, auto-captured rules, resurfacing, a
 ## Biggest risk
 
 Sorter accuracy, and "where we left off" labels drifting. The welcome-back note and the sidebar's status pages were built before the sorter was proven on real transcripts, on the reply model's own names and status lines; how often those drift or fragment isn't measured yet.
+
+## Where each step stands
+
+As of December 2026 (moved here from the README).
+
+| Step | What | State |
+| --- | --- | --- |
+| 1 | Eval harness, canary set and scorer, run from the CLI | LongMemEval harness, free recall and should-be-empty scorers, a bad-query set, and the nightly R&D loop are built. The real-chat runner is built and waits on the private chats being run locally; canaries are waiting on a real chat export |
+| 2 | Core log, session splitter and sorter | turn log with permanent IDs, 30-minute sessions and the size-based splitter built (spans and links aren't); topics are named by the reply model as `area / thread`, merged by Potion and faded by time ([results](evals/results/topic-sort.md)), with a status line per thread, shown in the sidebar as status pages and in a welcome-back note after a long gap, not used by the packet's retrieval yet |
+| 3 | Packet builder v1 on a frontier model, tuned until it beats compaction | built: hybrid BM25, unit gate, registers (rules, open offers and their lifecycle, results, corrections, updates), resolver, interest notes, code lookup. On BEAM-500K it beats Claude Code's auto-compact by 10 points and matches its search and auto-memory setups ([results](evals/results/beam-500K.md)) |
+| 4 | Web app on the same core | chat with packets, tools, hooks from your rules, side threads, voice and GitHub sync, live at [kealjones.com/beep](https://kealjones.com/beep/) |
+| 5 | Small-model track with ~3K-token packets | a small-local profile is measured in the recall evals; the web app runs LFM3 1.7B on the device through [Tilde](https://github.com/KealJones/tilde), which the evals can't run yet |
+| 6 | Mac app, only if the web app hits a wall | maybe |
+
+Evidence so far: hand-built packets let a frontier model pass 12/12 recall tests at about 7% of the words of the full history. Automated packets with a 1.7B model passed 1 to 3 of 12. The idea holds; the packet builder is the hard part. See [docs/research/context-packet-experiments.md](docs/research/context-packet-experiments.md).

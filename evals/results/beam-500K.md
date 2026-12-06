@@ -25,7 +25,7 @@ Paired bootstrap, Luna scores (10,000 resamples, 95% interval; `evals/scripts/be
 
 McNemar's exact test on fully correct answers (preregistered): vs `cc-search` 11/5, p = 0.21; vs auto-memory 12/9, p = 0.66; vs auto-compact 20/4, p = 0.0015.
 
-**H1 holds** under both judges (Sonnet: +2.0, −4.1 to +8.5). One Beep answer (conversation 3, abstention 1) was lost to an outage and is left out, so Beep's pairs are 99.
+**H1 holds** under both judges (Sonnet: +2.0, −4.1 to +8.5). One Beep answer (conversation 3, abstention 1) was blocked by a safety filter as a false positive and is left out, so Beep's pairs are 99.
 
 ## Cost per correct answer
 
@@ -71,6 +71,6 @@ Event ordering is where the packet loses most.
 
 ## Still to do
 
-H3 (100K vs 500K growth), McNemar's test, the 50 hand-labeled answers, the 100K variance runs, and the dated deviations: full context dropped on 500K except conversation 7, classic compaction run only on conversations 7 and 3, and look-back making model calls.
+H3 (100K vs 500K growth), the 50 hand-labeled answers and the 100K variance runs. The deviations (full context only on conversation 7, classic compaction only on 7 and 3, look-back's model calls) are dated in [PREREGISTRATION.md](../../PREREGISTRATION.md#deviations).
 
 The full Luna rejudge, with per-arm judge agreement, is in [beam-500K-luna.md](beam-500K-luna.md).

@@ -580,7 +580,7 @@ const show = (...nodes: Node[]) => {
 /** The usual view: signed out, or saving to a repo. */
 function renderGitHub(note = "") {
   if (ghStep) return;
-  if (!GH.signedIn(ghEnv)) return ghBox.replaceChildren(hint(note || "Keep a copy of every message, packet and tool call in a private repo of yours."), actions(action("Sign in with GitHub", signIn, true)));
+  if (!GH.signedIn(ghEnv)) return ghBox.replaceChildren(hint(note || "Keep a copy of every message, packet and tool call in a private repo of yours. GitHub will call the app “squiggle-github”: Beep shares its GitHub app with Squiggle, the project it grew out of."), actions(action("Sign in with GitHub", signIn, true)));
   if (!ghLogin) GH.login(ghEnv).then((l) => ((ghLogin = l), renderGitHub()), () => {});
   const repo = GH.savedRepo(ghEnv);
   if (!repo) return ghBox.replaceChildren(hint(note || "Signed in, but no repo yet."), actions(action("Find my repo", setUpRepo, true), action("Sign out", signOut)));
@@ -620,7 +620,7 @@ async function setUpRepo() {
   show(hint("Signed in. Looking for your chats repo…"));
   try {
     if (!(await GH.installed(ghEnv))) {
-      show(hint("Give the GitHub app access to your repos. This continues on its own when you come back."), actions(away("Give access on GitHub", GH.INSTALL_URL, true), action("I did it", setUpRepo)));
+      show(hint("Give the squiggle-github app access to your repos. This continues on its own when you come back."), actions(away("Give access on GitHub", GH.INSTALL_URL, true), action("I did it", setUpRepo)));
       addEventListener("focus", setUpRepo, { once: true });
       return;
     }
@@ -2447,7 +2447,7 @@ function setupStep(n: number) {
     setupBody.replaceChildren(
       ...head("How should Beep think?", "You can change any of this later in Settings."),
       choices(
-        option("Claude", "The best answers. Uses your Anthropic API key, paid per message.", !local, () => pick("anthropic")),
+        option("Claude", "The best answers. Each message and its packet go to Anthropic on your API key, paid per message.", !local, () => pick("anthropic")),
         option("On this device (LFM3)", "Free and private: a small model that runs in this browser. A one-time 1 GB download, and slower.", local, () => pick("local")),
       ),
       more, why, nav,
@@ -2466,7 +2466,7 @@ function setupStep(n: number) {
           renderGitHub();
           more.replaceChildren(...borrow($("gh")));
         }),
-        option("Only in this browser", "Nothing leaves this device, and Beep gets no GitHub access.", !signedIn, () => ((github = false), giveBack(), more.replaceChildren())),
+        option("Only in this browser", "Your chat history stays in this browser, and Beep gets no GitHub access.", !signedIn, () => ((github = false), giveBack(), more.replaceChildren())),
       ),
       more, why, nav,
     );
