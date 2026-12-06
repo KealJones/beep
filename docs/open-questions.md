@@ -39,7 +39,7 @@ What counts as a pass for each canary and test. Written by a person, not by the 
 
 ## Model keys and providers
 
-Pasted keys ship first, for Claude and any OpenAI-compatible provider. Still open: OpenRouter's one-click sign-in, a hosted keyless demo, and which free provider to point new people at first. See [research/model-providers.md](research/model-providers.md).
+The app takes a pasted Claude key, or runs LFM3 on the device with none. Still open: a hosted keyless demo, and whether to bring other providers back once they're tested. See [research/model-providers.md](research/model-providers.md).
 
 ## Tagline
 

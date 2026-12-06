@@ -1,8 +1,8 @@
 // The page: a texting-style chat, a settings dialog, and a sidebar for topics and your data.
 
-import { byDay, compareCost, dayOf, MINUTE, priceOf, searchResults, loopStates, rebuildLedger, sessionsOf, tapOffer, topicTree, turnKeys, updateLedger, WELCOME, type CostTurn, type Ledger, type LogTurn, type LoopState, type TopicArea, type TopicMark, type TopicThread, type TurnRef } from "@beep/core";
+import { byDay, compareCost, dayOf, MINUTE, priceOf, searchResults, loopStates, rebuildLedger, sessionsOf, tapOffer, tapsOf, topicTree, turnKeys, updateLedger, WELCOME, type CostTurn, type Ledger, type LogTurn, type LoopState, type TopicArea, type TopicMark, type TopicThread, type TurnRef } from "@beep/core";
 import { ATTACHED, dayLabel, lookBackSession, MODELS, packetRecord, PROFILE, replyText, rounds, sendTurn, trimSteps, type Ask, type Attachment, type Step } from "./chat.ts";
-import { hostOf, presetById, PRESETS, profileOf, providerOf } from "./presets.ts";
+import { presetById, PRESETS, profileOf, providerOf } from "./presets.ts";
 import { downloadInWorker, hasWebGPU, localFile, localStatus, NO_WEBGPU, sizeOf } from "./local.ts";
 import * as Files from "./files.ts";
 import * as P from "./permissions.ts";
@@ -274,39 +274,35 @@ async function loadFirst<T>(load: (key: string) => Promise<T | undefined>, keys:
 
 // ---------- Settings ----------
 
-// Provider, key, base URL and model. Each provider keeps its own key, URL and model (settings.ts providerSetting); Claude's keep their old names.
+// Provider, key and model. Each provider keeps its own key and model (settings.ts providerSetting); Claude's keep their old names.
 const providerSelect = $<HTMLSelectElement>("provider");
-const baseInput = $<HTMLInputElement>("base-url");
 const modelName = $<HTMLInputElement>("model-name");
 const profileSelect = $<HTMLSelectElement>("profile");
 const rawSelect = $<HTMLSelectElement>("raw-turns");
 for (const p of PRESETS) providerSelect.add(new Option(p.name, p.id));
 providerSelect.value = presetById(config.get<string>("provider")).id;
 const preset = () => presetById(providerSelect.value);
-const slot = (what: "key" | "model" | "base") => providerSetting(preset().id, what);
+const slot = (what: "key" | "model") => providerSetting(preset().id, what);
 /** A provider setting's value, or null when it was never set (or the provider has no such setting). */
-const slotValue = (what: "key" | "model" | "base") => (config.defs.has(slot(what)) && config.isSet(slot(what)) ? String(config.get(slot(what))) : null);
-const setSlot = (what: "key" | "model" | "base", v: string) => void (config.defs.has(slot(what)) && config.set(slot(what), v));
+const slotValue = (what: "key" | "model") => (config.defs.has(slot(what)) && config.isSet(slot(what)) ? String(config.get(slot(what))) : null);
+const setSlot = (what: "key" | "model", v: string) => void (config.defs.has(slot(what)) && config.set(slot(what), v));
 const modelValue = () => (preset().models.length ? modelSelect.value : modelName.value.trim());
 const currentProfile = () => profileOf(profileSelect.value, modelValue());
 /** What the model call needs, as sendTurn takes it. */
-const connection = () => ({ apiKey: keyInput.value.trim(), model: modelValue(), provider: providerOf(preset(), keyInput.value.trim(), baseInput.value.trim(), modelValue(), currentProfile().name), profile: currentProfile() });
+const connection = () => ({ apiKey: keyInput.value.trim(), model: modelValue(), provider: providerOf(preset(), keyInput.value.trim(), modelValue(), currentProfile().name), profile: currentProfile() });
 /** Whether the on-device model's file is all in this browser; undefined until checked (a send then says if it isn't). */
 let localReady: boolean | undefined;
 /** What's still missing before a message can go, or "" when nothing is. */
 const missing = () =>
   preset().kind === "local"
     ? !hasWebGPU() ? NO_WEBGPU : localReady === false ? `Download ${localFile(modelValue()).name} in Settings first.` : ""
-    : !keyInput.value.trim() ? `Add your ${preset().keyLabel} in Settings first.` : preset().kind === "openai" && !hostOf(baseInput.value.trim()) ? "Add the provider's base URL in Settings first." : !modelValue() ? "Add a model in Settings first." : "";
+    : !keyInput.value.trim() ? `Add your ${preset().keyLabel} in Settings first.` : !modelValue() ? "Add a model in Settings first." : "";
 
 function showProvider() {
   const p = preset();
   keyInput.value = slotValue("key") ?? "";
   keyInput.placeholder = p.keyPlaceholder;
   $("key-label").textContent = p.keyLabel;
-  baseInput.value = slotValue("base") ?? p.baseUrl;
-  baseInput.placeholder = p.id === "cloudflare" ? "https://<relay>.workers.dev/client/v4/accounts/<account id>/ai/v1" : "https://example.com/v1";
-  $("base-row").hidden = p.kind !== "openai";
   $("key-field").hidden = $("key-hint").hidden = p.kind === "local";
   $("local-row").hidden = p.kind !== "local";
   const note = $("provider-note");
@@ -365,8 +361,7 @@ localButton.addEventListener("click", async () => {
   await showLocal();
 });
 const showKeyHint = () => {
-  const host = preset().kind === "anthropic" ? "api.anthropic.com" : hostOf(baseInput.value.trim());
-  $("key-hint").textContent = `Stays in this browser and goes only to ${host || "the base URL above"}.`;
+  $("key-hint").textContent = "Stays in this browser and goes only to api.anthropic.com.";
 };
 /** The profile picker, with what Auto means for this model, and the raw-turn choices up to the profile's default. */
 function showProfile() {
@@ -389,7 +384,6 @@ function showProfile() {
 }
 providerSelect.addEventListener("change", () => (config.set("provider", providerSelect.value), showProvider()));
 keyInput.addEventListener("input", () => setSlot("key", keyInput.value.trim()));
-baseInput.addEventListener("input", () => (setSlot("base", baseInput.value.trim()), showKeyHint()));
 modelSelect.addEventListener("change", () => (setSlot("model", modelSelect.value), showProfile()));
 modelName.addEventListener("change", () => (setSlot("model", modelName.value.trim()), showProfile()));
 // A new profile starts from its own raw-turn default.
@@ -959,7 +953,13 @@ function forget(turns: LogTurn[]) {
   // Old-format repo files are skipped by their day, as before the turn log.
   GH.skipTurns(ghEnv, [...gone, ...turns.filter((t) => t.legacy).map(dayOf)]);
   chatLog.splice(0, chatLog.length, ...chatLog.filter((t) => !gone.has(t.id)));
-  for (const t of turns) delete packets[t.id];
+  for (const t of turns) {
+    delete packets[t.id];
+    void Files.forgetTurn(t.id).catch(() => {});
+  }
+  // Offers made in those turns go too; the user's taps on the rest are replayed.
+  offers = rebuildLedger(chatLog, tapsOf(offers));
+  saveOffers();
 }
 
 const BIN = `<svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>`;
@@ -1023,22 +1023,6 @@ function tapLoop(key: string, status: "kept" | "unkept" | "fresh" | "unfresh" | 
   refreshLoops();
   if (app.classList.contains("side-open")) renderLoops();
   saveToGitHub();
-}
-
-/** A tap under a reply that brought a loop back: "keep it" on a last call, "start fresh" on a recap of an archived one. */
-function loopChip(l: LoopState, list: "kept" | "fresh") {
-  const chip = btn("replies");
-  const what = l.text.length > 48 ? `${l.text.slice(0, 47).trimEnd()}…` : l.text;
-  // The tap's current setting, read from the ledger, since the chip outlives redraws of the sidebar.
-  const on = () => !!loopState.find((x) => x.key === l.key)?.[list];
-  const show = () =>
-    (chip.textContent = list === "kept" ? (on() ? `Kept: ${what} · Undo` : `Keep it: ${what}`) : on() ? `Starting fresh on: ${what} · Undo` : `Start fresh on: ${what}`);
-  chip.addEventListener("click", () => {
-    tapLoop(l.key, on() ? (list === "kept" ? "unkept" : "unfresh") : list);
-    show();
-  });
-  show();
-  return chip;
 }
 
 // Topics: areas with their threads nested under them, newest first, each with its state. Archived ones show only with
@@ -1392,12 +1376,6 @@ function addTurn(turn: LogTurn, animate: boolean) {
   // A rule the packet will pin from now on says so under the message, with undo, so a stray "always" can't stick unseen.
   if (role === "user") for (const rule of extractRules(content)) row.append(ruleChip(rule));
   if (role === "user") row.append(...hookChips(content));
-  if (role === "assistant")
-    for (const l of loopState) {
-      const here = (at: TurnRef) => loopTurn(at) === turn.id;
-      if (l.mentions.some((m) => m.lastCall && here(m.at))) row.append(loopChip(l, "kept"));
-      if (l.circled.some(here)) row.append(loopChip(l, "fresh"));
-    }
   const branches = threads.filter((t) => t.parent === row.dataset.key && t.turns.length);
   for (const t of branches) {
     const chip = btn("replies", `${t.turns.length / 2} ${t.turns.length === 2 ? "reply" : "replies"} · ${t.title}`);
@@ -2218,6 +2196,8 @@ function openMenu(bubble: HTMLElement, x: number, y: number) {
   menuSource = (menuRow?.dataset.key && T.turnText(chatLog, menuRow.dataset.key)) ?? menuText;
   // What was said between tool calls isn't a turn of its own, so there's nothing to branch from.
   menu.querySelector<HTMLElement>('[data-act="branch"]')!.hidden = !menuRow?.dataset.key;
+  // Only the main chat's own messages, and not while a reply is on its way.
+  menu.querySelector<HTMLElement>('[data-act="delete"]')!.hidden = replying() || !chatLog.some((t) => t.id === menuRow?.dataset.key);
   menu.hidden = false;
   menu.style.left = `${Math.max(8, Math.min(x, innerWidth - menu.offsetWidth - 8))}px`;
   menu.style.top = `${Math.max(8, Math.min(y, innerHeight - menu.offsetHeight - 8))}px`;
@@ -2252,6 +2232,15 @@ menu.addEventListener("click", (e) => {
     showThread(threads.find((t) => t.parent === key && !t.wrap) ?? T.newThread(key, menuRow.classList.contains("user") ? "user" : "assistant", menuSource));
   }
   if (act === "copy") void navigator.clipboard.writeText(menuSource);
+  const turn = act === "delete" && chatLog.find((t) => t.id === menuRow?.dataset.key);
+  if (turn) {
+    const repo = GH.signedIn(ghEnv) && GH.savedRepo(ghEnv) ? " Your GitHub repo still has it." : "";
+    if (!confirm(`Delete this message from this browser? Beep won't see it again.${repo} This can't be undone.`)) return;
+    forget([turn]);
+    saveChat();
+    renderLog();
+    renderSidebar();
+  }
   if (act === "read") {
     if (hangUp) endCall();
     reading = Voice.readAloud(menuText, voiceSelect.value, Number(speedSelect.value), (s) => {
@@ -2356,7 +2345,7 @@ let settingsSave: ReturnType<typeof setTimeout> | undefined;
 config.onChange((name, origin) => {
   const v = config.get(name);
   // The provider's fields: redrawn only when they don't already show it, so typing in a box isn't disturbed.
-  const shown: Record<string, string> = { provider: providerSelect.value, profile: profileSelect.value, [slot("key")]: keyInput.value.trim(), [slot("base")]: baseInput.value.trim(), [slot("model")]: modelValue() };
+  const shown: Record<string, string> = { provider: providerSelect.value, profile: profileSelect.value, [slot("key")]: keyInput.value.trim(), [slot("model")]: modelValue() };
   if (Object.hasOwn(shown, name) && shown[name] !== String(v)) {
     providerSelect.value = presetById(config.get<string>("provider")).id;
     showProvider();
@@ -2398,6 +2387,134 @@ config.onChange((name, origin) => {
 });
 
 renderSyncRules();
+// ---------- First-run setup: three short steps that borrow Settings' own live parts ----------
+
+const SETUP_KEY = "beep:setup-done";
+const setup = $<HTMLDialogElement>("setup");
+const setupBody = $("setup-body");
+/** Parts of Settings moved into the current step, each with a marker where it goes back. */
+const borrowed: [Element, Comment][] = [];
+const borrow = (...nodes: Element[]) => nodes.map((n) => {
+  const mark = new Comment();
+  n.before(mark);
+  borrowed.push([n, mark]);
+  return n;
+});
+const giveBack = () => borrowed.splice(0).forEach(([n, mark]) => mark.replaceWith(n));
+
+/** One big tappable option; picking it presses it and clears its siblings. */
+function option(title: string, text: string, pressed: boolean, onPick: () => void) {
+  const b = btn("choice");
+  b.append(el("b", "", title), el("span", "", text));
+  b.setAttribute("aria-pressed", String(pressed));
+  b.addEventListener("click", () => {
+    b.parentElement?.querySelectorAll(".choice").forEach((c) => c.setAttribute("aria-pressed", String(c === b)));
+    onPick();
+  });
+  return b;
+}
+const choices = (...items: HTMLElement[]) => {
+  const d = el("div", "choices");
+  d.append(...items);
+  return d;
+};
+
+function setupStep(n: number) {
+  giveBack();
+  const more = el("div", "setup-more");
+  const nav = el("div", "setup-nav");
+  const back = n > 1 ? action("Back", () => setupStep(n - 1)) : el("span");
+  // What still stops this step, if anything; Next says it instead of moving on.
+  let blocker = (): string => "";
+  const why = el("p", "hint setup-why");
+  why.setAttribute("role", "status");
+  const next = action(n < 3 ? "Next" : "Start chatting", () => {
+    why.textContent = blocker();
+    if (!why.textContent) return n < 3 ? setupStep(n + 1) : finishSetup();
+    setupBody.querySelector<HTMLElement>(".setup-more input:not([type=hidden]), .setup-more button")?.focus();
+  }, true);
+  nav.append(back, next);
+  const head = (title: string, text: string) => [el("p", "step", `Step ${n} of 3`), Object.assign(el("h2", "", title), { id: "setup-title" }), hint(text)];
+
+  if (n === 1) {
+    const pick = (id: string) => {
+      providerSelect.value = id;
+      providerSelect.dispatchEvent(new Event("change"));
+      giveBack();
+      more.replaceChildren(...borrow(...(id === "local" ? [$("provider-note"), $("local-row")] : [$("provider-note"), $("key-field"), $("key-hint"), capInput.closest("label")!, $("spent")])));
+    };
+    const local = preset().kind === "local";
+    setupBody.replaceChildren(
+      ...head("How should Beep think?", "You can change any of this later in Settings."),
+      choices(
+        option("Claude", "The best answers. Uses your Anthropic API key, paid per message.", !local, () => pick("anthropic")),
+        option("On this device (LFM3)", "Free and private: a small model that runs in this browser. A one-time 1 GB download, and slower.", local, () => pick("local")),
+      ),
+      more, why, nav,
+    );
+    pick(local ? "local" : "anthropic");
+    blocker = () => missing().replace(" in Settings", "");
+  } else if (n === 2) {
+    const signedIn = GH.signedIn(ghEnv);
+    let github = signedIn;
+    blocker = () => (github && !(GH.signedIn(ghEnv) && GH.savedRepo(ghEnv)) ? "Finish connecting GitHub, or pick Only in this browser." : "");
+    setupBody.replaceChildren(
+      ...head("Where should your chats live?", "Either way, Beep keeps everything and never compacts."),
+      choices(
+        option("On GitHub", "In a private repo of yours, so you can pick up on any device, and Beep can work on your repos.", signedIn, () => {
+          github = true;
+          renderGitHub();
+          more.replaceChildren(...borrow($("gh")));
+        }),
+        option("Only in this browser", "Nothing leaves this device, and Beep gets no GitHub access.", !signedIn, () => ((github = false), giveBack(), more.replaceChildren())),
+      ),
+      more, why, nav,
+    );
+    if (signedIn) more.replaceChildren(...borrow($("gh")));
+  } else {
+    const personal = config.get<boolean>("remember-personal") === true;
+    const parts: Node[] = [
+      ...head("A few choices", "All of these are in Settings too."),
+      el("p", "q", "Remember personal topics?"),
+      hint("Health, religion, politics and the like. Off: it saves them only when you ask."),
+      choices(
+        option("No, only when I ask", "", !personal, () => config.set("remember-personal", false)),
+        option("Yes", "", personal, () => config.set("remember-personal", true)),
+      ),
+      el("p", "q", "What can it do without asking?"),
+      choices(...(Object.entries(P.PRESETS) as [string, string][]).map(([id, label]) =>
+        option(label, id === "risky" ? "Asks before deleting or overwriting files, or installing packages." : id === "ask" ? "Asks before every tool call." : "Never asks.", config.get<string>("preset") === id, () => config.set("preset", id)))),
+    ];
+    if (Telemetry.configured) {
+      const box = Object.assign(el("input"), { type: "checkbox", checked: telemetryBox.checked }) as HTMLInputElement;
+      box.addEventListener("change", () => {
+        telemetryBox.checked = box.checked;
+        telemetryBox.dispatchEvent(new Event("change"));
+      });
+      const label = el("label", "check");
+      label.append(box, " Send anonymous crash and usage reports");
+      parts.push(label, hint("Never your messages, replies or files. Off sends nothing."));
+    }
+    setupBody.replaceChildren(...parts, nav);
+  }
+  next.focus();
+}
+
+function openSetup() {
+  setupStep(1);
+  setup.showModal();
+}
+function finishSetup() {
+  setup.close();
+}
+setup.addEventListener("close", () => {
+  giveBack();
+  localStorage.setItem(SETUP_KEY, "1");
+  keyInput.type = "password";
+  input.focus();
+});
+$("rerun-setup").addEventListener("click", () => (settings.close(), openSetup()));
+
 renderRules();
 renderSpent();
 sync();
@@ -2407,5 +2524,7 @@ if (GH.signedIn(ghEnv) && !GH.savedRepo(ghEnv)) setUpRepo();
 saveToGitHub(); // Anything a failed save left behind, after pulling what other browsers saved.
 document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && saveToGitHub());
 setSidebar(!narrow.matches && config.get<boolean>("sidebar"));
-if (missing()) settings.showModal();
+// First visit: the setup steps; after that, Settings whenever something is still missing.
+if (missing() && !localStorage.getItem(SETUP_KEY)) openSetup();
+else if (missing()) settings.showModal();
 else input.focus();
