@@ -85,9 +85,11 @@ nav.toc{position:sticky;top:24px;align-self:start;font-size:15px}nav.toc a{displ
 <figcaption>No model call builds the packet. Look-back runs once a chat goes quiet, not on each message.</figcaption></figure>
 
 <h2 id="history">How it got here</h2>
-<p>Beep started on November 14 as "one endless chat on fresh context," under a different working name. A lot of it didn't survive.</p>
+<p>Beep started inside <a href="https://github.com/KealJones/squiggle">Squiggle</a>, my browser agent for small on-device models, as two context modes I kept rewriting. It got its own name and plan on November 14. A lot of it didn't survive.</p>
 <div class="scroll" tabindex="0"><table class="stack"><thead><tr><th>Date</th><th>What happened</th><th>What I kept</th></tr></thead><tbody>
-<tr><td>Nov 14</td><td>The idea: no compaction, ever. Every turn starts fresh from a packet. Rules become harness-enforced hooks, not something the model has to remember.</td><td>All of it</td></tr>
+<tr><td>Late Oct</td><td>First try, in Squiggle: a “smart context” mode that pulled recalled messages into the prompt. Small models read them as the user talking and stopped answering the actual question.</td><td>The goal: send only what this turn needs</td></tr>
+<tr><td>Nov 4</td><td>Second try, Squiggle’s “fresh context” mode: look things up before the model answers and hand the results over as the model’s own tool call. Nothing gets replayed just for being recent.</td><td>Look first, then hand it over as a tool call</td></tr>
+<tr><td>Nov 14</td><td>The braindump that named it (working name Knob) and wrote the plan down: no compaction, ever. Every turn starts fresh from a packet. Rules become harness-enforced hooks, not something the model has to remember.</td><td>All of it</td></tr>
 <tr><td>Nov 24</td><td>Decided to build the evals first, as goal posts: packet vs classic compaction vs the whole conversation.</td><td>Evals before features</td></tr>
 <tr><td>Nov 25–27</td><td>An hourly loop tried 37 packet ideas on a LongMemEval dev slice. 20 kept, 17 dropped, including a phrase graph with PageRank, person cards, model-written context prefixes and an event-date boost.</td><td>Unit gate, tally mode, embedding veto, pointer tier, <code>path:line</code> code lookups</td></tr>
 <tr><td>Nov 26</td><td>Tried the packet as fake tool calls instead of a block. Fewer searches and tokens, but the accuracy gap wasn't measurable.</td><td>Block by default; tool calls stay an ablation</td></tr>
