@@ -18,7 +18,7 @@ h2{font-size:clamp(30px,4.4vw,46px);line-height:1.05;margin:0 0 16px;text-wrap:b
 h3{font-size:clamp(22px,2.4vw,28px);line-height:1.15;margin:0 0 10px;font-weight:800}
 p{margin:0 0 16px;max-width:64ch}
 a{color:inherit;text-decoration-color:var(--red);text-underline-offset:3px;text-decoration-thickness:2px}
-.aside{font-style:italic;opacity:.75}
+.aside{font-style:italic;opacity:.75}.sermon .aside{opacity:1}
 figure{margin:0}
 figure img{display:block;width:100%;height:auto;border-radius:12px;background:var(--paper)}
 figure.clear img{background:transparent;border-radius:0}
@@ -50,6 +50,7 @@ figcaption{font-size:14px;opacity:.75;margin-top:8px}
 <figure><img src="title-1954.jpg" alt="The title BEEP as printed in Galaxy Science Fiction, February 1954" width="1600" height="659" loading="lazy">
 <figcaption>Scan: <a href="https://archive.org/details/galaxymagazine-1954-02/page/6/mode/2up">Galaxy Magazine, February 1954</a>, uploaded to the Internet Archive by The Pulp Librarian.</figcaption></figure>
 </div></header>
+<main>
 
 <section class="band sermon"><div class="wrap">
 <h2>The name.</h2>
@@ -86,19 +87,19 @@ figcaption{font-size:14px;opacity:.75;margin-top:8px}
 textarea{width:100%;min-height:96px;font:inherit;font-size:17px;color:var(--ink);background:transparent;border:2px solid var(--off);border-radius:12px;padding:12px 14px;resize:vertical}
 textarea:focus-visible,button:focus-visible{outline:3px solid var(--red);outline-offset:2px}
 .row{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-top:12px}
-button{font:600 18px Jost,system-ui,sans-serif;min-height:48px;padding:0 26px;border:0;border-radius:999px;background:var(--red);color:#fff;cursor:pointer}
+button{font:600 18px Jost,system-ui,sans-serif;min-height:48px;padding:0 26px;border:0;border-radius:999px;background:#c4351e;color:#fff;cursor:pointer}
 button:active{transform:translateY(1px)}
 .hint{color:var(--mute);font-size:14px}
 
 .keys{position:relative;display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:4px;margin:28px 0 8px;height:clamp(150px,28vw,220px)}
 .k{border-radius:0 0 10px 10px;background:#fff;border:2px solid var(--ink);display:flex;flex-direction:column;justify-content:flex-end;align-items:center;padding-bottom:8px;font-size:clamp(11px,2.2vw,15px);color:#2b2a28;transition:background .12s,transform .12s}
-.k.no{background:var(--off);color:var(--mute);border-color:var(--mute)}
+.k.no{background:var(--off);color:light-dark(#4a463f,#d6cfc3);border-color:var(--mute)}
 .k b{font-weight:600}.k i{font-style:normal;font-size:.85em;color:#77736b}
 .k.on{background:var(--red);color:#fff;transform:translateY(4px)}.k.on i{color:#fff}
 .blk{position:absolute;top:0;width:calc(10% * .55);height:58%;background:var(--mute);border:2px solid var(--ink);border-radius:0 0 6px 6px;transform:translateX(-50%);pointer-events:none}
 .notes{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-top:18px}
 .n{background:var(--card);border-radius:14px;padding:12px 14px}
-.n .t{color:var(--mute);font-size:14px}.n .v{font-size:clamp(20px,4vw,28px);font-weight:600}.n .v span{color:var(--red)}
+.n .t{color:var(--mute);font-size:14px}.n .v{font-size:clamp(20px,4vw,28px);font-weight:600}.n .v span{color:light-dark(#c4351e,#ff7a5f)}
 .hash{font-family:ui-monospace,Menlo,monospace;font-size:13px;color:var(--mute);overflow-wrap:anywhere;margin-top:14px}
 @media(max-width:600px){.notes{grid-template-columns:repeat(2,minmax(0,1fr))}}
 </style><div class="wrap gen-grid"><div><h2>But that’s not all!</h2><p>I didn't just steal the idea and the logo, oh no no, I stole the beep itself. Type something below and hit Beep:</p><div class="box">
@@ -107,7 +108,7 @@ button:active{transform:translateY(1px)}
 <div class="row"><button id="go" type="button">Beep</button><span class="hint">or press ⌘/Ctrl + Enter · turn your sound on</span></div>
 </div></div><div class="genr"><div class="keys" id="keys" aria-hidden="true"></div>
 <p class="hint">Only 8 keys can play: a C pentatonic scale, so any four of them sound fine together.</p>
-<div class="notes" id="notes"></div>
+<div class="notes" id="notes" aria-live="polite"></div>
 <p class="hash" id="hash"></p></div></div></section><script>
 {
 // Same as apps/web/src/sounds.ts: SCALE, 70 ms apart, 80 ms long, triangle waves, volume 0.05.
@@ -176,14 +177,14 @@ update();
 
 <style>
 .end{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:24px;align-items:end}
-.cta{display:flex;flex-wrap:wrap;gap:10px}.cta a{display:inline-flex;align-items:center;min-height:48px;padding:0 20px;border-radius:999px;background:var(--red);color:#fff;text-decoration:none;font-weight:500}
+.cta{display:flex;flex-wrap:wrap;gap:10px}.cta a{display:inline-flex;align-items:center;min-height:48px;padding:0 20px;border-radius:999px;background:#c4351e;color:#fff;text-decoration:none;font-weight:500}
 .cta a.o{background:transparent;color:inherit;border:2px solid currentColor}
 @media(max-width:760px){.end{grid-template-columns:1fr}}
 </style>
 <style>
 .try{background:#c4351e;color:#fff}.try .wrap{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,.9fr);gap:clamp(28px,5vw,72px);align-items:center}
 .try h2{color:#fff;margin:0 0 12px;font-size:clamp(40px,6vw,72px);line-height:.95}.try p{margin:0 0 26px;max-width:46ch;font-size:clamp(17px,1.6vw,21px)}
-.try small{display:block;margin-top:14px;font-size:15px;opacity:.85}
+.try small{display:block;margin-top:14px;font-size:15px}
 .try .go{display:inline-flex;align-items:center;gap:12px;min-height:60px;padding:0 32px;border-radius:999px;background:#fff;color:#c4351e;font-weight:700;font-size:21px;text-decoration:none;box-shadow:0 6px 0 #8f2412;transition:transform .12s,box-shadow .12s}
 .try .go:hover{transform:translateY(-2px);box-shadow:0 8px 0 #8f2412}.try .go:active{transform:translateY(4px);box-shadow:0 2px 0 #8f2412}
 .try .go:focus-visible{outline:3px solid #fff;outline-offset:4px}
@@ -194,7 +195,7 @@ update();
 .chat .me{align-self:flex-end;background:#fff;color:#232220;border-bottom-right-radius:6px}
 .chat .bp{align-self:flex-start;background:#8f2412;color:#fff;border-bottom-left-radius:6px}
 .chat .bp b{display:flex;align-items:center;gap:6px;font-size:13px;letter-spacing:.06em;text-transform:uppercase;opacity:.8;margin-bottom:4px}
-.chat .when{align-self:center;font-size:13px;opacity:.75;padding:0;background:none}
+.chat .when{align-self:center;font-size:14px;padding:0;background:none}
 @media(prefers-reduced-motion:reduce){.try .go svg{animation:none}.try .go{transition:none}}
 @media(max-width:760px){.try .wrap{grid-template-columns:1fr}}
 </style>
@@ -210,6 +211,7 @@ update();
 </div>
 </div></section>
 
+</main>
 <footer class="band dark"><div class="wrap end">
 <div><h2>Preregistered. Judged blind. Reproducible.</h2>
 <p class="mute">I wrote down the conversations, the judge and the pass bar before running anything. GPT-6 Luna judged every answer without knowing which setup wrote it, and Claude Sonnet 5.5 judged them all again and reached the same verdict on every comparison. Five conversations is still a small sample: on accuracy it's a tie, not a win, except against Claude Code's own auto-compaction, which Beep beat by 10 points. All of it ran on my Claude Max plan.</p></div>

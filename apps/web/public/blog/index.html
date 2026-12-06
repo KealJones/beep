@@ -17,7 +17,7 @@ a{color:inherit;text-decoration-color:var(--red);text-underline-offset:3px;text-
 .lede{font-size:clamp(18px,2vw,21px)}
 .posts{border-top:3px solid var(--ink)}
 .post{display:grid;grid-template-columns:180px minmax(0,1fr) auto;gap:6px 32px;align-items:baseline;padding:28px 0;border-bottom:1px solid var(--line);text-decoration:none}
-.post .k{font-size:14px;text-transform:uppercase;letter-spacing:.08em;color:var(--red);font-weight:700}
+.post .k{font-size:14px;text-transform:uppercase;letter-spacing:.08em;color:light-dark(#c4351e,#ff7a5f);font-weight:700}
 .post b{font-size:clamp(24px,3vw,36px);line-height:1.1;font-weight:800}
 .post .d{grid-column:2;color:var(--mute);font-size:17px}
 .post .go{grid-row:1;grid-column:3;font-size:32px;font-weight:800;color:var(--red);transition:transform .15s}
@@ -35,7 +35,7 @@ a{color:inherit;text-decoration-color:var(--red);text-underline-offset:3px;text-
 <main class="band" style="padding-top:0"><div class="wrap posts"><a class="post" href="intro/"><span class="k">Start here</span><b>Same answers. A quarter of the bill.</b><span class="d">What Beep is, why I built it, and how it did against Claude Code on million-token chats.</span><span class="go" aria-hidden="true">→</span></a><a class="post" href="research/"><span class="k">The full write-up</span><b>Beep on BEAM-500K.</b><span class="d">Every result, chart and caveat from the preregistered head-to-head.</span><span class="go" aria-hidden="true">→</span></a><a class="post" href="report/"><span class="k">Technical report</span><b>Per-turn context packets vs. transcript replay.</b><span class="d">The dry version: methods, tables, statistics and how to rerun it.</span><span class="go" aria-hidden="true">→</span></a><a class="post" href="design/"><span class="k">Design</span><b>The design behind Beep.</b><span class="d">The 1954 story behind the name, the wordmark, and the beep you can play.</span><span class="go" aria-hidden="true">→</span></a></div></main>
 <style>
 .end{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:24px;align-items:end}
-.cta{display:flex;flex-wrap:wrap;gap:10px}.cta a{display:inline-flex;align-items:center;min-height:48px;padding:0 20px;border-radius:999px;background:var(--red);color:#fff;text-decoration:none;font-weight:500}
+.cta{display:flex;flex-wrap:wrap;gap:10px}.cta a{display:inline-flex;align-items:center;min-height:48px;padding:0 20px;border-radius:999px;background:#c4351e;color:#fff;text-decoration:none;font-weight:500}
 .cta a.o{background:transparent;color:inherit;border:2px solid currentColor}
 @media(max-width:760px){.end{grid-template-columns:1fr}}
 </style>

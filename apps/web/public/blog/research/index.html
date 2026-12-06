@@ -86,7 +86,7 @@ nav.toc{position:sticky;top:24px;align-self:start;font-size:15px}nav.toc a{displ
 
 <h2 id="history">How it got here</h2>
 <p>Beep started on November 14 as "one endless chat on fresh context," under a different working name. A lot of it didn't survive.</p>
-<div class="scroll"><table class="stack"><thead><tr><th>Date</th><th>What happened</th><th>What I kept</th></tr></thead><tbody>
+<div class="scroll" tabindex="0"><table class="stack"><thead><tr><th>Date</th><th>What happened</th><th>What I kept</th></tr></thead><tbody>
 <tr><td>Nov 14</td><td>The idea: no compaction, ever. Every turn starts fresh from a packet. Rules become harness-enforced hooks, not something the model has to remember.</td><td>All of it</td></tr>
 <tr><td>Nov 24</td><td>Decided to build the evals first, as goal posts: packet vs classic compaction vs the whole conversation.</td><td>Evals before features</td></tr>
 <tr><td>Nov 25–27</td><td>An hourly loop tried 37 packet ideas on a LongMemEval dev slice. 20 kept, 17 dropped, including a phrase graph with PageRank, person cards, model-written context prefixes and an event-date boost.</td><td>Unit gate, tally mode, embedding veto, pointer tier, <code>path:line</code> code lookups</td></tr>
@@ -101,7 +101,7 @@ nav.toc{position:sticky;top:24px;align-self:start;font-size:15px}nav.toc a{displ
 
 <h2 id="prereg">The preregistered test</h2>
 <p>I wrote the plan down and committed it before any headline run <a href="https://github.com/KealJones/beep/blob/main/PREREGISTRATION.md">(PREREGISTRATION.md)</a>. Changes since are logged as dated deviations.</p>
-<div class="scroll"><table><thead><tr><th>Piece</th><th>What was fixed in advance</th></tr></thead><tbody>
+<div class="scroll" tabindex="0"><table><thead><tr><th>Piece</th><th>What was fixed in advance</th></tr></thead><tbody>
 <tr><td>Data</td><td>BEAM <a href="#refs">[1]</a>, the 500K split: five conversations (7, 3, 14, 1, 15) drawn by seed 20261202, 20 questions each across 10 memory abilities. BEAM's "500K" is counted in another tokenizer. In Claude's tokens, by what Claude Code read in, they're 0.67 to 1.01 million each (conversation 7: 1.01M, 14: 0.94M, 15: 0.81M, 1: 0.69M, 3: 0.67M). Every Claude Code session had to compact while reading them in: 21 compactions across its 15 sessions.</td></tr>
 <tr><td>Answering</td><td>Claude Opus 5.5 for every setup, through <code>claude -p</code> on a Claude Max plan.</td></tr>
 <tr><td>Claude Code</td><td>Each conversation fed into a real Claude Code session chat by chat, then every question asked on a fork. Three setups: as it ships (auto-compact), with auto-memory, and with a search tool over the history.</td></tr>
@@ -117,7 +117,7 @@ nav.toc{position:sticky;top:24px;align-self:start;font-size:15px}nav.toc a{displ
 <p><b>H1 holds.</b> Beep's packet scored 82.3% to Claude Code with search's 81.0%. Paired by question, the difference is +1.6 points, 95% interval −4.1 to +7.2, well inside the margin. It also ties auto-memory and clearly beats Claude Code as it ships.</p>
 <figure><div class="fig" id="forest" style="min-height:300px"><svg></svg></div>
 <figcaption>Beep's packet minus each setup, Luna scores, paired by question, 95% bootstrap interval (10,000 resamples). The dashed line is the preregistered margin.</figcaption></figure>
-<div class="scroll"><table><thead><tr><th>Setup</th><th class="n">Score</th><th class="n">Better / worse on</th><th class="n">Tool calls per question</th></tr></thead><tbody>
+<div class="scroll" tabindex="0"><table><thead><tr><th>Setup</th><th class="n">Score</th><th class="n">Better / worse on</th><th class="n">Tool calls per question</th></tr></thead><tbody>
 <tr class="me"><td>Beep packet</td><td class="n">82.3%</td><td class="n">n/a</td><td class="n">0.27</td></tr>
 <tr><td>Beep packet, tools off</td><td class="n">82.3%</td><td class="n">9 / 9</td><td class="n">0</td></tr>
 <tr><td>Claude Code + auto-memory</td><td class="n">81.9%</td><td class="n">22 / 19</td><td class="n">0.30*</td></tr>
@@ -140,7 +140,7 @@ nav.toc{position:sticky;top:24px;align-self:start;font-size:15px}nav.toc a{displ
 
 <h2 id="cost">Cost</h2>
 <p><b>H2 holds against every Claude Code setup, under every pricing.</b> Cost per correct answer counts everything: for Claude Code, reading the conversation in (spread over its 20 questions) plus each question; for Beep, each question plus its look-back pass. Prices are Anthropic's list prices for Opus 5.5 ($4 in, $20 out, $0.20 cached per million tokens) and Haiku 5.5.</p>
-<figure><div class="scroll"><table><thead><tr><th>Pricing</th><th class="n">Beep</th><th class="n">CC + search</th><th class="n">CC + memory</th><th class="n">CC as it ships</th></tr></thead><tbody>
+<figure><div class="scroll" tabindex="0"><table><thead><tr><th>Pricing</th><th class="n">Beep</th><th class="n">CC + search</th><th class="n">CC + memory</th><th class="n">CC as it ships</th></tr></thead><tbody>
 <tr><td>As run</td><td class="n"><b>$0.16</b></td><td class="n">$0.63 <span class="mute">3.8× (3.4–4.4)</span></td><td class="n">$0.65 <span class="mute">4.0× (3.5–4.6)</span></td><td class="n">$1.15 <span class="mute">7.1× (5.4–9.0)</span></td></tr>
 <tr><td>Nothing cached</td><td class="n"><b>$0.13</b></td><td class="n">$3.26 <span class="mute">25× (21–30)</span></td><td class="n">$3.23 <span class="mute">25× (21–29)</span></td><td class="n">$2.52 <span class="mute">20× (17–23)</span></td></tr>
 <tr><td>Everything cached</td><td class="n"><b>$0.05</b></td><td class="n">$0.21 <span class="mute">4.6× (3.8–5.6)</span></td><td class="n">$0.22 <span class="mute">4.7× (3.9–5.8)</span></td><td class="n">$0.19 <span class="mute">4.0× (3.3–4.8)</span></td></tr>
@@ -194,7 +194,7 @@ nav.toc{position:sticky;top:24px;align-self:start;font-size:15px}nav.toc a{displ
 </ul>
 
 <h2 id="rerun">Run it yourself</h2>
-<pre><code>git clone https://github.com/KealJones/beep && cd beep && npm ci
+<pre tabindex="0"><code>git clone https://github.com/KealJones/beep && cd beep && npm ci
 python3 evals/scripts/prep-beam.py 500K
 bash evals/scripts/fetch-embedders.sh
 # Claude Code's three setups

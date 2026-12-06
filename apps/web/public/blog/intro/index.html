@@ -61,6 +61,7 @@ h1{font-size:clamp(40px,6.4vw,76px);line-height:.98;margin:0 0 18px;font-weight:
 <p class="cap">Score (GPT-6 Luna, 100 questions) against cost per correct answer, log scale, Opus 5.5 list prices. Up and left is better. CC is Claude Code.</p>
 </div>
 </div></header>
+<main>
 
 <style>
 .sermon{background:#c4351e;color:#fff}.sermon .wrap{max-width:820px}
@@ -226,14 +227,14 @@ input[type=range]{width:100%;height:44px;accent-color:var(--red)}
 
 <style>
 .end{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:24px;align-items:end}
-.cta{display:flex;flex-wrap:wrap;gap:10px}.cta a{display:inline-flex;align-items:center;min-height:48px;padding:0 20px;border-radius:999px;background:var(--red);color:#fff;text-decoration:none;font-weight:500}
+.cta{display:flex;flex-wrap:wrap;gap:10px}.cta a{display:inline-flex;align-items:center;min-height:48px;padding:0 20px;border-radius:999px;background:#c4351e;color:#fff;text-decoration:none;font-weight:500}
 .cta a.o{background:transparent;color:inherit;border:2px solid currentColor}
 @media(max-width:760px){.end{grid-template-columns:1fr}}
 </style>
 <style>
 .try{background:#c4351e;color:#fff}.try .wrap{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,.9fr);gap:clamp(28px,5vw,72px);align-items:center}
 .try h2{color:#fff;margin:0 0 12px;font-size:clamp(40px,6vw,72px);line-height:.95}.try p{margin:0 0 26px;max-width:46ch;font-size:clamp(17px,1.6vw,21px)}
-.try small{display:block;margin-top:14px;font-size:15px;opacity:.85}
+.try small{display:block;margin-top:14px;font-size:15px}
 .try .go{display:inline-flex;align-items:center;gap:12px;min-height:60px;padding:0 32px;border-radius:999px;background:#fff;color:#c4351e;font-weight:700;font-size:21px;text-decoration:none;box-shadow:0 6px 0 #8f2412;transition:transform .12s,box-shadow .12s}
 .try .go:hover{transform:translateY(-2px);box-shadow:0 8px 0 #8f2412}.try .go:active{transform:translateY(4px);box-shadow:0 2px 0 #8f2412}
 .try .go:focus-visible{outline:3px solid #fff;outline-offset:4px}
@@ -244,7 +245,7 @@ input[type=range]{width:100%;height:44px;accent-color:var(--red)}
 .chat .me{align-self:flex-end;background:#fff;color:#232220;border-bottom-right-radius:6px}
 .chat .bp{align-self:flex-start;background:#8f2412;color:#fff;border-bottom-left-radius:6px}
 .chat .bp b{display:flex;align-items:center;gap:6px;font-size:13px;letter-spacing:.06em;text-transform:uppercase;opacity:.8;margin-bottom:4px}
-.chat .when{align-self:center;font-size:13px;opacity:.75;padding:0;background:none}
+.chat .when{align-self:center;font-size:14px;padding:0;background:none}
 @media(prefers-reduced-motion:reduce){.try .go svg{animation:none}.try .go{transition:none}}
 @media(max-width:760px){.try .wrap{grid-template-columns:1fr}}
 </style>
@@ -260,6 +261,7 @@ input[type=range]{width:100%;height:44px;accent-color:var(--red)}
 </div>
 </div></section>
 
+</main>
 <footer class="band dark"><div class="wrap end">
 <div><h2>Preregistered. Judged blind. Reproducible.</h2>
 <p class="mute">I wrote down the conversations, the judge and the pass bar before running anything. GPT-6 Luna judged every answer without knowing which setup wrote it, and Claude Sonnet 5.5 judged them all again and reached the same verdict on every comparison. Five conversations is still a small sample: on accuracy it's a tie, not a win, except against Claude Code's own auto-compaction, which Beep beat by 10 points. All of it ran on my Claude Max plan.</p></div>
