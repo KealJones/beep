@@ -41,7 +41,7 @@ a{color:inherit}ol.refs li{text-align:left;font-size:15px}.note{font-size:14px;c
 <p>This report tests whether a bounded, per-turn context packet built by retrieval alone can match the accuracy of production compaction, memory and retrieval configurations on very long conversations, at lower cost. The contributions are: (i) a description of the packet construction procedure as deployed; (ii) a preregistered comparison against Claude Code on BEAM-500K with a non-Claude primary judge; and (iii) an accounting of deviations from the preregistered protocol and of measurement errors found during the study.</p>
 
 <h2>2&nbsp;&nbsp;Related work</h2>
-<p>BEAM [1] provides 100 synthetic conversations of up to 10M tokens with 2,000 questions spanning ten memory abilities and rubric-based scoring. Context-rot measurements [2] document accuracy loss with input length across frontier models. Anthropic's context-engineering guidance [3] frames retrieval, compaction and structured note-taking as complementary strategies. Mem0 [5] reports large token reductions from extracted-memory retrieval relative to full-context baselines on LoCoMo. Letta [4] reports that a general agent with filesystem tools is competitive with specialized memory systems on LoCoMo and documents disputes over baseline configuration in prior comparisons. Results from those systems are not directly comparable with those here because splits, readers and judges differ.</p>
+<p>BEAM [1] provides 100 synthetic conversations of up to 10M tokens with 2,000 questions spanning ten memory abilities and rubric-based scoring. Context-rot measurements [2] document accuracy loss with input length across frontier models. Anthropic's context-engineering guidance [3] frames retrieval, compaction and structured note-taking as complementary strategies. Mem0 [5] reports large token reductions from extracted-memory retrieval relative to full-context baselines on LoCoMo. Letta [4] reports that a general agent with filesystem tools is competitive with specialized memory systems on LoCoMo and documents disputes over baseline configuration in prior comparisons. Kumar [6] argues that agents should retrieve from an immutable verbatim log through their own SQL and full-text queries rather than through write-time extraction, and proposes, without evaluating, cache and index tiers in front of the log. The present system shares the lossless log but moves retrieval out of the agent loop: the packet is constructed deterministically from the incoming message before the reader runs. Results from those systems are not directly comparable with those here because splits, readers and judges differ.</p>
 
 <h2>3&nbsp;&nbsp;System</h2>
 <h3>3.1&nbsp;&nbsp;Turn log</h3>
@@ -101,6 +101,7 @@ a{color:inherit}ol.refs li{text-align:left;font-size:15px}.note{font-size:14px;c
 </tbody></table></div>
 <figure><div class="fig" id="f1"><svg></svg></div><figcaption>Figure 1: Paired differences (Luna) with 95% bootstrap CIs. Dashed line: non-inferiority margin (−10). H1 holds.</figcaption></figure>
 <p>H1 holds under both judges. D is not distinguishable from CC-search or CC-memory and exceeds CC-compact and B. Removing tools (D0) did not measurably change accuracy.</p>
+<p>Condition B isolates agent-driven retrieval over the same log with the same tools and reader. D exceeded B by 20.5 points (CI +13.2, +28.1) at similar cost per correct answer (as run: D $0.163, B $0.131; D0 $0.131), so the gain is attributable to retrieval performed before, rather than by, the reader.</p>
 
 <div class="scroll"><table><caption>Table 4: Cost per correct answer (USD, Luna scores) and ratio of each Claude Code condition to D (95% bootstrap CI).</caption>
 <thead><tr><th>Pricing</th><th>D</th><th>CC-search</th><th>CC-memory</th><th>CC-compact</th></tr></thead><tbody>
@@ -192,6 +193,7 @@ node --experimental-strip-types evals/scripts/packet-time.ts 500K 7,3,14,1,15</c
 <li>Anthropic. Effective context engineering for AI agents. 2025. <a href="https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents">anthropic.com/engineering</a>.</li>
 <li>Letta. Benchmarking AI Agent Memory: Is a Filesystem All You Need? 2025. <a href="https://www.letta.com/blog/benchmarking-ai-agent-memory">letta.com/blog</a>.</li>
 <li>P. Chhikara et al. Mem0: Building Production-Ready AI Agents with Scalable Long-Term Memory. 2025. <a href="https://arxiv.org/abs/2504.19413">arXiv:2504.19413</a>.</li>
+<li>A. Kumar. The bitter lesson for agent memory. Hatchery, December 2, 2026. <a href="https://hatchery.build/blog/the-bitter-lesson-for-agent-memory">hatchery.build/blog</a>.</li>
 </ol>
 </main>
 <script>
