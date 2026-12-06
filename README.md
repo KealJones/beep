@@ -26,6 +26,7 @@ A tie with Claude Code's best setups and a 10-point win over compaction, at abou
 
 - [The short version](https://kealjones.com/beep/blog/intro/) · [the full write-up](https://kealjones.com/beep/blog/research/) · [the technical report](https://kealjones.com/beep/blog/report/)
 - Raw numbers, tables and how to rerun it: [evals/results/beam-500K.md](evals/results/beam-500K.md) and [PREREGISTRATION.md](PREREGISTRATION.md)
+- Every answer and judge verdict: [evals/results/beam-500K-raw](evals/results/beam-500K-raw). `python3 evals/scripts/beam-pool.py evals/results/beam-500K-raw/judged-luna.jsonl` rebuilds the table without calling a model
 
 ## Try it
 

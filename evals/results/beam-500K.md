@@ -73,4 +73,4 @@ Event ordering is where the packet loses most.
 
 H3 (100K vs 500K growth), the 50 hand-labeled answers and the 100K variance runs. The deviations (full context only on conversation 7, classic compaction only on 7 and 3, look-back's model calls) are dated in [PREREGISTRATION.md](../../PREREGISTRATION.md#deviations).
 
-The full Luna rejudge, with per-arm judge agreement, is in [beam-500K-luna.md](beam-500K-luna.md).
+The full Luna rejudge, with per-arm judge agreement, is in [beam-500K-luna.md](beam-500K-luna.md). Every answer and verdict is in [beam-500K-raw/](beam-500K-raw/); `python3 evals/scripts/beam-pool.py evals/results/beam-500K-raw/judged-luna.jsonl` rebuilds the table above without calling a model.
