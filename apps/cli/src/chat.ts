@@ -19,7 +19,7 @@ import readline from "node:readline/promises";
 import { parseArgs } from "node:util";
 import * as git from "isomorphic-git";
 import http from "isomorphic-git/http/node";
-import { compareCost, costOf, EMBED_FILES, LOOKUP_TOOLS, estimateTokens, gistOf, isTurnId, MINUTE, type CostTurn, mergeTurns, migrateDays, orderLog, rebuildLedger, updateLedger, type Embed, type LogTurn, type Provider, type Session } from "@beep/core";
+import { compareCost, costOf, EMBED_FILES, SHELLESS_LOOKUP_TOOLS, estimateTokens, gistOf, isTurnId, MINUTE, type CostTurn, mergeTurns, migrateDays, orderLog, rebuildLedger, updateLedger, type Embed, type LogTurn, type Provider, type Session } from "@beep/core";
 import { MODELS, packetRecord, PROFILE, sendTurn, type AgentTurn, type Ask, type Step, type TurnResult } from "@beep/web/chat";
 import { DEFAULT_PERMISSIONS, PRESETS, remember, type Permissions, type Preset, type Spend } from "@beep/web/permissions";
 import { changedFiles, packetLabel, type Packets } from "@beep/web/github";
@@ -281,10 +281,10 @@ export async function chat(argv: string[], io: ChatIO = {}): Promise<number> {
         const agent = given ?? (args.code
           ? {
               // Beep's lookups, served to Claude Code over MCP, so the system prompt names them the way the web chat's does.
-              tools: LOOKUP_TOOLS,
+              tools: SHELLESS_LOOKUP_TOOLS,
               run: (t: AgentTurn) =>
                 runCode(t, {
-                  bin: args.claude || undefined, cwd, plan, write, approve: codeAsk, tools: LOOKUP_TOOLS,
+                  bin: args.claude || undefined, cwd, plan, write, approve: codeAsk, tools: SHELLESS_LOOKUP_TOOLS,
                   extra: [...(args.model ? ["--model", args.model] : []), ...args.extra],
                   onModel: (m) => (codeModel = m),
                   onStep: (s) => (s.running ? line(`  · ${stepLine(s)}`, "dim") : line(`    ${gistOf(s.output ?? "", { isError: s.isError })}`, "dim")),
@@ -344,7 +344,7 @@ export async function chat(argv: string[], io: ChatIO = {}): Promise<number> {
       const bin = args.claude || "claude";
       embedder().catch(() => {});
       const proxy = await codeProxy({ upstream: env.ANTHROPIC_BASE_URL || "https://api.anthropic.com", fetch: io.fetch, plan, onModel: (m) => (codeModel = m), runTurn: (prompt, agent) => turn(prompt, agent) });
-      const lookups = await lookupServer(LOOKUP_TOOLS, proxy.tool);
+      const lookups = await lookupServer(SHELLESS_LOOKUP_TOOLS, proxy.tool);
       const resume = writeReplay(log, cwd.dir, env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude"));
       const argv = [
         ...(resume ? ["--resume", resume] : []),

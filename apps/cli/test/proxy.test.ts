@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import { test } from "node:test";
-import { LOOKUP_TOOLS, type LogTurn } from "@beep/core";
+import { SHELLESS_LOOKUP_TOOLS as LOOKUP_TOOLS, type LogTurn } from "@beep/core";
 import { chat } from "../src/chat.ts";
 import { isMain, projectSlug, rewrite, turnStart, writeReplay } from "../src/proxy.ts";
 import { useFake } from "../../../evals/test/fake-claude.ts";
@@ -142,6 +142,9 @@ test("beep runs the real Claude Code through its proxy: Beep's packet in place o
     for (const c of main) {
       const names = c.body.tools.map((t: { name: string }) => t.name);
       for (const t of LOOKUP_TOOLS) assert.ok(names.includes(`mcp__beep__${t.name}`), t.name);
+      // Claude Code's Bash has no search_history command, so neither Beep's prompt nor the tool mentions one.
+      assert.doesNotMatch(c.body.system[1].text, /bash|\/tmp/i);
+      assert.doesNotMatch(c.body.tools.find((t: { name: string }) => t.name === "mcp__beep__search_history").description, /bash|\/tmp/i);
     }
     const [, call1, call2] = main;
     assert.match(call1!.body.messages[0].content.at(-1).text, /\[user\]\nrun something$/);

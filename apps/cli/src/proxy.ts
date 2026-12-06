@@ -13,7 +13,7 @@ import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
-import { gistOf, LOOKUP_TOOLS, type CallGist, type CostCall, type LogTurn } from "@beep/core";
+import { gistOf, SHELLESS_LOOKUP_TOOLS, type CallGist, type CostCall, type LogTurn } from "@beep/core";
 import { renderMessages } from "@beep/evals/subagent";
 import type { AgentRun, AgentTurn, Step } from "@beep/web/chat";
 import { liveFilter, PLAN_TOOLS, planGist, stepFor, textOf, updatePlan, type Plan } from "./claude-code.ts";
@@ -26,7 +26,7 @@ export interface Frozen {
   user: string;
 }
 /** What sendTurn's `agent` option takes. */
-export type Agent = { tools: typeof LOOKUP_TOOLS; run: (turn: AgentTurn) => Promise<AgentRun> };
+export type Agent = { tools: typeof SHELLESS_LOOKUP_TOOLS; run: (turn: AgentTurn) => Promise<AgentRun> };
 
 const blocksOf = (c: Msg["content"] | undefined): Block[] => (typeof c === "string" ? [{ type: "text", text: c }] : (c ?? []));
 // Claude Code's own additions to a user message: context reminders, slash-command echoes, background-task notices.
@@ -199,7 +199,7 @@ export async function codeProxy(o: ProxyOptions) {
     };
     turn.frozen.catch(() => {});
     const agent: Agent = {
-      tools: LOOKUP_TOOLS,
+      tools: SHELLESS_LOOKUP_TOOLS,
       run: (t) => {
         turn.tool = t.tool;
         ready({ system: t.system, user: renderMessages({ messages: t.messages } as Parameters<typeof renderMessages>[0]) });

@@ -1,7 +1,7 @@
 // One chat turn: build the packet from history, send it to the model, and add both turns to history.
 // No DOM here, so the test can run it in Node with a fake fetch.
 
-import { anthropicProvider, dayLabel as coreDayLabel, estimateTokens, hooksIn, LOOK_BACK_MODEL, lookBackNotes, lookBackRequest, lookBackStretches, messagePrompt, newTurn, NO_WEB_NOTE, orderLog, parseHook, PROFILES, REMEMBER_TOOL, REVIEW_MODEL, reviewNote, reviewRequest, REVISE_NOTE, ruleSources, runTurn, sessionsOf, splitTopics, systemPrompt, type CallGist, type CostCall, type Embed, type Hook, type Jobs, type Ledger, type LogTurn, type Msg, type Note, type Profile, type Provider, type ReplyBlock, type Session, type Task, type TopicMark, type TopicSettings, type TurnError, type Welcome, type WelcomeOptions } from "@beep/core";
+import { anthropicProvider, dayLabel as coreDayLabel, estimateTokens, hooksIn, LOOK_BACK_MODEL, lookBackNotes, lookBackRequest, lookBackStretches, messagePrompt, newTurn, NO_WEB_NOTE, orderLog, parseHook, PROFILES, REMEMBER_TOOL, REVIEW_MODEL, reviewNote, reviewRequest, REVISE_NOTE, ruleSources, runTurn, sessionsOf, splitTopics, systemPrompt, type CallGist, type TurnLookups, type CostCall, type Embed, type Hook, type Jobs, type Ledger, type LogTurn, type Msg, type Note, type Profile, type Provider, type ReplyBlock, type Session, type Task, type TopicMark, type TopicSettings, type TurnError, type Welcome, type WelcomeOptions } from "@beep/core";
 import { bashRule, costOf, usageOf, decide, DEFAULT_PERMISSIONS, githubRule, offeredTools, siteOf, spentLastHour, type Permissions, type Spend, type Usage } from "./permissions.ts";
 import { fileIndex, filesLabel, gapList, runTool, saveOutput, toolDefs, type ToolContext, type ToolRun } from "./tools.ts";
 import * as Telemetry from "./telemetry.ts";
@@ -22,6 +22,8 @@ export function turnProfile(opts: Pick<TurnOptions, "permissions" | "packetAs" |
 }
 
 /** The tools a turn defines on its provider: web search and fetch run on Anthropic's side, so other providers aren't offered them. */
+/** search_history's range read, mentioning the shell command only where the turn offers Beep's shell. */
+const shellRead = (read: TurnLookups["read"], tools: readonly { name: string }[]): TurnLookups["read"] => (tools.some((t) => t.name === "bash") ? read : (range, budget) => read(range, budget, false));
 export const turnTools = (opts: Pick<TurnOptions, "model" | "provider" | "memory">) => toolDefs(opts.model).filter((d) => (!opts.provider || opts.provider.serverTools || !("type" in d)) && (opts.memory !== false || d.name !== REMEMBER_TOOL.name));
 // Said on a provider without Anthropic's server tools (#27); core's, so the eval reader on such a provider says it too.
 export { NO_WEB_NOTE } from "@beep/core";
@@ -244,7 +246,8 @@ async function turnOnce(log: LogTurn[], message: string, opts: TurnOptions): Pro
   const history = sessionsOf(log);
   const searchable = opts.extraSessions?.length ? [...history, ...opts.extraSessions] : history;
   // core's systemPrompt, the code the evals run, describing the tools the turn defines.
-  const system = systemPrompt({ tools: opts.agent?.tools ?? turnTools(opts), today, notes: [...providerNotes(opts), ...(opts.voice ? [VOICE_NOTE] : [])] });
+  const tools = opts.agent?.tools ?? turnTools(opts);
+  const system = systemPrompt({ tools, today, notes: [...providerNotes(opts), ...(opts.voice ? [VOICE_NOTE] : [])] });
   // core's messagePrompt, the code the evals run: it picks the current session from `now` (30-minute gaps), and a
   // packet that found nothing older isn't sent at all.
   const desk = opts.jobs?.at("main");
@@ -252,7 +255,7 @@ async function turnOnce(log: LogTurn[], message: string, opts: TurnOptions): Pro
   const { packet, block, prefetched, tokens, prompt, search, read, registers, resolve, welcome } = messagePrompt({ system, history: searchable, message, profile, now, embed: opts.embed, note: opts.note, jobs: desk?.report().text, mutedRules: opts.mutedRules, offers: opts.offers, notes: opts.notes, files: await fileIndex(opts.disk, opts.store), topics, lastCalls: opts.lastCalls });
   const messages: unknown[] = [...prompt.messages];
   withAttachments(messages, opts.attachments);
-  const toolCtx: ToolContext = { history: searchable, profile, store: opts.store, disk: opts.disk, fetch: opts.toolFetch ?? opts.fetch, embed: opts.embed, notes: opts.notes, search, read, registers, resolve, said: ruleSources(history.flatMap((s) => s.turns), message), jobs: desk };
+  const toolCtx: ToolContext = { history: searchable, profile, store: opts.store, disk: opts.disk, fetch: opts.toolFetch ?? opts.fetch, embed: opts.embed, notes: opts.notes, search, read: shellRead(read, tools), registers, resolve, said: ruleSources(history.flatMap((s) => s.turns), message), jobs: desk };
   // The reviewer's revision pass (#23) starts from the turn's first context, prefetched calls included.
   const first = [...messages, ...prompt.prefetch];
   const run = opts.agent
