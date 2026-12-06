@@ -52,7 +52,7 @@ nav.toc{position:sticky;top:24px;align-self:start;font-size:15px}nav.toc a{displ
 <ul>
 <li>Beep scored <b>82.3%</b>. Claude Code scored 81.9% with its memory files, 81.0% with search, and 72.3% as it ships.</li>
 <li>Against Claude Code with search, the gap is <b>+1.6 points (95% interval −4.1 to +7.2)</b>. That clears the preregistered non-inferiority margin of −10. It's a tie, not a win.</li>
-<li>Beep paid about <b>¼ as much per correct answer</b> as run, about <b>1/25</b> with nothing cached, and about <b>1/4.5</b> with everything cached. Every ratio's interval excludes 1.</li>
+<li>Beep costs about <b>¼ as much per correct answer</b> as run, about <b>1/25</b> with nothing cached, and about <b>1/4.5</b> with everything cached. Every ratio's interval excludes 1.</li>
 </ul>
 </div>
 
@@ -133,7 +133,7 @@ nav.toc{position:sticky;top:24px;align-self:start;font-size:15px}nav.toc a{displ
 <tr><td>Nothing cached</td><td class="n"><b>$0.13</b></td><td class="n">$3.26 <span class="mute">25× (21–30)</span></td><td class="n">$3.23 <span class="mute">25× (21–29)</span></td><td class="n">$2.52 <span class="mute">20× (17–23)</span></td></tr>
 <tr><td>Everything cached</td><td class="n"><b>$0.05</b></td><td class="n">$0.21 <span class="mute">4.6× (3.8–5.6)</span></td><td class="n">$0.22 <span class="mute">4.7× (3.9–5.8)</span></td><td class="n">$0.19 <span class="mute">4.0× (3.3–4.8)</span></td></tr>
 </tbody></table></div>
-<figcaption>Cost per correct answer (Luna scores), with how many times more Claude Code paid and its 95% bootstrap interval. Beep's look-back pass, like Claude Code's reading-in, is spread over each conversation's 20 questions.</figcaption></figure>
+<figcaption>Cost per correct answer (Luna scores), with how many times more Claude Code costs and its 95% bootstrap interval. Beep's look-back pass, like Claude Code's reading-in, is spread over each conversation's 20 questions.</figcaption></figure>
 <p>"Everything cached" is the kindest case for Claude Code, and Beep still comes out 4 to 4.7× cheaper, because Claude Code reads the conversation in and then rereads hundreds of thousands of tokens on every question, cached or not. "Nothing cached" is the realistic case for anyone who steps away: the cache lasts 5 minutes by default and an hour in Claude Code.</p>
 
 <h2 id="tokens">Tokens, tools and time</h2>
