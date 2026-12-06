@@ -345,7 +345,9 @@ export async function chat(argv: string[], io: ChatIO = {}): Promise<number> {
       embedder().catch(() => {});
       const proxy = await codeProxy({ upstream: env.ANTHROPIC_BASE_URL || "https://api.anthropic.com", fetch: io.fetch, plan, onModel: (m) => (codeModel = m), runTurn: (prompt, agent) => turn(prompt, agent) });
       const lookups = await lookupServer([...SHELLESS_LOOKUP_TOOLS, PACKET_TOOL], proxy.tool);
-      const resume = writeReplay(log, cwd.dir, env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), `.${path.basename(bin)}`));
+      // Claude Code restores the session's model from its last reply, so the replay carries the one the chat last ran on.
+      const lastModel = args.model ?? [...log].reverse().map((t) => packets[t.id]?.model).find(Boolean);
+      const resume = writeReplay(log, cwd.dir, env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), `.${path.basename(bin)}`), lastModel);
       const argv = [
         ...(resume ? ["--resume", resume] : []),
         "--mcp-config", mcpConfig(lookups.url), "--allowedTools", "mcp__beep",

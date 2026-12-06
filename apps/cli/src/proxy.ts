@@ -399,7 +399,7 @@ export function projectSlug(dir: string): string | undefined {
  * session per folder, rewritten from Beep's log each run, so it's always the whole chat. What it sends back on the
  * first call is trimmed to the packet like any other call. Returns the session ID, or undefined when there's nothing to show.
  */
-export function writeReplay(log: LogTurn[], cwd: string, configDir: string): string | undefined {
+export function writeReplay(log: LogTurn[], cwd: string, configDir: string, model = "<synthetic>"): string | undefined {
   const slug = projectSlug(cwd);
   if (!slug || !log.length) return undefined;
   const h = createHash("sha256").update(`beep:${cwd}`).digest("hex");
@@ -410,7 +410,7 @@ export function writeReplay(log: LogTurn[], cwd: string, configDir: string): str
     const message =
       t.role === "user"
         ? { role: "user", content: t.content }
-        : { id: `msg_${t.id}`, type: "message", role: "assistant", model: "beep", content: [{ type: "text", text: t.content }], stop_reason: "end_turn", stop_sequence: null, usage: { input_tokens: 0, output_tokens: 0 } };
+        : { id: `msg_${t.id}`, type: "message", role: "assistant", model, content: [{ type: "text", text: t.content }], stop_reason: "end_turn", stop_sequence: null, usage: { input_tokens: 0, output_tokens: 0 } };
     const line = JSON.stringify({ parentUuid: parent, isSidechain: false, type: t.role, message, uuid, timestamp: t.at, userType: "external", cwd, sessionId: id });
     parent = uuid;
     return line;
