@@ -40,35 +40,38 @@ nav.toc{position:sticky;top:24px;align-self:start;font-size:15px}nav.toc a{displ
 </style>
 <div class="page">
 <nav class="toc" aria-label="Contents"><b>Contents</b>
-<a href="#problem">The problem</a><a href="#beep">What Beep does</a><a href="#history">How it got here</a><a href="#prereg">The preregistered test</a><a href="#results">Results</a><a href="#cost">Cost</a><a href="#tokens">Tokens, tools and time</a><a href="#types">By question type</a><a href="#judges">Two judges</a><a href="#broke">What broke</a><a href="#open">Deviations and what's open</a><a href="#limits">Limits</a><a href="#rerun">Run it yourself</a><a href="#refs">References</a></nav>
+<a href="#problem">The problem</a><a href="#beep">What Beep does</a><a href="#history">How it got here</a><a href="#prereg">The preregistered test</a><a href="#results">Results</a><a href="#dig">Why not search?</a><a href="#cost">Cost</a><a href="#tokens">Tokens, tools and time</a><a href="#types">By question type</a><a href="#judges">Two judges</a><a href="#broke">What broke</a><a href="#open">Deviations and what's open</a><a href="#limits">Limits</a><a href="#rerun">Run it yourself</a><a href="#refs">References</a></nav>
 <main>
 <svg class="mark" viewBox="0 0 3044 772" role="img" aria-label="Beep"><path fill-rule="evenodd" d="M0.0,16.0Q0.0,0 16.0,0.0L304.0,0.0Q320.0,0 336.0,0.0C450.0,0 552.0,90 552.0,226C552.0,305 522.0,352 488.0,377C556.0,410 587.0,452 587.0,527C587.0,680 482.0,772 340.0,772L16.0,772.0Q0.0,772 0.0,756.0ZM200.0,178.0Q200.0,170 208.0,170.0C328.0,170 360.0,188.48000000000002 360.0,236C360.0,283.52 328.0,302 212.0,302L208.0,302.0Q200.0,302 200.0,294.0ZM200.0,460.0Q200.0,452 208.0,452.0C344.0,452 380.0,473 380.0,527C380.0,581 344.0,602 212.0,602L208.0,602.0Q200.0,602 200.0,594.0ZM905.0,16.0Q905.0,0 921.0,0.0L1345.0,0.0Q1361.0,0 1361.0,16.0L1361.0,154.0Q1361.0,170 1345.0,170.0L1121.0,170.0Q1105.0,170 1105.0,186.0L1105.0,280.0Q1105.0,296 1121.0,296.0L1345.0,296.0Q1361.0,296 1361.0,312.0L1361.0,450.0Q1361.0,466 1345.0,466.0L1121.0,466.0Q1105.0,466 1105.0,482.0L1105.0,586.0Q1105.0,602 1121.0,602.0L1345.0,602.0Q1361.0,602 1361.0,618.0L1361.0,756.0Q1361.0,772 1345.0,772.0L921.0,772.0Q905.0,772 905.0,756.0ZM1679.0,16.0Q1679.0,0 1695.0,0.0L2119.0,0.0Q2135.0,0 2135.0,16.0L2135.0,154.0Q2135.0,170 2119.0,170.0L1895.0,170.0Q1879.0,170 1879.0,186.0L1879.0,280.0Q1879.0,296 1895.0,296.0L2119.0,296.0Q2135.0,296 2135.0,312.0L2135.0,450.0Q2135.0,466 2119.0,466.0L1895.0,466.0Q1879.0,466 1879.0,482.0L1879.0,586.0Q1879.0,602 1895.0,602.0L2119.0,602.0Q2135.0,602 2135.0,618.0L2135.0,756.0Q2135.0,772 2119.0,772.0L1695.0,772.0Q1679.0,772 1679.0,756.0ZM2453.0,16.0Q2453.0,0 2469.0,0.0L2737.0,0.0Q2753.0,0 2769.0,0.0C2903.0,0 3044.0,110 3044.0,281C3044.0,457 2923.0,562 2753.0,562L2669.0,562.0Q2653.0,562 2653.0,578.0L2653.0,756.0Q2653.0,772 2637.0,772.0L2469.0,772.0Q2453.0,772 2453.0,756.0ZM2653.0,178.0Q2653.0,170 2661.0,170.0C2813.0,170 2853.0,201.07999999999998 2853.0,281C2853.0,360.92 2813.0,392 2665.0,392L2661.0,392.0Q2653.0,392 2653.0,384.0Z"/></svg>
 <h1>A packet instead of a transcript: Beep against Claude Code on million-token chats</h1>
-<p class="by">Keal Jones · December 5, 2026 · <a href="../results/">The short version</a> · <a href="https://github.com/KealJones/beep">Code and data</a></p>
-<div class="toc-row"><a href="#problem">Problem</a><a href="#beep">Beep</a><a href="#history">History</a><a href="#prereg">Test</a><a href="#results">Results</a><a href="#cost">Cost</a><a href="#broke">What broke</a><a href="#limits">Limits</a><a href="#rerun">Rerun</a></div>
+<p class="by">Keal Jones · December 5, 2026 · <a href="../results/">The short version</a> · <a href="../paper/">Technical report</a> · <a href="https://github.com/KealJones/beep">Code and data</a></p>
+<div class="toc-row"><a href="#problem">Problem</a><a href="#beep">Beep</a><a href="#history">History</a><a href="#prereg">Test</a><a href="#results">Results</a><a href="#dig">Why not search?</a><a href="#cost">Cost</a><a href="#broke">What broke</a><a href="#limits">Limits</a><a href="#rerun">Rerun</a></div>
 
 <div class="tldr">
-<p><b>Short version.</b> Beep answers every message from a small packet built fresh from a lossless log (about 6K tokens) plus the one reply before it. It never resends the transcript and never summarizes. In a preregistered test on five held-out BEAM-500K conversations (about a million Claude tokens each, 100 questions), with Claude Opus 5.5 answering everywhere and GPT-6 Luna judging blind:</p>
+<p><b>Short version.</b> Beep answers every message from a small packet built fresh from a lossless log (about 6K tokens) plus the one reply before it. It never resends the transcript and never summarizes. In a preregistered test on five held-out BEAM-500K conversations (BEAM calls them 500K; in Claude's tokens they're 0.67 to 1.01 million each, right at Claude's 1M-token limit; 100 questions), with Claude Opus 5.5 answering everywhere and GPT-6 Luna judging blind:</p>
 <ul>
 <li>Beep scored <b>82.3%</b>. Claude Code scored 81.9% with its memory files, 81.0% with search, and 72.3% as it ships.</li>
 <li>Against Claude Code with search, the gap is <b>+1.6 points (95% interval −4.1 to +7.2)</b>. That clears the preregistered non-inferiority margin of −10. It's a tie, not a win.</li>
-<li>Beep paid about <b>¼ as much per correct answer</b> as run, about <b>1/25</b> with nothing cached, and about <b>1/4.5</b> with everything cached. Every ratio's interval excludes 1.</li>
+<li>Beep costs about <b>¼ as much per correct answer</b> as run, about <b>1/25</b> with nothing cached, and about <b>1/4.5</b> with everything cached. Every ratio's interval excludes 1.</li>
 </ul>
 </div>
 
 <h2 id="problem">The problem</h2>
 <p>A chat app sends the whole conversation to the model on every message. That's fine for ten messages. At a thousand, it's slow and expensive, and eventually it doesn't fit, so the app summarizes it. Summaries lose things. One of mine once dropped a standing rule I'd set early on ("run X before every build"), and I didn't notice until a build broke.</p>
 <p>Even when it fits, more isn't better. Chroma's context-rot report found every model it tested gets less reliable as its input grows, even on simple tasks, and Anthropic's own guide to context engineering treats context as a finite budget with diminishing returns <a href="#refs">[2, 3]</a>. So the question I wanted to answer: what if the model only ever read the right few thousand tokens?</p>
+<p>The current answer from much of the field is to keep the full log and let the model search it. A recent Hatchery post calls this the bitter lesson for agent memory: skip extraction and summaries, give the agent SQL and full-text search over its own verbatim log, and let it look things up at question time <a href="#refs">[6]</a>. I agree with the first half. Never compress up front; keep everything. Where Beep differs is who does the looking. Beep does it before the model starts, the same way every time, and hands over the result.</p>
 
 <h2 id="beep">What Beep does</h2>
-<p>Beep keeps everything that's ever been said in a turn log it never rewrites. For each new message it builds a packet from that log, with no model in the loop:</p>
+<p>Beep's idea is bigger than memory: hand the model what it's going to need before it has to think about it. Memory is the biggest piece and the one this study measures. Beep keeps everything that's ever been said in a turn log it never rewrites, and for each new message it builds a packet with no model in the loop:</p>
 <ul>
 <li><b>Standing rules</b> you set ("always run the tests first"), in every packet.</li>
 <li><b>Notes and a dated timeline</b>, saved by a look-back pass: when a chat goes quiet, Claude Haiku 5.5 reads back over it once and saves what should last.</li>
 <li><b>The right slices of history</b>, word for word, ranked by BM25 plus a static embedding model (potion-retrieval-32M), under a token budget.</li>
 <li><b>Open offers and recent results</b>, so "go" and "multiply it by 32" resolve to the right thing.</li>
+<li><b>The code you mean.</b> When a message names a function or file, the packet brings its exact <code>path:line</code> and the whole definition.</li>
+<li><b>Finished background jobs</b>, so results that landed while you were talking show up without asking.</li>
 </ul>
-<p>The model gets the packet, the one reply right before your message, and the message. It also keeps the same search tools the packet was built from, so a bad packet is something it can fix by searching again. Building the packet takes a median of 223 ms on an M2 Max. The web app, the CLI and the evals all run the same packet code with the same defaults; an eval of a version the app doesn't ship would be a lie.</p>
+<p>Most of it arrives as tool calls Beep already ran (a history search, a file search) with their results, so the model sees exactly what each tool returns and can run it again with a better query. Prefetching pages a message links is next; today the model fetches those itself. The model gets the packet, the one reply right before your message, and the message. It also keeps the same search tools the packet was built from, so a bad packet is something it can fix by searching again. Building the packet takes a median of 223 ms on an M2 Max. The web app, the CLI and the evals all run the same packet code with the same defaults; an eval of a version the app doesn't ship would be a lie.</p>
 <figure><svg viewBox="0 0 720 170" width="100%" role="img" aria-label="The turn log feeds a packet builder with rules, notes, timeline and history slices; the packet, the last reply and the message go to the model">
 <g font-size="14" fill="currentColor">
 <rect x="4" y="30" width="150" height="110" rx="10" fill="none" stroke="currentColor" stroke-width="2"/><text x="79" y="80" text-anchor="middle" font-weight="700">Turn log</text><text x="79" y="102" text-anchor="middle" opacity=".7">every word, kept</text>
@@ -87,6 +90,7 @@ nav.toc{position:sticky;top:24px;align-self:start;font-size:15px}nav.toc a{displ
 <tr><td>Nov 24</td><td>Decided to build the evals first, as goal posts: packet vs classic compaction vs the whole conversation.</td><td>Evals before features</td></tr>
 <tr><td>Nov 25–27</td><td>An hourly loop tried 37 packet ideas on a LongMemEval dev slice. 20 kept, 17 dropped, including a phrase graph with PageRank, person cards, model-written context prefixes and an event-date boost.</td><td>Unit gate, tally mode, embedding veto, pointer tier, <code>path:line</code> code lookups</td></tr>
 <tr><td>Nov 26</td><td>Tried the packet as fake tool calls instead of a block. Fewer searches and tokens, but the accuracy gap wasn't measurable.</td><td>Block by default; tool calls stay an ablation</td></tr>
+<tr><td>Nov 26</td><td>Wrote down the bigger aim: the packet isn't just memory. It should point the model at the files and code a message means (paths with line numbers), resolve names the user got wrong, and fetch the pages it links.</td><td>Code lookups and reference resolution shipped; link prefetch is still to do</td></tr>
 <tr><td>Nov 29</td><td>Small models (Qwen3 0.6B to 4B, LFM2 1.2B) as topic sorters on my real chats. All lost to plain embeddings. An embedding-only sorter made mush (F1 0.08–0.46).</td><td>The reply model names topics; embeddings merge them</td></tr>
 <tr><td>Nov 30</td><td>Held-out check on 100 LongMemEval questions: recall held, and the packet beat plain BM25 by 12.6 points at the same token count.</td><td>The dev-tuned bars</td></tr>
 <tr><td>Dec 2</td><td>One raw turn on every profile (only the last reply rides along). Removed every word-list trigger.</td><td>The packet carries everything else</td></tr>
@@ -97,7 +101,7 @@ nav.toc{position:sticky;top:24px;align-self:start;font-size:15px}nav.toc a{displ
 <h2 id="prereg">The preregistered test</h2>
 <p>I wrote the plan down and committed it before any headline run <a href="https://github.com/KealJones/beep/blob/main/PREREGISTRATION.md">(PREREGISTRATION.md)</a>. Changes since are logged as dated deviations.</p>
 <div class="scroll"><table><thead><tr><th>Piece</th><th>What was fixed in advance</th></tr></thead><tbody>
-<tr><td>Data</td><td>BEAM <a href="#refs">[1]</a>, the 500K split: five conversations (7, 3, 14, 1, 15) drawn by seed 20261202, 20 questions each across 10 memory abilities. BEAM's "500K" is counted in another tokenizer. In Claude's tokens, conversation 7 measures about 1.0M.</td></tr>
+<tr><td>Data</td><td>BEAM <a href="#refs">[1]</a>, the 500K split: five conversations (7, 3, 14, 1, 15) drawn by seed 20261202, 20 questions each across 10 memory abilities. BEAM's "500K" is counted in another tokenizer. In Claude's tokens, by what Claude Code read in, they're 0.67 to 1.01 million each (conversation 7: 1.01M, 14: 0.94M, 15: 0.81M, 1: 0.69M, 3: 0.67M). Every Claude Code session had to compact while reading them in: 21 compactions across its 15 sessions.</td></tr>
 <tr><td>Answering</td><td>Claude Opus 5.5 for every setup, through <code>claude -p</code> on a Claude Max plan.</td></tr>
 <tr><td>Claude Code</td><td>Each conversation fed into a real Claude Code session chat by chat, then every question asked on a fork. Three setups: as it ships (auto-compact), with auto-memory, and with a search tool over the history.</td></tr>
 <tr><td>Beep</td><td>The packet as shipped (arm D), plus ablations: tools off, search only with no packet, and classic compaction at the packet's budget.</td></tr>
@@ -126,6 +130,12 @@ nav.toc{position:sticky;top:24px;align-self:start;font-size:15px}nav.toc a{displ
 <div class="legend"><span><i style="background:var(--red)"></i>Beep packet</span><span><i style="background:var(--cc)"></i>Claude Code's three setups</span></div>
 <figcaption>Score per conversation. Beep's packet leads on conversations 7 and 15 and trails the best Claude Code setup on 3, 14 and 1, by 4 to 9 points. Which Claude Code setup is best changes from one conversation to the next.</figcaption></figure>
 
+<h2 id="dig">Why not let the model search?</h2>
+<p>The closest thing in this study to "let the agent search the log" is the search-only setup: the same lossless log, the same search tools Beep's packet is built from, the same Opus 5.5, and no packet. It made 1.28 searches per question and scored <b>62.2%</b>. The packet scored <b>82.3%</b>, 20.5 points higher (95% interval +13.2 to +28.1; fully correct on 21 questions where search-only wasn't, against 2 the other way, McNemar p &lt; 0.001).</p>
+<p>Claude Code with search scored 81.0%, but it gets there by carrying its compacted history too: a median of 503K tokens per question, against Beep's 14K. Searching alone didn't close the gap; rereading half a million tokens did.</p>
+<p>Cost isn't where search-only loses: at $0.13 per correct answer as run, it's about as cheap as Beep's packet ($0.16). It loses on accuracy, because the model has to decide what to search for before it knows what it's missing. Beep decides with the user's exact message, with no model in the loop, in about 0.2 seconds. The cheapest setup in the whole study was the packet with tools turned off: the same 82.3% at $0.13 per correct answer as run, and $0.08 with nothing cached.</p>
+<p>This doesn't test any particular product's search agent. Hatchery's uses SQL and full-text search, other models and other judges <a href="#refs">[6]</a>, so neither result transfers directly. It tests the idea, with everything else held fixed.</p>
+
 <h2 id="cost">Cost</h2>
 <p><b>H2 holds against every Claude Code setup, under every pricing.</b> Cost per correct answer counts everything: for Claude Code, reading the conversation in (spread over its 20 questions) plus each question; for Beep, each question plus its look-back pass. Prices are Anthropic's list prices for Opus 5.5 ($4 in, $20 out, $0.20 cached per million tokens) and Haiku 5.5.</p>
 <figure><div class="scroll"><table><thead><tr><th>Pricing</th><th class="n">Beep</th><th class="n">CC + search</th><th class="n">CC + memory</th><th class="n">CC as it ships</th></tr></thead><tbody>
@@ -133,7 +143,7 @@ nav.toc{position:sticky;top:24px;align-self:start;font-size:15px}nav.toc a{displ
 <tr><td>Nothing cached</td><td class="n"><b>$0.13</b></td><td class="n">$3.26 <span class="mute">25× (21–30)</span></td><td class="n">$3.23 <span class="mute">25× (21–29)</span></td><td class="n">$2.52 <span class="mute">20× (17–23)</span></td></tr>
 <tr><td>Everything cached</td><td class="n"><b>$0.05</b></td><td class="n">$0.21 <span class="mute">4.6× (3.8–5.6)</span></td><td class="n">$0.22 <span class="mute">4.7× (3.9–5.8)</span></td><td class="n">$0.19 <span class="mute">4.0× (3.3–4.8)</span></td></tr>
 </tbody></table></div>
-<figcaption>Cost per correct answer (Luna scores), with how many times more Claude Code paid and its 95% bootstrap interval. Beep's figure counts its look-back pass once per question instead of once per conversation, so it's slightly overstated.</figcaption></figure>
+<figcaption>Cost per correct answer (Luna scores), with how many times more Claude Code costs and its 95% bootstrap interval. Beep's look-back pass, like Claude Code's reading-in, is spread over each conversation's 20 questions.</figcaption></figure>
 <p>"Everything cached" is the kindest case for Claude Code, and Beep still comes out 4 to 4.7× cheaper, because Claude Code reads the conversation in and then rereads hundreds of thousands of tokens on every question, cached or not. "Nothing cached" is the realistic case for anyone who steps away: the cache lasts 5 minutes by default and an hour in Claude Code.</p>
 
 <h2 id="tokens">Tokens, tools and time</h2>
@@ -159,7 +169,7 @@ nav.toc{position:sticky;top:24px;align-self:start;font-size:15px}nav.toc a{displ
 <li><b>One prompt line cost half the timeline.</b> The eval told the model "one tool call per reply," so Haiku saved 6 of 13 timeline entries. Rewording it got 13 of 13.</li>
 <li><b>A search setup rewrote its whole cache on every question:</b> $47 of a $60 run, for zero searches. Fixed, the same run cost $1.75.</li>
 <li><b>Token counts that looked doubled.</b> Claude Code reports a resumed session's running total. I wrote a script that saves the exact text sent and proved each call carried one copy before changing anything.</li>
-<li><b>BEAM's size labels understate Claude's tokens 2 to 3×.</b> Dense math text packs about 3.1 characters per token, so "500K" conversation 7 is about 1.0M, past Opus's window.</li>
+<li><b>BEAM's size labels understate Claude's tokens 2 to 3×.</b> These chats run 2.1 to 2.9 characters per Claude token, so "500K" conversation 7 is about 1.0M, right at Opus's window.</li>
 <li><b>The benchmark has bugs too.</b> Two BEAM answer keys are wrong, and a judge scored two nearly identical answers differently.</li>
 <li><b>A safety filter flagged a normal question.</b> One question about choosing object-detection classes was blocked as a false positive. It's left out and marked, so Beep's pairs are 99, not 100.</li>
 </ul>
@@ -176,6 +186,7 @@ nav.toc{position:sticky;top:24px;align-self:start;font-size:15px}nav.toc a{displ
 <ul>
 <li><b>Small sample.</b> Five conversations, 100 questions. The intervals are wide; a tie is a tie.</li>
 <li><b>Synthetic chats.</b> BEAM is generated. Real chats are messier, and that test is next.</li>
+<li><b>Memory only.</b> BEAM measures the memory piece. Code lookups and reference resolution ship in the same packet but aren't benchmarked here.</li>
 <li><b>One reader.</b> Everything here is Opus 5.5. Beep also ships a 2.5K-token packet for small local models (LFM3 1.7B in the browser), which this doesn't measure.</li>
 <li><b>I built both sides.</b> The system and the harness are mine. I tuned on three BEAM-100K conversations, disclosed, and never looked at the 500K ones before their runs. Everything is in the repo so someone else can check.</li>
 </ul>
@@ -202,6 +213,7 @@ node --experimental-strip-types evals/scripts/packet-time.ts 500K 7,3,14,1,15</c
 <li>Anthropic, <a href="https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents">Effective context engineering for AI agents</a>, 2025.</li>
 <li>Letta, <a href="https://www.letta.com/blog/benchmarking-ai-agent-memory">Benchmarking AI Agent Memory: Is a Filesystem All You Need?</a>, 2025.</li>
 <li>Chhikara et al., <a href="https://arxiv.org/abs/2504.19413">Mem0: Building Production-Ready AI Agents with Scalable Long-Term Memory</a>, 2025.</li>
+<li>A. Kumar, <a href="https://hatchery.build/blog/the-bitter-lesson-for-agent-memory">The bitter lesson for agent memory</a>, Hatchery, December 2, 2026.</li>
 </ol>
 </main></div>
 
