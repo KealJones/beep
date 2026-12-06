@@ -63,6 +63,21 @@ h1{font-size:clamp(40px,6.4vw,76px);line-height:.98;margin:0 0 18px;font-weight:
 </div></header>
 
 <style>
+.sermon{background:#c4351e;color:#fff}.sermon .wrap{max-width:820px}
+.sermon h2{font-size:clamp(34px,5vw,56px)}.sermon p{font-size:clamp(18px,2vw,21px);max-width:none}
+.sermon .hit{font-size:clamp(24px,3.2vw,34px);font-weight:800;line-height:1.15;margin:30px 0}
+</style>
+<section class="band sermon"><div class=“wrap”>
+<h2>Here's my sermon.</h2>
+<p>I got tired of re-explaining my own projects to Claude. Every new chat starts from zero. Every long chat eventually hits the million-token wall and gets squashed into a summary, and the details I cared about go with it. Once I set a rule early in a chat, “run this before every build,” and after a compaction it just quietly stopped. Nothing told me. The build broke.</p>
+<p>Every usual fix asks the model to save the day. Memory works when the model notices a moment is worth saving. Search works when the model knows there's something to search for. But it can't know we talked about this three weeks ago. It has no idea. So it doesn't look, and I end up typing “go read our old chats,” which fills its head with old chats.</p>
+<p class=“hit”>A million tokens isn't memory. It's hoarding. Compaction isn't memory either. It's a game of telephone with yourself. And “just start a new chat for every topic” isn't a workflow. It's giving up.</p>
+<p>Beep doesn't ask the model to remember, or to guess, or to go looking. Every turn, before the model thinks a single thought, it gets a packet: what you said about this before, word for word, the code you mean, what “go” points at, the rules you set. You've talked about this before. Here it is.</p>
+<p class=“hit”>Search only helps if you know there's something to find. Beep tells the model before it has to wonder.</p>
+<p>The benchmark is the part I could prove. The idea is bigger: hand the model what it needs before it has to ask, and it gets cheaper, faster and better at once. I feel it in my jellies.</p>
+</div></section>
+
+<style>
 .dark{background:var(--ink);color:var(--bg)}.dark .mute{color:light-dark(#b9b2a6,#5d5850)}
 .bars{display:grid;gap:12px;margin:26px 0 8px}
 .row{display:grid;grid-template-columns:11em minmax(0,1fr) 5.5em;gap:12px;align-items:center;font-size:16px}
@@ -131,7 +146,7 @@ h1{font-size:clamp(40px,6.4vw,76px);line-height:.98;margin:0 0 18px;font-weight:
 <p class="mute">The popular answer right now is to keep the whole log and hand the model search tools, so it goes looking when it needs something. I tested that too: same log, same model, same questions. Claude Code with search only keeps up by also rereading about 500K tokens of compacted history on every question. On its own, searching doesn't get there.</p>
 <div class="dig">
 <div><h3>The model searches for itself</h3><p class="num">62.2%</p><p class="mute">1.28 searches a question, and it still missed a lot. It has to guess what to look for before it knows what it doesn't know.</p></div>
-<div><h3>Beep searches first</h3><p class="num r">82.3%</p><p class="mute">The digging happens before the model starts, the same way every time, in about 0.2 seconds. The model gets the evidence and just answers. Turn the tools off completely and it still scores 82.3%. The tools stay on anyway, for when the packet misses.</p></div>
+<div><h3>Beep searches first</h3><p class="num r">82.3%</p><p class="mute">The digging happens before the model starts, the same way every time, in about 0.2 seconds. The model gets the evidence and just answers. Turn the tools off completely and it still scores 82.3%, while writing about 30% less and answering in about 8 seconds. It doesn't have to think its way into searching. The tools stay on anyway, for when the packet misses.</p></div>
 </div>
 </div></section>
 
