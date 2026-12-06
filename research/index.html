@@ -48,7 +48,7 @@ nav.toc{position:sticky;top:24px;align-self:start;font-size:15px}nav.toc a{displ
 <div class="toc-row"><a href="#problem">Problem</a><a href="#beep">Beep</a><a href="#history">History</a><a href="#prereg">Test</a><a href="#results">Results</a><a href="#dig">Why not search?</a><a href="#cost">Cost</a><a href="#broke">What broke</a><a href="#limits">Limits</a><a href="#rerun">Rerun</a></div>
 
 <div class="tldr">
-<p><b>Short version.</b> Beep answers every message from a small packet built fresh from a lossless log (about 6K tokens) plus the one reply before it. It never resends the transcript and never summarizes. In a preregistered test on five held-out BEAM-500K conversations (about a million Claude tokens each, 100 questions), with Claude Opus 5.5 answering everywhere and GPT-6 Luna judging blind:</p>
+<p><b>Short version.</b> Beep answers every message from a small packet built fresh from a lossless log (about 6K tokens) plus the one reply before it. It never resends the transcript and never summarizes. In a preregistered test on five held-out BEAM-500K conversations (BEAM calls them 500K; in Claude's tokens they're 0.67 to 1.01 million each, right at Claude's 1M-token limit; 100 questions), with Claude Opus 5.5 answering everywhere and GPT-6 Luna judging blind:</p>
 <ul>
 <li>Beep scored <b>82.3%</b>. Claude Code scored 81.9% with its memory files, 81.0% with search, and 72.3% as it ships.</li>
 <li>Against Claude Code with search, the gap is <b>+1.6 points (95% interval −4.1 to +7.2)</b>. That clears the preregistered non-inferiority margin of −10. It's a tie, not a win.</li>
@@ -101,7 +101,7 @@ nav.toc{position:sticky;top:24px;align-self:start;font-size:15px}nav.toc a{displ
 <h2 id="prereg">The preregistered test</h2>
 <p>I wrote the plan down and committed it before any headline run <a href="https://github.com/KealJones/beep/blob/main/PREREGISTRATION.md">(PREREGISTRATION.md)</a>. Changes since are logged as dated deviations.</p>
 <div class="scroll"><table><thead><tr><th>Piece</th><th>What was fixed in advance</th></tr></thead><tbody>
-<tr><td>Data</td><td>BEAM <a href="#refs">[1]</a>, the 500K split: five conversations (7, 3, 14, 1, 15) drawn by seed 20261202, 20 questions each across 10 memory abilities. BEAM's "500K" is counted in another tokenizer. In Claude's tokens, conversation 7 measures about 1.0M.</td></tr>
+<tr><td>Data</td><td>BEAM <a href="#refs">[1]</a>, the 500K split: five conversations (7, 3, 14, 1, 15) drawn by seed 20261202, 20 questions each across 10 memory abilities. BEAM's "500K" is counted in another tokenizer. In Claude's tokens, by what Claude Code read in, they're 0.67 to 1.01 million each (conversation 7: 1.01M, 14: 0.94M, 15: 0.81M, 1: 0.69M, 3: 0.67M). Every Claude Code session had to compact while reading them in: 21 compactions across its 15 sessions.</td></tr>
 <tr><td>Answering</td><td>Claude Opus 5.5 for every setup, through <code>claude -p</code> on a Claude Max plan.</td></tr>
 <tr><td>Claude Code</td><td>Each conversation fed into a real Claude Code session chat by chat, then every question asked on a fork. Three setups: as it ships (auto-compact), with auto-memory, and with a search tool over the history.</td></tr>
 <tr><td>Beep</td><td>The packet as shipped (arm D), plus ablations: tools off, search only with no packet, and classic compaction at the packet's budget.</td></tr>
@@ -169,7 +169,7 @@ nav.toc{position:sticky;top:24px;align-self:start;font-size:15px}nav.toc a{displ
 <li><b>One prompt line cost half the timeline.</b> The eval told the model "one tool call per reply," so Haiku saved 6 of 13 timeline entries. Rewording it got 13 of 13.</li>
 <li><b>A search setup rewrote its whole cache on every question:</b> $47 of a $60 run, for zero searches. Fixed, the same run cost $1.75.</li>
 <li><b>Token counts that looked doubled.</b> Claude Code reports a resumed session's running total. I wrote a script that saves the exact text sent and proved each call carried one copy before changing anything.</li>
-<li><b>BEAM's size labels understate Claude's tokens 2 to 3×.</b> Dense math text packs about 3.1 characters per token, so "500K" conversation 7 is about 1.0M, past Opus's window.</li>
+<li><b>BEAM's size labels understate Claude's tokens 2 to 3×.</b> These chats run 2.1 to 2.9 characters per Claude token, so "500K" conversation 7 is about 1.0M, right at Opus's window.</li>
 <li><b>The benchmark has bugs too.</b> Two BEAM answer keys are wrong, and a judge scored two nearly identical answers differently.</li>
 <li><b>A safety filter flagged a normal question.</b> One question about choosing object-detection classes was blocked as a false positive. It's left out and marked, so Beep's pairs are 99, not 100.</li>
 </ul>
