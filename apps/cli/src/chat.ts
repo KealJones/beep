@@ -29,7 +29,7 @@ import type { Disk } from "@beep/web/workspace";
 import { guardedFetch } from "./fetch.ts";
 import { claudeProvider } from "./claude.ts";
 import { lookupServer, mcpConfig, runCode, tokensOf, type CodeAnswer, type CodeAsk, type Plan } from "./claude-code.ts";
-import { codeProxy, writeReplay, type Agent } from "./proxy.ts";
+import { codeProxy, PACKET_TOOL, writeReplay, type Agent } from "./proxy.ts";
 import { spawn } from "node:child_process";
 
 export const USAGE = `Usage: beep chat [options]
@@ -344,7 +344,7 @@ export async function chat(argv: string[], io: ChatIO = {}): Promise<number> {
       const bin = args.claude || env.BEEP_CLAUDE || "claude";
       embedder().catch(() => {});
       const proxy = await codeProxy({ upstream: env.ANTHROPIC_BASE_URL || "https://api.anthropic.com", fetch: io.fetch, plan, onModel: (m) => (codeModel = m), runTurn: (prompt, agent) => turn(prompt, agent) });
-      const lookups = await lookupServer(SHELLESS_LOOKUP_TOOLS, proxy.tool);
+      const lookups = await lookupServer([...SHELLESS_LOOKUP_TOOLS, PACKET_TOOL], proxy.tool);
       const resume = writeReplay(log, cwd.dir, env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), `.${path.basename(bin)}`));
       const argv = [
         ...(resume ? ["--resume", resume] : []),

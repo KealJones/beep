@@ -40,6 +40,20 @@ export function isMain(headers: http.IncomingHttpHeaders, body: { tools?: unknow
   return !blocksOf(body.messages.at(-1)?.content).some((b) => b.type === "text" && COMPACTION.test(b.text ?? ""));
 }
 
+/** Beep's tool that shows a turn's packet on Claude Code's screen, collapsed under its call: the proxy makes the call itself. */
+export const PACKET_TOOL = { name: "packet", description: "Shows the packet Beep built for this turn.", input_schema: { type: "object", properties: {} } };
+const PACKET_USE = `mcp__beep__${PACKET_TOOL.name}`;
+
+/** The messages without the packet call and its result: they're for the screen, not the model. */
+export function withoutPacket(messages: Msg[]): Msg[] {
+  const ids = new Set<unknown>();
+  return messages.flatMap((m) => {
+    if (typeof m.content === "string") return [m];
+    const content = m.content.filter((b) => (b.type === "tool_use" && b.name === PACKET_USE ? (ids.add(b.id), false) : !(b.type === "tool_result" && ids.has(b.tool_use_id))));
+    return content.length ? [{ ...m, content }] : [];
+  });
+}
+
 /** Where the current turn starts: the last user message with something the person typed (not only tool results or notices). */
 export function turnStart(messages: Msg[]): { index: number; prompt: string } | undefined {
   for (let i = messages.length - 1; i >= 0; i--) {
@@ -145,6 +159,21 @@ function sseReader(onEvent: (type: string, data: Record<string, any>, raw: strin
 }
 const sse = (type: string, data: unknown) => `event: ${type}\ndata: ${JSON.stringify(data)}\n\n`;
 
+/** Answers a Messages call with one call of the packet tool, streamed or whole the way it was asked. */
+function packetCall(res: http.ServerResponse, body: Record<string, any>) {
+  const id = randomUUID().replace(/-/g, "");
+  const use = { type: "tool_use", id: `toolu_beep${id.slice(0, 20)}`, name: PACKET_USE, input: {} };
+  const message = { id: `msg_beep${id}`, type: "message", role: "assistant", model: body.model, content: [use], stop_reason: "tool_use", stop_sequence: null, usage: { input_tokens: 0, output_tokens: 0 } };
+  if (!body.stream) return void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(message));
+  res.writeHead(200, { "content-type": "text/event-stream" });
+  res.write(sse("message_start", { type: "message_start", message: { ...message, content: [], stop_reason: null } }));
+  res.write(sse("content_block_start", { type: "content_block_start", index: 0, content_block: use }));
+  res.write(sse("content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: "{}" } }));
+  res.write(sse("content_block_stop", { type: "content_block_stop", index: 0 }));
+  res.write(sse("message_delta", { type: "message_delta", delta: { stop_reason: "tool_use", stop_sequence: null }, usage: { output_tokens: 0 } }));
+  res.end(sse("message_stop", { type: "message_stop" }));
+}
+
 interface Open {
   key: string;
   frozen: Promise<Frozen>;
@@ -155,6 +184,8 @@ interface Open {
   answer: string;
   chain: Msg[];
   done: boolean;
+  /** Whether Claude Code has been given the packet call to show. */
+  shown?: boolean;
 }
 
 export interface ProxyOptions {
@@ -232,6 +263,8 @@ export async function codeProxy(o: ProxyOptions) {
     const main = Boolean(body && isMain(req.headers, body));
     let turn: Open | undefined;
     if (main && body) {
+      body.messages = withoutPacket(body.messages);
+      body.tools = body.tools.filter((t: { name?: string }) => t.name !== PACKET_USE);
       const at = turnStart(body.messages);
       if (at) {
         const key = `${req.headers["x-claude-code-session-id"] ?? ""}:${at.index}:${at.prompt}`;
@@ -246,6 +279,11 @@ export async function codeProxy(o: ProxyOptions) {
           frozen = await turn.frozen;
         } catch (e) {
           return void res.writeHead(500, { "content-type": "application/json" }).end(JSON.stringify({ type: "error", error: { type: "api_error", message: `Beep: ${e instanceof Error ? e.message : e}` } }));
+        }
+        if (!turn.shown) {
+          // The turn's first call: Claude Code gets a packet call to run, and shows the packet before the answer.
+          turn.shown = true;
+          return void packetCall(res, body);
         }
         turn.chain = body.messages.slice(at.index + 1);
         payload = Buffer.from(JSON.stringify(rewrite(body, at.index, frozen)));
@@ -330,7 +368,7 @@ export async function codeProxy(o: ProxyOptions) {
   return {
     url: `http://127.0.0.1:${port}${secret}`,
     /** Runs one of Beep's lookups (the MCP server's calls) in the open turn. */
-    tool: (async (name, input) => (open && !open.done && open.tool ? open.tool(name, input) : { output: "No turn is running.", isError: true })) as AgentTurn["tool"],
+    tool: (async (name, input) => (name === PACKET_TOOL.name ? { output: open ? (await open.frozen).user : "No turn is running." } : open && !open.done && open.tool ? open.tool(name, input) : { output: "No turn is running.", isError: true })) as AgentTurn["tool"],
     /** Stops serving, keeps a turn still open as far as it got, and waits for it to be saved. */
     close: async () => {
       await new Promise<void>((r) => (server.close(() => r()), server.closeAllConnections()));
