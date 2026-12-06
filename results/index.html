@@ -67,14 +67,16 @@ h1{font-size:clamp(40px,6.4vw,76px);line-height:.98;margin:0 0 18px;font-weight:
 .sermon h2{font-size:clamp(34px,5vw,56px)}.sermon p{font-size:clamp(18px,2vw,21px);max-width:none}
 .sermon .hit{font-size:clamp(24px,3.2vw,34px);font-weight:800;line-height:1.15;margin:30px 0}
 </style>
-<section class="band sermon"><div class=“wrap”>
-<h2>Here's my sermon.</h2>
-<p>I got tired of re-explaining my own projects to Claude. Every new chat starts from zero. Every long chat eventually hits the million-token wall and gets squashed into a summary, and the details I cared about go with it. Once I set a rule early in a chat, “run this before every build,” and after a compaction it just quietly stopped. Nothing told me. The build broke.</p>
-<p>Every usual fix asks the model to save the day. Memory works when the model notices a moment is worth saving. Search works when the model knows there's something to search for. But it can't know we talked about this three weeks ago. It has no idea. So it doesn't look, and I end up typing “go read our old chats,” which fills its head with old chats.</p>
-<p class=“hit”>A million tokens isn't memory. It's hoarding. Compaction isn't memory either. It's a game of telephone with yourself. And “just start a new chat for every topic” isn't a workflow. It's giving up.</p>
-<p>Beep doesn't ask the model to remember, or to guess, or to go looking. Every turn, before the model thinks a single thought, it gets a packet: what you said about this before, word for word, the code you mean, what “go” points at, the rules you set. You've talked about this before. Here it is.</p>
-<p class=“hit”>Search only helps if you know there's something to find. Beep tells the model before it has to wonder.</p>
-<p>The benchmark is the part I could prove. The idea is bigger: hand the model what it needs before it has to ask, and it gets cheaper, faster and better at once. I feel it in my jellies.</p>
+<section class="band sermon"><div class="wrap">
+<h2>Here’s my sermon.</h2>
+<p>I got tired of re-explaining my own projects. Every new chat starts from zero, so I explain it again. Every long chat eventually hits the million-token wall and gets squashed into a summary, so I explain it again. The moment I hate most is typing “go reread our old chats.” If that moment never comes, I win.</p>
+<p>I’ve been arguing for this since it was a “smart context” mode in an earlier project. Claude pushed back on me plenty: it’ll miss things, it’ll make stuff up, it needs the whole history. I kept saying no. Hand it the right stuff and it doesn’t need the whole history. Now there’s proof.</p>
+<p class="hit">A million tokens isn’t memory. It’s hoarding. Compaction isn’t memory either. It’s a game of telephone with yourself. And “just start a new chat for every topic” isn’t a workflow. It’s giving up.</p>
+<p>Every usual fix asks the model to save the day. Memory only works when the model notices a moment is worth saving, and if it doesn’t, that moment’s gone. Search only works when the model knows there’s something to search for, and it can’t know we talked about this three weeks ago. It has no idea. So it doesn’t look.</p>
+<p>Beep doesn’t ask the model to remember, or guess, or go digging. It works more like a brain: a fresh “now” every turn, with the past pulled in as raw material, word for word, never summarized. Before the model thinks a single thought, it gets a tight, curated, no-bullshit packet: what you said about this before, the code you mean, what “go” points at, the rules you set. You’ve talked about this before. Here it is.</p>
+<p class="hit">Search only helps if you know there’s something to find. Beep tells the model before it has to wonder.</p>
+<p>Honestly, it’s kind of a con. It feels like one endless conversation that remembers everything. Really it’s a very confident search, run before every single message. The name comes from a 1954 James Blish story about a signal whose tiny “beep” turns out to carry every message ever sent. That’s the packet.</p>
+<p>The benchmark is the part I could prove. The idea is bigger. My bet is that with a good enough packet, any model gets cheaper, faster and better at once, even a small one running on your phone. I feel it in my jellies.</p>
 </div></section>
 
 <style>
