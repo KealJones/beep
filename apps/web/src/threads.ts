@@ -6,7 +6,7 @@
 // Threads never wrapped up are listed in every main-chat packet as loose ends.
 
 import { legacyDay, messagePrompt, newTurn, ruleSources, sessionsOf, splitTopics, systemPrompt, type LogTurn, type Session } from "@beep/core";
-import { ATTACHED, attachedNote, dayLabel, PROFILE, providerNotes, reviewTurn, runModel, trimSteps, turnProfile, turnTools, withAttachments, type TurnOptions, type Step } from "./chat.ts";
+import { ATTACHED, attachedNote, dayLabel, ownWeb, PROFILE, reviewTurn, runModel, trimSteps, turnProfile, turnTools, withAttachments, type TurnOptions, type Step } from "./chat.ts";
 import { fileIndex, type ToolContext } from "./tools.ts";
 
 export interface Thread {
@@ -81,8 +81,8 @@ const threadSystem = (t: Thread, today: string, opts: Pick<TurnOptions, "model" 
   systemPrompt({
     tools: turnTools(opts),
     today,
+    ownWeb: ownWeb(opts),
     notes: [
-      ...providerNotes(opts),
       "This is a side thread the user branched off one message in the main chat, to talk about it on its own. " +
         forkContext(t, log) +
         `That message (${t.parentRole === "user" ? "theirs" : "yours"}):\n"""\n${t.parentText}\n"""\n` +

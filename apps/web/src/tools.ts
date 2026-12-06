@@ -1,8 +1,8 @@
 // The model's tools, after Squiggle's (github.com/KealJones/squiggle, app/src/tools/bash.js): one `bash` tool on
 // just-bash (a bash interpreter in TypeScript), with custom commands for what a shell in a browser can't do on its
 // own. Plus core's lookups (search_history, recall, read_registers, resolve_reference: the ones the packet uses),
-// search_files (core's file search over /home and /repos), remember (core's interest notes) and Anthropic's own web
-// search and fetch.
+// search_files (core's file search over /home and /repos), remember (core's interest notes) and web search and fetch:
+// Anthropic's own on Claude, and on other providers our own (webSearch, webFetch), through Squiggle's relay.
 //
 // Files (workspace.ts): /home and /repos (git clones) are kept in this browser (IndexedDB) between chats; /tmp and
 // the rest live for the page. git and gh are Squiggle's (gitcli.js, ghcli.js) on isomorphic-git and Beep's GitHub sign-in.
@@ -24,6 +24,27 @@ export const FILES_KEY = "beep:files";
 
 // The tool definitions live in core, so the evals offer the same ones.
 export { BASH_DESCRIPTION, toolDefs } from "@beep/core";
+
+/**
+ * web_search and web_fetch for providers without Anthropic's server tools: they run here, like Squiggle's
+ * (app/src/tools/web.js), with search through its relay's /search (DuckDuckGo, or a search API when it has a key).
+ */
+export const WEB_TOOLS = [
+  {
+    name: "web_search",
+    description: "Search the web. Returns titles, links and snippets, and a short summary when there is one. To read a result, pass its url to web_fetch.",
+    input_schema: { type: "object" as const, properties: { query: { type: "string", description: "What to search for" } }, required: ["query"] },
+  },
+  {
+    name: "web_fetch",
+    description: "Read a web page by its full URL, as readable text. Not a search engine: use web_search to find pages.",
+    input_schema: { type: "object" as const, properties: { url: { type: "string", description: "A complete http(s) URL" } }, required: ["url"] },
+  },
+];
+
+/** The tool definitions for a provider: Anthropic runs its server tools (the ones with a `type`); elsewhere they're swapped for WEB_TOOLS. */
+export const providerDefs = <D extends { name: string }>(defs: D[], serverTools: boolean): (D | (typeof WEB_TOOLS)[number])[] =>
+  serverTools ? defs : defs.flatMap((d): (D | (typeof WEB_TOOLS)[number])[] => ("type" in d ? WEB_TOOLS.filter((w) => w.name === d.name) : [d]));
 
 /** How long a background job may run; a command in the turn gets a minute. */
 export const JOB_LIMIT_MS = 30 * 60_000;
@@ -191,6 +212,8 @@ export interface ToolContext {
   approveSetting?: ApproveSetting;
   /** Stops the command (the stop button): just-bash at its next statement. */
   signal?: AbortSignal;
+  /** A site the user's settings block: our own web_search leaves its results out. */
+  webBlocked?: (url: string) => boolean;
 }
 
 /** One index cache per disk, so a turn only rereads the files that changed since the last one. */
@@ -276,11 +299,62 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
     return ctx.jobs
       ? { output: jobStatus(ctx.jobs, input), isError: false, label: input.id ? `checked background job ${input.id}` : "checked background jobs" }
       : { output: "Background jobs aren't available here.", isError: true, label: "job_status" };
+  if (name === "web_search") return webSearch(String(input.query ?? "").trim(), ctx);
+  if (name === "web_fetch") return webFetch(String(input.url ?? "").trim(), ctx);
   if (name === "bash" && input.background === true) return background(String(input.command ?? "").trim(), ctx);
   if (name === "bash") return bash(String(input.command ?? "").trim(), ctx);
   // The call is the note: once the turn is saved, remembered.ts reads it back from the turn's tool record.
   if (name === REMEMBER_TOOL.name) return { ...rememberResult(input, ctx.notes), label: `remembered “${input.topic ?? ""}: ${input.value ?? ""}”` };
   return { output: `No tool named ${name}.`, isError: true, label: name };
+}
+
+/** web_search on a provider without Anthropic's: the relay's results as a numbered list, without sites the user blocked. */
+async function webSearch(query: string, ctx: ToolContext): Promise<ToolRun> {
+  const label = `searched the web for “${query}”`;
+  if (!query) return { output: "Give a search query.", isError: true, label };
+  let d: { results?: { title: string; url: string; snippet?: string }[]; answer?: { heading?: string; text: string; source?: string; url?: string } | null; error?: string };
+  try {
+    const res = await (ctx.fetch ?? fetch)(`${GH.RELAY}/search?q=${encodeURIComponent(query)}&n=8`, { cache: "no-store", signal: ctx.signal });
+    d = await res.json().catch(() => ({ error: `Search failed (HTTP ${res.status}).` }));
+    if (!res.ok) d.error ??= `Search failed (HTTP ${res.status}).`;
+  } catch (e) {
+    if (ctx.signal?.aborted) throw e;
+    return { output: "Couldn't reach the search relay.", isError: true, label };
+  }
+  if (d.error) return { output: d.error, isError: true, label };
+  const results = (d.results ?? []).filter((r) => !ctx.webBlocked?.(r.url));
+  const a = d.answer;
+  const summary = a ? `Summary${a.heading ? ` of "${a.heading}"` : ""} (${[a.source, a.url].filter(Boolean).join(", ")}):\n${a.text}\n\n` : "";
+  const list = results.map((r, i) => `${i + 1}. ${r.title}\n   ${r.url}${r.snippet ? `\n   ${r.snippet}` : ""}`).join("\n");
+  return { output: (summary + list).trim() || "No results.", isError: false, label: `${label} (${results.length})` };
+}
+
+/** web_fetch on a provider without Anthropic's: the page straight from here, or through the relay when the site refuses a browser page. */
+async function webFetch(raw: string, ctx: ToolContext): Promise<ToolRun> {
+  const url = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+  const label = `read ${url}`;
+  const doFetch = ctx.fetch ?? fetch;
+  let res: Response;
+  let status: number;
+  try {
+    res = await doFetch(url, { redirect: "follow", signal: ctx.signal });
+    status = res.status;
+  } catch (e) {
+    if (ctx.signal?.aborted) throw e;
+    // The terminal chat's fetch refuses local and private addresses with its own reason; the relay mustn't get those either.
+    if ((e as { code?: string })?.code === "LOCAL_ADDRESS") return { output: (e as Error).message, isError: true, label };
+    try {
+      res = await doFetch(`${GH.RELAY}/fetch?url=${encodeURIComponent(url)}`, { signal: ctx.signal });
+      status = Number(res.headers.get("x-upstream-status")) || res.status;
+    } catch (e2) {
+      if (ctx.signal?.aborted) throw e2;
+      return { output: `Couldn't read ${url}: the site refuses requests from a browser page and the relay couldn't be reached.`, isError: true, label };
+    }
+  }
+  const body = await res.text();
+  if (status >= 400) return { output: `${url} returned HTTP ${status}${status === 404 ? " (no such page)" : ""}.`, isError: true, label: `couldn't read ${url} (HTTP ${status})` };
+  const html = /html/i.test(res.headers.get("content-type") ?? "") || /^\s*<(!doctype|html)/i.test(body);
+  return { output: `${url}\n\n${html ? pageText(body) : body}`, isError: false, label };
 }
 
 /** A recall call's gaps as one line: “a”, “b”. */

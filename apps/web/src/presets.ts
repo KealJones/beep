@@ -23,11 +23,9 @@ export interface Preset {
   setupUrl?: string;
 }
 
-const NO_WEB = "No web search or page reading here: those are Claude-only.";
-
 export const PRESETS: Preset[] = [
   { id: "anthropic", name: "Claude (Anthropic)", short: "Anthropic", keyLabel: "Anthropic API key", kind: "anthropic", models: MODELS, keyUrl: "https://console.anthropic.com/settings/keys", keyPlaceholder: "sk-ant-...", note: "Paid, on your own key. Set a spending cap below." },
-  { id: "local", name: "On this device (LFM3)", short: "LFM3", keyLabel: "", kind: "local", models: LOCAL_MODELS.map((m) => m.id), keyUrl: "", keyPlaceholder: "", note: `Free and private: LFM3 runs on this device's GPU (WebGPU) with no key, so your messages go to no model server. It's a small model, and slow on phones. ${NO_WEB}` },
+  { id: "local", name: "On this device (LFM3)", short: "LFM3", keyLabel: "", kind: "local", models: LOCAL_MODELS.map((m) => m.id), keyUrl: "", keyPlaceholder: "", note: `Free and private: LFM3 runs on this device's GPU (WebGPU) with no key, so your messages go to no model server. It's a small model, and slow on phones.` },
 ];
 
 export const presetById = (id: string | null): Preset => PRESETS.find((p) => p.id === id) ?? PRESETS[0]!;

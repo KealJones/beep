@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { localProvider, NO_ANSWER, openAIProvider, PREFETCH_ID, PROFILES, toolDefs, type LocalModel, migrateDays, newTurn } from "@beep/core";
-import { dayLabel, NO_WEB_NOTE, sendTurn } from "../src/chat.ts";
+import { dayLabel, sendTurn } from "../src/chat.ts";
 import { DEFAULT_PERMISSIONS, type Spend } from "../src/permissions.ts";
 import { presetById, PRESETS, profileOf, providerOf } from "../src/presets.ts";
 import { downloadLocal, LOCAL_MODELS, localStatus, type TildeLib } from "../src/local.ts";
@@ -35,7 +35,7 @@ test("a turn on an OpenAI-compatible provider sends the packet's search as a fun
     fetch,
     // The block is the app's default (#49); this test is about the prefetched call's mapping, so it asks for tools.
     packetAs: "tools",
-    // Web search set to ask: no stand-in is offered either, since there's nothing to turn on.
+    // Web search set to ask: our own web tools are offered as they are (they ask when called), not Claude's stand-ins.
     permissions: { ...DEFAULT_PERMISSIONS, tools: { web_search: "ask", web_fetch: "ask" }, capPerHour: Infinity },
     spend: { log: [], record: (s) => spent.push(s) },
   });
@@ -46,14 +46,15 @@ test("a turn on an OpenAI-compatible provider sends the packet's search as a fun
   assert.equal(first.model, "openai/gpt-oss-120b");
   assert.equal(first.max_tokens, PROFILES.claude.answerTokens);
   assert.equal(first.messages[0].role, "system");
-  // #47's systemPrompt describes only the tools this provider gets, with #27's note that the web is out of reach.
-  assert.match(first.messages[0].content, new RegExp(`a search of all your past chats\\.[\\s\\S]*${NO_WEB_NOTE.replace(/\./g, "\\.")}`));
-  assert.doesNotMatch(first.messages[0].content, /web search and fetch/);
+  // #47's systemPrompt describes the tools this provider gets: web search and fetch are ours here, with no Anthropic sandbox.
+  assert.match(first.messages[0].content, /a search of all your past chats, and web search and fetch\./);
+  assert.doesNotMatch(first.messages[0].content, /sandbox|can't search the web/);
   // The packet, then the chat's last reply (riding along raw after the break), then the message.
   assert.equal(first.messages.length, 6);
   assert.match(first.messages[1].content, /^<packet>[\s\S]*already ran tool calls[\s\S]*<\/packet>$/);
   assert.deepEqual(first.messages.slice(2, 4).map((m: { content: string }) => m.content), ["Enjoy it.", "Does Biscuit still hate the vacuum?"]);
-  assert.deepEqual(first.tools.map((t: { function: { name: string } }) => t.function.name), toolDefs("").filter((d) => !("type" in d)).map((d) => d.name));
+  assert.deepEqual(first.tools.map((t: { function: { name: string } }) => t.function.name), toolDefs("").map((d) => d.name));
+  assert.ok(first.tools.every((t: { type: string; function: { parameters?: unknown } }) => t.type === "function" && t.function.parameters));
   // The packet's lookup arrives as a real call and its result, after the message.
   assert.deepEqual(first.messages.at(-2), { role: "assistant", content: null, tool_calls: [{ id: PREFETCH_ID, type: "function", function: { name: "search_history", arguments: JSON.stringify({ query: "Does Biscuit still hate the vacuum?" }) } }] });
   assert.equal(first.messages.at(-1).role, "tool");
@@ -142,11 +143,10 @@ test("a turn on the on-device model sends the packet's search as an LFM3 tool ca
   const result = await sendTurn(history, "Does Biscuit still hate the vacuum?", { apiKey: "", model: "lfm3-1.7b", provider: localProvider("LFM3 1.7B", async () => llm), profile, now, permissions: { ...DEFAULT_PERMISSIONS, capPerHour: Infinity }, packetAs: "tools" });
 
   assert.equal(prompts.length, 2);
-  // #47's system prompt for the tools this provider gets, with #27's no-web note (block is the default since #49; this checks the call mapping).
+  // #47's system prompt for the tools this provider gets, web search included (block is the default since #49; this checks the call mapping).
   assert.ok(prompts[0]!.startsWith("<|startoftext|><|im_start|>system\nYou are a helpful assistant"));
-  assert.ok(prompts[0]!.includes(NO_WEB_NOTE));
   assert.match(prompts[0]!, /<tools>\n\{"name": "bash"[\s\S]*\{"name": "search_history"[\s\S]*<\/tools>/);
-  assert.ok(!prompts[0]!.includes("web_search"));
+  assert.match(prompts[0]!, /\{"name": "web_search"[\s\S]*\{"name": "web_fetch"/);
   // The packet's lookup as a real call and its response, right after the message.
   assert.match(prompts[0]!, /Does Biscuit still hate the vacuum\?<\|im_end\|>\n<\|im_start\|>assistant\n<think><\/think><tool_call>\n<function=search_history>\n<parameter=query>\n[^\n]+\n<\/parameter>\n<\/function>\n<\/tool_call><\|im_end\|>\n<\|im_start\|>tool\n<tool_response>\n[\s\S]*Biscuit hates the vacuum[\s\S]*<\/tool_response><\|im_end\|>\n<\|im_start\|>assistant\n<think><\/think>$/);
   // The second round starts with the first's whole prompt, so Tilde reads only what's new.
@@ -177,7 +177,7 @@ test("presets: only Claude and LFM3, Claude stays the default, and Auto picks th
   assert.deepEqual(PRESETS.map((p) => p.id), ["anthropic", "local"]);
   assert.equal(presetById(null).id, "anthropic");
   assert.equal(presetById("nope").id, "anthropic");
-  for (const p of PRESETS) assert.ok(p.kind === "anthropic" || p.note.includes("Claude-only"), `${p.id} says web tools are Claude-only`);
+  for (const p of PRESETS) assert.ok(!/web search/i.test(p.note), `${p.id} no longer says web search is Claude-only`);
   assert.equal(providerOf(presetById("anthropic"), "k").serverTools, true);
   assert.equal(presetById("groq").id, "anthropic");
   const local = presetById("local");
@@ -254,4 +254,33 @@ test("the download checks the file's size before and after, and deletes a file t
     if (had) Object.defineProperty(g, "navigator", had);
     else delete g.navigator;
   }
+});
+
+test("on the device, LFM3's web_search and web_fetch run here through Squiggle's relay, asking as the settings say", async () => {
+  const call = (name: string, param: string, value: string) => `<tool_call>\n<function=${name}>\n<parameter=${param}>\n${value}\n</parameter>\n</function>\n</tool_call>`;
+  const replies = [call("web_search", "query", "beep app"), call("web_fetch", "url", "blocks-browsers.com/page"), call("web_fetch", "url", "https://blocks-browsers.com/other"), "Found it."];
+  const prompts: string[] = [];
+  const llm: LocalModel = { model: { ctx: 32000 }, items: (p) => p.split(/\s+/), generate: async (p) => (prompts.push(p), replies.shift() ?? "") };
+  const relayed: string[] = [];
+  const fetch = (async (url: string) => {
+    relayed.push(url);
+    if (url.includes("/api/search?")) return new Response(JSON.stringify({ results: [{ title: "Beep", url: "https://kealjones.com/beep", snippet: "A chat." }, { title: "Spam", url: "https://bad.com/x", snippet: "" }], source: "duckduckgo" }));
+    if (url.includes("/api/fetch?")) return new Response("Plain page text.", { headers: { "content-type": "text/plain", "x-upstream-status": "200" } });
+    throw new TypeError("Failed to fetch"); // The site refuses a browser page (CORS).
+  }) as unknown as typeof globalThis.fetch;
+  const asks: string[] = [];
+  const result = await sendTurn(chat(), "Look up beep", {
+    apiKey: "", model: "lfm3-1.7b", now, fetch, provider: localProvider("LFM3 1.7B", async () => llm),
+    permissions: { ...DEFAULT_PERMISSIONS, tools: { web_search: "ask", web_fetch: "ask" }, sites: { "bad.com": "deny" }, capPerHour: Infinity },
+    approve: async (ask) => (asks.push(ask.label), true),
+  });
+  assert.equal(result.answer, "Found it.");
+  // One ask for the search, one for the site: the second page there doesn't ask again.
+  assert.deepEqual(asks, ["Search the web?", "Read blocks-browsers.com?"]);
+  assert.ok(relayed[0]!.startsWith("https://squiggle-relay.kealjones.workers.dev/api/search?q=beep%20app"));
+  const last = prompts.at(-1)!;
+  assert.match(last, /1\. Beep\n {3}https:\/\/kealjones\.com\/beep\n {3}A chat\./);
+  assert.doesNotMatch(last, /bad\.com\/x/);
+  assert.match(last, /https:\/\/blocks-browsers\.com\/page\n\nPlain page text\./);
+  assert.ok(relayed.includes(`https://squiggle-relay.kealjones.workers.dev/api/fetch?url=${encodeURIComponent("https://blocks-browsers.com/page")}`));
 });

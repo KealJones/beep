@@ -5,6 +5,7 @@ Newest first. Each entry says what was decided and, where it matters, what it re
 ## 2026-12-06
 
 - **The web app offers only Claude and LFM3 on the device.** The write-ups test Claude, and the other providers were never tested, so the Groq, Gemini, OpenRouter, Cloudflare Workers AI and custom OpenAI-compatible presets are gone, with their base-URL settings and the Workers AI relay. Replaces the 2026-11-30 "Any OpenAI-compatible provider" and "Workers AI goes through a relay" entries. Core's `openAIProvider` stays.
+- **LFM3 gets web search and fetch too.** On Claude they're Anthropic's server tools. On LFM3 the app swaps in its own `web_search` and `web_fetch` (tools.ts), like Squiggle's: search goes through Squiggle's relay (`/api/search`: DuckDuckGo, or a search API when the relay has a key), and a page is fetched straight from the browser, or through the relay's `/api/fetch` when the site refuses a browser page. They follow the same permission rules (one ask a turn for search, one a site for pages, per-site blocks) and can pause to ask, so they need no stand-ins. Replaces the 2026-11-30 "Web search and fetch are Claude-only" entry.
 
 ## 2026-12-05
 
