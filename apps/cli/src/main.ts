@@ -3,7 +3,7 @@
 
 const usage = `Usage: beep [command]
 
-With no command, beep opens your one endless chat on Claude Code (beep --help).
+With no command, beep opens Claude Code on your one endless chat (beep --help).
 
 Commands:
   help    Show this message
@@ -34,8 +34,8 @@ switch (command) {
     process.exitCode = 1;
 }
 
-// No command, or only options: the chat on Claude Code.
+// No command, or only options: the real Claude Code, on the endless chat.
 if (command === undefined || command.startsWith("-")) {
   const { chat } = await import("./chat.ts");
-  process.exitCode = await chat(["--code", ...process.argv.slice(2)]);
+  process.exitCode = await chat(["--tui", ...process.argv.slice(2)]);
 }

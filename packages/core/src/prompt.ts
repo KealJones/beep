@@ -53,13 +53,17 @@ export function assemblePrompt({ system, packet, recentTurns, message }: PromptP
 /** A packet that found nothing older is only its one-line notice. */
 export const packetEmpty = (text: string) => !text.includes("\n");
 
+/** Where the turn has Beep's shell (the web chat), search_history is a command there too, with no limit. */
+const SEARCH_SHELL = " For more, run it in bash, where it has no limit into a file: `search_history --from \"\" > /tmp/all.md`, then grep it.";
+
 /** The search tool's definition, the same in every entry point; searchHistory runs it. */
 export const SEARCH_TOOL = {
   name: "search_history",
   description:
     "Search all past chats with the user. Returns the best-matching passages with their dates; every turn shows its ID in brackets. " +
     "To read the chat word for word instead, give a turn ID: `around` it (with `before` and `after`, how many turns each side, 3 by default), or `from` one ID `to` another. `from` and `to` also take a date and time like 2026/12/01 14:30 (a date alone covers the whole day); an empty `from` means the earliest turn, an empty or missing `to` the latest. " +
-    "You get one search's worth. For more, run it in bash, where it has no limit into a file: `search_history --from \"\" > /tmp/all.md`, then grep it.",
+    "You get one search's worth." +
+    SEARCH_SHELL,
   input_schema: {
     type: "object" as const,
     properties: {
@@ -237,6 +241,12 @@ export function systemPrompt({ tools, today, notes = [] }: SystemPromptInput): s
 
 /** The lookup tools every entry point offers the model, besides search_files (which needs the user's files). */
 export const LOOKUP_TOOLS = [SEARCH_TOOL, RECALL_TOOL, REGISTERS_TOOL, RESOLVE_TOOL];
+/**
+ * The lookup tools for a turn with no Beep shell (`beep` on Claude Code, whose Bash has no search_history command):
+ * the same tools, with search_history's description saying nothing of the shell. Keal's one exception to every entry
+ * point getting the same text (Dec 6), since the environments genuinely differ.
+ */
+export const SHELLESS_LOOKUP_TOOLS = [{ ...SEARCH_TOOL, description: SEARCH_TOOL.description.replace(SEARCH_SHELL, "") }, RECALL_TOOL, REGISTERS_TOOL, RESOLVE_TOOL];
 
 /** This turn's lookup tools. Each reads the same turn the packet builder read, so a rerun in the same turn returns identical text. */
 export interface TurnLookups {
@@ -247,7 +257,7 @@ export interface TurnLookups {
    */
   search: (query: string, limit?: number) => string;
   /** search_history's range read: turns word for word around one, or from one to another, within one search's budget. */
-  read: (range: TurnRange, budget?: number) => string;
+  read: (range: TurnRange, budget?: number, shell?: boolean) => string;
   /** recall: each gap through this turn's search, one search's worth of units split across the gaps. */
   recall: (gaps: unknown) => string;
   /** read_registers: this turn's registers, as the packet builder holds them. */
@@ -273,7 +283,7 @@ export function turnLookups(input: Omit<BuildPacketInput, "code">, view?: TurnVi
   return {
     search,
     // Archived offers the user started fresh on stay masked here too.
-    read: (range, budget = searchBudget(input.profile)) => readTurns(at().history, range, budget),
+    read: (range, budget = searchBudget(input.profile), shell) => readTurns(at().history, range, budget, shell),
     recall: (gaps) => recall(search, gaps, input.profile.searchResults),
     registers: (kind) => readRegisters(at(), input.history, input.profile.packetTokens, kind),
     resolve: (message) => resolveReference(at(), message ?? input.message),

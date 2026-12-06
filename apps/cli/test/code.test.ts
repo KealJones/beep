@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import { test } from "node:test";
-import { LOOKUP_TOOLS, SEARCH_TOOL, type LogTurn } from "@beep/core";
+import { LOOKUP_TOOLS, SEARCH_TOOL, SHELLESS_LOOKUP_TOOLS, type LogTurn } from "@beep/core";
 import { chat, type ChatIO } from "../src/chat.ts";
 import { liveFilter, lookupServer, planGist, updatePlan, type Plan } from "../src/claude-code.ts";
 import { useFake } from "../../../evals/test/fake-claude.ts";
@@ -175,11 +175,13 @@ test("Claude Code gets Beep's lookups over MCP: the same tools, run in Beep agai
     const [call] = calls();
     const config = JSON.parse(call!.args[call!.args.indexOf("--mcp-config") + 1]!);
     assert.equal(config.mcpServers.beep.type, "http");
+    assert.equal(config.mcpServers.beep.alwaysLoad, true, "loaded whole, not deferred behind ToolSearch");
     assert.match(config.mcpServers.beep.url, /^http:\/\/127\.0\.0\.1:\d+\/mcp\/[\w-]+$/);
     assert.equal(call!.mcp.init.serverInfo.name, "beep");
     assert.equal(call!.mcp.initialized, 202);
     assert.deepEqual(call!.mcp.list.tools.map((t: { name: string }) => t.name), LOOKUP_TOOLS.map((t) => t.name));
-    assert.equal(call!.mcp.list.tools[0].description, SEARCH_TOOL.description, "core's own description, as the web chat and evals send it");
+    assert.equal(call!.mcp.list.tools[0].description, SHELLESS_LOOKUP_TOOLS[0]!.description, "core's description, without the shell line Claude Code has no command for");
+    assert.doesNotMatch(call!.mcp.list.tools[0].description, /bash|\/tmp/);
     // Claude Code's own ask is answered yes; Beep's settings decide when the call runs (search_history is allowed by default).
     assert.equal(call!.answers![0].response.response.behavior, "allow");
     assert.doesNotMatch(r.text(), /Allow|Search your past chats\?/);
