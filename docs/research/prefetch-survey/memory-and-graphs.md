@@ -142,9 +142,9 @@ The lesson is direct: **index raw spans by who they are about, and never merge o
 
 | Block | Content | How it's found | Size |
 | --- | --- | --- | --- |
-| **Person card** | Name, relation to user, aliases ("Emmy", "my wife", "she" in context), first and last mention dates | Alias table (seeded from the user's own memory/profile and kinship terms) → postings list | ~40 tokens |
+| **Person card** | Name, relation to user, aliases ("Rosa", "my wife", "she" in context), first and last mention dates | Alias table (seeded from the user's own memory/profile and kinship terms) → postings list | ~40 tokens |
 | **Recent dated mentions** | Last 2-3 raw sentences about that person, each dated and pointed | Subject postings sorted by date | ~100-200 tokens |
-| **Stated preferences and constraints** | Sentences that match a first-person preference pattern and name the person ("Dash hates loud places") | Preference detector ∩ subject postings | ~60 tokens |
+| **Stated preferences and constraints** | Sentences that match a first-person preference pattern and name the person ("Milo hates loud places") | Preference detector ∩ subject postings | ~60 tokens |
 | **Earlier advice and how it landed** | Assistant advice spans about this person, plus the user's next reply, carrying the existing negative-reply mark ("tried that, didn't work") | Subject postings ∩ assistant turns, joined to the next user turn | ~100 tokens |
 | **Open loops about them** | From the existing open-loops register | Existing | — |
 

@@ -47,7 +47,7 @@ test("a call waits longer after a word a sentence rarely ends on, or an um", () 
   assert.equal(pauseMs("No but do you have like", false), 3500);
   assert.equal(pauseMs("so I actually want", true), 3500);
   assert.equal(pauseMs("it was um", false), 3500);
-  assert.equal(pauseMs("I'm gonna play Switch Sports with Dash", true), 2200);
+  assert.equal(pauseMs("I'm gonna play Switch Sports with Milo", true), 2200);
   assert.equal(pauseMs("My time zone is Phoenix time", false), 1200);
   assert.equal(pauseMs("My time zone is Phoenix time", false, 1.6), 1920);
   assert.equal(pauseMs("it was um", false, 0.6), 2100);

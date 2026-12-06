@@ -13,7 +13,7 @@ Standing rules from the user, word for word:
 - "remember to keep deps at zero if you can" (tilde repo, said 2026/10/02)
 
 Notes:
-- User's son Dash is 7 and gets carsick on planes. (source: user, 2026/11/10 and 2026/11/25 · confidence 0.9)
+- User's son Milo is 7 and gets carsick on planes. (source: user, 2026/11/10 and 2026/11/25 · confidence 0.9)
 - Family is driving Phoenix → San Diego for Thanksgiving, leaving Wednesday before 6am. (source: chat 2026/11/10 · confidence 0.8)
 
 Open loops (offers you made that the user hasn't answered):
@@ -28,7 +28,7 @@ Your latest answers, so you stay consistent:
 
 Earlier questions and their answers:
 - Q: "whats the cheapest way to get from phoenix to san diego for thanksgiving" → A: drive (~5h, ~$48 gas each way); Southwest ~$129 each; Amtrak ~9h, $62 each. (2026/11/10 · confidence 0.92 · why: matched "fares")
-- Q: "give me a few [hikes near san diego]" → A: Cowles Mountain, Torrey Pines, Potato Chip Rock; picked Torrey Pines for Dash. (2026/11/25 · confidence 0.88 · why: matched "hike")
+- Q: "give me a few [hikes near san diego]" → A: Cowles Mountain, Torrey Pines, Potato Chip Rock; picked Torrey Pines for Milo. (2026/11/25 · confidence 0.88 · why: matched "hike")
 
 Retrieved history, oldest first:
 ### 2026/11/10 (Tue) 09:30 · confidence 0.92 · source: chat · why: matched "fares", open loop
@@ -53,7 +53,7 @@ Rules (user's words):
 - "keep deps at zero if you can" (tilde repo)
 
 Notes:
-- Dash is 7, carsick on planes.
+- Milo is 7, carsick on planes.
 - Driving to San Diego for Thanksgiving, Wednesday before 6am.
 
 Open loop: you offered "check fares for the Wednesday before" (2026/11/10). User now says go ahead.
@@ -62,7 +62,7 @@ Open loop: you offered "check fares for the Wednesday before" (2026/11/10). User
 
 Q→A:
 - Cheapest way PHX→SD: drive ~$48 gas each way; Southwest ~$129 each; Amtrak $62 each. (2026/11/10)
-- Hikes: picked Torrey Pines for Dash. (2026/11/25)
+- Hikes: picked Torrey Pines for Milo. (2026/11/25)
 ```
 
 ## M2 Per-item confidence/source/date/why on a knowledge-update question — claude profile, mocked from the LME 18bc8abd packet

@@ -396,7 +396,7 @@ I read only the four files I was given: `questions.md`, `samples-real.md`, `mock
 ## Mocks
 
 - **M1, claude profile:** the same fact appears three or four times.
-  - "Dash carsick" is in Notes and in the retrieved block.
+  - "Milo carsick" is in Notes and in the retrieved block.
   - The fare offer is in Open loops, the Reference line, Q→A and the retrieved block.
   - The rent results `$1,740`/`$20,880` are stale and unrelated to the message.
   - "Your latest answers" repeats the raw turns.
