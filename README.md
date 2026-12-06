@@ -79,9 +79,12 @@ Requires Node 22.6 or newer.
 ```sh
 npm install
 npm run cli -- help
-ANTHROPIC_API_KEY=… npm run cli -- chat                 # chat in the terminal
-ANTHROPIC_API_KEY=… npm run cli -- chat --once "hi"     # one turn, then exit
+npm run cli -- chat                                     # chat in the terminal, on your Claude plan through `claude -p`
+npm run cli -- chat --once "hi"                         # one turn, then exit
+ANTHROPIC_API_KEY=… npm run cli -- chat                 # the same, on the API instead
 ```
+
+With no API key, `beep chat` runs every model call through Claude Code (`claude -p`, installed and logged in), the same backend the BEAM evals use, so it counts against your plan's usage limits instead of billing per token. Web search and fetch need the API.
 
 `beep chat` runs the web chat's own turn code (same profile, packet, prompt and tools) and keeps everything in `~/.beep` (or `--dir`): the turn log and packets as the browser keeps them (a `history.json` from before the turn log moves in on first run), each turn's whole record as the GitHub sync writes it, and the shell's `/home` and `/repos`. `--packet` shows each turn's whole packet; `--ask ask|risky|auto` sets when it asks before a tool call (risky by default, as in the web app). Its tools ask before reaching a local or private network address under every preset. One chat per folder at a time.
 
