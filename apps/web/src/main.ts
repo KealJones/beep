@@ -2429,7 +2429,15 @@ function setupStep(n: number) {
   const more = el("div", "setup-more");
   const nav = el("div", "setup-nav");
   const back = n > 1 ? action("Back", () => setupStep(n - 1)) : el("span");
-  const next = action(n < 3 ? "Next" : "Start chatting", () => (n < 3 ? setupStep(n + 1) : finishSetup()), true);
+  // What still stops this step, if anything; Next says it instead of moving on.
+  let blocker = (): string => "";
+  const why = el("p", "hint setup-why");
+  why.setAttribute("role", "status");
+  const next = action(n < 3 ? "Next" : "Start chatting", () => {
+    why.textContent = blocker();
+    if (!why.textContent) return n < 3 ? setupStep(n + 1) : finishSetup();
+    setupBody.querySelector<HTMLElement>(".setup-more input:not([type=hidden]), .setup-more button")?.focus();
+  }, true);
   nav.append(back, next);
   const head = (title: string, text: string) => [el("p", "step", `Step ${n} of 3`), Object.assign(el("h2", "", title), { id: "setup-title" }), hint(text)];
 
@@ -2447,21 +2455,25 @@ function setupStep(n: number) {
         option("Claude", "The best answers. Uses your Anthropic API key, paid per message.", !local, () => pick("anthropic")),
         option("On this device (LFM3)", "Free and private: a small model that runs in this browser. A one-time 1 GB download, and slower.", local, () => pick("local")),
       ),
-      more, nav,
+      more, why, nav,
     );
     pick(local ? "local" : "anthropic");
+    blocker = () => missing().replace(" in Settings", "");
   } else if (n === 2) {
     const signedIn = GH.signedIn(ghEnv);
+    let github = signedIn;
+    blocker = () => (github && !(GH.signedIn(ghEnv) && GH.savedRepo(ghEnv)) ? "Finish connecting GitHub, or pick Only in this browser." : "");
     setupBody.replaceChildren(
       ...head("Where should your chats live?", "Either way, Beep keeps everything and never compacts."),
       choices(
         option("On GitHub", "In a private repo of yours, so you can pick up on any device, and Beep can work on your repos.", signedIn, () => {
+          github = true;
           renderGitHub();
           more.replaceChildren(...borrow($("gh")));
         }),
-        option("Only in this browser", "Nothing leaves this device, and Beep gets no GitHub access.", !signedIn, () => (giveBack(), more.replaceChildren())),
+        option("Only in this browser", "Nothing leaves this device, and Beep gets no GitHub access.", !signedIn, () => ((github = false), giveBack(), more.replaceChildren())),
       ),
-      more, nav,
+      more, why, nav,
     );
     if (signedIn) more.replaceChildren(...borrow($("gh")));
   } else {
