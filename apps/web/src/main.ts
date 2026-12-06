@@ -1,6 +1,6 @@
 // The page: a texting-style chat, a settings dialog, and a sidebar for topics and your data.
 
-import { byDay, compareCost, dayOf, MINUTE, priceOf, searchResults, loopStates, rebuildLedger, sessionsOf, tapOffer, topicTree, turnKeys, updateLedger, WELCOME, type CostTurn, type Ledger, type LogTurn, type LoopState, type TopicArea, type TopicMark, type TopicThread, type TurnRef } from "@beep/core";
+import { byDay, compareCost, dayOf, MINUTE, priceOf, searchResults, loopStates, rebuildLedger, sessionsOf, tapOffer, tapsOf, topicTree, turnKeys, updateLedger, WELCOME, type CostTurn, type Ledger, type LogTurn, type LoopState, type TopicArea, type TopicMark, type TopicThread, type TurnRef } from "@beep/core";
 import { ATTACHED, dayLabel, lookBackSession, MODELS, packetRecord, PROFILE, replyText, rounds, sendTurn, trimSteps, type Ask, type Attachment, type Step } from "./chat.ts";
 import { presetById, PRESETS, profileOf, providerOf } from "./presets.ts";
 import { downloadInWorker, hasWebGPU, localFile, localStatus, NO_WEBGPU, sizeOf } from "./local.ts";
@@ -953,7 +953,13 @@ function forget(turns: LogTurn[]) {
   // Old-format repo files are skipped by their day, as before the turn log.
   GH.skipTurns(ghEnv, [...gone, ...turns.filter((t) => t.legacy).map(dayOf)]);
   chatLog.splice(0, chatLog.length, ...chatLog.filter((t) => !gone.has(t.id)));
-  for (const t of turns) delete packets[t.id];
+  for (const t of turns) {
+    delete packets[t.id];
+    void Files.forgetTurn(t.id).catch(() => {});
+  }
+  // Offers made in those turns go too; the user's taps on the rest are replayed.
+  offers = rebuildLedger(chatLog, tapsOf(offers));
+  saveOffers();
 }
 
 const BIN = `<svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>`;
@@ -2212,6 +2218,8 @@ function openMenu(bubble: HTMLElement, x: number, y: number) {
   menuSource = (menuRow?.dataset.key && T.turnText(chatLog, menuRow.dataset.key)) ?? menuText;
   // What was said between tool calls isn't a turn of its own, so there's nothing to branch from.
   menu.querySelector<HTMLElement>('[data-act="branch"]')!.hidden = !menuRow?.dataset.key;
+  // Only the main chat's own messages, and not while a reply is on its way.
+  menu.querySelector<HTMLElement>('[data-act="delete"]')!.hidden = replying() || !chatLog.some((t) => t.id === menuRow?.dataset.key);
   menu.hidden = false;
   menu.style.left = `${Math.max(8, Math.min(x, innerWidth - menu.offsetWidth - 8))}px`;
   menu.style.top = `${Math.max(8, Math.min(y, innerHeight - menu.offsetHeight - 8))}px`;
@@ -2246,6 +2254,15 @@ menu.addEventListener("click", (e) => {
     showThread(threads.find((t) => t.parent === key && !t.wrap) ?? T.newThread(key, menuRow.classList.contains("user") ? "user" : "assistant", menuSource));
   }
   if (act === "copy") void navigator.clipboard.writeText(menuSource);
+  const turn = act === "delete" && chatLog.find((t) => t.id === menuRow?.dataset.key);
+  if (turn) {
+    const repo = GH.signedIn(ghEnv) && GH.savedRepo(ghEnv) ? " Your GitHub repo still has it." : "";
+    if (!confirm(`Delete this message from this browser? Beep won't see it again.${repo} This can't be undone.`)) return;
+    forget([turn]);
+    saveChat();
+    renderLog();
+    renderSidebar();
+  }
   if (act === "read") {
     if (hangUp) endCall();
     reading = Voice.readAloud(menuText, voiceSelect.value, Number(speedSelect.value), (s) => {

@@ -60,6 +60,8 @@ const run = async <T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRe
 export const saveFiles = (key: string, files: Attachment[]) => run("readwrite", (s) => s.put(files, key));
 export const loadFiles = (key: string) => run<Attachment[] | undefined>("readonly", (s) => s.get(key));
 export const clearFiles = () => run("readwrite", (s) => s.clear());
+/** A turn's attachments and whole tool records. */
+export const forgetTurn = (id: string) => Promise.all([id, `steps:${id}`, `steps:${id}:prefetch`].map((k) => run("readwrite", (s) => s.delete(k))));
 
 // Every turn's packet and tool record, one value: too big for localStorage's ~5 MB once a chat runs long.
 export const savePackets = (packets: object) => run("readwrite", (s) => s.put(packets, "packets:all"));
