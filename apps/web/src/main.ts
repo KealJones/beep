@@ -2392,6 +2392,122 @@ config.onChange((name, origin) => {
 });
 
 renderSyncRules();
+// ---------- First-run setup: three short steps that borrow Settings' own live parts ----------
+
+const SETUP_KEY = "beep:setup-done";
+const setup = $<HTMLDialogElement>("setup");
+const setupBody = $("setup-body");
+/** Parts of Settings moved into the current step, each with a marker where it goes back. */
+const borrowed: [Element, Comment][] = [];
+const borrow = (...nodes: Element[]) => nodes.map((n) => {
+  const mark = new Comment();
+  n.before(mark);
+  borrowed.push([n, mark]);
+  return n;
+});
+const giveBack = () => borrowed.splice(0).forEach(([n, mark]) => mark.replaceWith(n));
+
+/** One big tappable option; picking it presses it and clears its siblings. */
+function option(title: string, text: string, pressed: boolean, onPick: () => void) {
+  const b = btn("choice");
+  b.append(el("b", "", title), el("span", "", text));
+  b.setAttribute("aria-pressed", String(pressed));
+  b.addEventListener("click", () => {
+    b.parentElement?.querySelectorAll(".choice").forEach((c) => c.setAttribute("aria-pressed", String(c === b)));
+    onPick();
+  });
+  return b;
+}
+const choices = (...items: HTMLElement[]) => {
+  const d = el("div", "choices");
+  d.append(...items);
+  return d;
+};
+
+function setupStep(n: number) {
+  giveBack();
+  const more = el("div", "setup-more");
+  const nav = el("div", "setup-nav");
+  const back = n > 1 ? action("Back", () => setupStep(n - 1)) : el("span");
+  const next = action(n < 3 ? "Next" : "Start chatting", () => (n < 3 ? setupStep(n + 1) : finishSetup()), true);
+  nav.append(back, next);
+  const head = (title: string, text: string) => [el("p", "step", `Step ${n} of 3`), Object.assign(el("h2", "", title), { id: "setup-title" }), hint(text)];
+
+  if (n === 1) {
+    const pick = (id: string) => {
+      providerSelect.value = id;
+      providerSelect.dispatchEvent(new Event("change"));
+      giveBack();
+      more.replaceChildren(...borrow(...(id === "local" ? [$("provider-note"), $("local-row")] : [$("provider-note"), $("key-field"), $("key-hint")])));
+    };
+    const local = preset().kind === "local";
+    setupBody.replaceChildren(
+      ...head("How should Beep think?", "You can change any of this later in Settings."),
+      choices(
+        option("Claude", "The best answers. Uses your Anthropic API key, paid per message.", !local, () => pick("anthropic")),
+        option("On this device (LFM3)", "Free and private: a small model that runs in this browser. A one-time 1 GB download, and slower.", local, () => pick("local")),
+      ),
+      more, nav,
+    );
+    pick(local ? "local" : "anthropic");
+  } else if (n === 2) {
+    const signedIn = GH.signedIn(ghEnv);
+    setupBody.replaceChildren(
+      ...head("Where should your chats live?", "Either way, Beep keeps everything and never compacts."),
+      choices(
+        option("On GitHub", "In a private repo of yours, so you can pick up on any device, and Beep can work on your repos.", signedIn, () => {
+          renderGitHub();
+          more.replaceChildren(...borrow($("gh")));
+        }),
+        option("Only in this browser", "Nothing leaves this device, and Beep gets no GitHub access.", !signedIn, () => (giveBack(), more.replaceChildren())),
+      ),
+      more, nav,
+    );
+    if (signedIn) more.replaceChildren(...borrow($("gh")));
+  } else {
+    const personal = config.get<boolean>("remember-personal") === true;
+    const parts: Node[] = [
+      ...head("A few choices", "All of these are in Settings too."),
+      el("p", "q", "Remember personal topics?"),
+      hint("Health, religion, politics and the like. Off: it saves them only when you ask."),
+      choices(
+        option("No, only when I ask", "", !personal, () => config.set("remember-personal", false)),
+        option("Yes", "", personal, () => config.set("remember-personal", true)),
+      ),
+      el("p", "q", "What can it do without asking?"),
+      choices(...(Object.entries(P.PRESETS) as [string, string][]).map(([id, label]) =>
+        option(label, id === "risky" ? "Asks before deleting or overwriting files, or installing packages." : id === "ask" ? "Asks before every tool call." : "Never asks.", config.get<string>("preset") === id, () => config.set("preset", id)))),
+    ];
+    if (Telemetry.configured) {
+      const box = Object.assign(el("input"), { type: "checkbox", checked: telemetryBox.checked }) as HTMLInputElement;
+      box.addEventListener("change", () => {
+        telemetryBox.checked = box.checked;
+        telemetryBox.dispatchEvent(new Event("change"));
+      });
+      const label = el("label", "check");
+      label.append(box, " Send anonymous crash and usage reports");
+      parts.push(label, hint("Never your messages, replies or files. Off sends nothing."));
+    }
+    setupBody.replaceChildren(...parts, nav);
+  }
+  next.focus();
+}
+
+function openSetup() {
+  setupStep(1);
+  setup.showModal();
+}
+function finishSetup() {
+  setup.close();
+}
+setup.addEventListener("close", () => {
+  giveBack();
+  localStorage.setItem(SETUP_KEY, "1");
+  keyInput.type = "password";
+  input.focus();
+});
+$("rerun-setup").addEventListener("click", () => (settings.close(), openSetup()));
+
 renderRules();
 renderSpent();
 sync();
@@ -2401,5 +2517,7 @@ if (GH.signedIn(ghEnv) && !GH.savedRepo(ghEnv)) setUpRepo();
 saveToGitHub(); // Anything a failed save left behind, after pulling what other browsers saved.
 document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && saveToGitHub());
 setSidebar(!narrow.matches && config.get<boolean>("sidebar"));
-if (missing()) settings.showModal();
+// First visit: the setup steps; after that, Settings whenever something is still missing.
+if (missing() && !localStorage.getItem(SETUP_KEY)) openSetup();
+else if (missing()) settings.showModal();
 else input.focus();
