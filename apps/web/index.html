@@ -145,10 +145,11 @@
       <button type="button" role="menuitem" data-act="copy">Copy</button>
     </div>
 
+    <dialog id="setup" aria-labelledby="setup-title"><div id="setup-body"></div></dialog>
     <dialog id="settings" aria-labelledby="settings-title">
       <form method="dialog">
         <h2 id="settings-title">Settings</h2>
-        <p class="hint">No Claude key? Pick LFM3, which runs free on this device.</p>
+        <p class="hint">No Claude key? Pick LFM3, which runs free on this device. <button type="button" id="rerun-setup" class="link">Run setup again</button></p>
         <label>Provider <select id="provider"></select></label>
         <p id="provider-note" class="hint"></p>
         <div id="local-row" class="local-row" hidden>
