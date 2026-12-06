@@ -55,7 +55,7 @@ export interface CodeOptions {
 /** Claude Code's name for one of Beep's tools on the "beep" server. */
 const MCP_PREFIX = "mcp__beep__";
 /** A tool call's name as Beep knows it: Beep's own tools lose their MCP prefix. */
-const ownName = (name: string) => (name.startsWith(MCP_PREFIX) ? name.slice(MCP_PREFIX.length) : name);
+export const ownName = (name: string) => (name.startsWith(MCP_PREFIX) ? name.slice(MCP_PREFIX.length) : name);
 
 /**
  * Serves `tools` to Claude Code as an MCP server over HTTP on localhost, for one turn. Each call runs in this process
@@ -121,7 +121,7 @@ export function updatePlan(plan: Plan, name: string, input: Record<string, unkno
     plan.text = input.plan;
   }
 }
-const PLAN_TOOLS = new Set(["TodoWrite", "TaskCreate", "TaskUpdate", "ExitPlanMode"]);
+export const PLAN_TOOLS = new Set(["TodoWrite", "TaskCreate", "TaskUpdate", "ExitPlanMode"]);
 
 /** Hides a hidden topics line (core's topics.ts) from the live text: everything from `<topics` on, and any partial start of it. */
 export function liveFilter(write: (s: string) => void) {
@@ -149,6 +149,12 @@ export function liveFilter(write: (s: string) => void) {
   };
 }
 
+/** A Claude Code tool call as a step, labeled the way Beep's own calls are. */
+export function stepFor(tool: string, id: string, input: Record<string, unknown>): Step {
+  const name = ownName(tool);
+  return { tool: name, id, input, label: name === "TodoWrite" ? "updated the todo list" : callText(name === "Bash" ? "bash" : name, input) };
+}
+
 /** The argv for one turn. The system prompt goes in a file: it could pass argv's size limit. */
 export function codeArgs(systemFile: string, hookFile: string, extra: string[] = [], mcpUrl?: string): string[] {
   // Stop's hook input has the session's cwd, so a turn that moved into another folder ends with Beep knowing it.
@@ -162,7 +168,7 @@ export function codeArgs(systemFile: string, hookFile: string, extra: string[] =
   ];
 }
 
-const textOf = (content: unknown): string =>
+export const textOf = (content: unknown): string =>
   typeof content === "string" ? content : Array.isArray(content) ? content.map((b) => (b?.type === "text" ? b.text : "")).join("\n") : content === undefined ? "" : JSON.stringify(content);
 
 /** Runs one turn on Claude Code. Throws (nothing saved) when it fails before any tool ran or the turn was stopped. */
@@ -214,8 +220,7 @@ export async function runCode(turn: AgentTurn, o: CodeOptions): Promise<AgentRun
             byMessage.set(m.id, { at: Date.now(), input: m.usage.input_tokens ?? 0, output: m.usage.output_tokens ?? 0, cacheRead: m.usage.cache_read_input_tokens ?? 0, cacheWrite: m.usage.cache_creation_input_tokens ?? 0, ...(top ? {} : { model: m.model ?? "subagent" }) });
           for (const b of m.content ?? []) {
             if (b.type !== "tool_use" || !top) continue;
-            const name = ownName(b.name);
-            const step: Step = { tool: name, id: b.id, input: b.input ?? {}, label: name === "TodoWrite" ? "updated the todo list" : callText(name === "Bash" ? "bash" : name, b.input ?? {}), running: true };
+            const step: Step = { ...stepFor(b.name, b.id, b.input ?? {}), running: true };
             steps.push(step);
             o.onStep(step);
           }

@@ -28,7 +28,9 @@ import { loadEmbedder } from "@beep/web/embedder";
 import type { Disk } from "@beep/web/workspace";
 import { guardedFetch } from "./fetch.ts";
 import { claudeProvider } from "./claude.ts";
-import { runCode, tokensOf, type CodeAnswer, type CodeAsk, type Plan } from "./claude-code.ts";
+import { lookupServer, runCode, tokensOf, type CodeAnswer, type CodeAsk, type Plan } from "./claude-code.ts";
+import { codeProxy, writeReplay, type Agent } from "./proxy.ts";
+import { spawn } from "node:child_process";
 
 export const USAGE = `Usage: beep chat [options]
 
@@ -67,6 +69,24 @@ Options:
 Anything after \`--\` goes to \`claude\` as it is, like \`beep -- --permission-mode acceptEdits\`.
 In the chat, /exit or Ctrl-D quits; Ctrl-C stops a turn (nothing from it is saved).`;
 
+export const TUI_USAGE = `Usage: beep [options] [-- <claude options>]
+
+Claude Code as you know it, on one endless chat that never compacts. Claude Code runs as usual, on your Claude plan,
+with its own screen, tools, settings and permission prompts; its calls to the API go through Beep on this computer.
+Beep keeps Claude Code's system prompt, its tools and the turn in progress, and puts a packet built from the whole
+history in place of the older messages, so a turn costs about the same on day 30 as on day 1.
+
+Every turn is kept in ~/.beep, so \`beep\` in any folder picks the same chat back up and shows it on screen, working
+in the folder you ran it from. /clear only clears the screen: the chat stays.
+
+Options:
+  --dir <folder>     Where the history lives (default ~/.beep); what Beep did each turn is in code.log there
+  --model <name>     Passed to Claude Code (default: its own)
+  --claude <bin>     The Claude Code to run (default \`claude\`)
+
+Anything after \`--\` goes to \`claude\` as it is, like \`beep -- --permission-mode acceptEdits\`.
+\`beep chat --code\` runs each turn as a fresh \`claude -p\` in Beep's own terminal chat instead.`;
+
 export interface ChatIO {
   /** The Anthropic API and the search model's download; global fetch when left out. */
   fetch?: typeof fetch;
@@ -96,46 +116,51 @@ export const visible = (s: string) =>
 
 /** Runs `beep chat`; resolves to the exit code. */
 export async function chat(argv: string[], io: ChatIO = {}): Promise<number> {
-  const out = io.output ?? process.stdout;
-  const tty = Boolean(out.isTTY);
+  let out: NodeJS.WritableStream & { isTTY?: boolean } = io.output ?? process.stdout;
   /** Prints a line, with every control character in it made visible first; styling goes on after. */
   const say = (text: string, style?: "dim" | "bold") => {
     const s = visible(text);
-    void out.write((tty && style ? `\x1b[${style === "dim" ? 2 : 1}m${s}\x1b[22m` : s) + "\n");
+    void out.write((out.isTTY && style ? `\x1b[${style === "dim" ? 2 : 1}m${s}\x1b[22m` : s) + "\n");
   };
 
-  let args: { once?: string; dir?: string; model?: string; ask?: string; packet?: boolean; claude?: string; code?: boolean; help?: boolean; extra: string[] };
+  let args: { once?: string; dir?: string; model?: string; ask?: string; packet?: boolean; claude?: string; code?: boolean; tui?: boolean; help?: boolean; extra: string[] };
   try {
-    const parsed = parseArgs({ args: argv, allowPositionals: true, options: { once: { type: "string" }, dir: { type: "string" }, model: { type: "string" }, ask: { type: "string" }, packet: { type: "boolean" }, claude: { type: "string" }, code: { type: "boolean" }, help: { type: "boolean", short: "h" } } });
-    // In --code, what comes after `--` goes to `claude` as it is.
-    if (parsed.positionals.length && !parsed.values.code) throw new Error(`Unexpected argument '${parsed.positionals[0]}'.`);
+    const parsed = parseArgs({ args: argv, allowPositionals: true, options: { once: { type: "string" }, dir: { type: "string" }, model: { type: "string" }, ask: { type: "string" }, packet: { type: "boolean" }, claude: { type: "string" }, code: { type: "boolean" }, tui: { type: "boolean" }, help: { type: "boolean", short: "h" } } });
+    // In --code and --tui, what comes after `--` goes to `claude` as it is.
+    if (parsed.positionals.length && !parsed.values.code && !parsed.values.tui) throw new Error(`Unexpected argument '${parsed.positionals[0]}'.`);
     args = { ...parsed.values, extra: parsed.positionals };
   } catch (e) {
-    say(`${(e as Error).message}\n\n${argv.includes("--code") ? CODE_USAGE : USAGE}`);
+    say(`${(e as Error).message}\n\n${argv.includes("--tui") ? TUI_USAGE : argv.includes("--code") ? CODE_USAGE : USAGE}`);
     return 1;
   }
-  if (args.help) return say(args.code ? CODE_USAGE : USAGE), 0;
+  if (args.help) return say(args.tui ? TUI_USAGE : args.code ? CODE_USAGE : USAGE), 0;
   if (args.ask && !(args.ask in PRESETS)) return say(`--ask takes ${Object.keys(PRESETS).join(", ")}.`), 1;
   const key = (io.env ?? process.env).ANTHROPIC_API_KEY;
   // No key, or --claude: the plan through `claude -p`. Nothing in the turn reads the key then (no review, no look-back here).
   // --code needs no key either: Claude Code runs the turn on the plan it's logged in to.
-  const provider = args.code || (key && args.claude === undefined) ? undefined : claudeProvider(args.claude || undefined);
-  const apiKey = provider || args.code ? "" : key!;
+  const code = Boolean(args.code || args.tui);
+  const provider = code || (key && args.claude === undefined) ? undefined : claudeProvider(args.claude || undefined);
+  const apiKey = provider || code ? "" : key!;
 
   const dir = path.resolve(args.dir ?? path.join(os.homedir(), ".beep"));
   fs.mkdirSync(dir, { recursive: true });
   const unlock = lock(dir);
   if (typeof unlock === "string") return say(unlock), 1;
+  // Claude Code has the terminal: what Beep would print goes to a log in the folder.
+  const terminal = out;
+  if (args.tui) out = fs.createWriteStream(path.join(dir, "code.log"), { flags: "a" });
   try {
     return await run(dir, apiKey, provider, args);
   } catch (e) {
     say((e as Error).message);
+    if (out !== terminal) terminal.write(visible((e as Error).message) + "\n");
     return 1;
   } finally {
+    if (out !== terminal) await new Promise((r) => (out as fs.WriteStream).end(r));
     unlock();
   }
 
-  async function run(dir: string, apiKey: string, provider: Provider | undefined, args: { once?: string; model?: string; ask?: string; packet?: boolean; code?: boolean; claude?: string; extra: string[] }): Promise<number> {
+  async function run(dir: string, apiKey: string, provider: Provider | undefined, args: { once?: string; model?: string; ask?: string; packet?: boolean; code?: boolean; tui?: boolean; claude?: string; extra: string[] }): Promise<number> {
     const file = (name: string) => path.join(dir, name);
     // A file that's there but can't be read stops everything here, before anything is written over it.
     const { log, packets, synced } = openFolder(file);
@@ -164,9 +189,10 @@ export async function chat(argv: string[], io: ChatIO = {}): Promise<number> {
       }));
 
     const input = io.input ?? process.stdin;
-    const interactive = io.interactive ?? Boolean((input as { isTTY?: boolean }).isTTY);
+    // In --tui, Claude Code has the input; nothing here can answer an ask.
+    const interactive = !args.tui && (io.interactive ?? Boolean((input as { isTTY?: boolean }).isTTY));
     // A chat reads messages from the input (a terminal or a pipe); --once reads it only to answer asks.
-    const rl = interactive || args.once === undefined ? readline.createInterface({ input, output: out, terminal: interactive && tty }) : null;
+    const rl = !args.tui && (interactive || args.once === undefined) ? readline.createInterface({ input, output: out, terminal: interactive && Boolean(out.isTTY) }) : null;
     // Lines typed (or piped) during a turn wait their turn as messages. An ask takes only a line typed after it shows,
     // so a message typed ahead never answers it by accident.
     const queued: string[] = [];
@@ -239,7 +265,8 @@ export async function chat(argv: string[], io: ChatIO = {}): Promise<number> {
       return a === "a" && always ? "always" : a === "y" || a === "yes" ? "yes" : "no";
     };
 
-    const turn = async (message: string): Promise<boolean> => {
+    /** One turn, saved; `given` runs it in place of `--code`'s agent (the --tui proxy's). */
+    const turn = async (message: string, given?: Agent): Promise<boolean> => {
       running = new AbortController();
       const shown = new Set<Step>();
       const show = (s: Step) => void (shown.has(s) || (shown.add(s), say(`  ${stepLine(s)}`, "dim")));
@@ -251,7 +278,7 @@ export async function chat(argv: string[], io: ChatIO = {}): Promise<number> {
       let result: TurnResult;
       try {
         const embed = await embedder();
-        const agent = args.code
+        const agent = given ?? (args.code
           ? {
               // Beep's lookups, served to Claude Code over MCP, so the system prompt names them the way the web chat's does.
               tools: LOOKUP_TOOLS,
@@ -263,7 +290,7 @@ export async function chat(argv: string[], io: ChatIO = {}): Promise<number> {
                   onStep: (s) => (s.running ? line(`  · ${stepLine(s)}`, "dim") : line(`    ${gistOf(s.output ?? "", { isError: s.isError })}`, "dim")),
                 }),
             }
-          : undefined;
+          : undefined);
         result = await sendTurn(log, message, {
           apiKey, provider, model, now: io.now?.(), fetch: doFetch, toolFetch, store, disk, embed, permissions: perms, approve, spend, mutedRules, offers, signal: running.signal,
           lastCalls: before?.log, lastTask: before?.task, agent,
@@ -277,13 +304,13 @@ export async function chat(argv: string[], io: ChatIO = {}): Promise<number> {
       } finally {
         running = null;
       }
-      if (!args.code) result.steps.forEach(show);
+      if (!code) result.steps.forEach(show);
       else if (midLine) out.write("\n"), (midLine = false);
 
       // Saved the way the web chat saves a turn: trimmed copies in packets.json, whole records in turns/.
       const key = result.message.id;
-      packets[key] = packetRecord(result, args.code ? codeModel : model);
-      if (args.code) writeJson(file("plan.json"), plan);
+      packets[key] = packetRecord(result, code ? codeModel : model);
+      if (code) writeJson(file("plan.json"), plan);
       writeJson(file("log.json"), log);
       writeJson(file("packets.json"), packets);
       writeJson(file("offers.json"), updateLedger(offers, log));
@@ -299,7 +326,7 @@ export async function chat(argv: string[], io: ChatIO = {}): Promise<number> {
         if (result.packet) say(indent(result.packet), "dim");
         for (const p of result.prefetch) say(`  ${stepLine(p)}\n${indent(p.output ?? "")}`, "dim");
       } else for (const p of result.prefetch) say(`    ${stepLine(p)}`, "dim");
-      if (!args.code) say(`\n${result.answer}\n`);
+      if (!code) say(`\n${result.answer}\n`);
       else {
         // The reply already streamed in; one that didn't (stopped early) is printed whole.
         if (!streamed) say(result.answer);
@@ -309,12 +336,44 @@ export async function chat(argv: string[], io: ChatIO = {}): Promise<number> {
       return true;
     };
 
+    if (args.tui) return tui();
+
+    /** --tui: the real Claude Code, its calls going through Beep's proxy, with the whole chat replayed on its screen. */
+    async function tui(): Promise<number> {
+      const env = io.env ?? process.env;
+      const bin = args.claude || "claude";
+      embedder().catch(() => {});
+      const proxy = await codeProxy({ upstream: env.ANTHROPIC_BASE_URL || "https://api.anthropic.com", fetch: io.fetch, plan, onModel: (m) => (codeModel = m), runTurn: (prompt, agent) => turn(prompt, agent) });
+      const lookups = await lookupServer(LOOKUP_TOOLS, proxy.tool);
+      const resume = writeReplay(log, cwd.dir, env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude"));
+      const argv = [
+        ...(resume ? ["--resume", resume] : []),
+        "--mcp-config", JSON.stringify({ mcpServers: { beep: { type: "http", url: lookups.url } } }), "--allowedTools", "mcp__beep",
+        ...(args.model ? ["--model", args.model] : []), ...args.extra,
+      ];
+      say(`beep · ${log.length} turns · working in ${cwd.dir} · claude ${argv.filter((a) => !a.startsWith("{")).join(" ")}`, "dim");
+      // Ctrl-C belongs to Claude Code (it stops a turn there); Beep stays up until Claude Code exits.
+      const ignore = () => {};
+      process.on("SIGINT", ignore);
+      try {
+        return await new Promise<number>((resolve, reject) => {
+          const child = spawn(bin, argv, { cwd: cwd.dir, stdio: "inherit", env: { ...env, ANTHROPIC_BASE_URL: proxy.url } });
+          child.on("error", (e) => reject((e as NodeJS.ErrnoException).code === "ENOENT" ? new Error(`No \`${bin}\` on PATH. Install Claude Code and log in with your Claude plan, then try again.`) : e));
+          child.on("close", (c) => resolve(c ?? 1));
+        });
+      } finally {
+        process.off("SIGINT", ignore);
+        await proxy.close();
+        await lookups.close();
+      }
+    }
+
     try {
       if (args.once !== undefined) return (await turn(args.once)) ? 0 : 1;
       embedder().catch(() => {});
       say(args.code ? `Beep on Claude Code · ${log.length} turns in ${dir} · working in ${cwd.dir} · /exit or Ctrl-D to quit` : `Beep · ${model} · ${log.length} turns in ${dir} · tools: ${PRESETS[perms.preset].toLowerCase()} · /exit or Ctrl-D to quit`, "dim");
       for (;;) {
-        const line = await question(tty ? "› " : "");
+        const line = await question(out.isTTY ? "› " : "");
         if (line === null || line.trim() === "/exit" || line.trim() === "/quit") break;
         if (line.trim()) await turn(line.trim());
       }
