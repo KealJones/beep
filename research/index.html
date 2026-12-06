@@ -62,14 +62,16 @@ nav.toc{position:sticky;top:24px;align-self:start;font-size:15px}nav.toc a{displ
 <p>The current answer from much of the field is to keep the full log and let the model search it. A recent Hatchery post calls this the bitter lesson for agent memory: skip extraction and summaries, give the agent SQL and full-text search over its own verbatim log, and let it look things up at question time <a href="#refs">[6]</a>. I agree with the first half. Never compress up front; keep everything. Where Beep differs is who does the looking. Beep does it before the model starts, the same way every time, and hands over the result.</p>
 
 <h2 id="beep">What Beep does</h2>
-<p>Beep keeps everything that's ever been said in a turn log it never rewrites. For each new message it builds a packet from that log, with no model in the loop:</p>
+<p>Beep's idea is bigger than memory: hand the model what it's going to need before it has to think about it. Memory is the biggest piece and the one this study measures. Beep keeps everything that's ever been said in a turn log it never rewrites, and for each new message it builds a packet with no model in the loop:</p>
 <ul>
 <li><b>Standing rules</b> you set ("always run the tests first"), in every packet.</li>
 <li><b>Notes and a dated timeline</b>, saved by a look-back pass: when a chat goes quiet, Claude Haiku 5.5 reads back over it once and saves what should last.</li>
 <li><b>The right slices of history</b>, word for word, ranked by BM25 plus a static embedding model (potion-retrieval-32M), under a token budget.</li>
 <li><b>Open offers and recent results</b>, so "go" and "multiply it by 32" resolve to the right thing.</li>
+<li><b>The code you mean.</b> When a message names a function or file, the packet brings its exact <code>path:line</code> and the whole definition.</li>
+<li><b>Finished background jobs</b>, so results that landed while you were talking show up without asking.</li>
 </ul>
-<p>The model gets the packet, the one reply right before your message, and the message. It also keeps the same search tools the packet was built from, so a bad packet is something it can fix by searching again. Building the packet takes a median of 223 ms on an M2 Max. The web app, the CLI and the evals all run the same packet code with the same defaults; an eval of a version the app doesn't ship would be a lie.</p>
+<p>Most of it arrives as tool calls Beep already ran (a history search, a file search) with their results, so the model sees exactly what each tool returns and can run it again with a better query. Prefetching pages a message links is next; today the model fetches those itself. The model gets the packet, the one reply right before your message, and the message. It also keeps the same search tools the packet was built from, so a bad packet is something it can fix by searching again. Building the packet takes a median of 223 ms on an M2 Max. The web app, the CLI and the evals all run the same packet code with the same defaults; an eval of a version the app doesn't ship would be a lie.</p>
 <figure><svg viewBox="0 0 720 170" width="100%" role="img" aria-label="The turn log feeds a packet builder with rules, notes, timeline and history slices; the packet, the last reply and the message go to the model">
 <g font-size="14" fill="currentColor">
 <rect x="4" y="30" width="150" height="110" rx="10" fill="none" stroke="currentColor" stroke-width="2"/><text x="79" y="80" text-anchor="middle" font-weight="700">Turn log</text><text x="79" y="102" text-anchor="middle" opacity=".7">every word, kept</text>
@@ -88,6 +90,7 @@ nav.toc{position:sticky;top:24px;align-self:start;font-size:15px}nav.toc a{displ
 <tr><td>Nov 24</td><td>Decided to build the evals first, as goal posts: packet vs classic compaction vs the whole conversation.</td><td>Evals before features</td></tr>
 <tr><td>Nov 25–27</td><td>An hourly loop tried 37 packet ideas on a LongMemEval dev slice. 20 kept, 17 dropped, including a phrase graph with PageRank, person cards, model-written context prefixes and an event-date boost.</td><td>Unit gate, tally mode, embedding veto, pointer tier, <code>path:line</code> code lookups</td></tr>
 <tr><td>Nov 26</td><td>Tried the packet as fake tool calls instead of a block. Fewer searches and tokens, but the accuracy gap wasn't measurable.</td><td>Block by default; tool calls stay an ablation</td></tr>
+<tr><td>Nov 26</td><td>Wrote down the bigger aim: the packet isn't just memory. It should point the model at the files and code a message means (paths with line numbers), resolve names the user got wrong, and fetch the pages it links.</td><td>Code lookups and reference resolution shipped; link prefetch is still to do</td></tr>
 <tr><td>Nov 29</td><td>Small models (Qwen3 0.6B to 4B, LFM2 1.2B) as topic sorters on my real chats. All lost to plain embeddings. An embedding-only sorter made mush (F1 0.08–0.46).</td><td>The reply model names topics; embeddings merge them</td></tr>
 <tr><td>Nov 30</td><td>Held-out check on 100 LongMemEval questions: recall held, and the packet beat plain BM25 by 12.6 points at the same token count.</td><td>The dev-tuned bars</td></tr>
 <tr><td>Dec 2</td><td>One raw turn on every profile (only the last reply rides along). Removed every word-list trigger.</td><td>The packet carries everything else</td></tr>
@@ -183,6 +186,7 @@ nav.toc{position:sticky;top:24px;align-self:start;font-size:15px}nav.toc a{displ
 <ul>
 <li><b>Small sample.</b> Five conversations, 100 questions. The intervals are wide; a tie is a tie.</li>
 <li><b>Synthetic chats.</b> BEAM is generated. Real chats are messier, and that test is next.</li>
+<li><b>Memory only.</b> BEAM measures the memory piece. Code lookups and reference resolution ship in the same packet but aren't benchmarked here.</li>
 <li><b>One reader.</b> Everything here is Opus 5.5. Beep also ships a 2.5K-token packet for small local models (LFM3 1.7B in the browser), which this doesn't measure.</li>
 <li><b>I built both sides.</b> The system and the harness are mine. I tuned on three BEAM-100K conversations, disclosed, and never looked at the 500K ones before their runs. Everything is in the repo so someone else can check.</li>
 </ul>
