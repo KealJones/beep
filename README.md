@@ -13,7 +13,7 @@ The bet: a good packet beats classic compaction, and matches the full long conve
 
 ## Status
 
-Early, but the core works end to end, and the web app runs the same packet code as the evals. In a preregistered head-to-head on five held-out BEAM-500K conversations (about a million tokens each, Opus 5.5 answering, GPT-6 Luna judging), Beep's packet scored 82.3% against Claude Code's 81.0% with search, 81.9% with auto-memory and 72.3% with auto-compact, at about a quarter of the cost per correct answer, and about 25× less when nothing is cached ([results](evals/results/beam-500K.md)).
+Early, but the core works end to end, and the web app runs the same packet code as the evals. In a preregistered head-to-head on five held-out BEAM-500K conversations (about a million tokens each, Opus 5.5 answering, GPT-6 Luna judging), Beep's packet scored 82.3% against Claude Code's 81.0% with search, 81.9% with auto-memory and 72.3% with auto-compact, at about a quarter of the cost per correct answer, and about 25× less when nothing is cached ([results](evals/results/beam-500K.md), [write-ups](https://kealjones.com/beep/blog/)).
 
 | Step | What | State |
 | --- | --- | --- |
