@@ -185,11 +185,12 @@ export async function runCode(turn: AgentTurn, o: CodeOptions): Promise<AgentRun
   const hookFile = path.join(tmp, "stop.json");
   fs.writeFileSync(systemFile, turn.system);
   const lookups = o.tools?.length ? await lookupServer(o.tools, turn.tool) : undefined;
-  const child = spawn(o.bin ?? "claude", codeArgs(systemFile, hookFile, o.extra, lookups?.url), { cwd: o.cwd.dir, stdio: ["pipe", "pipe", "pipe"] });
+  const bin = o.bin ?? process.env.BEEP_CLAUDE ?? "claude";
+  const child = spawn(bin, codeArgs(systemFile, hookFile, o.extra, lookups?.url), { cwd: o.cwd.dir, stdio: ["pipe", "pipe", "pipe"] });
   let stderr = "";
   child.stderr.on("data", (d) => (stderr += d));
   const exited = new Promise<number | null>((r) => child.on("close", (code) => r(code)));
-  const spawnError = new Promise<never>((_, reject) => child.on("error", (e) => reject((e as NodeJS.ErrnoException).code === "ENOENT" ? new Error(`No \`${o.bin ?? "claude"}\` on PATH. Install Claude Code and log in with your Claude plan, then try again.`) : e)));
+  const spawnError = new Promise<never>((_, reject) => child.on("error", (e) => reject((e as NodeJS.ErrnoException).code === "ENOENT" ? new Error(`No \`${bin}\` on PATH. Install Claude Code and log in with your Claude plan, then try again.`) : e)));
   spawnError.catch(() => {});
   const send = (msg: unknown) => child.stdin.writable && child.stdin.write(JSON.stringify(msg) + "\n");
   const stop = () => child.kill("SIGINT");

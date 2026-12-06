@@ -341,17 +341,17 @@ export async function chat(argv: string[], io: ChatIO = {}): Promise<number> {
     /** --tui: the real Claude Code, its calls going through Beep's proxy, with the whole chat replayed on its screen. */
     async function tui(): Promise<number> {
       const env = io.env ?? process.env;
-      const bin = args.claude || "claude";
+      const bin = args.claude || env.BEEP_CLAUDE || "claude";
       embedder().catch(() => {});
       const proxy = await codeProxy({ upstream: env.ANTHROPIC_BASE_URL || "https://api.anthropic.com", fetch: io.fetch, plan, onModel: (m) => (codeModel = m), runTurn: (prompt, agent) => turn(prompt, agent) });
       const lookups = await lookupServer(SHELLESS_LOOKUP_TOOLS, proxy.tool);
-      const resume = writeReplay(log, cwd.dir, env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude"));
+      const resume = writeReplay(log, cwd.dir, env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), `.${path.basename(bin)}`));
       const argv = [
         ...(resume ? ["--resume", resume] : []),
         "--mcp-config", mcpConfig(lookups.url), "--allowedTools", "mcp__beep",
         ...(args.model ? ["--model", args.model] : []), ...args.extra,
       ];
-      say(`beep · ${log.length} turns · working in ${cwd.dir} · claude ${argv.filter((a) => !a.startsWith("{")).join(" ")}`, "dim");
+      say(`beep · ${log.length} turns · working in ${cwd.dir} · ${bin} ${argv.filter((a) => !a.startsWith("{")).join(" ")}`, "dim");
       // Ctrl-C belongs to Claude Code (it stops a turn there); Beep stays up until Claude Code exits.
       const ignore = () => {};
       process.on("SIGINT", ignore);
