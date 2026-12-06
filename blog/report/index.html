@@ -70,7 +70,7 @@ a{color:inherit}ol.refs li{text-align:left;font-size:15px}.note{font-size:14px;c
 </tbody></table></div>
 <p>For Claude Code conditions, each conversation was ingested into a persistent session one session-chat at a time, and each question was asked in a fork of the final session state, so questions do not observe one another.</p>
 <h3>4.3&nbsp;&nbsp;Judging</h3>
-<p>The primary judge is GPT-6 Luna (high reasoning effort) via Codex, scoring all conditions' answers to a question in one call with condition labels removed and order shuffled per question, using BEAM's rubric guidance verbatim. Each rubric item receives 1, 0.5 or 0; a question's score is the mean over its items. The secondary judge is Claude Sonnet 5.5, scoring one rubric item per call with BEAM's prompt. Failed or empty answers score 0; answers lost to service outages are excluded.</p>
+<p>The primary judge is GPT-6 Luna (high reasoning effort) via Codex, scoring all conditions' answers to a question in one call with condition labels removed and order shuffled per question, using BEAM's rubric guidance verbatim. Each rubric item receives 1, 0.5 or 0; a question's score is the mean over its items. The secondary judge is Claude Sonnet 5.5, scoring one rubric item per call with BEAM's prompt. Failed or empty answers score 0; answers lost to a service error (an outage, or a refusal that was a false positive) are excluded.</p>
 <h3>4.4&nbsp;&nbsp;Metrics</h3>
 <p>Accuracy is the mean question score. Cost per correct answer for condition <i>k</i> is</p>
 <p class="eq">CPC<sub>k</sub> = (Σ<sub>q</sub> c<sub>k,q</sub> + Σ<sub>conv</sub> I<sub>k,conv</sub>) / Σ<sub>q</sub> s<sub>k,q</sub></p>
@@ -178,10 +178,10 @@ a{color:inherit}ol.refs li{text-align:left;font-size:15px}.note{font-size:14px;c
 
 <h2>Appendix A&nbsp;&nbsp;Reproduction</h2>
 <pre tabindex="0"><code>npm ci && python3 evals/scripts/prep-beam.py 500K && bash evals/scripts/fetch-embedders.sh
-node --experimental-strip-types evals/beam/session.ts --split 500K --conversations 7,3,14,1,15 --judge claude-sonnet-5-5 --claude claude
-npm run cli -- eval run --set beam --split 500K --conversations 7 --arms bare,packet,packet-notools \
-  --backend claude-cli --claude claude --reader claude-opus-5-5 --judge claude-sonnet-5-5
-npm run cli -- eval rejudge --judge-backend codex evals/runs/beam-500K-*/answers.jsonl --out evals/runs/beam-500K-luna
+node --experimental-strip-types evals/beam/session.ts --split 500K --conversations 7,3,14,1,15 --judge claude-sonnet-5-5 --claude claude --out evals/runs/beam-500K-cc
+npm run cli -- eval run --set beam --split 500K --conversations 7,3,14,1,15 --arms bare,packet,packet-notools \
+  --backend claude-cli --claude claude --reader claude-opus-5-5 --judge claude-sonnet-5-5 --out evals/runs/beam-500K-beep
+npm run cli -- eval rejudge --judge-backend codex evals/runs/beam-500K-cc evals/runs/beam-500K-beep --out evals/runs/beam-500K-luna
 python3 evals/scripts/beam-pool.py evals/runs/beam-500K-luna/judged-codex.jsonl
 node --experimental-strip-types evals/scripts/packet-time.ts 500K 7,3,14,1,15</code></pre>
 <p class="note">Preregistration: <code>PREREGISTRATION.md</code>. Results and judge summaries: <code>evals/results/beam-500K.md</code>, <code>beam-500K-luna.md</code>. A less formal account of the same study, including its development history: <a href="../research/">kealjones.com/beep/research</a>.</p>

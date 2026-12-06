@@ -184,7 +184,7 @@ nav.toc{position:sticky;top:24px;align-self:start;font-size:15px}nav.toc a{displ
 <li><b>Full context</b> was dropped on 500K except conversation 7, where it ran on the newest history that fits (66.8% against the packet's 89.7%). It doesn't fit Opus's window.</li>
 <li><b>Classic compaction</b> ran only on conversations 7 and 3, to save plan usage (46.7% against the packet's 85.7% there).</li>
 <li><b>Look-back makes model calls.</b> The preregistration said Beep's ingest had none. Its cost is counted above.</li>
-<li><b>Still to do:</b> H3 (the growth test), McNemar's test, 50 hand-labeled answers to check the judges, the 100K variance runs, and Claude Code's true tool counts on conversations 7 and 3.</li>
+<li><b>Still to do:</b> H3 (the growth test), 50 hand-labeled answers to check the judges, the 100K variance runs, and Claude Code's true tool counts on conversations 7 and 3.</li>
 </ul>
 
 <h2 id="limits">Limits</h2>
@@ -201,11 +201,11 @@ nav.toc{position:sticky;top:24px;align-self:start;font-size:15px}nav.toc a{displ
 python3 evals/scripts/prep-beam.py 500K
 bash evals/scripts/fetch-embedders.sh
 # Claude Code's three setups
-node --experimental-strip-types evals/beam/session.ts --split 500K --conversations 7,3,14,1,15 --judge claude-sonnet-5-5 --claude claude
+node --experimental-strip-types evals/beam/session.ts --split 500K --conversations 7,3,14,1,15 --judge claude-sonnet-5-5 --claude claude --out evals/runs/beam-500K-cc
 # Beep's arms
-npm run cli -- eval run --set beam --split 500K --conversations 7 --arms bare,packet,packet-notools --backend claude-cli --claude claude --reader claude-opus-5-5 --judge claude-sonnet-5-5
+npm run cli -- eval run --set beam --split 500K --conversations 7,3,14,1,15 --arms bare,packet,packet-notools --backend claude-cli --claude claude --reader claude-opus-5-5 --judge claude-sonnet-5-5 --out evals/runs/beam-500K-beep
 # Rejudge everything with GPT-6 Luna, then pool
-npm run cli -- eval rejudge --judge-backend codex evals/runs/beam-500K-*/answers.jsonl --out evals/runs/beam-500K-luna
+npm run cli -- eval rejudge --judge-backend codex evals/runs/beam-500K-cc evals/runs/beam-500K-beep --out evals/runs/beam-500K-luna
 python3 evals/scripts/beam-pool.py evals/runs/beam-500K-luna/judged-codex.jsonl
 # Packet build time, no model calls
 node --experimental-strip-types evals/scripts/packet-time.ts 500K 7,3,14,1,15</code></pre>
