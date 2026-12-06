@@ -1,7 +1,7 @@
 // One chat turn: build the packet from history, send it to the model, and add both turns to history.
 // No DOM here, so the test can run it in Node with a fake fetch.
 
-import { anthropicProvider, dayLabel as coreDayLabel, estimateTokens, hooksIn, LOOK_BACK_MODEL, lookBackNotes, lookBackRequest, lookBackStretches, messagePrompt, newTurn, orderLog, parseHook, PROFILES, REMEMBER_TOOL, REVIEW_MODEL, reviewNote, reviewRequest, REVISE_NOTE, ruleSources, runTurn, sessionsOf, splitTopics, systemPrompt, type CallGist, type CostCall, type Embed, type Hook, type Jobs, type Ledger, type LogTurn, type Msg, type Note, type Profile, type Provider, type ReplyBlock, type Session, type Task, type TopicMark, type TopicSettings, type TurnError, type Welcome, type WelcomeOptions } from "@beep/core";
+import { anthropicProvider, dayLabel as coreDayLabel, estimateTokens, hooksIn, LOOK_BACK_MODEL, lookBackNotes, lookBackRequest, lookBackStretches, messagePrompt, newTurn, orderLog, parseHook, PROFILES, REMEMBER_TOOL, REVIEW_MODEL, reviewNote, reviewRequest, REVISE_NOTE, ruleSources, runTurn, sessionsOf, splitTopics, systemPrompt, type CallGist, type TurnLookups, type CostCall, type Embed, type Hook, type Jobs, type Ledger, type LogTurn, type Msg, type Note, type Profile, type Provider, type ReplyBlock, type Session, type Task, type TopicMark, type TopicSettings, type TurnError, type Welcome, type WelcomeOptions } from "@beep/core";
 import { bashRule, costOf, usageOf, decide, DEFAULT_PERMISSIONS, githubRule, offeredTools, siteOf, siteRule, spentLastHour, type Permissions, type Spend, type Usage } from "./permissions.ts";
 import { fileIndex, filesLabel, gapList, providerDefs, runTool, saveOutput, toolDefs, type ToolContext, type ToolRun } from "./tools.ts";
 import * as Telemetry from "./telemetry.ts";
@@ -22,6 +22,8 @@ export function turnProfile(opts: Pick<TurnOptions, "permissions" | "packetAs" |
 }
 
 /** The tools a turn defines on its provider: web search and fetch are Anthropic's on Claude and ours elsewhere (providerDefs). */
+/** search_history's range read, mentioning the shell command only where the turn offers Beep's shell. */
+const shellRead = (read: TurnLookups["read"], tools: readonly { name: string }[]): TurnLookups["read"] => (tools.some((t) => t.name === "bash") ? read : (range, budget) => read(range, budget, false));
 export const turnTools = (opts: Pick<TurnOptions, "model" | "provider" | "memory">) =>
   providerDefs(toolDefs(opts.model), !opts.provider || opts.provider.serverTools).filter((d) => opts.memory !== false || d.name !== REMEMBER_TOOL.name);
 
@@ -110,7 +112,25 @@ export interface TurnOptions {
   lastCalls?: CallGist[];
   /** The previous reply's plan, when it waited on an answer or was paused (TurnResult.task). */
   lastTask?: Task;
+  /**
+   * Another agent runs the turn in place of Beep's model loop (the terminal's Claude Code wrapper): it gets the same
+   * system prompt and packet, runs its own tools, and hands back the reply. `tools` are Beep's tools it also offers, so
+   * the system prompt names only those. No reviewer pass: the agent's reply is final.
+   */
+  agent?: { tools: readonly { name: string }[]; run: (turn: AgentTurn) => Promise<AgentRun> };
 }
+
+/** What an agent gets for one turn: the prompt Beep's own loop would have started from. */
+export interface AgentTurn {
+  system: string;
+  /** The packet, recent turns and message, then the prefetched calls, as the Messages API takes them. */
+  messages: unknown[];
+  message: string;
+  signal?: AbortSignal;
+  /** Runs one of `agent.tools` the way Beep's own loop does: the user's permission settings, asking through `approve`. */
+  tool: (name: string, input: Record<string, unknown>) => Promise<ToolRun>;
+}
+export type AgentRun = Pick<ModelRun, "answer" | "steps" | "calls" | "log" | "task">;
 
 /** A file sent with a message: base64 data, as the Messages API takes it. */
 export interface Attachment {
@@ -226,7 +246,8 @@ async function turnOnce(log: LogTurn[], message: string, opts: TurnOptions): Pro
   const history = sessionsOf(log);
   const searchable = opts.extraSessions?.length ? [...history, ...opts.extraSessions] : history;
   // core's systemPrompt, the code the evals run, describing the tools the turn defines.
-  const system = systemPrompt({ tools: turnTools(opts), today, notes: opts.voice ? [VOICE_NOTE] : [], ownWeb: ownWeb(opts) });
+  const tools = opts.agent?.tools ?? turnTools(opts);
+  const system = systemPrompt({ tools, today, notes: opts.voice ? [VOICE_NOTE] : [], ownWeb: ownWeb(opts) });
   // core's messagePrompt, the code the evals run: it picks the current session from `now` (30-minute gaps), and a
   // packet that found nothing older isn't sent at all.
   const desk = opts.jobs?.at("main");
@@ -234,10 +255,12 @@ async function turnOnce(log: LogTurn[], message: string, opts: TurnOptions): Pro
   const { packet, block, prefetched, tokens, prompt, search, read, registers, resolve, welcome } = messagePrompt({ system, history: searchable, message, profile, now, embed: opts.embed, note: opts.note, jobs: desk?.report().text, mutedRules: opts.mutedRules, offers: opts.offers, notes: opts.notes, files: await fileIndex(opts.disk, opts.store), topics, lastCalls: opts.lastCalls });
   const messages: unknown[] = [...prompt.messages];
   withAttachments(messages, opts.attachments);
-  const toolCtx: ToolContext = { history: searchable, profile, store: opts.store, disk: opts.disk, fetch: opts.toolFetch ?? opts.fetch, embed: opts.embed, notes: opts.notes, search, read, registers, resolve, said: ruleSources(history.flatMap((s) => s.turns), message), jobs: desk };
+  const toolCtx: ToolContext = { history: searchable, profile, store: opts.store, disk: opts.disk, fetch: opts.toolFetch ?? opts.fetch, embed: opts.embed, notes: opts.notes, search, read: shellRead(read, tools), registers, resolve, said: ruleSources(history.flatMap((s) => s.turns), message), jobs: desk };
   // The reviewer's revision pass (#23) starts from the turn's first context, prefetched calls included.
   const first = [...messages, ...prompt.prefetch];
-  const run = await reviewTurn(await runModel(prompt.system, messages, opts, toolCtx, true, { prefetch: prompt.prefetch, request: message }), { rules: packet.rules, message, system: prompt.system, messages: first, opts, toolCtx });
+  const run = opts.agent
+    ? await opts.agent.run({ system: prompt.system, messages: first, message, signal: opts.signal, tool: (name, input) => gated(name, input, permsOf(opts), new Set(), opts, toolCtx) })
+    : await reviewTurn(await runModel(prompt.system, messages, opts, toolCtx, true, { prefetch: prompt.prefetch, request: message }), { rules: packet.rules, message, system: prompt.system, messages: first, opts, toolCtx });
   const { steps, calls, log: gists, task } = run;
   // The hidden topics line comes off before the reply is shown, saved, synced or read aloud; its names go on the user turn.
   const { reply: answer, topics: named } = splitTopics(run.answer);
@@ -310,7 +333,7 @@ export async function runModel(
   const doFetch = opts.fetch ?? fetch;
   const provider = opts.provider ?? anthropicProvider(opts.apiKey);
   const defs = turnTools({ ...opts, provider });
-  const perms = opts.permissions ?? { ...DEFAULT_PERMISSIONS, preset: "auto" as const, capPerHour: Infinity };
+  const perms = permsOf(opts);
   const only = Array.isArray(tools) ? tools : undefined;
   const approved = more.approved ?? new Set<string>();
   const steps: Step[] = [];
@@ -537,6 +560,9 @@ export async function lookBackSession(session: Session, known: Note[], opts: Pic
 }
 
 const textOf = (content: ReplyBlock[]) => content.filter((b) => b.type === "text").map((b) => b.text).join("");
+
+/** The permissions a turn runs under: the user's, or (the evals, no settings) everything allowed. */
+const permsOf = (opts: TurnOptions): Permissions => opts.permissions ?? { ...DEFAULT_PERMISSIONS, preset: "auto", capPerHour: Infinity };
 
 /** Runs one tool call if the settings allow it, asking first when they say to. */
 async function gated(name: string, input: Record<string, unknown>, perms: Permissions, approved: Set<string>, opts: TurnOptions, ctx: ToolContext) {

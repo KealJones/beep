@@ -6,6 +6,7 @@
 // Not --bare: its help says it reads only ANTHROPIC_API_KEY, never the plan's login.
 
 import { spawn, spawnSync } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
 import { appendFileSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -30,6 +31,8 @@ export interface ClaudeResult {
   terminalReason?: string;
   /** compact_boundary events in a stream-json run (always 0 for --output-format json, which prints only the result). */
   compactions: number;
+  /** tool_use blocks the model wrote in a stream-json run (0 for --output-format json). */
+  toolUses: number;
 }
 
 /** Claude Code's ModelUsage (code.claude.com/docs/en/agent-sdk/typescript#modelusage). */
@@ -129,6 +132,7 @@ export function parseResult(stdout: string): ClaudeResult {
     apiErrorStatus: (r.api_error_status as number | null | undefined) ?? undefined,
     terminalReason: r.terminal_reason as string | undefined,
     compactions: events.filter((e) => e.type === "system" && e.subtype === "compact_boundary").length,
+    toolUses: events.reduce((n, e) => n + (e.type === "assistant" ? ((e.message as { content?: { type: string }[] } | undefined)?.content ?? []).filter((b) => b.type === "tool_use").length : 0), 0),
   };
 }
 
@@ -207,16 +211,56 @@ export class ClaudeCliModel implements ModelClient {
     return ["-p", "--output-format", "json", "--model", req.model, "--system-prompt-file", systemFile, "--tools", "", "--strict-mcp-config", "--no-session-persistence", ...(req.effort ? ["--effort", req.effort] : [])];
   }
 
+  /** Full-arm transcripts sent as a session turn, by model, system prompt and transcript: made once, forked per question. */
+  private sessions = new Map<string, Promise<ClaudeResult>>();
+
   async complete(req: ModelRequest): Promise<ModelResponse> {
     if (this.fatal) throw this.fatal;
     const systemFile = join(this.files, `${process.pid}-${Math.random().toString(36).slice(2)}.txt`);
     writeFileSync(systemFile, renderSystem(req));
     const started = Date.now();
+    const env = { ...QUIET_ENV, CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(req.maxTokens) };
     try {
-      const r = await claudeOnce(this.args(req, systemFile), { input: renderMessages(req), cwd: this.cwd, bin: this.bin, env: { ...QUIET_ENV, CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(req.maxTokens) } });
+      let args = this.args(req, systemFile);
+      let input = renderMessages(req);
+      let ingest: ClaudeResult | undefined;
+      const head = req.messages[0];
+      const prefix = req.cachePrefix;
+      // The full arm: its transcript goes in once, in chat-sized turns of a saved session, and each question resumes it on
+      // a fork that isn't saved. As one fresh message per question, the cache mark sat at a different end every time, so
+      // each question rewrote the whole history (100K pilot: ~294K tokens of cache writes a question, $2.37 instead of
+      // ~$0.15). As one turn, Claude Code counted a 529K-token transcript as ~1M and refused it (500K, conversation 7).
+      if (prefix && head?.role === "user" && typeof head.content === "string" && head.content.startsWith(prefix)) {
+        const key = createHash("sha256").update(`${req.model}\n${renderSystem(req)}\n${prefix}`).digest("hex");
+        let made = this.sessions.get(key);
+        if (!made) {
+          const id = randomUUID();
+          const saved = args.filter((a) => a !== "--no-session-persistence");
+          made = (async () => {
+            const turns = transcriptTurns(prefix);
+            let sum: ClaudeResult | undefined;
+            for (const [i, piece] of turns.entries()) {
+              const turnArgs = [...saved, ...(i ? ["--resume", id] : ["--session-id", id]), ...NO_COMPACT];
+              const content = piece + (i === turns.length - 1 ? TRANSCRIPT_ASK : MORE_ASK);
+              const r = await claudeOnce(turnArgs, { input: renderMessages({ ...req, messages: [{ role: "user", content }] }), cwd: this.cwd, bin: this.bin, env: { ...env, CLAUDE_CODE_MAX_OUTPUT_TOKENS: "1000" } });
+              sum = sum ? { ...r, usage: addUsage(sum.usage, r.usage), cost: sum.cost + r.cost, reportedCost: sum.reportedCost + r.reportedCost } : r;
+            }
+            return { ...sum!, sessionId: id };
+          })();
+          this.sessions.set(key, made);
+          made.catch(() => this.sessions.delete(key));
+          // Its cost goes with the question that made it, so a run counts it once.
+          ingest = await made;
+        }
+        const session = await made;
+        args = [...args, "--resume", session.sessionId, "--fork-session", ...NO_COMPACT];
+        input = renderMessages({ ...req, messages: [{ role: "user", content: head.content.slice(prefix.length).trim() }, ...req.messages.slice(1)] });
+      }
+      const r = await claudeOnce(args, { input, cwd: this.cwd, bin: this.bin, env });
       // BEEP_CLI_RAW=<file>: every raw reply, for checking what the model actually wrote.
       if (process.env.BEEP_CLI_RAW) appendFileSync(process.env.BEEP_CLI_RAW, `=== ${req.purpose ?? ""}\n${r.text}\n\n`);
-      return { ...replyFrom(req, r.text, `toolu_${r.sessionId.slice(-12) || "cli"}`, r.usage, r.durationMs || Date.now() - started), cost: r.cost, reportedCost: r.reportedCost };
+      const usage = ingest ? addUsage(r.usage, ingest.usage) : r.usage;
+      return { ...replyFrom(req, r.text, `toolu_${r.sessionId.slice(-12) || "cli"}`, usage, r.durationMs || Date.now() - started), cost: r.cost + (ingest?.cost ?? 0), reportedCost: r.reportedCost + (ingest?.reportedCost ?? 0) };
     } catch (e) {
       if (e instanceof ClaudeCliFatal) this.fatal = e;
       throw e;
@@ -225,6 +269,30 @@ export class ClaudeCliModel implements ModelClient {
     }
   }
 }
+
+/** Asked after the full arm's transcript when it goes in on its own, since the question comes in the next turn. */
+export const TRANSCRIPT_ASK = "\n\n(That's all of our past chats. Reply with one short sentence; my question comes in my next message.)";
+/** Asked after each turn of the full arm's transcript but the last. */
+export const MORE_ASK = "\n\n(More of our past chats come in my next message. Reply with one word.)";
+/** About a BEAM chat per turn (~75–100K tokens), the size Claude Code's own arms ingest without trouble. */
+export const TURN_CHARS = 350_000;
+
+/** The full arm's transcript in turns of at most TURN_CHARS, cut between paragraphs (a longer paragraph stays whole). */
+export function transcriptTurns(text: string, max = TURN_CHARS): string[] {
+  const turns: string[] = [];
+  let cur = "";
+  for (const para of text.split("\n\n")) {
+    if (cur && cur.length + 2 + para.length > max) {
+      turns.push(cur);
+      cur = para;
+    } else cur = cur ? `${cur}\n\n${para}` : para;
+  }
+  return [...turns, cur];
+}
+
+/** Compaction's window past any transcript the full arm sends (fullTokensFor caps Opus at 800K), so it's never summarized. */
+const NO_COMPACT = ["--autocompact", "1000k"];
+const addUsage = (a: ClaudeResult["usage"], b: ClaudeResult["usage"]): ClaudeResult["usage"] => ({ input: a.input + b.input, output: a.output + b.output, cacheRead: a.cacheRead + b.cacheRead, cacheWrite: a.cacheWrite + b.cacheWrite, cacheWrite1h: a.cacheWrite1h + b.cacheWrite1h });
 
 /** `claude --version`, for the run's header and the preregistration; undefined when there's no claude. */
 export function claudeVersion(bin = "claude"): string | undefined {

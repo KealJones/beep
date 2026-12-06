@@ -11,6 +11,9 @@
     "just-bash": "3.6.0"
   },
   "exports": {
-    "./cli": "./src/cli.ts"
+    "./cli": "./src/cli.ts",
+    "./claude-cli": "./src/claude-cli.ts",
+    "./subagent": "./src/subagent.ts",
+    "./mcp": "./src/mcp.ts"
   }
 }

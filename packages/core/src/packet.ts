@@ -630,7 +630,7 @@ export const searchBudget = (profile: Pick<Profile, "searchResults" | "segmentTo
  * A turn is named as passages name it (passageKey). An Infinity budget has no limit at all, not even on turns: that is
  * the shell's search_history command writing to a pipe or a file.
  */
-export function readTurns(history: Session[], range: TurnRange, budget: number): string {
+export function readTurns(history: Session[], range: TurnRange, budget: number, shell = true): string {
   const all = history.flatMap((s) =>
     s.turns.map((t, i) => {
       // A turn's own time when the log has it; else its label's day and time, with the label's other words dropped.
@@ -650,7 +650,7 @@ export function readTurns(history: Session[], range: TurnRange, budget: number):
       if (range.from && fromWhen === undefined && first < 0) return `No turn ${range.from} in past chats.`;
       if (range.to && toWhen === undefined && last < 0) return `No turn ${range.to} in past chats.`;
       if (first < 0 || last < first) return `No turns ${range.from ? `from ${range.from}` : "from the start"} ${range.to ? `to ${range.to}` : "to now"} in past chats.`;
-      return readTurns(history, { from: all[first]!.key, to: all[last]!.key }, budget);
+      return readTurns(history, { from: all[first]!.key, to: all[last]!.key }, budget, shell);
     }
   }
   const anchor = at(range.around ?? range.from);
@@ -684,7 +684,7 @@ export function readTurns(history: Session[], range: TurnRange, budget: number):
   }
   let text = render(lo, hi);
   if (estimateTokens(text) > budget) text = text.slice(0, Math.max(0, Math.floor(budget * 3.5) - 1)) + "…";
-  const more = range.around ? (cut ? "\n(Cut to fit; read on with around or from.)" : "") : hi + 1 < all.length && (cut || !range.to || hi < at(range.to)) ? `\n(More after this: read on with from "${all[hi + 1]!.key}", or run search_history in bash to put it all in a file and grep it.)` : "";
+  const more = range.around ? (cut ? "\n(Cut to fit; read on with around or from.)" : "") : hi + 1 < all.length && (cut || !range.to || hi < at(range.to)) ? `\n(More after this: read on with from "${all[hi + 1]!.key}"${shell ? ", or run search_history in bash to put it all in a file and grep it" : ""}.)` : "";
   return text + more;
 }
 

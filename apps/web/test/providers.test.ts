@@ -4,7 +4,6 @@ import { localProvider, NO_ANSWER, openAIProvider, PREFETCH_ID, PROFILES, toolDe
 import { dayLabel, sendTurn } from "../src/chat.ts";
 import { DEFAULT_PERMISSIONS, type Spend } from "../src/permissions.ts";
 import { presetById, PRESETS, profileOf, providerOf } from "../src/presets.ts";
-import relay from "../relay/workers-ai.ts";
 import { downloadLocal, LOCAL_MODELS, localStatus, type TildeLib } from "../src/local.ts";
 import { TILDE } from "../src/tilde.ts";
 
@@ -174,20 +173,19 @@ test("an on-device turn whose forced last round only calls a tool ends with a pl
   assert.equal(result.answer, NO_ANSWER("LFM3 1.7B"));
 });
 
-test("presets: Claude stays the default, keys go to each preset's own URL, and Auto picks the profile by model", () => {
+test("presets: only Claude and LFM3, Claude stays the default, and Auto picks the profile by model", () => {
+  assert.deepEqual(PRESETS.map((p) => p.id), ["anthropic", "local"]);
   assert.equal(presetById(null).id, "anthropic");
   assert.equal(presetById("nope").id, "anthropic");
   for (const p of PRESETS) assert.ok(!/web search/i.test(p.note), `${p.id} no longer says web search is Claude-only`);
-  assert.equal(providerOf(presetById("anthropic"), "k", "").serverTools, true);
-  const groq = providerOf(presetById("groq"), "k", presetById("groq").baseUrl);
-  assert.equal(groq.name, "Groq");
-  assert.equal(groq.serverTools, false);
+  assert.equal(providerOf(presetById("anthropic"), "k").serverTools, true);
+  assert.equal(presetById("groq").id, "anthropic");
   const local = presetById("local");
   assert.equal(local.kind, "local");
   assert.equal(local.name, "On this device (LFM3)");
   assert.equal(profileOf("auto", local.models[0]!), PROFILES.smallLocal);
   // Making the provider loads nothing; only a call does.
-  const lfm = providerOf(local, "", "", local.models[0]!);
+  const lfm = providerOf(local, "", local.models[0]!);
   assert.equal(lfm.name, "LFM3 1.7B");
   assert.equal(lfm.serverTools, false);
   assert.equal(lfm.metered, false);
@@ -198,27 +196,6 @@ test("presets: Claude stays the default, keys go to each preset's own URL, and A
   assert.equal(profileOf("auto", "claude-opus-5-5"), PROFILES.claude);
   assert.equal(profileOf("claude", "liquid/lfm-3-1.7b:free"), PROFILES.claude);
   assert.equal(profileOf("small-local", "claude-opus-5-5"), PROFILES.smallLocal);
-});
-
-test("the Workers AI relay passes chat completions through with CORS, and nothing else", async () => {
-  const path = "/client/v4/accounts/0123456789abcdef0123456789abcdef/ai/v1/chat/completions";
-  const seen: { url: string; init: RequestInit }[] = [];
-  const doFetch = (async (url: string, init: RequestInit) => {
-    seen.push({ url, init });
-    return new Response('{"choices":[]}', { status: 200, headers: { "content-type": "application/json" } });
-  }) as unknown as typeof fetch;
-  const pre = await relay.fetch(new Request(`https://r.example${path}`, { method: "OPTIONS" }), undefined, undefined, doFetch);
-  assert.equal(pre.status, 204);
-  assert.equal(pre.headers.get("access-control-allow-origin"), "*");
-  const res = await relay.fetch(new Request(`https://r.example${path}`, { method: "POST", headers: { authorization: "Bearer t" }, body: '{"model":"m"}' }), undefined, undefined, doFetch);
-  assert.equal(res.status, 200);
-  assert.equal(await res.text(), '{"choices":[]}');
-  assert.equal(seen[0]!.url, `https://api.cloudflare.com${path}`);
-  assert.equal((seen[0]!.init.headers as Record<string, string>).authorization, "Bearer t");
-  assert.equal(seen[0]!.init.body, '{"model":"m"}');
-  const other = await relay.fetch(new Request("https://r.example/client/v4/user/tokens/verify", { method: "POST" }), undefined, undefined, doFetch);
-  assert.equal(other.status, 404);
-  assert.equal(seen.length, 1);
 });
 
 test("without WebGPU the on-device model says so, and nothing loads", async () => {
@@ -279,18 +256,13 @@ test("the download checks the file's size before and after, and deletes a file t
   }
 });
 
-test("on a provider without Anthropic's server tools, web_search and web_fetch run here through Squiggle's relay, asking as the settings say", async () => {
-  const call = (id: string, name: string, args: object) => ({ choices: [{ message: { content: null, tool_calls: [{ id, type: "function", function: { name, arguments: JSON.stringify(args) } }] }, finish_reason: "tool_calls" }] });
-  const replies = [
-    call("c1", "web_search", { query: "beep app" }),
-    call("c2", "web_fetch", { url: "blocks-browsers.com/page" }),
-    call("c3", "web_fetch", { url: "https://blocks-browsers.com/other" }),
-    { choices: [{ message: { content: "Found it." }, finish_reason: "stop" }] },
-  ];
-  const sent: Record<string, any>[] = [];
+test("on the device, LFM3's web_search and web_fetch run here through Squiggle's relay, asking as the settings say", async () => {
+  const call = (name: string, param: string, value: string) => `<tool_call>\n<function=${name}>\n<parameter=${param}>\n${value}\n</parameter>\n</function>\n</tool_call>`;
+  const replies = [call("web_search", "query", "beep app"), call("web_fetch", "url", "blocks-browsers.com/page"), call("web_fetch", "url", "https://blocks-browsers.com/other"), "Found it."];
+  const prompts: string[] = [];
+  const llm: LocalModel = { model: { ctx: 32000 }, items: (p) => p.split(/\s+/), generate: async (p) => (prompts.push(p), replies.shift() ?? "") };
   const relayed: string[] = [];
-  const fetch = (async (url: string, init: RequestInit = {}) => {
-    if (url.includes("/chat/completions")) return sent.push(JSON.parse(String(init.body))), new Response(JSON.stringify(replies.shift()));
+  const fetch = (async (url: string) => {
     relayed.push(url);
     if (url.includes("/api/search?")) return new Response(JSON.stringify({ results: [{ title: "Beep", url: "https://kealjones.com/beep", snippet: "A chat." }, { title: "Spam", url: "https://bad.com/x", snippet: "" }], source: "duckduckgo" }));
     if (url.includes("/api/fetch?")) return new Response("Plain page text.", { headers: { "content-type": "text/plain", "x-upstream-status": "200" } });
@@ -298,8 +270,7 @@ test("on a provider without Anthropic's server tools, web_search and web_fetch r
   }) as unknown as typeof globalThis.fetch;
   const asks: string[] = [];
   const result = await sendTurn(chat(), "Look up beep", {
-    apiKey: "", model: "openai/gpt-oss-120b", now, fetch,
-    provider: openAIProvider({ name: "Groq", baseUrl: "https://api.groq.com/openai/v1", key: "gsk" }),
+    apiKey: "", model: "lfm3-1.7b", now, fetch, provider: localProvider("LFM3 1.7B", async () => llm),
     permissions: { ...DEFAULT_PERMISSIONS, tools: { web_search: "ask", web_fetch: "ask" }, sites: { "bad.com": "deny" }, capPerHour: Infinity },
     approve: async (ask) => (asks.push(ask.label), true),
   });
@@ -307,9 +278,9 @@ test("on a provider without Anthropic's server tools, web_search and web_fetch r
   // One ask for the search, one for the site: the second page there doesn't ask again.
   assert.deepEqual(asks, ["Search the web?", "Read blocks-browsers.com?"]);
   assert.ok(relayed[0]!.startsWith("https://squiggle-relay.kealjones.workers.dev/api/search?q=beep%20app"));
-  const results = sent.map((b) => b.messages.at(-1)).filter((m) => m.role === "tool").map((m) => String(m.content));
-  assert.match(results[0]!, /1\. Beep\n {3}https:\/\/kealjones\.com\/beep\n {3}A chat\./);
-  assert.doesNotMatch(results[0]!, /bad\.com/);
-  assert.match(results[1]!, /^https:\/\/blocks-browsers\.com\/page\n\nPlain page text\./);
+  const last = prompts.at(-1)!;
+  assert.match(last, /1\. Beep\n {3}https:\/\/kealjones\.com\/beep\n {3}A chat\./);
+  assert.doesNotMatch(last, /bad\.com\/x/);
+  assert.match(last, /https:\/\/blocks-browsers\.com\/page\n\nPlain page text\./);
   assert.ok(relayed.includes(`https://squiggle-relay.kealjones.workers.dev/api/fetch?url=${encodeURIComponent("https://blocks-browsers.com/page")}`));
 });

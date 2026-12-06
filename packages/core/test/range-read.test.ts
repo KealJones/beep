@@ -2,7 +2,7 @@
 // from it, capped at one search's size, through the same dispatch in every entry point.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { messagePrompt, newTurn, passageKey, PROFILES, rangeOf, readTurns, whenOf, runLookup, searchBudget, searchHistory, sessionsOf, SEARCH_TOOL, type LogTurn, type Session } from "../src/index.ts";
+import { messagePrompt, newTurn, passageKey, PROFILES, rangeOf, readTurns, whenOf, runLookup, searchBudget, searchHistory, sessionsOf, SEARCH_TOOL, SHELLESS_LOOKUP_TOOLS, LOOKUP_TOOLS, type LogTurn, type Session } from "../src/index.ts";
 
 const profile = { ...PROFILES.claude, embedSim: undefined };
 const start = new Date("2026-11-28T15:00:00.000Z");
@@ -56,6 +56,19 @@ test("a read is capped at one search's size: around keeps the turn and drops the
   const from = readTurns(big, { from: big[0]!.turns[0]!.id! }, budget);
   assert.ok(Math.ceil(from.length / 3.5) <= budget);
   assert.match(from, /\(More after this: read on with from "[^"]+", or run search_history in bash to put it all in a file and grep it\.\)$/);
+});
+
+test("with no Beep shell (Claude Code), the read note and search_history's description say nothing of bash; with one, both do", () => {
+  const big: Session[] = [{ id: "s", date: "2026/11/01", turns: Array.from({ length: 12 }, (_, i) => ({ role: i % 2 ? "assistant" : "user", content: `${"word ".repeat(600)}${i}`, id: `20261101-10000${String(i).padStart(4, "0")}-aaaa` }) as const) }];
+  const budget = searchBudget({ searchResults: 1, segmentTokens: 2000 });
+  const range = { from: big[0]!.turns[0]!.id! };
+  assert.match(readTurns(big, range, budget, false), /\(More after this: read on with from "[^"]+"\.\)$/);
+  assert.match(readTurns(big, range, budget), /in bash/);
+  const [bare, ...rest] = SHELLESS_LOOKUP_TOOLS;
+  assert.doesNotMatch(bare!.description, /bash|\/tmp/);
+  assert.match(SEARCH_TOOL.description, /run it in bash/);
+  assert.ok(SEARCH_TOOL.description.startsWith(bare!.description), "the same text, the shell line cut off");
+  assert.deepEqual(rest, LOOKUP_TOOLS.slice(1));
 });
 
 test("the tool takes a range through core's one dispatch, so the web chat, the CLI and the evals read the same", () => {

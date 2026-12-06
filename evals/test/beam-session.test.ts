@@ -40,9 +40,9 @@ test("ingest makes one session per arm group, then each question runs on its own
   assert.equal(code, 0);
   const calls = log();
   const ingest = calls.filter((c) => c.args.includes("stream-json") && !c.args.includes("--fork-session"));
-  // Two ingests (autocompact, shared with cc-search, and automemory), two BEAM sessions each.
-  assert.equal(ingest.length, 4);
-  const [first, second] = ingest.filter((c) => c.args.includes("")); // --tools "": the autocompact group
+  // Three ingests (autocompact, automemory, and cc-search's own, with the search tool from the first chat), two BEAM sessions each.
+  assert.equal(ingest.length, 6);
+  const [first, second] = ingest.filter((c) => c.args.includes("") && !c.args.includes("--mcp-config")); // --tools "": the autocompact group
   assert.ok(first!.args.includes("--session-id"));
   assert.equal(second!.args[second!.args.indexOf("--resume") + 1], first!.args[first!.args.indexOf("--session-id") + 1]);
   assert.match(first!.stdin, /^Our chat on 2024\/03\/15 \(Fri\) 00:00 \(1 of 2\):\n\nuser: My first sprint ends on March 29\./);
@@ -59,6 +59,14 @@ test("ingest makes one session per arm group, then each question runs on its own
   assert.equal(search.length, 4);
   assert.match(search[0]!.args[search[0]!.args.indexOf("--mcp-config") + 1]!, /search-mcp\.ts/);
   assert.equal(search[0]!.args[search[0]!.args.indexOf("--allowedTools") + 1], "mcp__beep__search_history");
+  // cc-search asks on its own session, ingested with the same tool list, so its questions can read the prompt cache.
+  const searchIngest = ingest.filter((c) => c.args.includes("--mcp-config"));
+  assert.equal(searchIngest.length, 2);
+  assert.equal(searchIngest[0]!.args[searchIngest[0]!.args.indexOf("--mcp-config") + 1], search[0]!.args[search[0]!.args.indexOf("--mcp-config") + 1]);
+  const searchSession = searchIngest[0]!.args[searchIngest[0]!.args.indexOf("--session-id") + 1];
+  assert.notEqual(searchSession, first!.args[first!.args.indexOf("--session-id") + 1]);
+  assert.ok(search.every((c) => c.args[c.args.indexOf("--resume") + 1] === searchSession));
+  assert.ok(search.every((c) => c.args.filter((a) => a === "--mcp-config").length === 1), "the search flags once, not twice");
   assert.equal(questions[0]!.env.CLAUDE_CODE_MAX_OUTPUT_TOKENS, "4000");
   assert.equal(ingest[0]!.env.CLAUDE_CODE_MAX_OUTPUT_TOKENS, undefined, "no cap on ingest, where compaction summaries are written");
   assert.match(questions[0]!.stdin, /^Today is 2024\/04\/05 \(Fri\)\.\n\nWhen does my first sprint end\?/);
@@ -129,16 +137,16 @@ test("a session file's compactions and tool calls are counted", () => {
   assert.deepEqual(readSession(undefined), { compactions: 0, toolUses: 0, lines: 0 });
 });
 
-test("the search server speaks MCP and runs Beep's search_history over the conversation", () => {
+test("the search server speaks MCP and runs Beep's search_history over the conversation", async () => {
   const handle = searchServer(data(), "7");
-  assert.equal((handle({ id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } }) as { result: { serverInfo: { name: string } } }).result.serverInfo.name, "beep");
-  assert.equal(handle({ method: "notifications/initialized" }), undefined);
-  const list = handle({ id: 2, method: "tools/list" }) as { result: { tools: { name: string; inputSchema: unknown }[] } };
+  assert.equal((await handle({ id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } }) as { result: { serverInfo: { name: string } } }).result.serverInfo.name, "beep");
+  assert.equal(await handle({ method: "notifications/initialized" }), undefined);
+  const list = await handle({ id: 2, method: "tools/list" }) as { result: { tools: { name: string; inputSchema: unknown }[] } };
   assert.deepEqual(list.result.tools.map((t) => t.name), ["search_history"]);
-  const found = handle({ id: 3, method: "tools/call", params: { name: "search_history", arguments: { query: "dashboard API response time" } } }) as { result: { content: { text: string }[]; isError: boolean } };
+  const found = await handle({ id: 3, method: "tools/call", params: { name: "search_history", arguments: { query: "dashboard API response time" } } }) as { result: { content: { text: string }[]; isError: boolean } };
   assert.equal(found.result.isError, false);
   assert.match(found.result.content[0]!.text, /250ms/);
-  assert.equal((handle({ id: 4, method: "nope" }) as { error: { code: number } }).error.code, -32601);
+  assert.equal((await handle({ id: 4, method: "nope" }) as { error: { code: number } }).error.code, -32601);
 });
 
 test("cc-automemory keeps Claude Code's own prompt and adds ours; the other arms replace it", async () => {
@@ -147,4 +155,16 @@ test("cc-automemory keeps Claude Code's own prompt and adds ours; the other arms
   assert.ok(baseArgs(o, "automemory", "/s.txt", "/mem").includes("--append-system-prompt-file"));
   assert.ok(!baseArgs(o, "automemory", "/s.txt", "/mem").includes("--system-prompt-file"));
   assert.ok(baseArgs(o, "autocompact", "/s.txt").includes("--system-prompt-file"));
+});
+
+test("compactions are counted from the context shrinking when Claude Code's records show none (500K, conversation 3's real ingest)", async () => {
+  const { contextDrops } = await import("../beam/session.ts");
+  const k = (n: number) => ({ input: 3, cacheRead: n * 1000 - 3 });
+  // cc-autocompact on 500K conversation 3, chat by chat: one compaction, after the sixth chat.
+  assert.equal(contextDrops([67, 136, 203, 281, 349, 416, 127, 195, 249, 317].map(k)), 1);
+  // Conversation 7's: two.
+  assert.equal(contextDrops([127, 201, 282, 385, 478, 211, 330, 422, 199, 293].map(k)), 2);
+  // An auto-memory chat that just wrote fewer files (722K to 509K summed over its calls) isn't one; 804K to 198K is.
+  assert.equal(contextDrops([582, 722, 509, 804, 198].map(k)), 1);
+  assert.equal(contextDrops([]), 0);
 });
