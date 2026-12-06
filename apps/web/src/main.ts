@@ -2438,7 +2438,7 @@ function setupStep(n: number) {
       providerSelect.value = id;
       providerSelect.dispatchEvent(new Event("change"));
       giveBack();
-      more.replaceChildren(...borrow(...(id === "local" ? [$("provider-note"), $("local-row")] : [$("provider-note"), $("key-field"), $("key-hint")])));
+      more.replaceChildren(...borrow(...(id === "local" ? [$("provider-note"), $("local-row")] : [$("provider-note"), $("key-field"), $("key-hint"), capInput.closest("label")!, $("spent")])));
     };
     const local = preset().kind === "local";
     setupBody.replaceChildren(
