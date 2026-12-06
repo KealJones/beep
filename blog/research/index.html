@@ -201,6 +201,9 @@ nav.toc{position:sticky;top:24px;align-self:start;font-size:15px}nav.toc a{displ
 </ul>
 
 <h2 id="rerun">Run it yourself</h2>
+<p>Every answer and judge verdict is in the repo. This rebuilds the tables above without calling a model:</p>
+<pre tabindex="0"><code>python3 evals/scripts/beam-pool.py evals/results/beam-500K-raw/judged-luna.jsonl</code></pre>
+<p>To rerun the whole thing:</p>
 <pre tabindex="0"><code>git clone https://github.com/KealJones/beep && cd beep && npm ci
 python3 evals/scripts/prep-beam.py 500K
 bash evals/scripts/fetch-embedders.sh
