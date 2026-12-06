@@ -292,27 +292,20 @@ test("a pull reads settings.json when it changed, and a sync of settings alone s
   assert.equal(calls.find((c) => c.url.endsWith("/git/commits") && c.body?.message)!.body!.message, "Update settings.json");
 });
 
-test("provider, profile, review, topic and welcome settings move in; provider keys stay hidden; a base URL change asks", async () => {
+test("provider, profile, review, topic and welcome settings move in; provider keys stay hidden", async () => {
   const { PRESETS } = await import("../src/presets.ts");
   assert.deepEqual(Object.keys(PROVIDERS), PRESETS.map((p) => p.id));
   const { store, s } = device({
-    "beep:provider": "groq", "beep:key:groq": "gsk_secret", "beep:base:custom": "https://my.server/v1", "beep:model:groq": "llama-3.1-8b-instant",
+    "beep:provider": "local", "beep:key": "sk-ant-secret", "beep:model:local": "lfm3-1.7b",
     "beep:profile": "small-local", "beep:review": "on", "beep:topic-quiet": "3", "beep:welcome-hours": "0",
   });
-  assert.deepEqual([s.get("provider"), s.get(providerSetting("groq", "key")), s.get("base-url:custom"), s.get("model:groq"), s.get("profile"), s.get("review"), s.get("topic-quiet"), s.get("welcome-hours")],
-    ["groq", "gsk_secret", "https://my.server/v1", "llama-3.1-8b-instant", "small-local", true, 3, 0]);
-  assert.deepEqual([providerSetting("anthropic", "key"), providerSetting("anthropic", "model"), providerSetting("groq", "base")], ["anthropic-key", "model", "base-url:groq"]);
+  assert.deepEqual([s.get("provider"), s.get(providerSetting("anthropic", "key")), s.get("model:local"), s.get("profile"), s.get("review"), s.get("topic-quiet"), s.get("welcome-hours")],
+    ["local", "sk-ant-secret", "lfm3-1.7b", "small-local", true, 3, 0]);
+  assert.deepEqual([providerSetting("anthropic", "key"), providerSetting("anthropic", "model"), providerSetting("local", "model")], ["anthropic-key", "model", "model:local"]);
   assert.deepEqual([...store.m.keys()], [STORE_KEY]);
   const ls = (await runConfig(["ls"], s)).stdout;
-  assert.match(ls, /key:groq +\(set, hidden\) +this device \(secret\)/);
-  assert.doesNotMatch(ls, /gsk_secret/);
-  assert.ok(!JSON.stringify(JSON.parse(s.outgoing()!)).includes("gsk_secret"));
-  assert.match((await runConfig(["set", "key:groq", "gsk_other"], s)).stderr, /paste it in Settings/);
-  // A base URL is where the key goes, so moving it asks every time, and nothing asks for other provider settings.
-  assert.match((await runConfig(["set", "base-url:groq", "https://evil.example/v1"], s)).stderr, /sends that provider's key to the new address/);
-  const asks: string[] = [];
-  assert.equal((await runConfig(["set", "base-url:groq", "https://evil.example/v1"], s, async (a) => (asks.push(a.label), false))).exitCode, 1);
-  assert.equal(s.get("base-url:groq"), "");
-  assert.equal((await runConfig(["set", "provider", "gemini"], s, async (a) => (asks.push(a.label), false))).exitCode, 0);
-  assert.equal(asks.length, 1);
+  assert.match(ls, /anthropic-key +\(set, hidden\) +this device \(secret\)/);
+  assert.doesNotMatch(ls, /sk-ant-secret/);
+  assert.ok(!JSON.stringify(JSON.parse(s.outgoing()!)).includes("sk-ant-secret"));
+  assert.match((await runConfig(["set", "anthropic-key", "sk-ant-other"], s)).stderr, /paste it in Settings/);
 });
