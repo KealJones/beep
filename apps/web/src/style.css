@@ -437,3 +437,5 @@ label.rule-row { font-weight: 400; margin-top: 8px; }
 .demo-try:hover, .demo-try:focus-visible { background: rgb(255 255 255 / 0.24); }
 .demo-end p { margin: 6px 0; }
 .demo-end .acts a { align-self: center; padding: 5px 12px; color: var(--accent); font-size: 0.85rem; }
+/* An image a reply drew (data: URIs only, markdown.ts). */
+.bubble img { display: block; max-width: min(100%, 320px); height: auto; margin: 6px 0; border-radius: 8px; }
