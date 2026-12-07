@@ -426,6 +426,13 @@ label.rule-row { font-weight: 400; margin-top: 8px; }
 /* A message the packet quotes, linked back to where it was said. */
 .turn-link { border: 0; padding: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; }
 .demo-end p { margin: 6px 0; }
+/* A page the model previewed: a framed look at the site under the reply. */
+.preview-card { margin-top: 8px; max-width: min(100%, 720px); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; background: var(--panel); box-shadow: var(--shadow); }
+.preview-head { display: flex; align-items: center; gap: 6px; padding: 6px 8px 6px 12px; border-bottom: 1px solid var(--line); font-size: 0.8rem; }
+.preview-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.preview-head button { border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px; background: var(--bg); color: var(--fg); font: inherit; cursor: pointer; }
+.preview-card iframe { display: block; width: 100%; height: 360px; border: 0; background: #fff; }
+.preview-card.big iframe { height: 75vh; }
 /* Demo mode: a pill in the header to leave, and a card that follows the last message. */
 .demo-pill { flex: none; border: 1px solid var(--accent); border-radius: 999px; padding: 2px 10px; background: transparent; color: var(--accent); font: inherit; font-size: 0.72rem; font-weight: 600; line-height: 1.4; letter-spacing: 0.02em; cursor: pointer; }
 .demo-pill:hover, .demo-pill:focus-visible { background: var(--accent); color: #fff; }

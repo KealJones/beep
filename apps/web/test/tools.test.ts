@@ -348,10 +348,21 @@ test("the demo's site is a local git repo in /repos with one commit, ready to di
   resetShell();
   const { DEMO_FILES, DEMO_REPO } = await import("../src/demo.ts");
   const { disk, run } = ctx();
-  await seedRepo(DEMO_REPO, DEMO_FILES, "Kiln & Co: the Astro site so far", { name: "Kiln & Co", email: "hello@kilnandco.studio" }, disk);
-  assert.match((await run("cd /repos/kiln-and-co && git log --format=%s && git status -s")).output, /^Kiln & Co: the Astro site so far\n$/);
-  const diff = (await run("cd /repos/kiln-and-co && echo '<p>new</p>' >> src/components/Footer.astro && git diff")).output;
+  await seedRepo(DEMO_REPO, DEMO_FILES, "Kiln & Co: the site so far", { name: "Kiln & Co", email: "hello@kilnandco.studio" }, disk);
+  assert.match((await run("cd /repos/kiln-and-co && git log --format=%s && git status -s")).output, /^Kiln & Co: the site so far\n$/);
+  const diff = (await run("cd /repos/kiln-and-co && echo '<p>new</p>' >> cart.html && git diff")).output;
   assert.match(diff, /\+<p>new<\/p>/);
-  assert.match((await run('cd /repos/kiln-and-co && git commit -am "footer line" && git log --format=%s')).output, /\nfooter line\nKiln & Co: the Astro site so far\n$/);
+  assert.match((await run('cd /repos/kiln-and-co && git commit -am "footer line" && git log --format=%s')).output, /\nfooter line\nKiln & Co: the site so far\n$/);
   assert.doesNotMatch((await run("ls /home")).output, /kiln-and-co/);
+});
+
+test("preview names a page under /home or /repos for the app to show, and refuses anything else", async () => {
+  resetShell();
+  const { DEMO_FILES, DEMO_REPO } = await import("../src/demo.ts");
+  const { disk, run } = ctx();
+  await seedRepo(DEMO_REPO, DEMO_FILES, "start", { name: "K", email: "k@k" }, disk);
+  const { previewsIn } = await import("../src/preview.ts");
+  assert.deepEqual(previewsIn((await run("cd /repos/kiln-and-co && preview")).output), ["/repos/kiln-and-co/index.html"]);
+  assert.deepEqual(previewsIn((await run("preview /repos/kiln-and-co/cart.html")).output), ["/repos/kiln-and-co/cart.html"]);
+  for (const bad of ["preview /repos/kiln-and-co/styles.css", "preview /tmp", "preview /repos/nope"]) assert.match((await run(bad)).output, /preview: no page at/, bad);
 });

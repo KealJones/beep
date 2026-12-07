@@ -210,6 +210,10 @@ export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(i
   const hasOlder = recentStart > 0 || history.some((s) => s.id !== current?.id && s.turns.length);
   const head: string[] = [HISTORY_NOTICE(earliestDate(history), canSearch, profile.recallHint)];
   if (away && recentTurns.length) head.push(AFTER_BREAK(away));
+  // The last reply rides along raw without the message it answered: alone, what that message settled ("locked in: $8
+  // flat") reads to the model as something it made up.
+  const asked = recentTurns[0]?.role === "assistant" && recentStart > 0 ? current!.turns[recentStart - 1] : undefined;
+  if (asked?.role === "user") head.push(ANSWERED(passageKey(current!.id, recentStart - 1, asked), asked.content));
   if (profile.trustNote) head.push(TRUST_NOTE(canSearch));
   if (profile.standingRules !== false && registers.rules.length) {
     head.push("", "Standing rules from the user, word for word:");
@@ -856,6 +860,12 @@ export function currentOf(history: Session[], id?: string, now?: Date): Current 
 // shortcut: fixed, not per profile; make it a profile setting if the evals ever get timed chats to sweep it on.
 export const AFTER_BREAK_TURNS = 1;
 /** Said when the turns riding along raw are from before a break, so the model knows they're old. */
+const ANSWERED_WORDS = 80;
+export const ANSWERED = (key: string, text: string) => {
+  const words = text.trim().split(/\s+/);
+  return `Your last reply, after this packet, answered this message from the user [${key}]: "${words.length > ANSWERED_WORDS ? `${words.slice(0, ANSWERED_WORDS).join(" ")}…` : text.trim()}"`;
+};
+
 export const AFTER_BREAK = (ms: number) => {
   const minutes = Math.round(ms / 60_000);
   const hours = Math.round(minutes / 60);

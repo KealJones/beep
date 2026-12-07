@@ -14,6 +14,7 @@ import { drive, WORKER_SRC, type Job, type OnFs } from "./runner.ts";
 import * as T from "./toolchain/commands.ts";
 import * as GH from "./github.ts";
 import { runGit } from "./gitcli.js";
+import { PREVIEW_MARK, previewPage } from "./preview.ts";
 import { runGh } from "./ghcli.js";
 import * as ops from "./gitops.ts";
 import { CONFIG_HELP, runConfig, type ApproveSetting, type Settings } from "./settings.ts";
@@ -62,6 +63,7 @@ export const HELP: Record<string, string> = {
   esbuild  esbuild's own CLI (esbuild-wasm, same version as the lockfile's esbuild)
   npx      npx <pkg> [args]: a package's bin (prettier, eslint, …) at the lockfile's version, else latest
   bc       echo "5*5/129" | bc -l: maths with decimals and %
+  preview  preview [folder or .html file]: shows the user that page, live, under your reply (no build or server)
   beep     beep config ls|get|set|reset|device: this app's settings, when the user asks to change one (man beep-config)
 Everything else is ordinary bash: cat, ls, grep, sed, awk, find, head, tail, wc, sort, jq, pipes, loops.
 For anything these don't cover, push a branch and read CI with gh run list / gh run view
@@ -163,6 +165,9 @@ For a web search use the web_search tool; for a page curl can't reach, the web_f
   Any other bin (prettier, eslint, …) runs in node from the package's own published files on jsDelivr, with its
   dependencies at the lockfile's versions; it reads and writes the shell's files and loads config files.
   It can't run what needs a child process, a native addon, or a server that listens.`,
+  preview: `preview [FOLDER or FILE.html]   (default: the folder you're in): shows the user that page, live, in a card under your reply.
+  Styles, scripts and pictures from the same files are put in for it, and links between its pages work. Nothing to build
+  or serve, and no screenshot needed: it shows the files as they are when the user looks.`,
   bc: `echo "EXPR" | bc -l   (or bc "EXPR"): maths with decimals; also 15% of 240, $1,200 * 3, sqrt(2).
   bash's own $((…)) is whole numbers only.`,
   beep: CONFIG_HELP,
@@ -479,6 +484,19 @@ export async function seedRepo(name: string, files: Record<string, string>, mess
   await disk.git.commit({ fs: disk.fs, dir, message, author });
   await disk.fs.promises.flush?.();
   resetShell();
+}
+
+/** A page from the shell's files as one document for the preview card's frame (preview.ts). */
+export async function previewHtml(file: string, root: string, disk?: Disk): Promise<string> {
+  disk ??= await openDisk();
+  const fsp = disk.fs.promises;
+  const list = async (dir: string): Promise<string[]> =>
+    (
+      await Promise.all(
+        (await fsp.readdir(dir)).filter((n) => n !== ".git" && n !== "node_modules").map(async (n) => ((await fsp.stat(`${dir}/${n}`)).isDirectory() ? list(`${dir}/${n}`) : [`${dir}/${n}`])),
+      )
+    ).flat();
+  return previewPage(file, root, { text: (p) => fsp.readFile(p, "utf8") as Promise<string>, bytes: async (p) => new Uint8Array((await fsp.readFile(p)) as unknown as ArrayBuffer), list });
 }
 
 /** Deletes /home and every clone in /repos (Delete everything). */
@@ -826,6 +844,16 @@ function commands(defineCommand: JustBash["defineCommand"], ctx: ToolContext, di
     return say(out.join("\n"));
   });
 
+  // The web chat shows the page under the reply (main.ts previewCard); in the CLI and the evals it's only this line.
+  const preview = cmd("preview", async (argv, c) => {
+    const target = c.fs.resolvePath(c.cwd, argv.find((a) => !a.startsWith("-")) ?? ".");
+    const isDir = await disk.fs.promises.stat(target).then((s) => s.isDirectory(), () => false);
+    const file = isDir ? `${target.replace(/\/$/, "")}/index.html` : target;
+    if (!/^\/(?:home|repos)\//.test(file) || !/\.html?$/i.test(file) || !(await ops.exists(disk.fs, file)))
+      return fail(`preview: no page at ${file}. Give a folder with an index.html, or an .html file, under /home or /repos.`);
+    return say(`${PREVIEW_MARK} ${file}\nIt shows the files as they are when the user looks: styles, scripts and pictures from the same folder, nothing to build or serve.`);
+  });
+
   const man = defineCommand("man", async (argv: string[]) => {
     const page = argv.filter((a) => !a.startsWith("-"))[0];
     if (page && !HELP[page]) return { stdout: "", stderr: `No manual entry for ${page}. Ordinary commands: try ${page} --help. Custom ones: man (no argument).\n`, exitCode: 16 };
@@ -838,7 +866,7 @@ function commands(defineCommand: JustBash["defineCommand"], ctx: ToolContext, di
     return runConfig(argv.slice(1), ctx.settings, ctx.approveSetting);
   });
 
-  return [git, gh, curl, wiki, history, node, npm, npx, tsc, esbuild, bc, man, beep];
+  return [git, gh, curl, wiki, history, node, npm, npx, tsc, esbuild, bc, preview, man, beep];
 }
 
 /** A page's readable text: no scripts, styles or hidden parts. Browser only (DOMParser). */

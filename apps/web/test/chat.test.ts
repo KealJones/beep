@@ -149,15 +149,15 @@ test("a reply that's only the topics line is retried once like an empty one, and
   assert.deepEqual(kept(history[0]!), { role: "user", content: "write the docs", topics: ["beep / docs"] });
 });
 
-test("with nothing older to find, no packet is sent, only the last reply raw", async () => {
+test("with nothing older to find, the packet only says what the last reply (sent raw) answered", async () => {
   const history: LogTurn[] = [];
   await sendTurn(history, "hi", { apiKey: "k", model: "m", now, fetch: fakeApi("hello").fetch });
   const api = fakeApi("ok");
   const result = await sendTurn(history, "again", { apiKey: "k", model: "m", now, fetch: api.fetch });
   const { messages } = JSON.parse(String(api.calls[0]!.init.body));
-  assert.deepEqual(messages.map((m: { content: string }) => m.content), ["hello", "again"]);
-  assert.equal(result.packet, "");
-  assert.equal(result.packetTokens, 0);
+  assert.deepEqual(messages.slice(1).map((m: { content: string }) => m.content), ["hello", "again"]);
+  assert.match(messages[0].content, /answered this message from the user \[[a-z0-9]{4}\]: "hi"\n<\/packet>$/);
+  assert.match(result.packet, /answered this message from the user/);
   assert.equal(result.rawTurns, 1);
   assert.equal(history.length, 4);
 });

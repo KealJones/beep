@@ -13,7 +13,8 @@ import * as Voice from "./voice.ts";
 import * as GH from "./github.ts";
 import * as Store from "./store.ts";
 import * as R from "./remembered.ts";
-import { clearFiles, FILES_KEY, homeFiles, replaceHome, seedRepo, warmShell } from "./tools.ts";
+import { clearFiles, FILES_KEY, homeFiles, previewHtml, replaceHome, seedRepo, warmShell } from "./tools.ts";
+import { previewsIn, previewTarget } from "./preview.ts";
 import { badge, cleanTopics, dayName, digHits, lastSentAt, markThread, rekeyTopicMarks, rememberWildcard, threadPage, visibleTopics, welcomeFor } from "./topics.ts";
 import { loadEmbedder } from "./embedder.ts";
 import * as Sounds from "./sounds.ts";
@@ -1521,7 +1522,13 @@ function toolCalls(steps: readonly Step[]) {
     list.hidden = !list.hidden;
     chip.setAttribute("aria-expanded", String(!list.hidden));
   });
+  // A page the model ran `preview` on shows under the calls, live.
+  const previews = el("div", "previews");
+  const shownPages = new Set<string>();
   const update = (now: readonly Step[]) => {
+    for (const s of now)
+      for (const file of s.tool === "bash" && s.output ? previewsIn(s.output) : [])
+        if (!shownPages.has(file)) (shownPages.add(file), previews.append(previewCard(file)));
     chip.innerHTML = `<svg viewBox="0 0 24 24">${TOOLS_ICON}</svg>`;
     chip.append(`${now.length} tool ${now.length === 1 ? "call" : "calls"}`);
     chip.hidden = !now.length;
@@ -1542,7 +1549,37 @@ function toolCalls(steps: readonly Step[]) {
     );
   };
   update(steps);
-  return { parts: [chip, list], update };
+  return { parts: [chip, list, previews], update };
+}
+
+/** A live look at a page from the shell's files, in a sandboxed frame: links between its pages open here, others in a tab. */
+function previewCard(file: string) {
+  const root = file.slice(0, file.lastIndexOf("/"));
+  let page = file;
+  const card = el("div", "preview-card");
+  const path = el("span", "preview-path");
+  const reload = btn("", "Reload");
+  const grow = btn("", "Bigger");
+  const head = el("div", "preview-head");
+  head.append(path, reload, grow);
+  const frame = document.createElement("iframe");
+  frame.setAttribute("sandbox", "allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox");
+  frame.title = "Preview of the site";
+  const show = async () => {
+    path.textContent = page.replace(/^\/repos\//, "");
+    frame.srcdoc = await previewHtml(page, root).catch((e) => `<p style="font:14px system-ui;color:#888;padding:12px">Can't show ${page.replace(/[<&]/g, "")}: ${String((e as Error).message ?? e).replace(/[<&]/g, "")}</p>`);
+  };
+  reload.addEventListener("click", () => void show());
+  grow.addEventListener("click", () => (grow.textContent = card.classList.toggle("big") ? "Smaller" : "Bigger"));
+  const onMessage = (e: MessageEvent) => {
+    if (!card.isConnected) return window.removeEventListener("message", onMessage);
+    const to = e.source === frame.contentWindow ? previewTarget(page, (e.data as { beepPreview?: string })?.beepPreview, root) : undefined;
+    if (to) ((page = to), void show());
+  };
+  window.addEventListener("message", onMessage);
+  card.append(head, frame);
+  void show();
+  return card;
 }
 
 /** One thing the model said between tool calls, as its own bubble, with the chip for the calls after it. */
@@ -2603,7 +2640,7 @@ $("rerun-setup").addEventListener("click", () => (settings.close(), openSetup())
 async function startDemo() {
   await logOpened;
   const { log: seeded, lookBack: lb } = Demo.demoChat();
-  await seedRepo(Demo.DEMO_REPO, Demo.DEMO_FILES, "Kiln & Co: the Astro site so far", { name: "Kiln & Co", email: "hello@kilnandco.studio" }).catch((e) => console.warn("demo repo", e));
+  await seedRepo(Demo.DEMO_REPO, Demo.DEMO_FILES, "Kiln & Co: the site so far", { name: "Kiln & Co", email: "hello@kilnandco.studio" }).catch((e) => console.warn("demo repo", e));
   config.set("preset", "auto"); // The files are made up, so the demo doesn't stop to ask before editing them.
   chatLog.push(...seeded);
   R.mergeLookBack(lookBack, lb);

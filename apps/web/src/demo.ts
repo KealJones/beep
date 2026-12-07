@@ -11,7 +11,7 @@ export const DEMO_MODEL = "claude-haiku-5-5";
 export const FEEDBACK_URL = DEMO_URL?.replace(/\/v1\/messages$/, "/feedback");
 /** Framing only: it says this is a demo and keeps replies short. It never tells the model anything the packet should find. */
 export const DEMO_NOTE =
-  "This is Beep's public demo. The person typing is a visitor trying Beep, and the chat before today is a made-up month of chats about their pottery shop, Kiln & Co: answer as if it's theirs. Their shop's site is a local git repo at /repos/kiln-and-co (no remote). Keep replies short. If they ask what this is or how it works, say it in a sentence or two and point them to the packet under their message.";
+  "This is Beep's public demo. The person typing is a visitor trying Beep, and the chat before today is a made-up month of chats about their pottery shop, Kiln & Co: answer as if it's theirs. Their shop's site is a local git repo at /repos/kiln-and-co (no remote); `preview /repos/kiln-and-co` shows it to them. Keep replies short. If they ask what this is or how it works, say it in a sentence or two and point them to the packet under their message.";
 /** Messages a visitor can send before the demo asks for a key. */
 export const DEMO_MESSAGES = 10;
 export const DEMO_KEY = "beep:demo";
@@ -27,21 +27,21 @@ const SCRIPT: [daysAgo: number, time: string, user: string, reply: string][] = [
   [31, "19:40", "ok I'm finally rebuilding the shop site. Kiln & Co, it's just me selling mugs and planters. the current one is a squarespace template I hate",
     "Nice, a small shop site is a good weekend project. What do you want out of the rebuild: something faster, something that looks more like you, or easier to update when you add pieces?"],
   [31, "19:44", "all three honestly. I want to add new pieces from my phone in like 2 minutes",
-    "Then I'd go with a static site plus a simple content folder: each piece is one small file with a photo, name and price. Astro or Eleventy both do that well. Astro is the easier one if you ever want a little interactivity, like a cart drawer."],
-  [31, "19:51", "astro then. and from now on when you change code just show me the diff, not the whole file. I lose track otherwise",
-    "Got it: diffs from here on, not whole files. Astro it is. First step is the content folder: `src/content/pieces/`, one Markdown file per piece with `name`, `price`, `photo` and `sold` at the top. The project lives in `kiln-and-co/`."],
+    "Then I'd keep it plain: one HTML page, a stylesheet, and a small pieces file with each piece's photo, name and price, so adding one is a few lines. No build step, nothing to install, and it runs anywhere."],
+  [31, "19:51", "plain html then. and from now on when you change code just show me the diff, not the whole file. I lose track otherwise",
+    "Got it: diffs from here on, not whole files. Plain HTML it is. The pieces live in `pieces.js`, one entry per piece with `name`, `price`, `photo` and `sold`, and `shop.js` draws the grid from them. The project lives in `kiln-and-co/`."],
   [29, "13:10", "wait should I just use shopify instead of building it",
     "You could. Shopify gets you checkout, inventory and taxes on day one. The tradeoff is the monthly plan plus transaction fees, and less control over how it looks. For a handful of mugs a week, a static site with a Stripe payment link per piece is much cheaper."],
   [29, "13:14", "no shopify, the fees are brutal for how little I sell. stripe links it is. oh and I grabbed kilnandco.studio",
-    "Stripe payment links it is: one link per piece, set in each piece's file. And nice domain. Point it at the site once it's deployed and you're set."],
+    "Stripe payment links it is: one link per piece, set in its entry in `pieces.js`. And nice domain. Point it at the site once it's deployed and you're set."],
   [28, "20:15", "my sister Lena drew the logo!! a little kiln with steam that's actually a heart. she wants terracotta and cream for colors",
     "That's lovely, and the colors fit pottery perfectly. I'd make terracotta the accent (something like #c2562e) and cream the background (#f6efe4), with a warm dark brown for text so it doesn't look harsh. Want the logo in the header at about 40px tall?"],
   [28, "20:19", "yes. also biscuit just knocked a bowl off the table lol. he's a corgi menace",
-    "Classic corgi. Hope it wasn't one of the good ones. Header diff with the logo at 40px:\n\n```diff\n- <a class=\"brand\" href=\"/\">Kiln &amp; Co</a>\n+ <a class=\"brand\" href=\"/\"><img src=\"/logo.svg\" alt=\"Kiln & Co\" height=\"40\"></a>\n```"],
+    "Classic corgi. Hope it wasn't one of the good ones. Header diff with the logo at 40px:\n\n```diff\n- <a class=\"brand\" href=\"index.html\">Kiln &amp; Co</a>\n+ <a class=\"brand\" href=\"index.html\"><img src=\"logo.svg\" alt=\"Kiln & Co\" height=\"40\"></a>\n```"],
   [25, "12:05", "the product page is slow on my phone, the photos are huge",
-    "That's the photos straight off the camera, about 4 MB each. Astro's `<Image>` can make smaller copies and pick the right one for the screen:\n\n```diff\n- <img src={piece.photo} alt={piece.name}>\n+ <Image src={piece.photo} alt={piece.name} widths={[400, 800, 1200]} sizes=\"(max-width: 700px) 100vw, 400px\" />\n```\n\nThat should take a phone from around 30 MB down to about 1 MB for the grid."],
+    "That's the photos straight off the camera, about 4 MB each, all loading at once. Loading each one only as it scrolls into view fixes most of it:\n\n```diff\n   img.alt = piece.name;\n+  img.loading = \"lazy\";\n```\n\nAnd save them about 800px wide before they go in `photos/`: that takes the grid from around 30 MB to about 1 MB."],
   [25, "12:31", "wow ok that's way faster. thank you",
-    "Nice. If you ever add a lot of pieces, lazy-loading the grid is the next easy win, but you don't need it yet."],
+    "Nice. Keep new photos around 800px wide and it'll stay fast."],
   [23, "08:45", "craft fair at the Hollis Street market on {fair}! I'm in booth 14. need a sign with a QR code to the shop",
     "Fun. A QR code to the home page works, but one to a short \"fair\" page is better: today's pieces, prices, and the Stripe links, so people can buy right from the booth. Print it at least 3 inches wide so it scans from a few feet away."],
   [23, "08:52", "love that. also big bertha (my kiln lol) finally hit cone 6 evenly so the speckled oatmeal glaze came out perfect. that one's my bestseller",
@@ -59,8 +59,63 @@ const SCRIPT: [daysAgo: number, time: string, user: string, reply: string][] = [
 /** The shop's site as the made-up chat left it, a git repo at /repos/kiln-and-co (DEMO_REPO), so a reply can read the real files, commit and show a diff. */
 export const DEMO_REPO = "kiln-and-co";
 export const DEMO_FILES: Record<string, string> = {
-  "README.md": "# Kiln & Co\n\nThe shop site: Astro, one Markdown file per piece in src/content/pieces, Stripe payment links for checkout.\n",
-  "src/styles/global.css": `:root {
+  "README.md": "# Kiln & Co\n\nThe shop site: plain HTML and CSS, no build step. Pieces are in `pieces.js` (one entry each) and `shop.js` draws the grid from them. Checkout is a Stripe payment link per piece. `photos/` has stand-in drawings until the real photos are shot.\n",
+  "index.html": `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kiln & Co</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="site-header">
+    <a class="brand" href="index.html"><img src="logo.svg" alt="Kiln & Co" height="40"></a>
+    <nav>
+      <a href="index.html">Shop</a>
+      <a href="cart.html">Cart</a>
+    </nav>
+  </header>
+  <main>
+    <p class="intro">Handmade mugs and planters, fired in small batches.</p>
+    <div id="grid" class="grid"></div>
+  </main>
+  <footer class="site-footer">
+    <p>Handmade in small batches. Questions? hello@kilnandco.studio</p>
+  </footer>
+  <script src="pieces.js"></script>
+  <script src="shop.js"></script>
+</body>
+</html>
+`,
+  "cart.html": `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cart · Kiln & Co</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="site-header">
+    <a class="brand" href="index.html"><img src="logo.svg" alt="Kiln & Co" height="40"></a>
+    <nav>
+      <a href="index.html">Shop</a>
+      <a href="cart.html">Cart</a>
+    </nav>
+  </header>
+  <main class="cart">
+    <h1>Your cart</h1>
+    <p>Each piece checks out on its own Stripe page, so there's nothing to hold here yet.</p>
+    <p><a href="index.html">Back to the shop</a></p>
+  </main>
+  <footer class="site-footer">
+    <p>Handmade in small batches. Questions? hello@kilnandco.studio</p>
+  </footer>
+</body>
+</html>
+`,
+  "styles.css": `:root {
   --cream: #f6efe4;
   --terracotta: #c2562e;
   --ink: #3b2a22;
@@ -84,11 +139,40 @@ a { color: var(--terracotta); }
   border-bottom: 1px solid #e3d6c4;
 }
 
+.site-header nav a {
+  margin-left: 16px;
+  text-decoration: none;
+  font-weight: 600;
+}
+
+main {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 24px;
+}
+
+.intro { font-size: 1.1rem; }
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 20px;
+}
+
 .card {
+  display: block;
+  padding: 12px;
   background: #fffaf3;
   border-radius: 12px;
   box-shadow: 0 1px 3px rgb(59 42 34 / 0.12);
+  color: inherit;
+  text-decoration: none;
 }
+
+.card img { width: 100%; aspect-ratio: 1; border-radius: 8px; background: #efe4d3; }
+.card h2 { margin: 10px 0 2px; font-size: 1rem; }
+.card p { margin: 0; color: var(--terracotta); font-weight: 600; }
+.card.sold { opacity: 0.55; }
 
 .site-footer {
   padding: 32px 24px;
@@ -96,54 +180,39 @@ a { color: var(--terracotta); }
   font-size: 0.9rem;
 }
 `,
-  "src/components/Header.astro": `---
-import "../styles/global.css";
----
-<header class="site-header">
-  <a class="brand" href="/"><img src="/logo.svg" alt="Kiln & Co" height="40"></a>
-  <nav>
-    <a href="/">Shop</a>
-    <a href="/about">About</a>
-    <a href="/cart">Cart</a>
-  </nav>
-</header>
+  "pieces.js": `// One entry per piece. To add one: copy an entry, change it, and put its photo in photos/.
+window.PIECES = [
+  { name: "Speckled oatmeal mug", price: 32, photo: "photos/speckled-oatmeal-mug.svg", sold: false, stripe: "https://buy.stripe.com/test_oatmeal", about: "12 oz, cone 6 stoneware. Dishwasher safe." },
+  { name: "Terracotta planter, small", price: 28, photo: "photos/terracotta-planter.svg", sold: false, stripe: "https://buy.stripe.com/test_planter", about: "4 inch, with a drainage hole and saucer." },
+  { name: "Celadon bud vase", price: 24, photo: "photos/celadon-bud-vase.svg", sold: true, stripe: "https://buy.stripe.com/test_vase", about: "5 inch, celadon glaze." },
+];
 `,
-  "src/components/Footer.astro": `<footer class="site-footer">
-  <p>Handmade in small batches. Questions? hello@kilnandco.studio</p>
-</footer>
+  "shop.js": `// Draws the shop grid from pieces.js. A sold piece stays on the page, greyed out, with no link.
+const grid = document.getElementById("grid");
+for (const piece of window.PIECES) {
+  const card = document.createElement(piece.sold ? "div" : "a");
+  card.className = piece.sold ? "card sold" : "card";
+  if (!piece.sold) card.href = piece.stripe;
+  const img = document.createElement("img");
+  img.src = piece.photo;
+  img.alt = piece.name;
+  img.loading = "lazy";
+  const name = document.createElement("h2");
+  name.textContent = piece.name;
+  const price = document.createElement("p");
+  price.textContent = piece.sold ? "Sold out" : "$" + piece.price;
+  card.append(img, name, price);
+  grid.append(card);
+}
 `,
-  "src/pages/index.astro": `---
-import { Image } from "astro:assets";
-import { getCollection } from "astro:content";
-import Header from "../components/Header.astro";
-import Footer from "../components/Footer.astro";
-const pieces = (await getCollection("pieces")).filter((p) => !p.data.sold);
----
-<Header />
-<main class="grid">
-  {pieces.map((piece) => (
-    <a class="card" href={piece.data.stripe}>
-      <Image src={piece.data.photo} alt={piece.data.name} widths={[400, 800, 1200]} sizes="(max-width: 700px) 100vw, 400px" />
-      <h2>{piece.data.name}</h2>
-      <p>\${piece.data.price}</p>
-    </a>
-  ))}
-</main>
-<Footer />
+  "logo.svg": `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 48"><path d="M24 14c-3-4 1-8 4-5 3-3 7 1 4 5l-4 4z" fill="#c2562e"/><path d="M8 44V30a20 14 0 0 1 40 0v14z" fill="#c2562e"/><rect x="20" y="34" width="16" height="10" rx="3" fill="#f6efe4"/><text x="58" y="34" font-family="Georgia, serif" font-size="22" fill="#3b2a22">Kiln &amp; Co</text></svg>
 `,
-  "src/pages/cart.astro": `---
-import Header from "../components/Header.astro";
-import Footer from "../components/Footer.astro";
----
-<Header />
-<main class="cart">
-  <h1>Your cart</h1>
-  <div id="cart-items"></div>
-</main>
-<Footer />
+  "photos/speckled-oatmeal-mug.svg": `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200"><rect width="200" height="200" fill="#efe4d3"/><path d="M128 82h12a20 20 0 0 1 0 40h-12" fill="none" stroke="#d9c8a9" stroke-width="10"/><rect x="56" y="62" width="76" height="90" rx="10" fill="#e6d7bb"/><g fill="#8a7458"><circle cx="72" cy="84" r="2"/><circle cx="96" cy="76" r="1.6"/><circle cx="114" cy="96" r="2"/><circle cx="84" cy="112" r="1.6"/><circle cx="108" cy="128" r="2"/><circle cx="70" cy="136" r="1.6"/><circle cx="120" cy="140" r="1.6"/></g></svg>
 `,
-  "src/content/pieces/speckled-oatmeal-mug.md": "---\nname: Speckled oatmeal mug\nprice: 32\nphoto: ./speckled-oatmeal-mug.jpg\nsold: false\nstripe: https://buy.stripe.com/test_oatmeal\n---\n\n12 oz, cone 6 stoneware. Dishwasher safe.\n",
-  "src/content/pieces/terracotta-planter.md": "---\nname: Terracotta planter, small\nprice: 28\nphoto: ./terracotta-planter.jpg\nsold: false\nstripe: https://buy.stripe.com/test_planter\n---\n\n4 inch, with a drainage hole and saucer.\n",
+  "photos/terracotta-planter.svg": `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200"><rect width="200" height="200" fill="#efe4d3"/><path d="M100 70c-6-20-28-24-34-14 14 0 24 6 34 14zm0 0c6-22 30-26 36-14-14 0-26 6-36 14z" fill="#6f8f5a"/><path d="M58 78h84l-10 74H68z" fill="#c2562e"/><rect x="52" y="72" width="96" height="14" rx="4" fill="#a94824"/><rect x="60" y="152" width="80" height="8" rx="4" fill="#a94824"/></svg>
+`,
+  "photos/celadon-bud-vase.svg": `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200"><rect width="200" height="200" fill="#efe4d3"/><path d="M92 50h16v18c22 10 30 30 26 52-4 22-16 32-34 32s-30-10-34-32c-4-22 4-42 26-52z" fill="#a9c4b0"/><rect x="88" y="44" width="24" height="8" rx="3" fill="#94b39c"/></svg>
+`,
 };
 
 /** Prompts that each show the packet doing something different. */
@@ -153,6 +222,7 @@ export const SUGGESTIONS: { prompt: string; shows: string }[] = [
   { prompt: "should I just move the shop to Shopify?", shows: "remembers what you turned down" },
   { prompt: "what booth am I at for the fair?", shows: "an old detail, no notes needed" },
   { prompt: "add a free-shipping banner to the header", shows: "your shipping deal and your diff rule" },
+  { prompt: "show me the site", shows: "runs it right here in the chat" },
 ];
 
 /** The fair is always still ahead: 12 days from now, as "the 19th". */
@@ -179,7 +249,7 @@ export function demoChat(now = new Date()): { log: LogTurn[]; lookBack: LookBack
     lookBack: {
       done: sessions.map((s) => s.id),
       notes: [
-        note(0, 4, "shop", "Kiln & Co: sells handmade mugs and planters; rebuilding its site with Astro"),
+        note(0, 4, "shop", "Kiln & Co: sells handmade mugs and planters; rebuilding its site as plain HTML"),
         note(2, 0, "Lena", "the user's sister; drew the Kiln & Co logo (a kiln whose steam is a heart)"),
         note(2, 2, "dog", "Biscuit, a corgi"),
         note(6, 2, "shipping", "flat $8, free over $60"),
