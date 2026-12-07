@@ -2739,11 +2739,11 @@ function demoAbout(p: HTMLElement): HTMLElement {
   return p;
 }
 /** "Leave feedback": a button that opens a rating, a note and an optional contact, sent to the demo worker. */
-function feedbackForm(): HTMLElement {
+function feedbackForm(opened = false): HTMLElement {
   const box = el("div", "feedback");
   const open = btn("feedback-open", "Leave feedback");
   box.append(open);
-  open.addEventListener("click", () => {
+  open.addEventListener("click", (e) => {
     let rating = "";
     const ratings = el("div", "feedback-ratings");
     ratings.setAttribute("role", "group");
@@ -2779,8 +2779,10 @@ function feedbackForm(): HTMLElement {
     const acts = el("div", "acts");
     acts.append(send, cancel, status);
     box.replaceChildren(ratings, text, contact, acts);
-    text.focus();
+    // Opened by a tap, typing starts; opened on its own (the end card), no keyboard pops up.
+    if (e.isTrusted) text.focus();
   });
+  if (opened) open.click();
   return box;
 }
 // Every path that adds to the log appends, so the card just moves back to the end after each change.
@@ -2835,7 +2837,7 @@ function showDemoEnd() {
     el("p", "", "Thanks for trying Beep. Sorry to cut you off, but inference is expensive af. If you liked it, star it on GitHub and give me a job at Anthropic."),
     el("p", "", "To keep going, use your own Claude API key or a free model that runs right on this device. That clears this made-up chat and starts setup."),
     acts,
-    feedbackForm(),
+    feedbackForm(true),
   );
   log.append(card);
   card.scrollIntoView({ behavior: "smooth", block: "end" });
