@@ -1,0 +1,47 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { MAX_OUTPUT, MODEL, costOf, demoRequest } from "../relay/demo-rules.ts";
+
+test("demo requests are always Haiku, capped, and keep only the chat's own tools", () => {
+  const sent = demoRequest({
+    model: "claude-opus-5-5",
+    max_tokens: 32000,
+    system: "s",
+    messages: [{ role: "user", content: "hi" }],
+    tools: [{ name: "search_history", input_schema: {} }, { type: "web_search_20260209", name: "web_search" }],
+    tool_choice: { type: "tool", name: "web_search" },
+    metadata: { user_id: "x" },
+    thinking: { type: "enabled", budget_tokens: 9999 },
+  })!;
+  assert.equal(sent.model, MODEL);
+  assert.equal(sent.max_tokens, MAX_OUTPUT);
+  assert.deepEqual(sent.tools, [{ name: "search_history", input_schema: {} }]);
+  assert.equal(sent.tool_choice, undefined, "a choice naming a dropped tool goes too");
+  assert.deepEqual(Object.keys(sent).sort(), ["max_tokens", "messages", "model", "system", "tools"]);
+  assert.equal(demoRequest({ max_tokens: 10 }), undefined);
+  assert.equal(demoRequest({ messages: [] }), undefined);
+});
+
+test("demo cost is Haiku 5.5's list price", () => {
+  assert.equal(costOf({ input_tokens: 1e6 }).toFixed(2), "0.10");
+  assert.equal(costOf({ output_tokens: 1e6 }).toFixed(2), "0.50");
+  assert.equal(costOf({ cache_read_input_tokens: 1e6, cache_creation_input_tokens: 1e6 }).toFixed(3), "0.135");
+  assert.equal(costOf(undefined), 0);
+});
+
+test("the demo chat has seven sessions, one open offer, and the diff rule in the user's own words", async () => {
+  const { demoChat } = await import("../src/demo.ts");
+  const { extractRules, rebuildLedger, sessionsOf } = await import("@beep/core");
+  const now = new Date("2026-12-08T13:00:00Z");
+  const { log, lookBack } = demoChat(now);
+  const sessions = sessionsOf(log);
+  assert.equal(sessions.length, 7);
+  assert.deepEqual(lookBack.done, sessions.map((s) => s.id));
+  for (const n of lookBack.notes) assert.ok(sessions.some((s) => s.id === n.from.sessionId && s.turns[n.from.turn]?.role === "user"), n.topic);
+  assert.ok(log.some((t) => t.role === "user" && extractRules(t.content).some((r) => /diff/.test(r))));
+  const [offer, ...more] = rebuildLedger(log).offers;
+  assert.equal(more.length, 0);
+  assert.match(offer!.text, /dark-mode fix/);
+  assert.ok(!offer!.events.some((e) => ["taken", "declined", "archived", "dismissed"].includes(e.status)), JSON.stringify(offer!.events));
+  assert.ok(new Date(log.at(-1)!.at) < new Date(now.getTime() - 18 * 86_400_000));
+});

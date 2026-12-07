@@ -30,6 +30,7 @@ jobs:
         env:
           # Where anonymous crash and usage reports go (apps/web/relay/telemetry.ts); unset, the build sends none.
           VITE_TELEMETRY_URL: https://beep-telemetry.kealjones.workers.dev/e
+          VITE_DEMO_URL: https://beep-demo.kealjones.workers.dev/v1/messages
       - name: Publish to gh-pages
         uses: JamesIves/github-pages-deploy-action@v4
         with:

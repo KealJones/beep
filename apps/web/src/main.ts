@@ -3,6 +3,7 @@
 import { byDay, compareCost, dayOf, MINUTE, priceOf, searchResults, loopStates, rebuildLedger, sessionsOf, tapOffer, tapsOf, topicTree, turnKeys, updateLedger, WELCOME, type CostTurn, type Ledger, type LogTurn, type LoopState, type TopicArea, type TopicMark, type TopicThread, type TurnRef } from "@beep/core";
 import { ATTACHED, dayLabel, lookBackSession, MODELS, packetRecord, PROFILE, replyText, rounds, sendTurn, trimSteps, type Ask, type Attachment, type Step } from "./chat.ts";
 import { presetById, PRESETS, profileOf, providerOf } from "./presets.ts";
+import * as Demo from "./demo.ts";
 import { downloadInWorker, hasWebGPU, localFile, localStatus, NO_WEBGPU, sizeOf } from "./local.ts";
 import * as Files from "./files.ts";
 import * as P from "./permissions.ts";
@@ -289,12 +290,18 @@ const setSlot = (what: "key" | "model", v: string) => void (config.defs.has(slot
 const modelValue = () => (preset().models.length ? modelSelect.value : modelName.value.trim());
 const currentProfile = () => profileOf(profileSelect.value, modelValue());
 /** What the model call needs, as sendTurn takes it. */
-const connection = () => ({ apiKey: keyInput.value.trim(), model: modelValue(), provider: providerOf(preset(), keyInput.value.trim(), modelValue(), currentProfile().name), profile: currentProfile() });
+const demoOn = () => !!Demo.DEMO_URL && localStorage.getItem(Demo.DEMO_KEY) === "1";
+const connection = () =>
+  demoOn()
+    ? { apiKey: "demo", model: Demo.DEMO_MODEL, provider: providerOf(presetById("anthropic"), "demo", Demo.DEMO_MODEL, PROFILES.claude.name), profile: profileOf(PROFILES.claude.name, Demo.DEMO_MODEL), fetch: Demo.demoFetch }
+    : { apiKey: keyInput.value.trim(), model: modelValue(), provider: providerOf(preset(), keyInput.value.trim(), modelValue(), currentProfile().name), profile: currentProfile() };
 /** Whether the on-device model's file is all in this browser; undefined until checked (a send then says if it isn't). */
 let localReady: boolean | undefined;
 /** What's still missing before a message can go, or "" when nothing is. */
 const missing = () =>
-  preset().kind === "local"
+  demoOn()
+    ? Demo.demoLeft() > 0 ? "" : `That's the demo's ${Demo.DEMO_MESSAGES} messages. Add your own Claude key, or use the free on-device model, in Settings.`
+    : preset().kind === "local"
     ? !hasWebGPU() ? NO_WEBGPU : localReady === false ? `Download ${localFile(modelValue()).name} in Settings first.` : ""
     : !keyInput.value.trim() ? `Add your ${preset().keyLabel} in Settings first.` : !modelValue() ? "Add a model in Settings first." : "";
 
@@ -766,7 +773,7 @@ async function withFullSteps(list: T.Thread[]): Promise<T.Thread[]> {
 }
 
 function saveToGitHub(loud = false) {
-  if (!GH.signedIn(ghEnv) || !GH.savedRepo(ghEnv)) return;
+  if (demoOn() || !GH.signedIn(ghEnv) || !GH.savedRepo(ghEnv)) return;
   if (loud) renderGitHub("Saving…");
   ghQueue = ghQueue.then(async () => {
     try {
@@ -1369,6 +1376,18 @@ function addTurn(turn: LogTurn, animate: boolean) {
       chip.addEventListener("click", () => (calls.hidden = chip.getAttribute("aria-expanded") !== "true"));
       row.append(chip, ...(packet.text ? [box] : []), calls);
     } else row.append(...parts);
+    // The demo points at the packet until it's been opened once: it's the whole idea.
+    if (demoOn() && !localStorage.getItem(Demo.SEEN_PACKET_KEY)) {
+      const chip = parts[0] as HTMLElement;
+      const tip = el("p", "coach", "↑ That's the packet: everything Beep found in the old chats and handed Claude before it read your message. Tap it to read it.");
+      chip.classList.add("coached");
+      chip.addEventListener("click", () => {
+        localStorage.setItem(Demo.SEEN_PACKET_KEY, "1");
+        log.querySelectorAll(".coach").forEach((c) => c.remove());
+        log.querySelectorAll(".coached").forEach((c) => c.classList.remove("coached"));
+      }, { once: true });
+      chip.after(tip);
+    }
   }
   if (steps?.length && !said) row.append(...toolCalls(steps).parts);
   // Only the note's key matters for its chip, so its place in a session is left out.
@@ -1538,7 +1557,8 @@ function peek(icon: string, label: string, text: string) {
   chip.setAttribute("aria-expanded", "false");
   chip.innerHTML = `<svg viewBox="0 0 24 24">${icon}</svg>`;
   chip.append(label);
-  const box = el("div", "packet", text);
+  const box = el("div", "packet");
+  box.append(...linkTurns(text));
   box.hidden = true;
   chip.addEventListener("click", () => {
     box.hidden = !box.hidden;
@@ -1547,6 +1567,22 @@ function peek(icon: string, label: string, text: string) {
   return [chip, box];
 }
 
+/** A turn ID the packet quotes ("assistant [20261117-040620000-rje3]: …"), made a link to that message. */
+const TURN_REF = /\b\d{8}-\d{9}-[a-z0-9]{4}\b/g;
+function linkTurns(text: string): Node[] {
+  const out: Node[] = [];
+  let at = 0;
+  for (const m of text.matchAll(TURN_REF)) {
+    out.push(document.createTextNode(text.slice(at, m.index)));
+    const link = btn("turn-link", m[0]);
+    link.title = "Show this message";
+    link.addEventListener("click", () => jumpAny(m[0]));
+    out.push(link);
+    at = m.index + m[0].length;
+  }
+  out.push(document.createTextNode(text.slice(at)));
+  return out;
+}
 function renderLog() {
   log.replaceChildren();
   lastDay = "";
@@ -1739,6 +1775,10 @@ async function ask(message: string, voice = false, signal?: AbortSignal): Promis
     setStatus(missing());
     settings.showModal();
     return null;
+  }
+  if (demoOn()) {
+    Demo.useDemoMessage();
+    renderDemo();
   }
   Sounds.beepIfNew(() => JSON.stringify([chatLog, message]));
   const conn = connection();
@@ -2449,6 +2489,7 @@ function setupStep(n: number) {
       choices(
         option("Claude", "The best answers. Each message and its packet go to Anthropic on your API key, paid per message.", !local, () => pick("anthropic")),
         option("On this device (LFM3)", "Free and private: a small model that runs in this browser. A one-time 1 GB download, and slower.", local, () => pick("local")),
+        ...(Demo.DEMO_URL && !chatLog.length ? [option("Just look around first", `A made-up month of chats, answered by Claude Haiku 5.5 on my dime. ${Demo.DEMO_MESSAGES} messages, no key.`, false, () => void startDemo())] : []),
       ),
       more, why, nav,
     );
@@ -2515,16 +2556,59 @@ setup.addEventListener("close", () => {
 });
 $("rerun-setup").addEventListener("click", () => (settings.close(), openSetup()));
 
+/** Demo mode: the made-up chat goes in, the banner shows, and setup closes. */
+async function startDemo() {
+  await logOpened;
+  const { log: seeded, lookBack: lb } = Demo.demoChat();
+  chatLog.push(...seeded);
+  R.mergeLookBack(lookBack, lb);
+  saveLookBack();
+  offers = rebuildLedger(chatLog, []);
+  saveOffers();
+  localStorage.setItem(Demo.DEMO_KEY, "1");
+  saveChat();
+  setup.close();
+  renderLog();
+  renderSidebar();
+  renderDemo();
+  input.value = "ok, go";
+  sync();
+}
+function renderDemo() {
+  const bar = $("demo-bar");
+  bar.hidden = !demoOn();
+  const left = Demo.demoLeft();
+  $("demo-left").textContent = left ? `${left} of ${Demo.DEMO_MESSAGES} messages left.` : "That's all the demo messages.";
+  const tries = $("demo-tries");
+  if (!tries.childElementCount)
+    for (const s of Demo.SUGGESTIONS) {
+      const b = btn("demo-try");
+      b.append(el("b", "", s.prompt), el("span", "", s.shows));
+      b.addEventListener("click", () => ((input.value = s.prompt), sync(), input.focus()));
+      tries.append(b);
+    }
+}
+$("leave-demo").addEventListener("click", async () => {
+  if (!confirm("Leave the demo? This deletes the made-up chat and starts setup.")) return;
+  await logOpened;
+  forget([...chatLog]);
+  // The chat, packets and ledger all live in this one IndexedDB store; awaited, so the reload can't beat it.
+  await Files.clearFiles().catch(() => {});
+  for (const k of Object.keys(localStorage)) if (k.startsWith("beep:") && k !== Telemetry.TELEMETRY_KEY) localStorage.removeItem(k);
+  location.reload();
+});
+
 renderRules();
 renderSpent();
 sync();
 renderLog();
+renderDemo();
 renderGitHub();
 if (GH.signedIn(ghEnv) && !GH.savedRepo(ghEnv)) setUpRepo();
 saveToGitHub(); // Anything a failed save left behind, after pulling what other browsers saved.
 document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && saveToGitHub());
 setSidebar(!narrow.matches && config.get<boolean>("sidebar"));
-// First visit: the setup steps; after that, Settings whenever something is still missing.
+// First visit: the setup steps; after that, Settings whenever something is still missing (a used-up demo only says so).
 if (missing() && !localStorage.getItem(SETUP_KEY)) openSetup();
 else if (missing()) settings.showModal();
 else input.focus();
