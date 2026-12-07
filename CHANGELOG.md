@@ -22,7 +22,7 @@ Web app:
 
 Command line:
 
-- `beep` opens one endless chat in the real Claude Code, with Beep's packet and lookups; `beep chat` runs on a Claude plan through `claude -p` when there's no API key.
+- `beep chat` runs on a Claude plan through `claude -p` when there's no API key.
 
 Data: every BEAM-500K answer and judge verdict is published in [evals/results/beam-500K-raw](evals/results/beam-500K-raw).
 
