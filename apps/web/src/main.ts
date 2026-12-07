@@ -2565,6 +2565,13 @@ function option(title: string, text: string, pressed: boolean, onPick: () => voi
   });
   return b;
 }
+/** The setup's way into the demo: tagged so it reads as one, not as a third way to run Beep. */
+function demoOption() {
+  const b = option("Try the demo first", `No key needed: a made-up month of chats about a pottery shop, answered by Claude Haiku 5.5 on my dime. ${Demo.DEMO_MESSAGES} messages.`, false, () => void startDemo());
+  b.classList.add("demo-choice");
+  b.querySelector("b")!.append(" ", el("span", "demo-tag", "Demo"));
+  return b;
+}
 const choices = (...items: HTMLElement[]) => {
   const d = el("div", "choices");
   d.append(...items);
@@ -2601,7 +2608,7 @@ function setupStep(n: number) {
       choices(
         option("Claude", "The best answers. Each message and its packet go to Anthropic on your API key, paid per message.", !local, () => pick("anthropic")),
         option("On this device (LFM3)", "Free and private: a small model that runs in this browser. A one-time 1 GB download, and slower.", local, () => pick("local")),
-        ...(Demo.DEMO_URL && !chatLog.length ? [option("Just look around first", `A made-up month of chats, answered by Claude Haiku 5.5 on my dime. ${Demo.DEMO_MESSAGES} messages, no key.`, false, () => void startDemo())] : []),
+        ...(Demo.DEMO_URL && !chatLog.length ? [demoOption()] : []),
       ),
       more, why, nav,
     );
