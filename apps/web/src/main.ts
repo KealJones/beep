@@ -1233,8 +1233,13 @@ function jumpTo(key: string) {
 
 // Copy for Claude: the recent chat as text, packets and calls included, to paste into a chat about Beep. Only shows
 // after opening the app once with #debug in the URL (shortcut: a hidden switch for the developer, not a feature yet).
-if (location.hash === "#debug") localStorage.setItem("beep:debug", "1");
-$("copy-chat").hidden = localStorage.getItem("beep:debug") !== "1";
+// Safari adds a typed #debug to an open page without reloading it, so the hash is watched too.
+const debugSwitch = () => {
+  if (location.hash === "#debug") localStorage.setItem("beep:debug", "1");
+  $("copy-chat").hidden = localStorage.getItem("beep:debug") !== "1";
+};
+debugSwitch();
+addEventListener("hashchange", debugSwitch);
 const clip = (s = "", n = 800) => (s.length > n ? `${s.slice(0, n)}… (${s.length - n} more chars)` : s);
 function chatForClaude(turns: readonly LogTurn[]): string {
   const c = connection();
