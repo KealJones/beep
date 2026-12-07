@@ -22,13 +22,15 @@ interface Env {
   DAILY_USD?: string;
   /** Dollars one visitor may spend in a UTC day. */
   VISITOR_USD?: string;
+  /** A tester's pass (sent as x-demo-pass): no per-visitor message or dollar limit; the daily total still holds. */
+  DEMO_PASS?: string;
 }
 
 import { DEMO_TURNS, FEEDBACK_PER_DAY, MAX_BODY, ORIGINS, costOf, demoRequest, feedbackRow, startsTurn } from "./demo-rules.ts";
 
 const json = (status: number, body: unknown, origin: string) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...cors(origin) } });
-const cors = (origin: string) => ({ "access-control-allow-origin": origin, "access-control-allow-methods": "GET, POST, OPTIONS", "access-control-allow-headers": "content-type, anthropic-version", "access-control-max-age": "86400", vary: "origin" });
+const cors = (origin: string) => ({ "access-control-allow-origin": origin, "access-control-allow-methods": "GET, POST, OPTIONS", "access-control-allow-headers": "content-type, anthropic-version, x-demo-pass", "access-control-max-age": "86400", vary: "origin" });
 const limit = (message: string, origin: string) => json(429, { type: "error", error: { type: "demo_limit", message } }, origin);
 
 async function visitorOf(request: Request, day: string): Promise<string> {
@@ -46,7 +48,8 @@ export default {
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors(origin) });
     const day = new Date().toISOString().slice(0, 10);
     const who = await visitorOf(request, day);
-    const turns = async () => (await env.DB.prepare("SELECT n FROM demo_turns WHERE day = ? AND who = ?").bind(day, who).first<{ n: number }>())?.n ?? 0;
+    const pass = !!env.DEMO_PASS && request.headers.get("x-demo-pass") === env.DEMO_PASS;
+    const turns = async () => pass ? 0 : (await env.DB.prepare("SELECT n FROM demo_turns WHERE day = ? AND who = ?").bind(day, who).first<{ n: number }>())?.n ?? 0;
     // What the setup asks before offering the demo: how many of today's messages this visitor has left.
     if (path === "/v1/status") return json(200, { left: Math.max(0, DEMO_TURNS - (await turns())) }, origin);
     if (request.method !== "POST") return new Response("Method not allowed", { status: 405, headers: cors(origin) });
@@ -66,7 +69,7 @@ export default {
     if (turn && (await turns()) >= DEMO_TURNS) return limit(`That's today's ${DEMO_TURNS} demo messages. Add your own Claude key, or use the free on-device model, to keep going.`, origin);
     const spent = async (key: string) => (await env.DB.prepare("SELECT cost FROM spend WHERE day = ? AND who = ?").bind(day, key).first<{ cost: number }>())?.cost ?? 0;
     if ((await spent("*")) >= Number(env.DAILY_USD ?? 30)) return limit("The demo is out of budget for today. It comes back at midnight UTC; or add your own Claude key, or use the free on-device model.", origin);
-    if ((await spent(who)) >= Number(env.VISITOR_USD ?? 0.1)) return limit("You've used today's demo. Add your own Claude key, or use the free on-device model, to keep going.", origin);
+    if (!pass && (await spent(who)) >= Number(env.VISITOR_USD ?? 0.1)) return limit("You've used today's demo. Add your own Claude key, or use the free on-device model, to keep going.", origin);
 
     const res = await fetch("https://api.anthropic.com/v1/messages", {
       method: "POST",

@@ -260,7 +260,8 @@ export function demoChat(now = new Date()): { log: LogTurn[]; lookBack: LookBack
 
 /** Demo messages left on this browser. */
 export const demoLeft = () => Number(localStorage.getItem(LEFT_KEY) ?? DEMO_MESSAGES);
-export const useDemoMessage = () => localStorage.setItem(LEFT_KEY, String(Math.max(0, demoLeft() - 1)));
+// With a tester's pass (below) messages aren't used up.
+export const useDemoMessage = () => pass() || localStorage.setItem(LEFT_KEY, String(Math.max(0, demoLeft() - 1)));
 export const clearDemo = () => (localStorage.removeItem(DEMO_KEY), localStorage.removeItem(LEFT_KEY));
 
 /** fetch with Claude calls sent to the demo worker instead, without a key; anything else goes as it would. */
@@ -270,18 +271,21 @@ export const demoFetch: typeof fetch = async (input, init) => {
   const headers = new Headers(init?.headers);
   headers.delete("x-api-key");
   headers.delete("anthropic-dangerous-direct-browser-access");
+  if (pass()) headers.set("x-demo-pass", pass()!);
   const res = await fetch(DEMO_URL, { ...init, headers });
   // The worker's own count says today's messages are used (a cleared browser forgot them): this one has none left either.
   if (res.status === 429) localStorage.setItem(LEFT_KEY, "0");
   return res;
 };
 
+/** A tester's pass past the per-visitor limits, set by hand: localStorage["demo-pass"] (not a beep: key, so leaving the demo keeps it). */
+const pass = () => globalThis.localStorage?.getItem("demo-pass") ?? undefined;
 const STATUS_URL = DEMO_URL?.replace(/\/v1\/messages$/, "/v1/status");
 /** Today's demo messages this visitor has left by the worker's count, which clearing the browser doesn't reset; undefined when it can't say. */
 export async function demoStatus(): Promise<number | undefined> {
   if (!STATUS_URL) return undefined;
   try {
-    const res = await fetch(STATUS_URL);
+    const res = await fetch(STATUS_URL, pass() ? { headers: { "x-demo-pass": pass()! } } : undefined);
     return res.ok ? Number(((await res.json()) as { left?: number }).left ?? DEMO_MESSAGES) : undefined;
   } catch {
     return undefined;
