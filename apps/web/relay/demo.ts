@@ -24,11 +24,11 @@ interface Env {
   VISITOR_USD?: string;
 }
 
-import { FEEDBACK_PER_DAY, MAX_BODY, ORIGINS, costOf, demoRequest, feedbackRow } from "./demo-rules.ts";
+import { DEMO_TURNS, FEEDBACK_PER_DAY, MAX_BODY, ORIGINS, costOf, demoRequest, feedbackRow, startsTurn } from "./demo-rules.ts";
 
 const json = (status: number, body: unknown, origin: string) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...cors(origin) } });
-const cors = (origin: string) => ({ "access-control-allow-origin": origin, "access-control-allow-methods": "POST, OPTIONS", "access-control-allow-headers": "content-type, anthropic-version", "access-control-max-age": "86400", vary: "origin" });
+const cors = (origin: string) => ({ "access-control-allow-origin": origin, "access-control-allow-methods": "GET, POST, OPTIONS", "access-control-allow-headers": "content-type, anthropic-version", "access-control-max-age": "86400", vary: "origin" });
 const limit = (message: string, origin: string) => json(429, { type: "error", error: { type: "demo_limit", message } }, origin);
 
 async function visitorOf(request: Request, day: string): Promise<string> {
@@ -42,8 +42,13 @@ export default {
     const path = new URL(request.url).pathname;
     const origin = request.headers.get("origin") ?? "";
     if (!ORIGINS.includes(origin)) return new Response("Forbidden", { status: 403 });
-    if (path !== "/v1/messages" && path !== "/feedback") return new Response("Not found", { status: 404, headers: cors(origin) });
+    if (path !== "/v1/messages" && path !== "/feedback" && path !== "/v1/status") return new Response("Not found", { status: 404, headers: cors(origin) });
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors(origin) });
+    const day = new Date().toISOString().slice(0, 10);
+    const who = await visitorOf(request, day);
+    const turns = async () => (await env.DB.prepare("SELECT n FROM demo_turns WHERE day = ? AND who = ?").bind(day, who).first<{ n: number }>())?.n ?? 0;
+    // What the setup asks before offering the demo: how many of today's messages this visitor has left.
+    if (path === "/v1/status") return json(200, { left: Math.max(0, DEMO_TURNS - (await turns())) }, origin);
     if (request.method !== "POST") return new Response("Method not allowed", { status: 405, headers: cors(origin) });
     if (path === "/feedback") return postFeedback(request, env, origin);
 
@@ -57,8 +62,8 @@ export default {
     }
     if (!body) return json(400, { type: "error", error: { type: "invalid_request_error", message: "Not a chat request." } }, origin);
 
-    const day = new Date().toISOString().slice(0, 10);
-    const who = await visitorOf(request, day);
+    const turn = startsTurn(body);
+    if (turn && (await turns()) >= DEMO_TURNS) return limit(`That's today's ${DEMO_TURNS} demo messages. Add your own Claude key, or use the free on-device model, to keep going.`, origin);
     const spent = async (key: string) => (await env.DB.prepare("SELECT cost FROM spend WHERE day = ? AND who = ?").bind(day, key).first<{ cost: number }>())?.cost ?? 0;
     if ((await spent("*")) >= Number(env.DAILY_USD ?? 30)) return limit("The demo is out of budget for today. It comes back at midnight UTC; or add your own Claude key, or use the free on-device model.", origin);
     if ((await spent(who)) >= Number(env.VISITOR_USD ?? 0.1)) return limit("You've used today's demo. Add your own Claude key, or use the free on-device model, to keep going.", origin);
@@ -75,6 +80,7 @@ export default {
     } catch {
       usage = undefined;
     }
+    if (turn && res.ok) await env.DB.prepare("INSERT INTO demo_turns (day, who, n) VALUES (?, ?, 1) ON CONFLICT (day, who) DO UPDATE SET n = n + 1").bind(day, who).run();
     const cost = costOf(usage);
     if (cost > 0)
       for (const key of ["*", who])

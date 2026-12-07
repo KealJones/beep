@@ -2570,6 +2570,12 @@ function demoOption() {
   const b = option("Try the demo first", `No key needed: a made-up month of chats about a pottery shop, answered by Claude Haiku 5.5 on my dime. ${Demo.DEMO_MESSAGES} messages.`, false, () => void startDemo());
   b.classList.add("demo-choice");
   b.querySelector("b")!.append(" ", el("span", "demo-tag", "Demo"));
+  // Today's messages already used (from this network, even in a cleared browser): the option stays, closed.
+  void Demo.demoStatus().then((left) => {
+    if (left !== 0) return;
+    b.disabled = true;
+    b.querySelector("span:not(.demo-tag)")!.textContent = "Sorry, you're out of demo messages for today. Use your own Claude key, or the free on-device model, above.";
+  });
   return b;
 }
 const choices = (...items: HTMLElement[]) => {
@@ -2694,6 +2700,12 @@ async function startDemo() {
   renderDemo();
   input.value = "ok, go";
   sync();
+  void Demo.demoStatus().then((left) => {
+    if (left === undefined) return;
+    Demo.syncDemoLeft(left);
+    renderDemo();
+    if (!Demo.demoLeft()) showDemoEnd();
+  });
 }
 /** The demo's reminder: a card that rides along after the last message, so it scrolls away with the chat. */
 const demoCard = el("section", "demo-card");

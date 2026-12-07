@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { MAX_OUTPUT, MODEL, costOf, demoRequest, feedbackRow } from "../relay/demo-rules.ts";
+import { DEMO_TURNS, MAX_OUTPUT, MODEL, costOf, demoRequest, feedbackRow, startsTurn } from "../relay/demo-rules.ts";
+import { DEMO_MESSAGES } from "../src/demo.ts";
 
 test("demo requests are always Haiku, capped, and keep only the chat's own tools", () => {
   const sent = demoRequest({
@@ -54,4 +55,13 @@ test("feedback keeps a known rating and capped text, and needs one of them", () 
   assert.equal(feedbackRow({ text: "x".repeat(5000) })!.text.length, 2000);
   assert.equal(feedbackRow({ text: "hi", used: -4 })!.used, 0);
   assert.equal(feedbackRow(null), undefined);
+});
+
+test("a visitor's message counts once: not its tool rounds or a background call; and the server's limit is the app's", () => {
+  const tools = [{ name: "bash", input_schema: {} }];
+  assert.equal(startsTurn({ tools, messages: [{ role: "user", content: "<packet>" }, { role: "assistant", content: "hi" }, { role: "user", content: "show me the site" }] }), true);
+  assert.equal(startsTurn({ tools, messages: [{ role: "user", content: [{ type: "text", text: "look" }, { type: "image" }] }] }), true);
+  assert.equal(startsTurn({ tools, messages: [{ role: "user", content: "x" }, { role: "assistant", content: [{ type: "tool_use" }] }, { role: "user", content: [{ type: "tool_result" }] }] }), false);
+  assert.equal(startsTurn({ messages: [{ role: "user", content: "gist this stretch" }] }), false);
+  assert.equal(DEMO_TURNS, DEMO_MESSAGES);
 });

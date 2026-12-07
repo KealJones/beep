@@ -266,6 +266,7 @@ dialog a { color: var(--accent); }
 .choice span { display: block; color: var(--muted); font-size: 0.85rem; margin-top: 2px; }
 .choice[aria-pressed="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--bg)); }
 .demo-choice { border-style: dashed; }
+.demo-choice:disabled { opacity: 0.6; cursor: not-allowed; }
 .choice .demo-tag { display: inline-block; margin: 0 0 0 6px; vertical-align: 2px; color: #fff; font-size: 0.62rem; }
 .setup-more:not(:empty) { margin-top: 6px; }
 .setup-why { color: var(--danger); margin: 16px 0 0; }

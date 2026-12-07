@@ -44,3 +44,17 @@ export function feedbackRow(body: unknown): { rating: string | null; text: strin
   const used = Math.min(Math.max(0, Math.floor(Number(b.used) || 0)), 100);
   return { rating, text, contact: str(b.contact, 200), used, version: str(b.version, 20) };
 }
+
+/** Messages one visitor gets a day: the app's DEMO_MESSAGES, kept here so clearing the browser doesn't reset them. */
+export const DEMO_TURNS = 10;
+
+/**
+ * Whether a request starts one of the visitor's messages, not a tool round of one: the chat's own request (it offers
+ * bash) whose last message is the user's, with no tool results in it. Background calls (a look-back, a review) don't count.
+ */
+export function startsTurn(body: Record<string, unknown>): boolean {
+  const tools = Array.isArray(body.tools) ? (body.tools as { name?: string }[]) : [];
+  const last = Array.isArray(body.messages) ? (body.messages.at(-1) as { role?: string; content?: unknown } | undefined) : undefined;
+  const results = Array.isArray(last?.content) && (last!.content as { type?: string }[]).some((b) => b?.type === "tool_result");
+  return tools.some((t) => t?.name === "bash") && last?.role === "user" && !results;
+}

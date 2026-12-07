@@ -264,11 +264,28 @@ export const useDemoMessage = () => localStorage.setItem(LEFT_KEY, String(Math.m
 export const clearDemo = () => (localStorage.removeItem(DEMO_KEY), localStorage.removeItem(LEFT_KEY));
 
 /** fetch with Claude calls sent to the demo worker instead, without a key; anything else goes as it would. */
-export const demoFetch: typeof fetch = (input, init) => {
+export const demoFetch: typeof fetch = async (input, init) => {
   const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
   if (!DEMO_URL || url !== "https://api.anthropic.com/v1/messages") return fetch(input, init);
   const headers = new Headers(init?.headers);
   headers.delete("x-api-key");
   headers.delete("anthropic-dangerous-direct-browser-access");
-  return fetch(DEMO_URL, { ...init, headers });
+  const res = await fetch(DEMO_URL, { ...init, headers });
+  // The worker's own count says today's messages are used (a cleared browser forgot them): this one has none left either.
+  if (res.status === 429) localStorage.setItem(LEFT_KEY, "0");
+  return res;
 };
+
+const STATUS_URL = DEMO_URL?.replace(/\/v1\/messages$/, "/v1/status");
+/** Today's demo messages this visitor has left by the worker's count, which clearing the browser doesn't reset; undefined when it can't say. */
+export async function demoStatus(): Promise<number | undefined> {
+  if (!STATUS_URL) return undefined;
+  try {
+    const res = await fetch(STATUS_URL);
+    return res.ok ? Number(((await res.json()) as { left?: number }).left ?? DEMO_MESSAGES) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+/** Takes the worker's count when it's lower than this browser's. */
+export const syncDemoLeft = (left: number) => localStorage.setItem(LEFT_KEY, String(Math.min(demoLeft(), left)));
