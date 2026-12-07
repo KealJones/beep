@@ -211,8 +211,11 @@ export class ClaudeCliModel implements ModelClient {
     return ["-p", "--output-format", "json", "--model", req.model, "--system-prompt-file", systemFile, "--tools", "", "--strict-mcp-config", "--no-session-persistence", ...(req.effort ? ["--effort", req.effort] : [])];
   }
 
-  /** Full-arm transcripts sent as a session turn, by model, system prompt and transcript: made once, forked per question. */
-  private sessions = new Map<string, Promise<ClaudeResult>>();
+  /**
+   * Full-arm transcripts sent as session turns, by model, system prompt and transcript: made once, forked per question.
+   * `total` is Claude Code's running total at the end (a fork starts from it); `own` is what the turns themselves sent.
+   */
+  private sessions = new Map<string, Promise<{ sessionId: string; total: ClaudeResult; own: Spent }>>();
 
   async complete(req: ModelRequest): Promise<ModelResponse> {
     if (this.fatal) throw this.fatal;
@@ -223,7 +226,8 @@ export class ClaudeCliModel implements ModelClient {
     try {
       let args = this.args(req, systemFile);
       let input = renderMessages(req);
-      let ingest: ClaudeResult | undefined;
+      let ingest: Spent | undefined;
+      let forkedFrom: ClaudeResult | undefined;
       const head = req.messages[0];
       const prefix = req.cachePrefix;
       // The full arm: its transcript goes in once, in chat-sized turns of a saved session, and each question resumes it on
@@ -238,29 +242,33 @@ export class ClaudeCliModel implements ModelClient {
           const saved = args.filter((a) => a !== "--no-session-persistence");
           made = (async () => {
             const turns = transcriptTurns(prefix);
-            let sum: ClaudeResult | undefined;
+            let total: ClaudeResult | undefined;
+            let own: Spent = NOTHING;
             for (const [i, piece] of turns.entries()) {
               const turnArgs = [...saved, ...(i ? ["--resume", id] : ["--session-id", id]), ...NO_COMPACT];
               const content = piece + (i === turns.length - 1 ? TRANSCRIPT_ASK : MORE_ASK);
               const r = await claudeOnce(turnArgs, { input: renderMessages({ ...req, messages: [{ role: "user", content }] }), cwd: this.cwd, bin: this.bin, env: { ...env, CLAUDE_CODE_MAX_OUTPUT_TOKENS: "1000" } });
-              sum = sum ? { ...r, usage: addUsage(sum.usage, r.usage), cost: sum.cost + r.cost, reportedCost: sum.reportedCost + r.reportedCost } : r;
+              own = plus(own, since(r, total));
+              total = r;
             }
-            return { ...sum!, sessionId: id };
+            return { sessionId: id, total: total!, own };
           })();
           this.sessions.set(key, made);
           made.catch(() => this.sessions.delete(key));
           // Its cost goes with the question that made it, so a run counts it once.
-          ingest = await made;
+          ingest = (await made).own;
         }
         const session = await made;
+        forkedFrom = session.total;
         args = [...args, "--resume", session.sessionId, "--fork-session", ...NO_COMPACT];
         input = renderMessages({ ...req, messages: [{ role: "user", content: head.content.slice(prefix.length).trim() }, ...req.messages.slice(1)] });
       }
       const r = await claudeOnce(args, { input, cwd: this.cwd, bin: this.bin, env });
       // BEEP_CLI_RAW=<file>: every raw reply, for checking what the model actually wrote.
       if (process.env.BEEP_CLI_RAW) appendFileSync(process.env.BEEP_CLI_RAW, `=== ${req.purpose ?? ""}\n${r.text}\n\n`);
-      const usage = ingest ? addUsage(r.usage, ingest.usage) : r.usage;
-      return { ...replyFrom(req, r.text, `toolu_${r.sessionId.slice(-12) || "cli"}`, usage, r.durationMs || Date.now() - started), cost: r.cost + (ingest?.cost ?? 0), reportedCost: r.reportedCost + (ingest?.reportedCost ?? 0) };
+      // A fork reports the session's running total; this call is what it added (plus the turns, on the question that sent them).
+      const spent = plus(since(r, forkedFrom), ingest ?? NOTHING);
+      return { ...replyFrom(req, r.text, `toolu_${r.sessionId.slice(-12) || "cli"}`, spent.usage, r.durationMs || Date.now() - started), cost: spent.cost, reportedCost: spent.reportedCost };
     } catch (e) {
       if (e instanceof ClaudeCliFatal) this.fatal = e;
       throw e;
@@ -277,22 +285,52 @@ export const MORE_ASK = "\n\n(More of our past chats come in my next message. Re
 /** About a BEAM chat per turn (~75–100K tokens), the size Claude Code's own arms ingest without trouble. */
 export const TURN_CHARS = 350_000;
 
-/** The full arm's transcript in turns of at most TURN_CHARS, cut between paragraphs (a longer paragraph stays whole). */
+/**
+ * The full arm's transcript in turns of at most `max` characters, cut only where a chat starts ("### Chat on …") and,
+ * inside a chat too big for one turn, where a message starts ("user: " or "assistant: " at a line's start), so no reply
+ * is split across turns. The turns concatenated are the transcript, byte for byte. A single message over `max` stays whole.
+ */
 export function transcriptTurns(text: string, max = TURN_CHARS): string[] {
-  const turns: string[] = [];
-  let cur = "";
-  for (const para of text.split("\n\n")) {
-    if (cur && cur.length + 2 + para.length > max) {
-      turns.push(cur);
-      cur = para;
-    } else cur = cur ? `${cur}\n\n${para}` : para;
-  }
-  return [...turns, cur];
+  const at = (re: RegExp, from: number, to: number) => [...text.slice(from, to).matchAll(re)].map((m) => from + m.index!);
+  // A chat's header stays with its first message.
+  const afterHeader = (c: number) => text.startsWith("### Chat on ", text.lastIndexOf("\n", c - 2) + 1);
+  const pack = (from: number, to: number, cuts: number[]): [number, number][] => {
+    const out: [number, number][] = [];
+    let start = from;
+    let last = from;
+    for (const c of [...cuts.filter((c) => c > from && c < to), to]) {
+      if (c - start > max && last > start) {
+        out.push([start, last]);
+        start = last;
+      }
+      last = c;
+    }
+    out.push([start, to]);
+    return out;
+  };
+  return pack(0, text.length, at(/(?<=\n)### Chat on /g, 0, text.length))
+    .flatMap(([a, b]) => (b - a > max ? pack(a, b, at(/(?<=\n)(?:user|assistant): /g, a, b).filter((c) => !afterHeader(c))) : [[a, b] as [number, number]]))
+    .map(([a, b]) => text.slice(a, b));
 }
 
 /** Compaction's window past any transcript the full arm sends (fullTokensFor caps Opus at 800K), so it's never summarized. */
 const NO_COMPACT = ["--autocompact", "1000k"];
-const addUsage = (a: ClaudeResult["usage"], b: ClaudeResult["usage"]): ClaudeResult["usage"] => ({ input: a.input + b.input, output: a.output + b.output, cacheRead: a.cacheRead + b.cacheRead, cacheWrite: a.cacheWrite + b.cacheWrite, cacheWrite1h: a.cacheWrite1h + b.cacheWrite1h });
+/** Tokens and their list price, Claude Code's own estimate beside it. */
+export type Spent = Pick<ClaudeResult, "usage" | "cost" | "reportedCost">;
+const NOTHING: Spent = { usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0 }, cost: 0, reportedCost: 0 };
+const KEYS = ["input", "output", "cacheRead", "cacheWrite", "cacheWrite1h"] as const;
+const plus = (a: Spent, b: Spent): Spent => ({ usage: Object.fromEntries(KEYS.map((k) => [k, a.usage[k] + b.usage[k]])) as Spent["usage"], cost: a.cost + b.cost, reportedCost: a.reportedCost + b.reportedCost });
+
+/**
+ * What a resumed call added: Claude Code reports a resumed or forked session's running total (100K check: turns of
+ * 113K, 340K, 634K and a 928K fork, each really sending 113K, 227K, 294K and 294K). A negative difference means this
+ * Claude Code reported the call alone, so it's kept as is.
+ */
+export function since(r: Spent, before?: Spent): Spent {
+  if (!before) return r;
+  const d: Spent = { usage: Object.fromEntries(KEYS.map((k) => [k, r.usage[k] - before.usage[k]])) as Spent["usage"], cost: r.cost - before.cost, reportedCost: r.reportedCost - before.reportedCost };
+  return KEYS.some((k) => d.usage[k] < 0) || d.cost < -1e-9 ? r : d;
+}
 
 /** `claude --version`, for the run's header and the preregistration; undefined when there's no claude. */
 export function claudeVersion(bin = "claude"): string | undefined {
