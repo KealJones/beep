@@ -24,7 +24,7 @@ const SCRIPT: [daysAgo: number, time: string, user: string, reply: string][] = [
   [31, "19:44", "all three honestly. I want to add new pieces from my phone in like 2 minutes",
     "Then I'd go with a static site plus a simple content folder: each piece is one small file with a photo, name and price. Astro or Eleventy both do that well. Astro is the easier one if you ever want a little interactivity, like a cart drawer."],
   [31, "19:51", "astro then. and from now on when you change code just show me the diff, not the whole file. I lose track otherwise",
-    "Got it: diffs from here on, not whole files. Astro it is. First step is the content folder: `src/content/pieces/`, one Markdown file per piece with `name`, `price`, `photo` and `sold` at the top."],
+    "Got it: diffs from here on, not whole files. Astro it is. First step is the content folder: `src/content/pieces/`, one Markdown file per piece with `name`, `price`, `photo` and `sold` at the top. The project lives in `kiln-and-co/`."],
   [29, "13:10", "wait should I just use shopify instead of building it",
     "You could. Shopify gets you checkout, inventory and taxes on day one. The tradeoff is the monthly plan plus transaction fees, and less control over how it looks. For a handful of mugs a week, a static site with a Stripe payment link per piece is much cheaper."],
   [29, "13:14", "no shopify, the fees are brutal for how little I sell. stripe links it is. oh and I grabbed kilnandco.studio",
@@ -48,8 +48,97 @@ const SCRIPT: [daysAgo: number, time: string, user: string, reply: string][] = [
   [19, "10:20", "what should I charge for shipping? mugs are like 1 lb packed",
     "A flat rate is easiest for a small shop. For a packed mug around 1 lb, ground shipping in the US is usually $6 to $10, so a flat $8 covers most orders. Plenty of small shops add free shipping over a set amount to nudge people to buy two."],
   [19, "10:26", "flat $8, free over $60. done",
-    "Done: $8 flat, free over $60. I'll show it on the cart page and in the footer so nobody's surprised at checkout. And the dark-mode fix is still waiting whenever you want it, starting with the header."],
+    "Locked in: $8 flat, free over $60. Worth putting on the cart page and in the footer so nobody's surprised at checkout. And the dark-mode fix is still waiting whenever you want it, starting with the header."],
 ];
+
+/** The shop's site as the made-up chat left it, in the shell's /home, so a reply can read the real files and show a diff. */
+export const DEMO_FILES: Record<string, string> = {
+  "/home/kiln-and-co/README.md": "# Kiln & Co\n\nThe shop site: Astro, one Markdown file per piece in src/content/pieces, Stripe payment links for checkout.\n",
+  "/home/kiln-and-co/src/styles/global.css": `:root {
+  --cream: #f6efe4;
+  --terracotta: #c2562e;
+  --ink: #3b2a22;
+}
+
+body {
+  margin: 0;
+  background: var(--cream);
+  color: var(--ink);
+  font-family: "Jost", system-ui, sans-serif;
+}
+
+a { color: var(--terracotta); }
+
+.site-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 24px;
+  background: var(--cream);
+  border-bottom: 1px solid #e3d6c4;
+}
+
+.card {
+  background: #fffaf3;
+  border-radius: 12px;
+  box-shadow: 0 1px 3px rgb(59 42 34 / 0.12);
+}
+
+.site-footer {
+  padding: 32px 24px;
+  background: #efe4d3;
+  font-size: 0.9rem;
+}
+`,
+  "/home/kiln-and-co/src/components/Header.astro": `---
+import "../styles/global.css";
+---
+<header class="site-header">
+  <a class="brand" href="/"><img src="/logo.svg" alt="Kiln & Co" height="40"></a>
+  <nav>
+    <a href="/">Shop</a>
+    <a href="/about">About</a>
+    <a href="/cart">Cart</a>
+  </nav>
+</header>
+`,
+  "/home/kiln-and-co/src/components/Footer.astro": `<footer class="site-footer">
+  <p>Handmade in small batches. Questions? hello@kilnandco.studio</p>
+</footer>
+`,
+  "/home/kiln-and-co/src/pages/index.astro": `---
+import { Image } from "astro:assets";
+import { getCollection } from "astro:content";
+import Header from "../components/Header.astro";
+import Footer from "../components/Footer.astro";
+const pieces = (await getCollection("pieces")).filter((p) => !p.data.sold);
+---
+<Header />
+<main class="grid">
+  {pieces.map((piece) => (
+    <a class="card" href={piece.data.stripe}>
+      <Image src={piece.data.photo} alt={piece.data.name} widths={[400, 800, 1200]} sizes="(max-width: 700px) 100vw, 400px" />
+      <h2>{piece.data.name}</h2>
+      <p>\${piece.data.price}</p>
+    </a>
+  ))}
+</main>
+<Footer />
+`,
+  "/home/kiln-and-co/src/pages/cart.astro": `---
+import Header from "../components/Header.astro";
+import Footer from "../components/Footer.astro";
+---
+<Header />
+<main class="cart">
+  <h1>Your cart</h1>
+  <div id="cart-items"></div>
+</main>
+<Footer />
+`,
+  "/home/kiln-and-co/src/content/pieces/speckled-oatmeal-mug.md": "---\nname: Speckled oatmeal mug\nprice: 32\nphoto: ./speckled-oatmeal-mug.jpg\nsold: false\nstripe: https://buy.stripe.com/test_oatmeal\n---\n\n12 oz, cone 6 stoneware. Dishwasher safe.\n",
+  "/home/kiln-and-co/src/content/pieces/terracotta-planter.md": "---\nname: Terracotta planter, small\nprice: 28\nphoto: ./terracotta-planter.jpg\nsold: false\nstripe: https://buy.stripe.com/test_planter\n---\n\n4 inch, with a drainage hole and saucer.\n",
+};
 
 /** Prompts that each show the packet doing something different. */
 export const SUGGESTIONS: { prompt: string; shows: string }[] = [

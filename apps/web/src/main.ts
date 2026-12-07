@@ -2560,6 +2560,7 @@ $("rerun-setup").addEventListener("click", () => (settings.close(), openSetup())
 async function startDemo() {
   await logOpened;
   const { log: seeded, lookBack: lb } = Demo.demoChat();
+  await replaceHome(Demo.DEMO_FILES).catch(() => {});
   chatLog.push(...seeded);
   R.mergeLookBack(lookBack, lb);
   saveLookBack();
@@ -2594,6 +2595,7 @@ $("leave-demo").addEventListener("click", async () => {
   forget([...chatLog]);
   // The chat, packets and ledger all live in this one IndexedDB store; awaited, so the reload can't beat it.
   await Files.clearFiles().catch(() => {});
+  await clearFiles().catch(() => {});
   for (const k of Object.keys(localStorage)) if (k.startsWith("beep:") && k !== Telemetry.TELEMETRY_KEY) localStorage.removeItem(k);
   location.reload();
 });
