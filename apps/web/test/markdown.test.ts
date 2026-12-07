@@ -32,3 +32,13 @@ test("dangerous links and images don't come through", () => {
   assert.doesNotMatch(html, /href="javascript:/);
   assert.doesNotMatch(html, /<img/);
 });
+
+test("an image shows only from a data: URI, and never fetches a URL", () => {
+  const svg = "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciLz4=";
+  assert.match(renderMarkdown(`![logo](${svg})`), new RegExp(`<img src="${svg.replace(/[+/]/g, "\\$&")}" alt="logo">`));
+  for (const src of ["https://evil.example/x.png?leak=1", "data:text/html;base64,PHNjcmlwdD4=", "javascript:alert(1)"]) {
+    const html = renderMarkdown(`![alt text](${src})`);
+    assert.doesNotMatch(html, /<img/, src);
+    assert.match(html, /alt text/);
+  }
+});
