@@ -1231,6 +1231,36 @@ function jumpTo(key: string) {
   setTimeout(() => row.classList.remove("flash"), 1600);
 }
 
+// Copy for Claude: the recent chat as text, packets and calls included, to paste into a chat about Beep. Only shows
+// after opening the app once with #debug in the URL (shortcut: a hidden switch for the developer, not a feature yet).
+if (location.hash === "#debug") localStorage.setItem("beep:debug", "1");
+$("copy-chat").hidden = localStorage.getItem("beep:debug") !== "1";
+const clip = (s = "", n = 800) => (s.length > n ? `${s.slice(0, n)}… (${s.length - n} more chars)` : s);
+function chatForClaude(turns: readonly LogTurn[]): string {
+  const c = connection();
+  const out = [`# Beep chat, ${turns.length} messages, copied ${new Date().toISOString()}`, `provider ${preset().id} · model ${c.model} · profile ${c.profile.name} · ${location.href.split("#")[0]}`];
+  const calls = (steps?: readonly Step[]) => (steps ?? []).filter((s) => s.tool).map((s) => `- ${s.label}${s.isError ? " (error)" : ""}\n  ${clip(s.output).replace(/\n/g, "\n  ")}`);
+  for (const t of turns) {
+    out.push("", `## ${t.role} · ${t.at} · ${t.id}`, t.content);
+    const p = packets[t.role === "user" ? t.id : ""];
+    if (p) {
+      out.push("", `### packet (${p.tokens} tokens, ${p.raw} raw turns, ${p.model})`, p.text || "(empty)");
+      if (p.prefetch?.length) out.push("", "### prefetched", ...calls(p.prefetch));
+    }
+    const steps = t.role === "assistant" ? packets[t.re ?? ""]?.steps : undefined;
+    if (steps?.some((s) => s.tool)) out.push("", "### calls", ...calls(steps));
+  }
+  return out.join("\n");
+}
+$("copy-chat").addEventListener("click", () => {
+  // No prompt first: Safari only lets a tap write the clipboard straight away.
+  const turns = chatLog.slice(-40);
+  void navigator.clipboard.writeText(chatForClaude(turns)).then(
+    () => setStatus(`Copied the last ${turns.length} messages. Paste them to Claude.`),
+    () => setStatus("Couldn't copy: this browser blocked the clipboard."),
+  );
+});
+
 $("export").addEventListener("click", async () => {
   const files = await homeFiles().catch(() => ({}));
   const blob = new Blob([JSON.stringify({ log: chatLog, packets, files, noteMarks, hooks }, null, 2)], { type: "application/json" });
