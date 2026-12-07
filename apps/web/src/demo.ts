@@ -37,7 +37,7 @@ const SCRIPT: [daysAgo: number, time: string, user: string, reply: string][] = [
     "That's the photos straight off the camera, about 4 MB each. Astro's `<Image>` can make smaller copies and pick the right one for the screen:\n\n```diff\n- <img src={piece.photo} alt={piece.name}>\n+ <Image src={piece.photo} alt={piece.name} widths={[400, 800, 1200]} sizes=\"(max-width: 700px) 100vw, 400px\" />\n```\n\nThat should take a phone from around 30 MB down to about 1 MB for the grid."],
   [25, "12:31", "wow ok that's way faster. thank you",
     "Nice. If you ever add a lot of pieces, lazy-loading the grid is the next easy win, but you don't need it yet."],
-  [23, "08:45", "craft fair at the Hollis Street market on the 20th! I'm in booth 14. need a sign with a QR code to the shop",
+  [23, "08:45", "craft fair at the Hollis Street market on {fair}! I'm in booth 14. need a sign with a QR code to the shop",
     "Fun. A QR code to the home page works, but one to a short \"fair\" page is better: today's pieces, prices, and the Stripe links, so people can buy right from the booth. Print it at least 3 inches wide so it scans from a few feet away."],
   [23, "08:52", "love that. also big bertha (my kiln lol) finally hit cone 6 evenly so the speckled oatmeal glaze came out perfect. that one's my bestseller",
     "Congrats to Big Bertha. Even heat at cone 6 is a big deal for a speckled glaze. Since the speckled oatmeal sells best, put it first on the fair page and on the home page grid."],
@@ -149,13 +149,20 @@ export const SUGGESTIONS: { prompt: string; shows: string }[] = [
   { prompt: "add a free-shipping banner to the header", shows: "your shipping deal and your diff rule" },
 ];
 
+/** The fair is always still ahead: 12 days from now, as "the 19th". */
+function fairDay(now: Date): string {
+  const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 12).getDate();
+  const suffix = d % 10 === 1 && d !== 11 ? "st" : d % 10 === 2 && d !== 12 ? "nd" : d % 10 === 3 && d !== 13 ? "rd" : "th";
+  return `the ${d}${suffix}`;
+}
+
 /** The demo chat as log turns dated back from `now`, and what the look-back would have saved from it. */
 export function demoChat(now = new Date()): { log: LogTurn[]; lookBack: LookBack } {
   const log: LogTurn[] = [];
   for (const [daysAgo, time, user, reply] of SCRIPT) {
     const [h = 0, m = 0] = time.split(":").map(Number);
     const at = new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysAgo, h, m);
-    const q = newTurn("user", user, at);
+    const q = newTurn("user", user.replace("{fair}", fairDay(now)), at);
     log.push(q, newTurn("assistant", reply, new Date(at.getTime() + 20_000), q.id));
   }
   const sessions = sessionsOf(log);

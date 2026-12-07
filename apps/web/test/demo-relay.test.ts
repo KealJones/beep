@@ -44,4 +44,5 @@ test("the demo chat has seven sessions, one open offer, and the diff rule in the
   assert.match(offer!.text, /dark-mode fix/);
   assert.ok(!offer!.events.some((e) => ["taken", "declined", "archived", "dismissed"].includes(e.status)), JSON.stringify(offer!.events));
   assert.ok(new Date(log.at(-1)!.at) < new Date(now.getTime() - 18 * 86_400_000));
+  assert.ok(log.some((t) => t.content.includes("market on the 20th")), "the fair is 12 days after Dec 8");
 });
