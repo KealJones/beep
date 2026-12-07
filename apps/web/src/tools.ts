@@ -463,6 +463,24 @@ export async function replaceHome(files: Record<string, string>, disk?: Disk) {
   resetShell();
 }
 
+/** Puts these files (paths relative to the repo) in /repos/<name> as a new local git repo with one commit, in place of what's there. */
+export async function seedRepo(name: string, files: Record<string, string>, message: string, author: ops.Author, disk?: Disk) {
+  disk ??= await openDisk();
+  const dir = `${ops.REPOS}/${name}`;
+  await ops.rmrf(disk.fs, dir);
+  for (const [rel, text] of Object.entries(files)) {
+    const path = normalize(`${dir}/${rel}`);
+    if (!path.startsWith(`${dir}/`) || path.split("/").includes(".git")) continue;
+    await ops.mkdirp(disk.fs, path.slice(0, path.lastIndexOf("/")));
+    await disk.fs.promises.writeFile(path, text, "utf8");
+  }
+  await disk.git.init({ fs: disk.fs, dir, defaultBranch: "main" });
+  await disk.git.add({ fs: disk.fs, dir, filepath: "." });
+  await disk.git.commit({ fs: disk.fs, dir, message, author });
+  await disk.fs.promises.flush?.();
+  resetShell();
+}
+
 /** Deletes /home and every clone in /repos (Delete everything). */
 export async function clearFiles(disk?: Disk) {
   disk ??= await openDisk();

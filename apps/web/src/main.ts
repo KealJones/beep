@@ -13,7 +13,7 @@ import * as Voice from "./voice.ts";
 import * as GH from "./github.ts";
 import * as Store from "./store.ts";
 import * as R from "./remembered.ts";
-import { clearFiles, FILES_KEY, homeFiles, replaceHome, warmShell } from "./tools.ts";
+import { clearFiles, FILES_KEY, homeFiles, replaceHome, seedRepo, warmShell } from "./tools.ts";
 import { badge, cleanTopics, dayName, digHits, lastSentAt, markThread, rekeyTopicMarks, rememberWildcard, threadPage, visibleTopics, welcomeFor } from "./topics.ts";
 import { loadEmbedder } from "./embedder.ts";
 import * as Sounds from "./sounds.ts";
@@ -2603,7 +2603,7 @@ $("rerun-setup").addEventListener("click", () => (settings.close(), openSetup())
 async function startDemo() {
   await logOpened;
   const { log: seeded, lookBack: lb } = Demo.demoChat();
-  await replaceHome(Demo.DEMO_FILES).catch(() => {});
+  await seedRepo(Demo.DEMO_REPO, Demo.DEMO_FILES, "Kiln & Co: the Astro site so far", { name: "Kiln & Co", email: "hello@kilnandco.studio" }).catch((e) => console.warn("demo repo", e));
   config.set("preset", "auto"); // The files are made up, so the demo doesn't stop to ask before editing them.
   chatLog.push(...seeded);
   R.mergeLookBack(lookBack, lb);

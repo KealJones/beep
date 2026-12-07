@@ -11,7 +11,7 @@ export const DEMO_MODEL = "claude-haiku-5-5";
 export const FEEDBACK_URL = DEMO_URL?.replace(/\/v1\/messages$/, "/feedback");
 /** Framing only: it says this is a demo and keeps replies short. It never tells the model anything the packet should find. */
 export const DEMO_NOTE =
-  "This is Beep's public demo. The person typing is a visitor trying Beep, and the chat before today is a made-up month of chats about their pottery shop, Kiln & Co: answer as if it's theirs. Keep replies short. If they ask what this is or how it works, say it in a sentence or two and point them to the packet under their message.";
+  "This is Beep's public demo. The person typing is a visitor trying Beep, and the chat before today is a made-up month of chats about their pottery shop, Kiln & Co: answer as if it's theirs. Their shop's site is a local git repo at /repos/kiln-and-co (no remote). Keep replies short. If they ask what this is or how it works, say it in a sentence or two and point them to the packet under their message.";
 /** Messages a visitor can send before the demo asks for a key. */
 export const DEMO_MESSAGES = 10;
 export const DEMO_KEY = "beep:demo";
@@ -56,10 +56,11 @@ const SCRIPT: [daysAgo: number, time: string, user: string, reply: string][] = [
     "Locked in: $8 flat, free over $60. Worth putting on the cart page and in the footer so nobody's surprised at checkout. And the dark-mode fix is still waiting whenever you want it, starting with the header."],
 ];
 
-/** The shop's site as the made-up chat left it, in the shell's /home, so a reply can read the real files and show a diff. */
+/** The shop's site as the made-up chat left it, a git repo at /repos/kiln-and-co (DEMO_REPO), so a reply can read the real files, commit and show a diff. */
+export const DEMO_REPO = "kiln-and-co";
 export const DEMO_FILES: Record<string, string> = {
-  "/home/kiln-and-co/README.md": "# Kiln & Co\n\nThe shop site: Astro, one Markdown file per piece in src/content/pieces, Stripe payment links for checkout.\n",
-  "/home/kiln-and-co/src/styles/global.css": `:root {
+  "README.md": "# Kiln & Co\n\nThe shop site: Astro, one Markdown file per piece in src/content/pieces, Stripe payment links for checkout.\n",
+  "src/styles/global.css": `:root {
   --cream: #f6efe4;
   --terracotta: #c2562e;
   --ink: #3b2a22;
@@ -95,7 +96,7 @@ a { color: var(--terracotta); }
   font-size: 0.9rem;
 }
 `,
-  "/home/kiln-and-co/src/components/Header.astro": `---
+  "src/components/Header.astro": `---
 import "../styles/global.css";
 ---
 <header class="site-header">
@@ -107,11 +108,11 @@ import "../styles/global.css";
   </nav>
 </header>
 `,
-  "/home/kiln-and-co/src/components/Footer.astro": `<footer class="site-footer">
+  "src/components/Footer.astro": `<footer class="site-footer">
   <p>Handmade in small batches. Questions? hello@kilnandco.studio</p>
 </footer>
 `,
-  "/home/kiln-and-co/src/pages/index.astro": `---
+  "src/pages/index.astro": `---
 import { Image } from "astro:assets";
 import { getCollection } from "astro:content";
 import Header from "../components/Header.astro";
@@ -130,7 +131,7 @@ const pieces = (await getCollection("pieces")).filter((p) => !p.data.sold);
 </main>
 <Footer />
 `,
-  "/home/kiln-and-co/src/pages/cart.astro": `---
+  "src/pages/cart.astro": `---
 import Header from "../components/Header.astro";
 import Footer from "../components/Footer.astro";
 ---
@@ -141,8 +142,8 @@ import Footer from "../components/Footer.astro";
 </main>
 <Footer />
 `,
-  "/home/kiln-and-co/src/content/pieces/speckled-oatmeal-mug.md": "---\nname: Speckled oatmeal mug\nprice: 32\nphoto: ./speckled-oatmeal-mug.jpg\nsold: false\nstripe: https://buy.stripe.com/test_oatmeal\n---\n\n12 oz, cone 6 stoneware. Dishwasher safe.\n",
-  "/home/kiln-and-co/src/content/pieces/terracotta-planter.md": "---\nname: Terracotta planter, small\nprice: 28\nphoto: ./terracotta-planter.jpg\nsold: false\nstripe: https://buy.stripe.com/test_planter\n---\n\n4 inch, with a drainage hole and saucer.\n",
+  "src/content/pieces/speckled-oatmeal-mug.md": "---\nname: Speckled oatmeal mug\nprice: 32\nphoto: ./speckled-oatmeal-mug.jpg\nsold: false\nstripe: https://buy.stripe.com/test_oatmeal\n---\n\n12 oz, cone 6 stoneware. Dishwasher safe.\n",
+  "src/content/pieces/terracotta-planter.md": "---\nname: Terracotta planter, small\nprice: 28\nphoto: ./terracotta-planter.jpg\nsold: false\nstripe: https://buy.stripe.com/test_planter\n---\n\n4 inch, with a drainage hole and saucer.\n",
 };
 
 /** Prompts that each show the packet doing something different. */

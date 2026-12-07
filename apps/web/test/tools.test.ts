@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { Jobs, PROFILES, type Hook, type Job, type Session } from "@beep/core";
-import { clearFiles, FILES_KEY, homeFiles, replaceHome, resetShell, runTool, type ToolContext } from "../src/tools.ts";
+import { clearFiles, FILES_KEY, homeFiles, replaceHome, resetShell, runTool, seedRepo, type ToolContext } from "../src/tools.ts";
 import { tempDisk } from "./disk.ts";
 
 function ctx(fetch?: typeof globalThis.fetch, extra: Partial<ToolContext> = {}) {
@@ -342,4 +342,16 @@ test("search_history in the shell, the same text, the whole range into a file", 
   assert.match((await run('search_history --from "" | grep -o pineapple')).output, /^pineapple\n$/);
   assert.match((await run("search_history --around")).output, /--around needs a value/);
   assert.match((await run("search_history")).output, /search_history WORDS/);
+});
+
+test("the demo's site is a local git repo in /repos with one commit, ready to diff and commit on", async () => {
+  resetShell();
+  const { DEMO_FILES, DEMO_REPO } = await import("../src/demo.ts");
+  const { disk, run } = ctx();
+  await seedRepo(DEMO_REPO, DEMO_FILES, "Kiln & Co: the Astro site so far", { name: "Kiln & Co", email: "hello@kilnandco.studio" }, disk);
+  assert.match((await run("cd /repos/kiln-and-co && git log --format=%s && git status -s")).output, /^Kiln & Co: the Astro site so far\n$/);
+  const diff = (await run("cd /repos/kiln-and-co && echo '<p>new</p>' >> src/components/Footer.astro && git diff")).output;
+  assert.match(diff, /\+<p>new<\/p>/);
+  assert.match((await run('cd /repos/kiln-and-co && git commit -am "footer line" && git log --format=%s')).output, /\nfooter line\nKiln & Co: the Astro site so far\n$/);
+  assert.doesNotMatch((await run("ls /home")).output, /kiln-and-co/);
 });
