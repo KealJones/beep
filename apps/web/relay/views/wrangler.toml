@@ -1,0 +1,8 @@
+name = "site-views"
+main = "../views.ts"
+compatibility_date = "2026-11-30"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "site-views"
+database_id = "3e6ca5b7-e787-46fa-a382-f4a5c65e8d11"

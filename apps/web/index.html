@@ -16,6 +16,19 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Jost:wght@400;500;600;700&display=swap" />
     <link rel="stylesheet" href="./src/style.css" />
+    <script>
+    // Page views (relay/views.ts) and Cloudflare Web Analytics, on kealjones.com only; Settings → Privacy turns both off.
+    try {
+      if (location.hostname === "kealjones.com" && localStorage.getItem("beep:telemetry") !== "off") {
+        navigator.sendBeacon("https://site-views.kealjones.workers.dev/v", JSON.stringify({ site: "beep", path: location.pathname, ref: document.referrer }));
+        const cf = document.createElement("script");
+        cf.defer = true;
+        cf.src = "https://static.cloudflareinsights.com/beacon.min.js";
+        cf.setAttribute("data-cf-beacon", '{"token": "f859193b51604344aae585de586c6f82"}');
+        document.head.append(cf);
+      }
+    } catch {}
+  </script>
   </head>
   <body>
     <div class="app">
@@ -200,8 +213,8 @@
         <p class="hint">One "heard → meant" per line, fixed in what a call sends. Adds to a built-in list (GitHub, Kokoro, Tilde, npm…).</p>
         <section id="privacy" hidden>
           <h3>Privacy</h3>
-          <label class="check"><input id="telemetry" type="checkbox" /> Send anonymous crash and usage reports</label>
-          <p class="hint">Helps fix what breaks: which tools and commands ran and failed (program names, flags and npm package names, never paths or your files), error messages with your /home paths and keys masked, and whether the tab crashed mid-command. Never your messages, replies or file contents, and nothing at all about a private repo. Off sends nothing.</p>
+          <label class="check"><input id="telemetry" type="checkbox" /> Send anonymous crash, usage and page-view reports</label>
+          <p class="hint">Helps fix what breaks: which tools and commands ran and failed (program names, flags and npm package names, never paths or your files), error messages with your /home paths and keys masked, and whether the tab crashed mid-command. Never your messages, replies or file contents, and nothing at all about a private repo. Page views count which page opened and the site you came from, with the rough place and network Cloudflare sees (no cookies, no IP kept). Off sends nothing.</p>
         </section>
         <h3>Permissions</h3>
         <label>What it does without asking <select id="preset"></select></label>
