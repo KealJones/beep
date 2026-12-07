@@ -1,5 +1,7 @@
 # BEAM-500K head-to-head: Beep vs Claude Code
 
+Measured on Beep as of December 5, 2026. Beep has changed since (from Dec 7, saved notes reach the packet by meaning even when the chat search finds nothing), and these numbers don't cover those changes.
+
 Preregistered in [PREREGISTRATION.md](../../PREREGISTRATION.md). Five held-out BEAM-500K conversations (7, 3, 14, 1, 15; 0.67 to 1.01M Claude tokens each, by what Claude Code read in; every Claude Code session compacted while reading them in, 21 times across 15 sessions), 20 questions each. Every arm answers with Claude Opus 5.5 through `claude -p` on a Max plan. GPT-6 Luna, the preregistered main judge, scored every answer blind; Claude Sonnet 5.5 is the second judge.
 
 ## Pooled, 100 questions

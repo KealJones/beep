@@ -262,13 +262,14 @@ export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(i
       about = pickAbout(history, resolution.query, embed, { ...profile.about, tokens: Math.min(profile.about.tokens, budget - estimateTokens(`\n\n${ABOUT}\n`)), stemmer: profile.stemmer, skip: isRecent });
       if (about.length) budget -= estimateTokens(["", "", ABOUT, ...about.map(aboutLine)].join("\n"));
     }
-    // Interest notes come in only behind the same bar, and only when they cover enough of the message's weight,
-    // so a note can never turn a should-be-empty packet into a non-empty one on its own.
-    if (found && profile.noteCoverage > 0) {
+    // Notes by their words come in only behind the same bar, and only when they cover enough of the message's weight.
+    // Notes by meaning don't wait for the history: "tell me about my dog" shares no word with the chat that named the
+    // corgi, and the note's floor already keeps small talk out ("good morning!" scores 0.09 against a 0.25 floor).
+    if (profile.noteCoverage > 0) {
       const words = [...new Set(contentWords(resolution.query, profile.stemmer))];
       const total = words.reduce((a, w) => a + idf(w), 0);
       const all = groupNotes(extractNotes(history, isRecent, notes.filter((n) => n.cue !== RULE_CUE && n.cue !== GIST_CUE)));
-      const byWords = all
+      const byWords = (found ? all : [])
         .map((g) => ({ g, hit: words.filter((w) => groupWords(g, profile.stemmer).has(w)) }))
         // One shared word is chance ("good morning!" fully covered by "morning walks in the park"), so it takes two.
         .filter(({ hit }) => hit.length >= MIN_NOTE_WORDS)

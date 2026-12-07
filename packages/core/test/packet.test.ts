@@ -346,6 +346,7 @@ test("a saved note comes in by meaning when it shares too few of the message's w
   const message = "how should I edit the screenplay draft I finished?";
   assert.match(buildPacket({ history, message, profile, embed, notes }).text, /AI-assisted tools first/);
   assert.doesNotMatch(buildPacket({ history, message, profile: { ...profile, noteRecall: undefined }, embed, notes }).text, /AI-assisted tools first/);
-  // Behind the same bar: a message that finds nothing in the history gets no notes either.
+  // A message that finds nothing in the history still gets a note close in meaning, and an off-topic one gets none.
+  assert.match(buildPacket({ history, message: "any tips before I start editing?", profile, embed, notes }).text, /AI-assisted tools first/);
   assert.doesNotMatch(buildPacket({ history, message: "write me a haiku about rain", profile, embed, notes }).text, /AI-assisted/);
 });
