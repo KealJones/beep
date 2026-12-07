@@ -27,7 +27,20 @@ a{color:inherit;text-decoration-color:var(--red);text-underline-offset:3px;text-
 .fig{position:relative;min-height:380px}.fig>svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
 .tip{position:absolute;pointer-events:none;background:var(--ink);color:var(--bg);font-size:14px;padding:6px 10px;border-radius:6px;white-space:nowrap;opacity:0;transition:opacity .12s}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
-</style></head><body>
+</style><script>
+  // Page views (relay/views.ts) and Cloudflare Web Analytics, on kealjones.com only; Settings → Privacy turns both off.
+  try {
+    if (location.hostname === "kealjones.com" && localStorage.getItem("beep:telemetry") !== "off") {
+      navigator.sendBeacon("https://site-views.kealjones.workers.dev/v", JSON.stringify({ site: "beep", path: location.pathname, ref: document.referrer }));
+      const cf = document.createElement("script");
+      cf.defer = true;
+      cf.src = "https://static.cloudflareinsights.com/beacon.min.js";
+      cf.setAttribute("data-cf-beacon", '{"token": "f859193b51604344aae585de586c6f82"}');
+      document.head.append(cf);
+    }
+  } catch {}
+</script>
+</head><body>
 
 <style>
 .hero{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:clamp(24px,4vw,56px);align-items:center}
