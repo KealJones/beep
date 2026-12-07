@@ -5,8 +5,8 @@
   "type": "module",
   "dependencies": {
     "@anthropic-ai/sdk": "^1.14.0",
-    "@beep/core": "0.0.0",
-    "@beep/web": "0.0.0",
+    "@beep/core": "*",
+    "@beep/web": "*",
     "isomorphic-git": "1.44.5",
     "just-bash": "3.6.0"
   },
