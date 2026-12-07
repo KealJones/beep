@@ -144,7 +144,7 @@ test("a turn on the on-device model sends the packet's search as an LFM3 tool ca
 
   assert.equal(prompts.length, 2);
   // #47's system prompt for the tools this provider gets, web search included (block is the default since #49; this checks the call mapping).
-  assert.ok(prompts[0]!.startsWith("<|startoftext|><|im_start|>system\nYou are a helpful assistant"));
+  assert.ok(prompts[0]!.startsWith("<|startoftext|><|im_start|>system\nYou are the assistant in Beep"));
   assert.match(prompts[0]!, /<tools>\n\{"name": "bash"[\s\S]*\{"name": "search_history"[\s\S]*<\/tools>/);
   assert.match(prompts[0]!, /\{"name": "web_search"[\s\S]*\{"name": "web_fetch"/);
   // The packet's lookup as a real call and its response, right after the message.

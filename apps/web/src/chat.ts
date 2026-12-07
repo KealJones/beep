@@ -50,6 +50,8 @@ export interface TurnOptions {
   profile?: Profile;
   now?: Date;
   fetch?: typeof fetch;
+  /** A paragraph added to the system prompt (demo mode says it's a demo). */
+  systemNote?: string;
   /** What the tools (curl, wiki, git, gh) fetch with, when it isn't `fetch`: the terminal chat's refuses local addresses. */
   toolFetch?: typeof fetch;
   /** localStorage when left out: the GitHub sign-in, and where /home used to be kept. */
@@ -247,7 +249,7 @@ async function turnOnce(log: LogTurn[], message: string, opts: TurnOptions): Pro
   const searchable = opts.extraSessions?.length ? [...history, ...opts.extraSessions] : history;
   // core's systemPrompt, the code the evals run, describing the tools the turn defines.
   const tools = opts.agent?.tools ?? turnTools(opts);
-  const system = systemPrompt({ tools, today, notes: opts.voice ? [VOICE_NOTE] : [], ownWeb: ownWeb(opts) });
+  const system = systemPrompt({ tools, today, notes: [...(opts.voice ? [VOICE_NOTE] : []), ...(opts.systemNote ? [opts.systemNote] : [])], ownWeb: ownWeb(opts) });
   // core's messagePrompt, the code the evals run: it picks the current session from `now` (30-minute gaps), and a
   // packet that found nothing older isn't sent at all.
   const desk = opts.jobs?.at("main");
