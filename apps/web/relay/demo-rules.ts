@@ -1,7 +1,8 @@
 // The demo worker's rules (demo.ts), apart so tests can import them: a worker module exports only its handler.
 
 export const MODEL = "claude-haiku-5-5";
-export const MAX_OUTPUT = 1024;
+// The same as the claude profile's answerTokens, so a demo reply is cut where a real one would be.
+export const MAX_OUTPUT = 4000;
 export const MAX_BODY = 120_000;
 // Haiku 5.5 list prices per token for prompts up to 100K tokens (MAX_BODY keeps every request under that).
 const PRICE = { input: 0.1e-6, output: 0.5e-6, cacheRead: 0.01e-6, cacheWrite: 0.125e-6 };

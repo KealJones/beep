@@ -1,6 +1,6 @@
 // A Cloudflare Worker that answers the web chat's demo mode (src/demo.ts) with Claude Haiku 5.5 on the site's own key,
 // so someone without a key can try Beep. It's a Messages API proxy that can't be used as a free Claude: the model is
-// always Haiku 5.5, a reply is at most MAX_OUTPUT tokens, a request at most MAX_BODY bytes (roughly 30K tokens), only
+// always Haiku 5.5, a reply is at most MAX_OUTPUT tokens (what the app asks for anyway), a request at most MAX_BODY bytes (roughly 30K tokens), only
 // the chat's own tools pass (no server tools like web search), and spending stops at a per-visitor and a daily cap.
 // Visitors are counted by a hash of their IP and the day; the IP itself is never stored.
 //
