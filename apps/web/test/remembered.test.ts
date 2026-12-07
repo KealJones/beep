@@ -47,7 +47,7 @@ test("a remember call is saved with its turn, read back as a note, and shown in 
   // Days later the note rides in the packet; removed, it doesn't.
   const later = scripted([]);
   await sendTurn(history, "what's my coffee order?", { apiKey: "k", model: "m", now: new Date(2026, 10, 30, 9), fetch: later.fetch, notes });
-  assert.match(JSON.stringify(later.sent[0]!.messages[0]), /coffee order: oat milk flat white \(remembered, 2026\/11\/27\)/);
+  assert.match(JSON.stringify(later.sent[0]!.messages[0]), /coffee order: oat milk flat white \(remembered, 2026\/11\/27, \[[^\]]+\]\)/);
   const marks: NoteMarks = { [notes[0]!.key]: { removed: true, at: 1 } };
   const gone = scripted([]);
   await sendTurn(history, "what's my coffee order?", { apiKey: "k", model: "m", now: new Date(2026, 10, 30, 10), fetch: gone.fetch, notes: rememberedNotes(history, packets, [], marks) });

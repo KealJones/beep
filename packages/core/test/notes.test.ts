@@ -40,7 +40,7 @@ test("a matching note rides in before retrieved history; an off-topic message ge
   const hit = buildPacket({ history, message: "what BBQ sauce am I obsessed with lately?", profile: PROFILES.claude });
   assert.equal(hit.notes.length, 1);
   assert.ok(hit.text.indexOf(NOTES) < hit.text.indexOf("Retrieved history"));
-  assert.match(hit.text, /Kansas City Masterpiece BBQ sauce on my ribs \(obsessed with, 2023\/06\/30\)/);
+  assert.match(hit.text, /Kansas City Masterpiece BBQ sauce on my ribs \(obsessed with, 2023\/06\/30, \[[^\]]+\]\)/);
   for (const message of ["what's the capital of Mongolia?", "obsessed!"]) {
     const off = buildPacket({ history, message, profile: PROFILES.claude });
     assert.equal(off.notes.length, 0, message);
@@ -73,11 +73,11 @@ const saved = rememberNote({ topic: "coffee order", value: "oat milk flat white"
 test("a remembered note rides in the notes section like a rule note, and the newest value wins whichever path saved it", () => {
   const packet = buildPacket({ history: coffee, message: "what's my coffee order?", profile: PROFILES.claude, notes: [saved] });
   assert.ok(packet.text.includes(NOTES));
-  assert.match(packet.text, /- coffee order: oat milk flat white \(remembered, 2026\/04\/02\); earlier: black drip coffee \(favorite, 2026\/03\/20\)/);
+  assert.match(packet.text, /- coffee order: oat milk flat white \(remembered, 2026\/04\/02, \[[^\]]+\]\); earlier: black drip coffee \(favorite, 2026\/03\/20, \[[^\]]+\]\)/);
   // Left out (removed in the app), it's gone and the rule note is the newest again.
   const without = buildPacket({ history: coffee, message: "what's my coffee order?", profile: PROFILES.claude });
   assert.doesNotMatch(without.text, /oat milk flat white \(remembered/);
-  assert.match(without.text, /black drip coffee \(favorite, 2026\/03\/20\)/);
+  assert.match(without.text, /black drip coffee \(favorite, 2026\/03\/20, \[[^\]]+\]\)/);
 });
 
 test("saved notes are ordered by their turn, not by when they were passed in, and one riding along raw stays out", () => {
@@ -99,7 +99,7 @@ test("a rule note the same turn's remembered note already covers is dropped, so 
 
 test("messagePrompt hands saved notes to the packet, so the web chat and the evals send the same notes", () => {
   const { block } = messagePrompt({ system: "s", history: coffee, message: "what's my coffee order?", profile: PROFILES.claude, notes: [saved] });
-  assert.match(block, /oat milk flat white \(remembered, 2026\/04\/02\)/);
+  assert.match(block, /oat milk flat white \(remembered, 2026\/04\/02, \[[^\]]+\]\)/);
 });
 
 test("a remembered note on another topic doesn't drop the same turn's rule note, even with the same value", () => {

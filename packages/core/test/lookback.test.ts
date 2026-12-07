@@ -102,6 +102,8 @@ test("the look-back's gist comes back as one note per stretch, and the packet sh
   const packet = buildPacket({ history: [s1, s2], message: "can you walk me through the order I brought things up in?", profile: PROFILES.claude, notes });
   const at = (t: string) => packet.text.indexOf(t);
   assert.ok(at(TIMELINE) >= 0 && at("met Michael") < at("finished the first draft"), packet.text);
+  // Each gist names the turn it came from, so the reader can read around it.
+  assert.match(packet.text, /\n- \[t[a-z0-9]+\] 2024-03-01: met Michael/);
   assert.ok(!packet.text.includes("Notes on") && !packet.text.includes("What the user told you they prefer"));
   assert.deepEqual(timelineLines([s1, s2], notes, 1), []);
 });

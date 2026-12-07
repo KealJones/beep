@@ -193,8 +193,11 @@ export function resolutionLine(resolution: Resolution): string | undefined {
   return undefined;
 }
 
+/** A turn's ID as the packet shows it: every line from a message carries one, so the reader can read around it. */
+export const keyOf = (history: readonly Session[], r: TurnRef) => passageKey(r.sessionId, r.turn, history.find((s) => s.id === r.sessionId)?.turns[r.turn]);
+
 /** A standing rule as the packet lists it. */
-export const ruleLine = (history: Session[], r: { text: string; from: TurnRef }) => `- "${r.text}" (${label(history, r.from)})`;
+export const ruleLine = (history: Session[], r: { text: string; from: TurnRef }) => `- [${keyOf(history, r.from)}] "${r.text}" (${label(history, r.from)})`;
 
 /** @param view this turn's view, when the caller already built it (messagePrompt does, to share it with the tools). */
 export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(input)): Packet {
@@ -216,7 +219,7 @@ export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(i
   if (resolved) head.push("", resolved);
   if (registers.recentAnswers.length) {
     head.push("", RECENT_ANSWERS);
-    for (const a of registers.recentAnswers) head.push(`- ${a.text}`);
+    for (const a of registers.recentAnswers) head.push(`- [${keyOf(history, a.from)}] ${a.text}`);
   }
   head.push(...loopLines(due));
   head.push(...takingUpLines(view, message, profile.packetTokens - estimateTokens(head.join("\n") + `\n\n${RETRIEVED}`), isRecent));
@@ -291,7 +294,7 @@ export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(i
             .map((x) => x.g)
         : [];
       for (const g of [...byWords, ...byMeaning]) {
-        const line = renderGroup(g);
+        const line = renderGroup(g, (r) => keyOf(history, r));
         const cost = estimateTokens(`\n${noteLines.length ? "" : `\n${NOTES}\n`}${line}`);
         if (cost > budget) continue;
         budget -= cost;
@@ -747,7 +750,7 @@ export function timelineLines(history: readonly Session[], notes: readonly Note[
   const lines = notes
     .filter((n) => n.cue === GIST_CUE && order.has(n.from.sessionId))
     .sort((a, b) => order.get(a.from.sessionId)! - order.get(b.from.sessionId)! || a.from.turn - b.from.turn)
-    .map((n) => `- ${n.date ?? "?"}: ${n.value}`);
+    .map((n) => `- [${keyOf(history, n.from)}] ${n.date ?? "?"}: ${n.value}`);
   if (tokens <= 0) return [];
   let keep = lines;
   for (let step = 2; keep.length > 1 && estimateTokens(keep.join("\n")) > tokens; step++) keep = lines.filter((_, i) => i % step === 0);
@@ -758,7 +761,7 @@ export const NOTES = "What the user told you they prefer, chose or asked you to 
 // shortcut: a fixed cap; make it per profile once a reader run shows how many notes help.
 const MAX_NOTE_GROUPS = 3;
 const MIN_NOTE_WORDS = 2;
-export const POINTERS = "Maybe related, not shown (search_history with the quoted words opens one):";
+export const POINTERS = "Maybe related, not shown (search_history around its ID, or with the quoted words, opens one):";
 // shortcut: fixed sizes picked by eye, not swept; tune once a reader run shows whether pointers get opened.
 const POINTER_WORDS = 4;
 const SNIPPET_WORDS = 8;
@@ -780,9 +783,10 @@ function pointerQuery(seg: Segment, idf: (w: string) => number, stemmer: Stemmer
 }
 
 function renderPointer(seg: Segment, query: string): string {
-  const first = (seg.turns.find((t) => t.role === "user") ?? seg.turns[0])?.content.split(/\s+/).filter(Boolean) ?? [];
+  const i = Math.max(0, seg.turns.findIndex((t) => t.role === "user"));
+  const first = seg.turns[i]?.content.split(/\s+/).filter(Boolean) ?? [];
   const snippet = first.slice(0, SNIPPET_WORDS).join(" ") + (first.length > SNIPPET_WORDS ? "…" : "");
-  return `- ${seg.date ?? "undated"}: "${snippet}" · "${query}"`;
+  return `- [${passageKey(seg.sessionId, seg.start + i, seg.turns[i])}] ${seg.date ?? "undated"}: "${snippet}" · "${query}"`;
 }
 
 // Claims that go stale: prices, plans, versions, what's free or still around (the GitHub Models lesson).

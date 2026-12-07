@@ -158,7 +158,7 @@ test("packet-notrust and packet-norules differ from packet only in the part they
   const norules = text(firstMessages("packet-norules", question, trusting).messages[0]!);
   assert.ok(packetText.includes(TRUST_NOTE(true)) && packetText.includes("Standing rules"));
   assert.equal(notrust, packetText.replace(`\n${TRUST_NOTE(true)}`, ""));
-  assert.equal(norules, packetText.replace(/\n\nStanding rules from the user, word for word:\n- "[^\n]*/, ""));
+  assert.equal(norules, packetText.replace(/\n\nStanding rules from the user, word for word:\n- \[[^\]]+\] "[^\n]*/, ""));
   // Everything after the first message (the question) is the same.
   for (const arm of ["packet-notrust", "packet-norules"] as const) assert.deepEqual(firstMessages(arm, question, trusting).messages.slice(1), firstMessages("packet", question, trusting).messages.slice(1));
 });

@@ -350,3 +350,16 @@ test("a saved note comes in by meaning when it shares too few of the message's w
   assert.match(buildPacket({ history, message: "any tips before I start editing?", profile, embed, notes }).text, /AI-assisted tools first/);
   assert.doesNotMatch(buildPacket({ history, message: "write me a haiku about rain", profile, embed, notes }).text, /AI-assisted/);
 });
+
+test("every packet line quoted from a message carries that turn's ID", async () => {
+  const { aboutLine } = await import("../src/about.ts");
+  const filler = Array.from({ length: 6 }, (_, i) => ({ id: `f${i}`, date: `2026/11/1${i} (Tue) 10:00`, turns: [{ role: "user" as const, content: `what glaze for batch ${i}? something blue`, id: `2026111${i}-100000000-ff0${i}` }, { role: "assistant" as const, content: `Try a cobalt wash on batch ${i}.`, id: `2026111${i}-100000000-fa0${i}` }] }));
+  const history: Session[] = [
+    { id: "s1", date: "2026/11/08 (Sun) 13:10", turns: [{ role: "user", content: "oh and I grabbed kilnandco.studio for the shop. From now on, always give prices in USD.", id: "20261108-131000000-ab12" }, { role: "assistant", content: "Nice domain.", id: "20261108-131000000-cd34" }] },
+    ...filler,
+    { id: "now", date: "2026/12/07 (Mon) 11:00", turns: [{ role: "user", content: "hey", id: "20261207-110000000-aa11" }, { role: "assistant", content: "Hi!", id: "20261207-110000000-bb22" }] },
+  ];
+  const p = buildPacket({ history, message: "what domain did I get for my shop again?", profile: PROFILES.claude, currentSessionId: "now" });
+  assert.match(p.text, /\n- \[20261108-131000000-ab12\] "From now on, always give prices in USD\."/);
+  assert.equal(aboutLine({ text: "I run a pottery shop", label: "fact" as never, p: 1, date: "2026/11/08", from: { sessionId: "s1", turn: 0 }, key: "20261108-131000000-ab12" }), "- [20261108-131000000-ab12] 2026/11/08: I run a pottery shop");
+});

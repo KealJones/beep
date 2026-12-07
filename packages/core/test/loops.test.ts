@@ -49,7 +49,7 @@ test("an unanswered offer isn't brought up while the user moves on, only at the 
   // A new session is a break: it comes back, gently.
   const next = buildPacket({ history: [...filler, d1], message: "what should i get my mom for her birthday", profile, currentSessionId: d2.id });
   assert.deepEqual(next.loops.mention.map((l) => l.key), [key]);
-  assert.match(next.text, /never answered[\s\S]*\n- 2026\/11\/20 \(Fri\), about "my landlord still hasn't fixed the heater": "Want me to draft a short email to your landlord/);
+  assert.match(next.text, /never answered[\s\S]*\n- \[t[a-z0-9]+\] 2026\/11\/20 \(Fri\), about "my landlord still hasn't fixed the heater": "Want me to draft a short email to your landlord/);
   assert.doesNotMatch(next.text, /last time/);
 });
 
@@ -280,5 +280,5 @@ test("an unanswered offer's packet line has its reply's turn ID and what it was 
   const { loopLines } = await import("../src/index.ts");
   const l = { key: "20261206-090700000-ab12/0", text: "I can check the repo. Just say the word.", date: "2026/12/06 (Sun) 09:07", about: "beep / packet", unheard: false } as never;
   const lines = loopLines({ mention: [l, { ...(l as object), key: "20261206-091000000-cd34/0" } as never], lastCall: [], circled: [], hidden: [] });
-  assert.deepEqual(lines.filter((x) => x.startsWith("- ")), ['- 20261206-090700000-ab12, 2026/12/06 (Sun) 09:07, about "beep / packet": "I can check the repo. Just say the word."']);
+  assert.deepEqual(lines.filter((x) => x.startsWith("- ")), ['- [20261206-090700000-ab12] 2026/12/06 (Sun) 09:07, about "beep / packet": "I can check the repo. Just say the word."']);
 });

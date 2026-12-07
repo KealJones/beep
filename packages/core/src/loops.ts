@@ -11,6 +11,7 @@
 import type { Session, TurnRef } from "./chat.ts";
 import { sessionsOf, type LogTurn } from "./log.ts";
 import { declines, isAck, isBundle, isInterrupted, isNegative, isSmallTalk, offerWords, parseRef, refKey, sentencesOf, spoken } from "./registers.ts";
+import { passageKey } from "./packet.ts";
 import { contentWords } from "./text.ts";
 
 /**
@@ -683,9 +684,9 @@ export function turnLoops(ledger: Ledger, history: readonly Session[], message: 
 /** The packet's lines for what's due, or none. */
 export function loopLines(due: LoopsDue): string[] {
   const out: string[] = [];
-  // The reply's turn ID, so the reader can open it with search_history; one line per distinct offer.
-  const item = (l: LoopState, turn = l.key.slice(0, l.key.lastIndexOf("/"))) =>
-    `- ${turn.includes("#") ? "" : `${turn}, `}${l.date ?? "earlier"}${l.about ? `, about ${JSON.stringify(l.about)}` : ""}: "${l.text}"${l.unheard ? " (talked over, never heard)" : ""}`;
+  // The reply's turn ID, as the packet shows turns (the evals' chats have none, so theirs is a hash of the place).
+  const id = (l: LoopState, turn = l.key.slice(0, l.key.lastIndexOf("/"))) => (turn.includes("#") ? passageKey(l.from.sessionId, l.from.turn) : turn);
+  const item = (l: LoopState) => `- [${id(l)}] ${l.date ?? "earlier"}${l.about ? `, about ${JSON.stringify(l.about)}` : ""}: "${l.text}"${l.unheard ? " (talked over, never heard)" : ""}`;
   const items = (ls: LoopState[]) => ls.filter((l, i) => ls.findIndex((m) => m.text === l.text) === i).map((l) => item(l));
   if (due.mention.length) {
     out.push(
@@ -705,7 +706,7 @@ export function loopLines(due: LoopsDue): string[] {
     out.push(
       "",
       "The message circles back to something already explored and archived. Say so in a sentence, with the date and what you landed on, and offer a quick recap or starting fresh:",
-      ...due.circled.map((l) => `- We dug into this on ${l.date ?? "an earlier day"} and landed on: "${l.landed}" (archived offer: "${l.text}")`),
+      ...due.circled.map((l) => `- [${id(l)}] We dug into this on ${l.date ?? "an earlier day"} and landed on: "${l.landed}" (archived offer: "${l.text}")`),
     );
   }
   return out;
