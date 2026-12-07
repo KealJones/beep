@@ -57,7 +57,8 @@ export function parseTopic(text: unknown): TopicName | undefined {
   t = t.replace(DONE, " ").trim();
   const [area = "", ...rest] = t.split("/").map((p) => p.trim());
   const thread = rest.filter(Boolean).join(" ") || "general";
-  if (!area || area.length > 40 || thread.length > 80) return undefined;
+  // "area" is the note's own placeholder, which small models copy as a name ("area / thread").
+  if (!area || area === "area" || area.length > 40 || thread.length > 80) return undefined;
   const line = said.replace(DONE, " ").trim();
   const status = line.length > STATUS_CHARS ? `${line.slice(0, STATUS_CHARS - 1).trimEnd()}…` : line;
   return status ? { area, thread, done, status } : { area, thread, done };

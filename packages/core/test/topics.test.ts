@@ -46,6 +46,9 @@ test("splitTopics strips a line cut inside either tag, wrapped in backticks, or 
 
 test("parseTopic and topicTree shrug off non-strings and bad topic lists instead of throwing", () => {
   for (const bad of [7, null, undefined, { a: 1 }, ["x"]]) assert.equal(parseTopic(bad), undefined);
+  // The note's placeholder, copied by a small model, isn't a topic; a real one beside it still is.
+  assert.equal(parseTopic("area / thread"), undefined);
+  assert.deepEqual(splitTopics("Done.\n<topics>area / thread: beep / index.html; beep / roller machine</topics>").topics, ["beep / roller machine"]);
   const history = [{ id: "2026/11/01 (x)", turns: [{ role: "user" as const, content: "m", topics: [7, "beep / docs", null] as unknown as string[] }, { role: "user" as const, content: "n", topics: "beep / docs" as unknown as string[] }] }];
   const tree = topicTree(history);
   assert.equal(tree.areas.length, 1);
