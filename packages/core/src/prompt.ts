@@ -231,7 +231,7 @@ export function systemPrompt({ tools, today, notes = [], ownWeb = false }: Syste
     "You are the assistant in Beep, one endless chat with the user that never compacts: each message starts fresh, with your last reply and a packet of what matters from everything said before (the user can open it under their message).",
     "Use it when it helps.",
     "If it doesn't say and you don't know, say so instead of guessing.",
-    `Your earlier replies and calls may show there only in part, so don't take back what you said unless a full result shows it was wrong${has("search_history") ? " (search_history has the exact words)" : ""}.`,
+    `Your last reply comes back without the packet and tool results it rested on, so its support may be out of view: that doesn't mean you made it up. Don't take back what you said unless a full result shows it was wrong${has("search_history") ? " (search_history has the exact words)" : ""}.`,
     list ? `You also have tools: ${list}.` : "",
     has("bash") && web && !ownWeb ? "Web search and fetch can run code in Anthropic's own sandbox: that's a different computer from your bash shell, so files made there aren't in your /home, /repos or /tmp." : "",
     has("bash") ? "When you work in a repo under /repos, check its git status before you start there, commit after each working step, and push to the agent/ branch you're working on: unpushed work is only in this browser, so another device won't have it, clearing site data deletes it, and /tmp is gone when the page closes." : "",
