@@ -30,7 +30,7 @@ A tie with Claude Code's best setups and a 10-point win over compaction, at abou
 
 ## Try it
 
-**In the browser:** [kealjones.com/beep](https://kealjones.com/beep/). Paste a Claude API key, or pick LFM3 1.7B to run on your own device for free (a ~1 GB download; needs WebGPU: recent Chrome, Edge or Safari). Your chat history is stored in your browser, and in a private GitHub repo of yours if you turn on sync. With Claude, each message and its packet are sent to Anthropic; with LFM3, your chats never leave the device. Anonymous crash and usage reports and page-view counts (never your messages, replies or files) are on by default; turn them off in Settings → Privacy.
+**In the browser:** [kealjones.com/beep](https://kealjones.com/beep/). Paste a Claude API key, or pick LFM3 1.7B to run on your own device for free (a ~1 GB download; needs WebGPU: recent Chrome, Edge or Safari). Local models run on [Tilde](https://github.com/KealJones/tilde), a WebGPU runtime for LFM3 in the browser. Your chat history is stored in your browser, and in a private GitHub repo of yours if you turn on sync. With Claude, each message and its packet are sent to Anthropic; with LFM3, your chats never leave the device. Anonymous crash and usage reports and page-view counts (never your messages, replies or files) are on by default; turn them off in Settings → Privacy.
 
 **In the terminal** (Node 22.6+, a Claude API key):
 
