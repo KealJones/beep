@@ -2819,6 +2819,9 @@ async function leaveDemo() {
 $("leave-demo").addEventListener("click", () => confirm("Leave the demo? This deletes the made-up chat and starts setup.") && void leaveDemo());
 /** The demo's last word, once its messages are used up: a card in the chat like a permission ask, not an error. */
 function showDemoEnd() {
+  // The end card says it all: the demo card and the refusal's error line go.
+  renderDemo();
+  setStatus("");
   if (log.querySelector(".demo-end")) return log.querySelector(".demo-end")!.scrollIntoView({ block: "center" });
   const card = el("div", "approval demo-end");
   card.setAttribute("role", "status");
@@ -2826,9 +2829,7 @@ function showDemoEnd() {
   const own = btn("primary", "Use my own key or a local model");
   own.addEventListener("click", () => void leaveDemo());
   const star = Object.assign(el("a", "", "Star it on GitHub"), { href: "https://github.com/KealJones/beep", target: "_blank", rel: "noopener" });
-  const stay = btn("", "Keep looking around");
-  stay.addEventListener("click", () => card.remove());
-  acts.append(own, star, stay);
+  acts.append(own, star);
   card.append(
     el("b", "", "That's the demo!"),
     el("p", "", "Thanks for trying Beep. Sorry to cut you off, but inference is expensive af. If you liked it, star it on GitHub and give me a job at Anthropic."),
