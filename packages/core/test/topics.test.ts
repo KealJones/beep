@@ -305,3 +305,19 @@ test("splitTopics also takes off a topic line written without its tags", () => {
   // A real last line that merely has a slash stays.
   for (const ok of ["Pick one.\n\nYes / No?", "Sizes:\n\nsmall / medium / large", "Here.\n\nSee https://a.com/b", "One line / no blank line before"]) assert.equal(splitTopics(ok).reply, ok);
 });
+
+test("a bare topics line whose status has a semicolon comes off whole, as one name", () => {
+  const r = splitTopics("Want me to go ahead?\n\nkiln-and-co / dark mode header: light logo loads, dark logo broken; proposed inlining logo, awaiting go-ahead");
+  assert.equal(r.reply, "Want me to go ahead?");
+  assert.equal(r.topics?.length, 1);
+  assert.match(r.topics![0]!, /^kiln-and-co \/ dark mode header/);
+});
+
+test("an echo of the topic list after the topics line goes with it; real text after it stays", () => {
+  const r = splitTopics("Here's the project.\n\n<topics>kiln-and-co / dark mode header: export project zip</topics>\nkiln-and-co / dark mode header: light logo loads, dark logo broken; checking which logo mar… — wait");
+  assert.equal(r.reply, "Here's the project.");
+  assert.deepEqual(r.topics?.length, 1);
+  const kept = splitTopics("Done.\n<topics>shop / site</topics>\nOne more thing: the logo is fixed.");
+  assert.equal(kept.reply, "Done.\n\nOne more thing: the logo is fixed.");
+  assert.equal(kept.topics?.length, 1);
+});

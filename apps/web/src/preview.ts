@@ -50,7 +50,7 @@ const ASSETS_BYTES = 8_000_000;
  * Runs first in the frame: points pictures and fetches the page's scripts make at the files they name (FILES, by full
  * path), resolving them the way previewTarget does.
  */
-const SHIM = `(function(){var F=__FILES__,D=__DIR__,R=__ROOT__;function t(r){if(!r)return;r=String(r).trim();if(${AWAY}.test(r))return;var c=r.split(/[?#]/)[0];if(!c)return;var o=[];((c.charAt(0)==="/"?R:D)+"/"+c).split("/").forEach(function(p){if(p==="..")o.pop();else if(p&&p!==".")o.push(p)});return F["/"+o.join("/")]}function x(e){if(e.tagName==="A")return;["src","poster","href"].forEach(function(a){if(e.hasAttribute&&e.hasAttribute(a)){var u=t(e.getAttribute(a));if(u)e.setAttribute(a,u)}})}new MutationObserver(function(ms){ms.forEach(function(m){if(m.type==="attributes")x(m.target);else m.addedNodes.forEach(function(n){if(n.nodeType===1){x(n);n.querySelectorAll("[src],[poster],link[href]").forEach(x)}})})}).observe(document.documentElement,{subtree:true,childList:true,attributes:true,attributeFilter:["src","poster","href"]});var f=window.fetch;window.fetch=function(i,o){return f((typeof i==="string"&&t(i))||i,o)}})();`;
+const SHIM = `(function(){var F=__FILES__,D=__DIR__,R=__ROOT__;function t(r){if(!r)return;r=String(r).trim();if(${AWAY}.test(r))return;var c=r.split(/[?#]/)[0];if(!c)return;var o=[];((c.charAt(0)==="/"?R:D)+"/"+c).split("/").forEach(function(p){if(p==="..")o.pop();else if(p&&p!==".")o.push(p)});return F["/"+o.join("/")]}function x(e){if(e.tagName==="A")return;["src","poster","href"].forEach(function(a){if(e.hasAttribute&&e.hasAttribute(a)){var u=t(e.getAttribute(a));if(u)e.setAttribute(a,u)}});if(e.hasAttribute&&e.hasAttribute("srcset")){var s=e.getAttribute("srcset"),n=s.split(/,\\s+/).map(function(p){var q=p.trim().split(/\\s+/),u=t(q[0]);if(u)q[0]=u;return q.join(" ")}).join(", ");if(n!==s)e.setAttribute("srcset",n)}}new MutationObserver(function(ms){ms.forEach(function(m){if(m.type==="attributes")x(m.target);else m.addedNodes.forEach(function(n){if(n.nodeType===1){x(n);n.querySelectorAll("[src],[srcset],[poster],link[href]").forEach(x)}})})}).observe(document.documentElement,{subtree:true,childList:true,attributes:true,attributeFilter:["src","srcset","poster","href"]});var f=window.fetch;window.fetch=function(i,o){return f((typeof i==="string"&&t(i))||i,o)}})();`;
 
 /** Opens links to other sites in a new tab, and asks the app to show the files' own pages. */
 const NAV = `document.addEventListener("click",function(e){var a=e.target.closest&&e.target.closest("a[href]");if(!a)return;var h=a.getAttribute("href");if(!h||h.charAt(0)==="#")return;if(${AWAY}.test(h)){a.target="_blank";a.rel="noopener";return}e.preventDefault();parent.postMessage({beepPreview:h},"*")},true);`;
@@ -88,7 +88,17 @@ export async function previewPage(file: string, root: string, files: PreviewFile
     const attr = node.hasAttribute("src") ? "src" : node.hasAttribute("poster") ? "poster" : "href";
     const p = local(file, node.getAttribute(attr));
     if (p) node.setAttribute(attr, await dataUrl(p).catch(() => node.getAttribute(attr)!));
-    node.removeAttribute("srcset");
+  }
+  // srcset ("a.png 1x, b.png 2x"), on an <img> or a <picture>'s <source>: each picture that's in the files.
+  for (const node of [...doc.querySelectorAll("[srcset]")]) {
+    const parts = await Promise.all(
+      node.getAttribute("srcset")!.split(/,\s+/).map(async (part) => {
+        const [url, ...rest] = part.trim().split(/\s+/);
+        const p = local(file, url!);
+        return [p ? await dataUrl(p).catch(() => url!) : url!, ...rest].join(" ");
+      }),
+    );
+    node.setAttribute("srcset", parts.join(", "));
   }
   const assets: Record<string, string> = {};
   let total = 0;

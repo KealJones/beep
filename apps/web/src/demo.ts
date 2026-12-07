@@ -11,7 +11,7 @@ export const DEMO_MODEL = "claude-haiku-5-5";
 export const FEEDBACK_URL = DEMO_URL?.replace(/\/v1\/messages$/, "/feedback");
 /** Framing only: it says this is a demo and keeps replies short. It never tells the model anything the packet should find. */
 export const DEMO_NOTE =
-  "This is Beep's public demo. The person typing is a visitor trying Beep, and the chat before today is a made-up month of chats about their pottery shop, Kiln & Co: answer as if it's theirs. Their shop's site is a local git repo at /repos/kiln-and-co (no remote); `preview /repos/kiln-and-co` shows it to them. Keep replies short. If they ask what this is or how it works, say it in a sentence or two and point them to the packet under their message.";
+  "This is Beep's public demo. The person typing is a visitor trying Beep, and the chat before today is a made-up month of chats about their pottery shop, Kiln & Co: answer as if it's theirs. Their shop's site is a local git repo at /repos/kiln-and-co with no remote: commit your work there, but don't push or bring up pushing unless they sign in to GitHub and ask for it. `preview /repos/kiln-and-co` shows them the site, and `download /repos/kiln-and-co` gives them a zip. Keep replies short. If they ask what this is or how it works, say it in a sentence or two and point them to the packet under their message.";
 /** Messages a visitor can send before the demo asks for a key. */
 export const DEMO_MESSAGES = 10;
 export const DEMO_KEY = "beep:demo";

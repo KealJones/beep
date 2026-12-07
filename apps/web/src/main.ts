@@ -1584,7 +1584,7 @@ function previewCard(file: string) {
   const card = el("div", "preview-card");
   const path = el("span", "preview-path");
   const reload = btn("", "Reload");
-  const grow = btn("", "Bigger");
+  const grow = btn("", "Full page");
   const head = el("div", "preview-head");
   head.append(path, reload, grow);
   const frame = document.createElement("iframe");
@@ -1595,7 +1595,14 @@ function previewCard(file: string) {
     frame.srcdoc = await previewHtml(page, root).catch((e) => `<p style="font:14px system-ui;color:#888;padding:12px">Can't show ${page.replace(/[<&]/g, "")}: ${String((e as Error).message ?? e).replace(/[<&]/g, "")}</p>`);
   };
   reload.addEventListener("click", () => void show());
-  grow.addEventListener("click", () => (grow.textContent = card.classList.toggle("big") ? "Smaller" : "Bigger"));
+  // Full page: the card itself goes fixed over the app, so the frame isn't moved and nothing reloads.
+  const full = (on: boolean) => {
+    card.classList.toggle("full", on);
+    grow.textContent = on ? "Close" : "Full page";
+    document.body.style.overflow = on ? "hidden" : "";
+  };
+  grow.addEventListener("click", () => full(!card.classList.contains("full")));
+  document.addEventListener("keydown", (e) => e.key === "Escape" && card.classList.contains("full") && full(false));
   const onMessage = (e: MessageEvent) => {
     if (!card.isConnected) return window.removeEventListener("message", onMessage);
     const to = e.source === frame.contentWindow ? previewTarget(page, (e.data as { beepPreview?: string })?.beepPreview, root) : undefined;

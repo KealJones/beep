@@ -71,8 +71,10 @@ export const formatTopic = (t: TopicName) => `${t.area} / ${t.thread}${t.done ? 
 const TAIL = /^<topics>?((?:[^<]|<(?=[^/]))*)(<(?:\/(?:t(?:o(?:p(?:i(?:c(?:s>?)?)?)?)?)?)?)?)?[\s`.,;:!?]*$/;
 const CUT_OPENING = /<t(?:o(?:p(?:i(?:cs?)?)?)?)?$/;
 /** One to three `area / thread` names, lowercase before any status, alone on the reply's last line after a blank line. */
-const TOPIC_NAME = String.raw`[^\sA-Z:;/][^A-Z:;/\n]* \/ [^A-Z:;/\n]+?(?: \[done\])?(?::[^;\n]*)?`;
-const BARE_TOPICS = new RegExp(String.raw`\n[ \t]*\n(${TOPIC_NAME}(?:; ?${TOPIC_NAME}){0,2})$`);
+const NAME = String.raw`[^\sA-Z:;/][^A-Z:;/\n]* \/ [^A-Z:;/\n]+?(?: \[done\])?`;
+const TOPIC_NAME = String.raw`${NAME}(?::[^;\n]*)?`;
+// The last name's status may hold a ";" ("logo broken; proposed inlining it"), which would read as another name.
+const BARE_TOPICS = new RegExp(String.raw`\n[ \t]*\n((?:${TOPIC_NAME}; ?){0,2}${NAME})(:[^\n]*)?$`);
 
 /**
  * Takes the <topics> line off the end of a reply: the reply to show and save, plus up to three names as stored. It goes
@@ -82,8 +84,16 @@ const BARE_TOPICS = new RegExp(String.raw`\n[ \t]*\n(${TOPIC_NAME}(?:; ?${TOPIC_
 export function splitTopics(reply: string): { reply: string; topics?: string[] } {
   // Small models sometimes write the line without its tags; a last line, after a blank one, that is nothing but
   // lowercase `area / thread` names (each maybe with a ": status") is that line.
+  // Text after a whole line: an echo of the packet's topic list ("kiln-and-co / … — wait") goes; anything else stays, above it.
+  // Only a tag on its own line, with whole lines after it; a mention mid-sentence or a stray backtick is handled below.
+  const closed = [...reply.matchAll(/(?:^|\n)[ \t]*<topics>[^<\n]*<\/topics>[ \t]*(?=\n)/g)].at(-1);
+  const after = closed ? reply.slice(closed.index! + closed[0].length).trim() : "";
+  if (closed && /[a-z]/i.test(after)) {
+    const r = splitTopics(reply.slice(0, closed.index! + closed[0].length));
+    return !after.includes("\n") && /^[^\sA-Z:;/][^A-Z\n]* \/ /.test(after) ? r : { ...r, reply: `${r.reply}\n\n${after}` };
+  }
   const bare = reply.trimEnd().match(BARE_TOPICS);
-  if (!reply.includes("<topics") && bare) return splitTopics(`${reply.slice(0, bare.index)}\n<topics>${bare[1]}</topics>`);
+  if (!reply.includes("<topics") && bare) return splitTopics(`${reply.slice(0, bare.index)}\n<topics>${bare[1]}${(bare[2] ?? "").replace(/;/g, ",")}</topics>`);
   const at = reply.lastIndexOf("<topics");
   const m = at >= 0 ? reply.slice(at).match(TAIL) : null;
   if (!m) {
