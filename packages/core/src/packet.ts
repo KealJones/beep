@@ -565,11 +565,12 @@ export function searchHistory(history: Session[], query: string, profile: Profil
 }
 
 /**
- * The name a passage shows for a turn: its turn ID, or for a turn without one (the evals' benchmark chats) an opaque
- * hash of its place, since session ids there can name the answer.
+ * The name a passage shows for a turn: the 4-character tag that ends its turn ID ("chrz" of 20261108-201400000-chrz),
+ * a few tokens where the whole ID is about ten, or for a turn without one (the evals' benchmark chats) an opaque hash
+ * of its place, since session ids there can name the answer. readTurns takes the tag or the whole ID.
  */
 export function passageKey(sessionId: string, index: number, turn?: { id?: string }): string {
-  if (turn?.id) return turn.id;
+  if (turn?.id) return turn.id.slice(turn.id.lastIndexOf("-") + 1);
   const text = `${sessionId}\u0000${index}`;
   let h = 0x811c9dc5;
   for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193) >>> 0;
@@ -643,7 +644,11 @@ export function readTurns(history: Session[], range: TurnRange, budget: number, 
       return { s, t, key: passageKey(s.id, i, t), when: Number.isNaN(stamp) ? whenOf(label) : stamp };
     }),
   );
-  const at = (key?: string) => (key === undefined ? -1 : all.findIndex((x) => x.key === key));
+  // A tag two turns share can't say which: the read names both by their whole IDs instead (`clash`).
+  const matches = (key: string) => all.flatMap((x, i) => (x.key === key || x.t.id === key ? [i] : []));
+  const clash = [range.around, range.from, range.to].map((k) => (k ? matches(k) : [])).find((m) => m.length > 1);
+  if (clash) return `Turn ${all[clash[0]!]!.key} names ${clash.length} turns: ${clash.map((i) => `${all[i]!.t.id} (${all[i]!.s.date ?? "undated"})`).join(", ")}. Ask again with the whole ID.`;
+  const at = (key?: string) => (key === undefined ? -1 : (matches(key)[0] ?? -1));
   // A time or an empty end in from or to becomes the turn IDs it names, then reads like a read between two IDs.
   if (!range.around) {
     const fromWhen = whenOf(range.from);

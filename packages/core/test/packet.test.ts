@@ -360,6 +360,6 @@ test("every packet line quoted from a message carries that turn's ID", async () 
     { id: "now", date: "2026/12/07 (Mon) 11:00", turns: [{ role: "user", content: "hey", id: "20261207-110000000-aa11" }, { role: "assistant", content: "Hi!", id: "20261207-110000000-bb22" }] },
   ];
   const p = buildPacket({ history, message: "what domain did I get for my shop again?", profile: PROFILES.claude, currentSessionId: "now" });
-  assert.match(p.text, /\n- \[20261108-131000000-ab12\] "From now on, always give prices in USD\."/);
+  assert.match(p.text, /\n- \[ab12\] "From now on, always give prices in USD\."/);
   assert.equal(aboutLine({ text: "I run a pottery shop", label: "fact" as never, p: 1, date: "2026/11/08", from: { sessionId: "s1", turn: 0 }, key: "20261108-131000000-ab12" }), "- [20261108-131000000-ab12] 2026/11/08: I run a pottery shop");
 });

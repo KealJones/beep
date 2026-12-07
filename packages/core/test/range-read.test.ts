@@ -18,48 +18,50 @@ for (const [i, [q, r]] of [
   log.push(asked, newTurn("assistant", r!, new Date(start.getTime() + i * 60_000 + 5_000), asked.id));
 }
 const history = sessionsOf(log);
+/** How passages name a turn: the tag that ends its ID. */
+const tag = (id: string) => id.slice(id.lastIndexOf("-") + 1);
 
 test("every passage search_history and the packet return shows its turn ID", () => {
   const found = searchHistory(history, "missing env var deploy", profile);
-  assert.ok(found.includes(`user [${log[0]!.id}]: the deploy is red again`), found);
-  assert.ok(found.includes(`assistant [${log[1]!.id}]: A missing env var`));
+  assert.ok(found.includes(`user [${tag(log[0]!.id!)}]: the deploy is red again`), found);
+  assert.ok(found.includes(`assistant [${tag(log[1]!.id!)}]: A missing env var`));
   const { block } = messagePrompt({ system: "S", history, message: "what was the missing env var for the deploy?", profile, currentSessionId: "elsewhere" });
-  assert.ok(block.includes(`[${log[1]!.id}]`), block);
+  assert.ok(block.includes(`[${tag(log[1]!.id!)}]`), block);
 });
 
 test("around a turn ID: the turns before and after it, word for word, oldest first", () => {
   const text = readTurns(history, { around: log[4]!.id, before: 1, after: 2 }, searchBudget(profile));
   assert.deepEqual(text.split("\n").slice(1), [
-    `assistant [${log[3]!.id}]: The billing worker.`,
-    `user [${log[4]!.id}]: can you fix it`,
-    `assistant [${log[5]!.id}]: Added it to the worker's secrets.`,
-    `user [${log[6]!.id}]: is it green now`,
+    `assistant [${tag(log[3]!.id!)}]: The billing worker.`,
+    `user [${tag(log[4]!.id!)}]: can you fix it`,
+    `assistant [${tag(log[5]!.id!)}]: Added it to the worker's secrets.`,
+    `user [${tag(log[6]!.id!)}]: is it green now`,
   ]);
   assert.match(text, /^### 2026\/11\/28/);
 });
 
 test("from one turn ID to another, and on to where the chat ends", () => {
   const text = readTurns(history, { from: log[2]!.id, to: log[3]!.id }, searchBudget(profile));
-  assert.deepEqual(text.split("\n").slice(1), [`user [${log[2]!.id}]: which service?`, `assistant [${log[3]!.id}]: The billing worker.`]);
+  assert.deepEqual(text.split("\n").slice(1), [`user [${tag(log[2]!.id!)}]: which service?`, `assistant [${tag(log[3]!.id!)}]: The billing worker.`]);
   assert.equal(readTurns(history, { from: log[7]!.id }, searchBudget(profile)).split("\n").length, 1 + 3);
   assert.match(readTurns(history, { around: "nope" }, 1000), /^No turn nope in past chats\./);
 });
 
 test("a read is capped at one search's size: around keeps the turn and drops the far ends, from/to says where to read on", () => {
   const long = (n: number) => `${"word ".repeat(600)}${n}`;
-  const big: Session[] = [{ id: "s", date: "2026/11/01", turns: Array.from({ length: 12 }, (_, i) => ({ role: i % 2 ? "assistant" : "user", content: long(i), id: `20261101-10000${String(i).padStart(4, "0")}-aaaa` }) as const) }];
+  const big: Session[] = [{ id: "s", date: "2026/11/01", turns: Array.from({ length: 12 }, (_, i) => ({ role: i % 2 ? "assistant" : "user", content: long(i), id: `20261101-10000${String(i).padStart(4, "0")}-a${String(i).padStart(3, "0")}` }) as const) }];
   const budget = searchBudget({ searchResults: 1, segmentTokens: 2000 });
   const around = readTurns(big, { around: big[0]!.turns[6]!.id!, before: 5, after: 5 }, budget);
   assert.ok(Math.ceil(around.length / 3.5) <= budget);
-  assert.ok(around.includes(`[${big[0]!.turns[6]!.id}]`));
-  assert.ok(!around.includes(`[${big[0]!.turns[1]!.id}]`));
+  assert.ok(around.includes(`[${tag(big[0]!.turns[6]!.id!)}]`));
+  assert.ok(!around.includes(`[${tag(big[0]!.turns[1]!.id!)}]`));
   const from = readTurns(big, { from: big[0]!.turns[0]!.id! }, budget);
   assert.ok(Math.ceil(from.length / 3.5) <= budget);
   assert.match(from, /\(More after this: read on with from "[^"]+", or run search_history in bash to put it all in a file and grep it\.\)$/);
 });
 
 test("with no Beep shell (Claude Code), the read note and search_history's description say nothing of bash; with one, both do", () => {
-  const big: Session[] = [{ id: "s", date: "2026/11/01", turns: Array.from({ length: 12 }, (_, i) => ({ role: i % 2 ? "assistant" : "user", content: `${"word ".repeat(600)}${i}`, id: `20261101-10000${String(i).padStart(4, "0")}-aaaa` }) as const) }];
+  const big: Session[] = [{ id: "s", date: "2026/11/01", turns: Array.from({ length: 12 }, (_, i) => ({ role: i % 2 ? "assistant" : "user", content: `${"word ".repeat(600)}${i}`, id: `20261101-10000${String(i).padStart(4, "0")}-a${String(i).padStart(3, "0")}` }) as const) }];
   const budget = searchBudget({ searchResults: 1, segmentTokens: 2000 });
   const range = { from: big[0]!.turns[0]!.id! };
   assert.match(readTurns(big, range, budget, false), /\(More after this: read on with from "[^"]+"\.\)$/);
@@ -136,4 +138,12 @@ test("from and to take dates and times; an empty from is the earliest turn, an e
   assert.equal(rangeOf({ query: "fruit", from: "", to: "" }), undefined);
   assert.equal(whenOf("2026/12/01 14:30Z"), Date.UTC(2026, 11, 1, 14, 30));
   assert.equal(whenOf("t1abc"), undefined);
+});
+
+test("a read takes a turn's tag or its whole ID, and a tag two turns share asks for the whole ID", () => {
+  const byTag = readTurns(history, { around: tag(log[4]!.id), before: 0, after: 0 }, searchBudget(profile));
+  assert.equal(byTag, readTurns(history, { around: log[4]!.id, before: 0, after: 0 }, searchBudget(profile)));
+  const twins: Session[] = [{ id: "s", date: "2026/11/01", turns: [{ role: "user", content: "one", id: "20261101-100000000-same" }, { role: "assistant", content: "two", id: "20261101-100005000-same" }] }];
+  assert.match(readTurns(twins, { around: "same" }, 1000), /^Turn same names 2 turns: 20261101-100000000-same \(2026\/11\/01\), 20261101-100005000-same/);
+  assert.match(readTurns(twins, { around: "20261101-100005000-same", before: 0, after: 0 }, 1000), /assistant \[same\]: two/);
 });

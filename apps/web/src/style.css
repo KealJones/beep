@@ -440,6 +440,9 @@ label.rule-row { font-weight: 400; margin-top: 8px; }
 .demo-left { color: var(--muted); font-size: 0.8rem; }
 .demo-card p { margin: 6px 0 0; }
 .demo-about { color: var(--muted); }
+.demo-about.folded:not(.open) { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; cursor: pointer; }
+.demo-about.folded.open { cursor: pointer; }
+.demo-about:not(.folded) { cursor: auto; }
 .demo-hint { font-weight: 600; }
 .demo-tries { display: flex; gap: 8px; margin: 8px -14px -2px; padding: 0 14px 4px; overflow-x: auto; scrollbar-width: none; }
 .demo-try { flex: none; display: flex; flex-direction: column; align-items: flex-start; gap: 1px; max-width: 15rem; border: 1px solid var(--line); border-radius: 12px; padding: 7px 11px; background: var(--bg); color: var(--fg); font: inherit; text-align: left; cursor: pointer; transition: border-color 0.15s; }

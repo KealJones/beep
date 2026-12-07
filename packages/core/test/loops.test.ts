@@ -278,7 +278,7 @@ test("thousands of turns, an offer in every reply and every message a topic chan
 
 test("an unanswered offer's packet line has its reply's turn ID and what it was about, once per offer", async () => {
   const { loopLines } = await import("../src/index.ts");
-  const l = { key: "20261206-090700000-ab12/0", text: "I can check the repo. Just say the word.", date: "2026/12/06 (Sun) 09:07", about: "beep / packet", unheard: false } as never;
+  const l = { key: "20261206-090700000-ab12/0", text: "I can check the repo. Just say the word.", date: "2026/12/06 (Sun) 09:07", about: "beep / packet", unheard: false, from: { sessionId: "s", turn: 1 } } as never;
   const lines = loopLines({ mention: [l, { ...(l as object), key: "20261206-091000000-cd34/0" } as never], lastCall: [], circled: [], hidden: [] });
-  assert.deepEqual(lines.filter((x) => x.startsWith("- ")), ['- [20261206-090700000-ab12] 2026/12/06 (Sun) 09:07, about "beep / packet": "I can check the repo. Just say the word."']);
+  assert.deepEqual(lines.filter((x) => x.startsWith("- ")), ['- [ab12] 2026/12/06 (Sun) 09:07, about "beep / packet": "I can check the repo. Just say the word."']);
 });

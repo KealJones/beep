@@ -479,7 +479,7 @@ function walker(ledger: Ledger, main: Session[], taps: readonly Tap[] = []) {
       const id = `${at.key}/${k}`;
       const around = new Set([...contentWords(sentencesOf(text).reduce((c, x) => c.replace(x, ""), turn.content)), ...before]);
       const asked = s.turns[i - 1]?.role === "user" ? s.turns[i - 1]! : undefined;
-      const about = asked?.topics?.length ? asked.topics.join(", ") : asked ? firstLine(spoken(asked.content), 80) : "";
+      const about = asked?.topics?.length ? asked.topics[0]!.replace(/\s*\[[^\]]*\]\s*$/, "") : asked ? firstLine(spoken(asked.content), 80) : "";
       const o: Offer = { id, turn: at.key, text, ...(at.time ? { at: at.time } : {}), ...(s.date ? { date: s.date } : {}), landed: firstLine(turn.content), ...(about ? { about } : {}), own: [...offer].filter((x) => !around.has(x)), events: [] };
       const n = offers.push(o) - 1;
       index.set(id, n);
@@ -684,8 +684,8 @@ export function turnLoops(ledger: Ledger, history: readonly Session[], message: 
 /** The packet's lines for what's due, or none. */
 export function loopLines(due: LoopsDue): string[] {
   const out: string[] = [];
-  // The reply's turn ID, as the packet shows turns (the evals' chats have none, so theirs is a hash of the place).
-  const id = (l: LoopState, turn = l.key.slice(0, l.key.lastIndexOf("/"))) => (turn.includes("#") ? passageKey(l.from.sessionId, l.from.turn) : turn);
+  // The reply's turn, named as the packet names turns.
+  const id = (l: LoopState, turn = l.key.slice(0, l.key.lastIndexOf("/"))) => passageKey(l.from.sessionId, l.from.turn, turn.includes("#") ? undefined : { id: turn });
   const item = (l: LoopState) => `- [${id(l)}] ${l.date ?? "earlier"}${l.about ? `, about ${JSON.stringify(l.about)}` : ""}: "${l.text}"${l.unheard ? " (talked over, never heard)" : ""}`;
   const items = (ls: LoopState[]) => ls.filter((l, i) => ls.findIndex((m) => m.text === l.text) === i).map((l) => item(l));
   if (due.mention.length) {

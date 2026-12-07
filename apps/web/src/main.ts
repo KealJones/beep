@@ -1602,16 +1602,18 @@ function peek(icon: string, label: string, text: string) {
   return [chip, box];
 }
 
-/** A turn ID the packet quotes ("assistant [20261117-040620000-rje3]: …"), made a link to that message. */
-const TURN_REF = /\b\d{8}-\d{9}-[a-z0-9]{4}\b/g;
+/** A turn the packet names, by its whole ID or by the tag that ends it ("assistant [rje3]: …"), made a link to that message. */
+const TURN_REF = /\b\d{8}-\d{9}-[a-z0-9]{4}\b|(?<=\[)[a-z0-9]{4}(?=\])/g;
 function linkTurns(text: string): Node[] {
   const out: Node[] = [];
   let at = 0;
   for (const m of text.matchAll(TURN_REF)) {
+    const full = m[0].length > 4 ? m[0] : chatLog.filter((t) => t.id.endsWith(`-${m[0]}`)).map((t) => t.id);
+    if (Array.isArray(full) && full.length !== 1) continue;
     out.push(document.createTextNode(text.slice(at, m.index)));
     const link = btn("turn-link", m[0]);
     link.title = "Show this message";
-    link.addEventListener("click", () => jumpAny(m[0]));
+    link.addEventListener("click", () => jumpAny(Array.isArray(full) ? full[0]! : full));
     out.push(link);
     at = m.index + m[0].length;
   }
@@ -2630,11 +2632,23 @@ demoCard.setAttribute("aria-label", "About this demo");
   }
   demoCard.append(
     el("div", "demo-head"),
-    el("p", "demo-about", "A made-up month of chats about a pottery shop and its little site, which it can edit. It runs on Claude Haiku 5.5 instead of Opus, because I'm paying for everyone's demo out of my own pocket. Haiku works well with Beep, but it's still Haiku and does Haiku things, so expect more slips than Beep on Opus. Give it (and me) a little grace :) Thank you! Enjoy, and let me know if you like it!"),
+    demoAbout(el("p", "demo-about", "A made-up month of chats about a pottery shop and its little site, which it can edit. It runs on Claude Haiku 5.5 instead of Opus, because I'm paying for everyone's demo out of my own pocket. Haiku works well with Beep, but it's still Haiku and does Haiku things, so expect more slips than Beep on Opus. Give it (and me) a little grace :) Thank you! Enjoy, and let me know if you like it!")),
     el("p", "demo-hint", "Try one, then open the packet under your message to see what Beep sent:"),
     tries,
     feedbackForm(),
   );
+}
+/** After the first demo message the about text folds to one line; a tap opens it again. */
+function demoAbout(p: HTMLElement): HTMLElement {
+  p.tabIndex = 0;
+  p.setAttribute("role", "button");
+  const toggle = () => {
+    p.classList.toggle("open");
+    p.setAttribute("aria-expanded", String(p.classList.contains("open")));
+  };
+  p.addEventListener("click", toggle);
+  p.addEventListener("keydown", (e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), toggle()));
+  return p;
 }
 /** "Leave feedback": a button that opens a rating, a note and an optional contact, sent to the demo worker. */
 function feedbackForm(): HTMLElement {
@@ -2690,6 +2704,11 @@ function renderDemo() {
   // Used up, the end card says the rest.
   demoCardShown = demoOn() && left > 0;
   if (!demoCardShown) return demoCard.remove();
+  const about = demoCard.querySelector<HTMLElement>(".demo-about")!;
+  const folded = left < Demo.DEMO_MESSAGES;
+  about.classList.toggle("folded", folded);
+  if (folded) about.setAttribute("aria-expanded", String(about.classList.contains("open")));
+  else about.removeAttribute("aria-expanded");
   const meter = el("span", "demo-meter");
   meter.setAttribute("aria-hidden", "true");
   for (let i = 0; i < Demo.DEMO_MESSAGES; i++) meter.append(el("i", i < left ? "on" : ""));
