@@ -60,6 +60,8 @@ export interface Offer {
   date?: string;
   /** The reply's first line: what it landed on, for "we dug into this". */
   landed: string;
+  /** What it was about: the topics of the message it answered, or that message's first line. */
+  about?: string;
   /** Offer words found nowhere else in its reply or in the message before it: what a take-up in other words has to name. */
   own: string[];
   events: OfferEvent[];
@@ -98,8 +100,16 @@ interface Walk {
 /** The detector: the sentences of a reply that offer to do something. The one place the ledger finds offers. */
 // shortcut: word cues; a classifier replaces this function once one is trained.
 export function detectOffers(reply: string): string[] {
+  const sentences = sentencesOf(reply.replace(/\n\s*(?:\d+[.)]|[-*•])\s[^\n]*/g, ""));
+  const offers = sentences.flatMap((s, i) => {
+    if (!OFFER.test(s) || s.trimEnd().endsWith(":")) return [];
+    const prev = sentences[i - 1];
+    if (offerWords(s).length || !prev) return [s];
+    // "Just say the word." offers nothing on its own: the sentence before it is the offer, unless it already is one.
+    return OFFER.test(prev) || prev.trimEnd().endsWith(":") ? [] : [`${prev} ${s}`];
+  });
   // Menu items go after the sentences, so offers already in a ledger keep their numbers.
-  return [...sentencesOf(reply.replace(/\n\s*(?:\d+[.)]|[-*•])\s[^\n]*/g, "")).filter((s) => OFFER.test(s) && !s.trimEnd().endsWith(":")), ...menuItems(reply)];
+  return [...offers, ...menuItems(reply)];
 }
 /** A line that heads a list of things the assistant could do: "Two things I could do next:", "Want me to:". */
 const MENU_HEAD = /(?:\bi (?:can|could) (?:also )?(?:do|help)\b|\bi can also\b|want me to|would you like me to)[^\n]*:\s*$/i;
@@ -466,8 +476,10 @@ function walker(ledger: Ledger, main: Session[], taps: readonly Tap[] = []) {
         return;
       }
       const id = `${at.key}/${k}`;
-      const around = new Set([...contentWords(turn.content.replace(text, "")), ...before]);
-      const o: Offer = { id, turn: at.key, text, ...(at.time ? { at: at.time } : {}), ...(s.date ? { date: s.date } : {}), landed: firstLine(turn.content), own: [...offer].filter((x) => !around.has(x)), events: [] };
+      const around = new Set([...contentWords(sentencesOf(text).reduce((c, x) => c.replace(x, ""), turn.content)), ...before]);
+      const asked = s.turns[i - 1]?.role === "user" ? s.turns[i - 1]! : undefined;
+      const about = asked?.topics?.length ? asked.topics.join(", ") : asked ? firstLine(spoken(asked.content), 80) : "";
+      const o: Offer = { id, turn: at.key, text, ...(at.time ? { at: at.time } : {}), ...(s.date ? { date: s.date } : {}), landed: firstLine(turn.content), ...(about ? { about } : {}), own: [...offer].filter((x) => !around.has(x)), events: [] };
       const n = offers.push(o) - 1;
       index.set(id, n);
       st.push(blank());
@@ -555,6 +567,8 @@ export interface LoopState {
   unheard: boolean;
   /** What the reply that made the offer landed on: its first line. */
   landed: string;
+  /** What it was about: the topics of the message it answered, or that message's first line. */
+  about?: string;
   /** Replies whose packet said "we dug into this", after the user circled back to it while it was archived. */
   circled: TurnRef[];
 }
@@ -599,6 +613,7 @@ function stateOf(o: Offer, s: State, at: ReturnType<typeof places>): LoopState {
     fresh: s.fresh,
     unheard: s.unheard,
     landed: o.landed,
+    ...(o.about ? { about: o.about } : {}),
     circled: s.circled.map(at.ref),
   };
 }
@@ -668,19 +683,22 @@ export function turnLoops(ledger: Ledger, history: readonly Session[], message: 
 /** The packet's lines for what's due, or none. */
 export function loopLines(due: LoopsDue): string[] {
   const out: string[] = [];
-  const item = (l: LoopState) => `- "${l.text}" (${l.date ?? "earlier"}${l.unheard ? ", talked over, never heard" : ""})`;
+  // The reply's turn ID, so the reader can open it with search_history; one line per distinct offer.
+  const item = (l: LoopState, turn = l.key.slice(0, l.key.lastIndexOf("/"))) =>
+    `- ${turn.includes("#") ? "" : `${turn}, `}${l.date ?? "earlier"}${l.about ? `, about ${JSON.stringify(l.about)}` : ""}: "${l.text}"${l.unheard ? " (talked over, never heard)" : ""}`;
+  const items = (ls: LoopState[]) => ls.filter((l, i) => ls.findIndex((m) => m.text === l.text) === i).map((l) => item(l));
   if (due.mention.length) {
     out.push(
       "",
       "Offers you made that the user never answered (they may have missed them; that isn't a no). If it fits, bring them up once, together, in one short sentence at the end. Skip any already handled, and don't ask for a yes or no:",
-      ...due.mention.map(item),
+      ...items(due.mention),
     );
   }
   if (due.lastCall.length) {
     out.push(
       "",
       "Offers already brought up once with no answer. If it fits, mention them in one short sentence: say it's the last time you'll bring them up, and if nothing's said they get archived (they can come back any time):",
-      ...due.lastCall.map(item),
+      ...items(due.lastCall),
     );
   }
   if (due.circled.length) {
@@ -729,7 +747,7 @@ const push = <K, T>(map: Map<K, T[]>, key: K, value: T) => {
   else map.set(key, [value]);
 };
 
-function firstLine(text: string): string {
+function firstLine(text: string, max = 200): string {
   const line = text.trim().split("\n")[0] ?? "";
-  return line.length > 200 ? line.slice(0, 197) + "..." : line;
+  return line.length > max ? line.slice(0, max - 3) + "..." : line;
 }
