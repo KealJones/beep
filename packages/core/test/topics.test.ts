@@ -297,3 +297,11 @@ test("a semicolon inside a status stays in it instead of making a junk area", ()
   assert.deepEqual(splitTopics("x <topics>beep / docs; garden</topics>").topics, ["beep / docs", "garden / general"]);
   assert.deepEqual(splitTopics("x <topics>beep / docs:; garden</topics>").topics, ["beep / docs", "garden / general"]);
 });
+
+test("splitTopics also takes off a topic line written without its tags", () => {
+  const reply = "Stick with Astro and Stripe links.\n\nkiln-and-co / shop platform choice: staying on Astro with Stripe links, Shopify rejected for fees";
+  assert.deepEqual(splitTopics(reply), { reply: "Stick with Astro and Stripe links.", topics: ["kiln-and-co / shop platform choice: staying on Astro with Stripe links, Shopify rejected for fees"] });
+  assert.equal(splitTopics("Done.\n\nbeep / demo; tilde / kernel crash [done]").topics?.length, 2);
+  // A real last line that merely has a slash stays.
+  for (const ok of ["Pick one.\n\nYes / No?", "Sizes:\n\nsmall / medium / large", "Here.\n\nSee https://a.com/b", "One line / no blank line before"]) assert.equal(splitTopics(ok).reply, ok);
+});

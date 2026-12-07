@@ -70,6 +70,9 @@ export const formatTopic = (t: TopicName) => `${t.area} / ${t.thread}${t.done ? 
 // ("<topi" at max_tokens) is a reply that ends in a prefix of "<topics".
 const TAIL = /^<topics>?((?:[^<]|<(?=[^/]))*)(<(?:\/(?:t(?:o(?:p(?:i(?:c(?:s>?)?)?)?)?)?)?)?)?[\s`.,;:!?]*$/;
 const CUT_OPENING = /<t(?:o(?:p(?:i(?:cs?)?)?)?)?$/;
+/** One to three `area / thread` names, lowercase before any status, alone on the reply's last line after a blank line. */
+const TOPIC_NAME = String.raw`[^\sA-Z:;/][^A-Z:;/\n]* \/ [^A-Z:;/\n]+?(?: \[done\])?(?::[^;\n]*)?`;
+const BARE_TOPICS = new RegExp(String.raw`\n[ \t]*\n(${TOPIC_NAME}(?:; ?${TOPIC_NAME}){0,2})$`);
 
 /**
  * Takes the <topics> line off the end of a reply: the reply to show and save, plus up to three names as stored. It goes
@@ -77,6 +80,10 @@ const CUT_OPENING = /<t(?:o(?:p(?:i(?:cs?)?)?)?)?$/;
  * followed by punctuation. Names count only once the closing tag has started; a line cut before that goes with none.
  */
 export function splitTopics(reply: string): { reply: string; topics?: string[] } {
+  // Small models sometimes write the line without its tags; a last line, after a blank one, that is nothing but
+  // lowercase `area / thread` names (each maybe with a ": status") is that line.
+  const bare = reply.trimEnd().match(BARE_TOPICS);
+  if (!reply.includes("<topics") && bare) return splitTopics(`${reply.slice(0, bare.index)}\n<topics>${bare[1]}</topics>`);
   const at = reply.lastIndexOf("<topics");
   const m = at >= 0 ? reply.slice(at).match(TAIL) : null;
   if (!m) {
