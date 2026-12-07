@@ -429,8 +429,11 @@ label.rule-row { font-weight: 400; margin-top: 8px; }
 @media (prefers-reduced-motion: reduce) { .coached { animation: none; } }
 /* A message the packet quotes, linked back to where it was said. */
 .turn-link { border: 0; padding: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; }
+.demo-tries[hidden] { display: none; }
 .demo-tries { display: flex; gap: 8px; width: 100%; overflow-x: auto; padding-bottom: 2px; }
 .demo-try { flex: none; display: flex; flex-direction: column; align-items: flex-start; gap: 1px; border: 1px solid rgb(255 255 255 / 0.55); border-radius: 12px; padding: 6px 10px; background: rgb(255 255 255 / 0.12); color: #fff; font: inherit; text-align: left; cursor: pointer; }
 .demo-try b { font-weight: 600; }
 .demo-try span { font-size: 0.76rem; opacity: 0.9; }
 .demo-try:hover, .demo-try:focus-visible { background: rgb(255 255 255 / 0.24); }
+.demo-end p { margin: 6px 0; }
+.demo-end .acts a { align-self: center; padding: 5px 12px; color: var(--accent); font-size: 0.85rem; }

@@ -1771,6 +1771,10 @@ form.addEventListener("submit", (event) => {
 async function ask(message: string, voice = false, signal?: AbortSignal): Promise<string | null> {
   const files = voice ? [] : mainFiles.files.slice();
   if (!message && !files.length) return null;
+  if (demoOn() && !Demo.demoLeft()) {
+    showDemoEnd();
+    return null;
+  }
   if (missing()) {
     setStatus(missing());
     settings.showModal();
@@ -1795,7 +1799,9 @@ async function ask(message: string, voice = false, signal?: AbortSignal): Promis
   log.scrollTop = log.scrollHeight;
   // A cancelled turn (a call heard more words before the reply came) leaves no bubble; the call sends it again whole.
   signal?.addEventListener("abort", () => pending.remove(), { once: true });
-  return awakeWhile(() => mainLane.run(() => reply(message, files, voice, conn, pending, signal)));
+  const replied = await awakeWhile(() => mainLane.run(() => reply(message, files, voice, conn, pending, signal)));
+  if (demoOn() && !Demo.demoLeft()) showDemoEnd();
+  return replied;
 }
 
 /** Keeps the screen on from send until the reply is back (or fails), so the phone doesn't sleep while waiting. */
@@ -2582,6 +2588,7 @@ function renderDemo() {
   const left = Demo.demoLeft();
   $("demo-left").textContent = left ? `${left} of ${Demo.DEMO_MESSAGES} messages left.` : "That's all the demo messages.";
   const tries = $("demo-tries");
+  tries.hidden = $("demo-hint").hidden = !left;
   if (!tries.childElementCount)
     for (const s of Demo.SUGGESTIONS) {
       const b = btn("demo-try");
@@ -2590,8 +2597,8 @@ function renderDemo() {
       tries.append(b);
     }
 }
-$("leave-demo").addEventListener("click", async () => {
-  if (!confirm("Leave the demo? This deletes the made-up chat and starts setup.")) return;
+/** Ends the demo: the made-up chat and its files go, and setup starts over. */
+async function leaveDemo() {
   await logOpened;
   forget([...chatLog]);
   // The chat, packets and ledger all live in this one IndexedDB store; awaited, so the reload can't beat it.
@@ -2599,7 +2606,29 @@ $("leave-demo").addEventListener("click", async () => {
   await clearFiles().catch(() => {});
   for (const k of Object.keys(localStorage)) if (k.startsWith("beep:") && k !== Telemetry.TELEMETRY_KEY) localStorage.removeItem(k);
   location.reload();
-});
+}
+$("leave-demo").addEventListener("click", () => confirm("Leave the demo? This deletes the made-up chat and starts setup.") && void leaveDemo());
+/** The demo's last word, once its messages are used up: a card in the chat like a permission ask, not an error. */
+function showDemoEnd() {
+  if (log.querySelector(".demo-end")) return log.querySelector(".demo-end")!.scrollIntoView({ block: "center" });
+  const card = el("div", "approval demo-end");
+  card.setAttribute("role", "status");
+  const acts = el("div", "acts");
+  const own = btn("primary", "Use my own key or a local model");
+  own.addEventListener("click", () => void leaveDemo());
+  const star = Object.assign(el("a", "", "Star it on GitHub"), { href: "https://github.com/KealJones/beep", target: "_blank", rel: "noopener" });
+  const stay = btn("", "Keep looking around");
+  stay.addEventListener("click", () => card.remove());
+  acts.append(own, star, stay);
+  card.append(
+    el("b", "", "That's the demo!"),
+    el("p", "", "Thanks for trying Beep. Sorry to cut you off, but inference is expensive af. If you liked it, star it on GitHub and give me a job at Anthropic."),
+    el("p", "", "To keep going, use your own Claude API key or a free model that runs right on this device. That clears this made-up chat and starts setup."),
+    acts,
+  );
+  log.append(card);
+  card.scrollIntoView({ behavior: "smooth", block: "end" });
+}
 
 renderRules();
 renderSpent();
@@ -2613,5 +2642,6 @@ document.addEventListener("visibilitychange", () => document.visibilityState ===
 setSidebar(!narrow.matches && config.get<boolean>("sidebar"));
 // First visit: the setup steps; after that, Settings whenever something is still missing (a used-up demo only says so).
 if (missing() && !localStorage.getItem(SETUP_KEY)) openSetup();
+else if (demoOn() && !Demo.demoLeft()) showDemoEnd();
 else if (missing()) settings.showModal();
 else input.focus();
