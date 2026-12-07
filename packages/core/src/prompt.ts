@@ -60,7 +60,7 @@ const SEARCH_SHELL = " For more, run it in bash, where it has no limit into a fi
 export const SEARCH_TOOL = {
   name: "search_history",
   description:
-    "Search all past chats with the user. Returns the best-matching passages with their dates; every turn shows its ID in brackets. " +
+    "Search all past chats with the user. Returns the best-matching passages with their dates; every turn shows its ID in brackets, as every line from a message in the packet does. " +
     "To read the chat word for word instead, give a turn ID: `around` it (with `before` and `after`, how many turns each side, 3 by default), or `from` one ID `to` another. `from` and `to` also take a date and time like 2026/12/01 14:30 (a date alone covers the whole day); an empty `from` means the earliest turn, an empty or missing `to` the latest. " +
     "You get one search's worth." +
     SEARCH_SHELL,
@@ -173,7 +173,7 @@ export const PREFETCH_NOTE =
 /** The shell tool's description. The web chat runs the shell (apps/web tools.ts); the evals run the same code on an empty disk. */
 export const BASH_DESCRIPTION =
   "Run bash: pipes, cat, ls, grep, sed, awk, find, jq, the usual tools. Files: /home (kept between chats), /repos (git clones), /tmp. " +
-  "Custom commands: git, gh, curl, wiki, search_history, node, npm, bc, and beep config for this app's settings (`man` lists them, `<command> --help` explains one). " +
+  "Custom commands: git, gh, curl, wiki, search_history, node, npm, bc, preview and download (show the user a page live, or a file), and beep config for this app's settings (`man` lists them, `<command> --help` explains one). " +
   "To find where something is in the files, search_files first; grep is for every match of exact text, or output to pipe. " +
   "For anything that may take more than a few seconds (a big clone, a long loop), set background: the call returns a job id at once, and the result comes with the user's next message.";
 
@@ -228,10 +228,10 @@ export function systemPrompt({ tools, today, notes = [], ownWeb = false }: Syste
   ].filter(Boolean);
   const list = kinds.length > 2 ? `${kinds.slice(0, -1).join(", ")}, and ${kinds.at(-1)}` : kinds.join(" and ");
   const sentences = [
-    "You are the assistant in Beep, one endless chat with the user that never compacts: each message starts fresh, with your last reply and a packet of what matters from everything said before (the user can open it under their message).",
+    "You are the assistant in Beep, an open-source app by Keal Jones. It's one endless chat with the user that never compacts: each message starts fresh, with your last reply and a packet of what matters from everything said before (the user can open it under their message).",
     "Use it when it helps.",
     "If it doesn't say and you don't know, say so instead of guessing.",
-    `Your earlier replies and calls may show there only in part, so don't take back what you said unless a full result shows it was wrong${has("search_history") ? " (search_history has the exact words)" : ""}.`,
+    `Your last reply comes back without the packet and tool results it rested on, so its support may be out of view: that doesn't mean you made it up. Don't take back what you said unless a full result shows it was wrong${has("search_history") ? " (search_history has the exact words)" : ""}.`,
     list ? `You also have tools: ${list}.` : "",
     has("bash") && web && !ownWeb ? "Web search and fetch can run code in Anthropic's own sandbox: that's a different computer from your bash shell, so files made there aren't in your /home, /repos or /tmp." : "",
     has("bash") ? "When you work in a repo under /repos, check its git status before you start there, commit after each working step, and push to the agent/ branch you're working on: unpushed work is only in this browser, so another device won't have it, clearing site data deletes it, and /tmp is gone when the page closes." : "",

@@ -185,9 +185,10 @@ export function groupNotes(notes: Note[]): NoteGroup[] {
 export const groupWords = (g: NoteGroup, stemmer: Stemmer = "suffix"): Set<string> => new Set(g.notes.flatMap((n) => contentWords(`${g.topic} ${n.value} ${n.cue}`, stemmer)));
 
 /** One line per group: the newest value with its date, then up to two earlier values marked as earlier. */
-export function renderGroup(g: NoteGroup): string {
+/** A topic's line; with `key`, each value names the turn it came from, as the packet shows it. */
+export function renderGroup(g: NoteGroup, key?: (from: TurnRef) => string): string {
   const [now, ...before] = g.notes;
-  const at = (n: Note) => `${n.cue}, ${n.date ?? "undated"}`;
+  const at = (n: Note) => `${n.cue}, ${n.date ?? "undated"}${key ? `, [${key(n.from)}]` : ""}`;
   const head = now!.value.toLowerCase() === g.topic.toLowerCase() ? `- ${now!.value} (${at(now!)})` : `- ${g.topic}: ${now!.value} (${at(now!)})`;
   const earlier = before.slice(0, 2).map((n) => `${n.value} (${at(n)})`);
   return earlier.length ? `${head}; earlier: ${earlier.join("; ")}` : head;

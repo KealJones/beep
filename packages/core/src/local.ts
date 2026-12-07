@@ -3,7 +3,6 @@
 // toOpenAI (the same mapping the OpenAI-compatible providers use), then into LFM3's own format, tool calls included.
 // Rendered the way LFM3's chat_template.jinja renders it (LiquidAI/LFM3-1.7B on Hugging Face).
 
-import { PROFILES } from "./profiles.ts";
 import { FILES_PREFETCH_ID, PREFETCH_ID } from "./prompt.ts";
 import { ContextFullError, toOpenAI, type ModelCall, type ModelReply, type Provider, type ReplyBlock } from "./providers.ts";
 
@@ -179,7 +178,7 @@ async function generate(name: string, llm: LocalModel, req: ModelCall, prompt: s
   const n = (await llm.items(prompt)).length;
   const room = llm.model.ctx - n;
   // A ContextFullError, so core's turn loop carries on in a fresh context when its own count fell short.
-  if (room < 16) throw new ContextFullError(tooBig(name, n, llm.model.ctx, req, profile), n, llm.model.ctx);
+  if (room < 16) throw new ContextFullError(tooBig(name, n, llm.model.ctx, req), n, llm.model.ctx);
   const maxTokens = Math.min(req.maxTokens, room);
   let out = 0;
   let text: string;
@@ -197,11 +196,10 @@ async function generate(name: string, llm: LocalModel, req: ModelCall, prompt: s
 }
 
 /** Why a prompt doesn't fit: a tool's output this turn (not the packet's own lookups), or the message and its context. */
-function tooBig(name: string, n: number, ctx: number, req: ModelCall, profile?: string): string {
+function tooBig(name: string, n: number, ctx: number, req: ModelCall): string {
   const last = req.messages.at(-1) as { content?: unknown } | undefined;
   const results = Array.isArray(last?.content) ? (last.content as { type?: string; tool_use_id?: string }[]).filter((b) => b.type === "tool_result") : [];
   if (results.some((b) => b.tool_use_id !== PREFETCH_ID && b.tool_use_id !== FILES_PREFETCH_ID))
     return `A tool's output was too big for ${name}: the prompt came to ${n} tokens, over its ${ctx}-token window. Ask for less at a time, like part of a file.`;
-  const small = !profile || profile === PROFILES.smallLocal.name;
-  return `This message needs ${n} tokens, over ${name}'s ${ctx}-token window. Send a shorter message or fewer recent turns${small ? "" : ", or pick the Small profile in Settings, which is sized for this model"}.`;
+  return `This message needs ${n} tokens, over ${name}'s ${ctx}-token window. Send a shorter message or fewer recent turns.`;
 }

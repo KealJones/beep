@@ -8,6 +8,7 @@
 import { Bm25 } from "./bm25.ts";
 import type { Session, TurnRef } from "./chat.ts";
 import { cosine, type Embed } from "./embed.ts";
+import { passageKey } from "./packet.ts";
 import { readIntent, sentencesFor, type Intent, type IntentRead } from "./intent.ts";
 import { contentWords, estimateTokens, type Stemmer } from "./text.ts";
 
@@ -17,6 +18,8 @@ export interface AboutLine {
   p: number;
   date?: string;
   from: TurnRef;
+  /** The turn's ID as the packet shows it, so the reader can read around it. */
+  key: string;
 }
 
 export interface AboutOptions {
@@ -76,7 +79,7 @@ export function aboutLines(history: Session[], embed: Embed, minP: number, skip:
       const who = SPEAKER.exec(turn.content)?.[1];
       for (const text of sentencesFor(turn.content)) {
         const r = readSentence(who && text.startsWith(`${who}:`) ? text.slice(who.length + 1).trim() : text, embed, minP);
-        if (r) out.push({ text: who && !text.startsWith(`${who}:`) ? `${who}: ${text}` : text, label: r.label, p: r.p, date: session.date, from: { sessionId: session.id, turn: t } });
+        if (r) out.push({ text: who && !text.startsWith(`${who}:`) ? `${who}: ${text}` : text, label: r.label, p: r.p, date: session.date, from: { sessionId: session.id, turn: t }, key: passageKey(session.id, t, turn) });
       }
     });
   return out;
@@ -116,7 +119,7 @@ const clip = (text: string) => {
   return words.length > MAX_WORDS ? `${words.slice(0, MAX_WORDS).join(" ")}…` : text;
 };
 
-export const aboutLine = (l: AboutLine) => `- ${l.date ? `${l.date}: ` : ""}${clip(l.text)}`;
+export const aboutLine = (l: AboutLine) => `- [${l.key}] ${l.date ? `${l.date}: ` : ""}${clip(l.text)}`;
 
 /** The about-you lines a message pulls in, ranked by keyword match (with close words), returned in date order. */
 export function pickAbout(history: Session[], message: string, embed: Embed, o: AboutOptions): AboutLine[] {

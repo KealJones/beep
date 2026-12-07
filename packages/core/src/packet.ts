@@ -193,8 +193,11 @@ export function resolutionLine(resolution: Resolution): string | undefined {
   return undefined;
 }
 
+/** A turn's ID as the packet shows it: every line from a message carries one, so the reader can read around it. */
+export const keyOf = (history: readonly Session[], r: TurnRef) => passageKey(r.sessionId, r.turn, history.find((s) => s.id === r.sessionId)?.turns[r.turn]);
+
 /** A standing rule as the packet lists it. */
-export const ruleLine = (history: Session[], r: { text: string; from: TurnRef }) => `- "${r.text}" (${label(history, r.from)})`;
+export const ruleLine = (history: Session[], r: { text: string; from: TurnRef }) => `- [${keyOf(history, r.from)}] "${r.text}" (${label(history, r.from)})`;
 
 /** @param view this turn's view, when the caller already built it (messagePrompt does, to share it with the tools). */
 export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(input)): Packet {
@@ -207,6 +210,10 @@ export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(i
   const hasOlder = recentStart > 0 || history.some((s) => s.id !== current?.id && s.turns.length);
   const head: string[] = [HISTORY_NOTICE(earliestDate(history), canSearch, profile.recallHint)];
   if (away && recentTurns.length) head.push(AFTER_BREAK(away));
+  // The last reply rides along raw without the message it answered: alone, what that message settled ("locked in: $8
+  // flat") reads to the model as something it made up.
+  const asked = recentTurns[0]?.role === "assistant" && recentStart > 0 ? current!.turns[recentStart - 1] : undefined;
+  if (asked?.role === "user") head.push(ANSWERED(passageKey(current!.id, recentStart - 1, asked), asked.content));
   if (profile.trustNote) head.push(TRUST_NOTE(canSearch));
   if (profile.standingRules !== false && registers.rules.length) {
     head.push("", "Standing rules from the user, word for word:");
@@ -216,7 +223,7 @@ export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(i
   if (resolved) head.push("", resolved);
   if (registers.recentAnswers.length) {
     head.push("", RECENT_ANSWERS);
-    for (const a of registers.recentAnswers) head.push(`- ${a.text}`);
+    for (const a of registers.recentAnswers) head.push(`- [${keyOf(history, a.from)}] ${a.text}`);
   }
   head.push(...loopLines(due));
   head.push(...takingUpLines(view, message, profile.packetTokens - estimateTokens(head.join("\n") + `\n\n${RETRIEVED}`), isRecent));
@@ -291,7 +298,7 @@ export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(i
             .map((x) => x.g)
         : [];
       for (const g of [...byWords, ...byMeaning]) {
-        const line = renderGroup(g);
+        const line = renderGroup(g, (r) => keyOf(history, r));
         const cost = estimateTokens(`\n${noteLines.length ? "" : `\n${NOTES}\n`}${line}`);
         if (cost > budget) continue;
         budget -= cost;
@@ -562,11 +569,12 @@ export function searchHistory(history: Session[], query: string, profile: Profil
 }
 
 /**
- * The name a passage shows for a turn: its turn ID, or for a turn without one (the evals' benchmark chats) an opaque
- * hash of its place, since session ids there can name the answer.
+ * The name a passage shows for a turn: the 4-character tag that ends its turn ID ("chrz" of 20261108-201400000-chrz),
+ * a few tokens where the whole ID is about ten, or for a turn without one (the evals' benchmark chats) an opaque hash
+ * of its place, since session ids there can name the answer. readTurns takes the tag or the whole ID.
  */
 export function passageKey(sessionId: string, index: number, turn?: { id?: string }): string {
-  if (turn?.id) return turn.id;
+  if (turn?.id) return turn.id.slice(turn.id.lastIndexOf("-") + 1);
   const text = `${sessionId}\u0000${index}`;
   let h = 0x811c9dc5;
   for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193) >>> 0;
@@ -640,7 +648,11 @@ export function readTurns(history: Session[], range: TurnRange, budget: number, 
       return { s, t, key: passageKey(s.id, i, t), when: Number.isNaN(stamp) ? whenOf(label) : stamp };
     }),
   );
-  const at = (key?: string) => (key === undefined ? -1 : all.findIndex((x) => x.key === key));
+  // A tag two turns share can't say which: the read names both by their whole IDs instead (`clash`).
+  const matches = (key: string) => all.flatMap((x, i) => (x.key === key || x.t.id === key ? [i] : []));
+  const clash = [range.around, range.from, range.to].map((k) => (k ? matches(k) : [])).find((m) => m.length > 1);
+  if (clash) return `Turn ${all[clash[0]!]!.key} names ${clash.length} turns: ${clash.map((i) => `${all[i]!.t.id} (${all[i]!.s.date ?? "undated"})`).join(", ")}. Ask again with the whole ID.`;
+  const at = (key?: string) => (key === undefined ? -1 : (matches(key)[0] ?? -1));
   // A time or an empty end in from or to becomes the turn IDs it names, then reads like a read between two IDs.
   if (!range.around) {
     const fromWhen = whenOf(range.from);
@@ -747,7 +759,7 @@ export function timelineLines(history: readonly Session[], notes: readonly Note[
   const lines = notes
     .filter((n) => n.cue === GIST_CUE && order.has(n.from.sessionId))
     .sort((a, b) => order.get(a.from.sessionId)! - order.get(b.from.sessionId)! || a.from.turn - b.from.turn)
-    .map((n) => `- ${n.date ?? "?"}: ${n.value}`);
+    .map((n) => `- [${keyOf(history, n.from)}] ${n.date ?? "?"}: ${n.value}`);
   if (tokens <= 0) return [];
   let keep = lines;
   for (let step = 2; keep.length > 1 && estimateTokens(keep.join("\n")) > tokens; step++) keep = lines.filter((_, i) => i % step === 0);
@@ -758,7 +770,7 @@ export const NOTES = "What the user told you they prefer, chose or asked you to 
 // shortcut: a fixed cap; make it per profile once a reader run shows how many notes help.
 const MAX_NOTE_GROUPS = 3;
 const MIN_NOTE_WORDS = 2;
-export const POINTERS = "Maybe related, not shown (search_history with the quoted words opens one):";
+export const POINTERS = "Maybe related, not shown (search_history around its ID, or with the quoted words, opens one):";
 // shortcut: fixed sizes picked by eye, not swept; tune once a reader run shows whether pointers get opened.
 const POINTER_WORDS = 4;
 const SNIPPET_WORDS = 8;
@@ -780,9 +792,10 @@ function pointerQuery(seg: Segment, idf: (w: string) => number, stemmer: Stemmer
 }
 
 function renderPointer(seg: Segment, query: string): string {
-  const first = (seg.turns.find((t) => t.role === "user") ?? seg.turns[0])?.content.split(/\s+/).filter(Boolean) ?? [];
+  const i = Math.max(0, seg.turns.findIndex((t) => t.role === "user"));
+  const first = seg.turns[i]?.content.split(/\s+/).filter(Boolean) ?? [];
   const snippet = first.slice(0, SNIPPET_WORDS).join(" ") + (first.length > SNIPPET_WORDS ? "…" : "");
-  return `- ${seg.date ?? "undated"}: "${snippet}" · "${query}"`;
+  return `- [${passageKey(seg.sessionId, seg.start + i, seg.turns[i])}] ${seg.date ?? "undated"}: "${snippet}" · "${query}"`;
 }
 
 // Claims that go stale: prices, plans, versions, what's free or still around (the GitHub Models lesson).
@@ -847,6 +860,12 @@ export function currentOf(history: Session[], id?: string, now?: Date): Current 
 // shortcut: fixed, not per profile; make it a profile setting if the evals ever get timed chats to sweep it on.
 export const AFTER_BREAK_TURNS = 1;
 /** Said when the turns riding along raw are from before a break, so the model knows they're old. */
+const ANSWERED_WORDS = 80;
+export const ANSWERED = (key: string, text: string) => {
+  const words = text.trim().split(/\s+/);
+  return `Your last reply, after this packet, answered this message from the user [${key}]: "${words.length > ANSWERED_WORDS ? `${words.slice(0, ANSWERED_WORDS).join(" ")}…` : text.trim()}"`;
+};
+
 export const AFTER_BREAK = (ms: number) => {
   const minutes = Math.round(ms / 60_000);
   const hours = Math.round(minutes / 60);

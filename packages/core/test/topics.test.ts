@@ -46,6 +46,9 @@ test("splitTopics strips a line cut inside either tag, wrapped in backticks, or 
 
 test("parseTopic and topicTree shrug off non-strings and bad topic lists instead of throwing", () => {
   for (const bad of [7, null, undefined, { a: 1 }, ["x"]]) assert.equal(parseTopic(bad), undefined);
+  // The note's placeholder, copied by a small model, isn't a topic; a real one beside it still is.
+  assert.equal(parseTopic("area / thread"), undefined);
+  assert.deepEqual(splitTopics("Done.\n<topics>area / thread: beep / index.html; beep / roller machine</topics>").topics, ["beep / roller machine"]);
   const history = [{ id: "2026/11/01 (x)", turns: [{ role: "user" as const, content: "m", topics: [7, "beep / docs", null] as unknown as string[] }, { role: "user" as const, content: "n", topics: "beep / docs" as unknown as string[] }] }];
   const tree = topicTree(history);
   assert.equal(tree.areas.length, 1);
@@ -304,4 +307,20 @@ test("splitTopics also takes off a topic line written without its tags", () => {
   assert.equal(splitTopics("Done.\n\nbeep / demo; tilde / kernel crash [done]").topics?.length, 2);
   // A real last line that merely has a slash stays.
   for (const ok of ["Pick one.\n\nYes / No?", "Sizes:\n\nsmall / medium / large", "Here.\n\nSee https://a.com/b", "One line / no blank line before"]) assert.equal(splitTopics(ok).reply, ok);
+});
+
+test("a bare topics line whose status has a semicolon comes off whole, as one name", () => {
+  const r = splitTopics("Want me to go ahead?\n\nkiln-and-co / dark mode header: light logo loads, dark logo broken; proposed inlining logo, awaiting go-ahead");
+  assert.equal(r.reply, "Want me to go ahead?");
+  assert.equal(r.topics?.length, 1);
+  assert.match(r.topics![0]!, /^kiln-and-co \/ dark mode header/);
+});
+
+test("an echo of the topic list after the topics line goes with it; real text after it stays", () => {
+  const r = splitTopics("Here's the project.\n\n<topics>kiln-and-co / dark mode header: export project zip</topics>\nkiln-and-co / dark mode header: light logo loads, dark logo broken; checking which logo mar… — wait");
+  assert.equal(r.reply, "Here's the project.");
+  assert.deepEqual(r.topics?.length, 1);
+  const kept = splitTopics("Done.\n<topics>shop / site</topics>\nOne more thing: the logo is fixed.");
+  assert.equal(kept.reply, "Done.\n\nOne more thing: the logo is fixed.");
+  assert.equal(kept.topics?.length, 1);
 });

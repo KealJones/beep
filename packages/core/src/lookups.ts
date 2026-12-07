@@ -2,7 +2,7 @@
 // turnView), the same one the packet builder reads, so the tool and the packet can't disagree.
 
 import type { Session, TurnRef } from "./chat.ts";
-import { label, RECENT_ANSWERS, resolutionLine, resolveIn, ruleLine, type TurnView } from "./packet.ts";
+import { keyOf, label, RECENT_ANSWERS, resolutionLine, resolveIn, ruleLine, type TurnView } from "./packet.ts";
 import { parseRef } from "./registers.ts";
 import type { LoopState } from "./loops.ts";
 import { estimateTokens } from "./text.ts";
@@ -89,7 +89,7 @@ export function readRegisters(view: TurnView, history: Session[], budget: number
       ].sort((a, b) => newestFirst(a.from, b.from));
       return [capped(items.map((i) => i.line), CORRECTIONS)];
     },
-    answers: () => [registers.recentAnswers.map((a) => `- ${a.text}`)],
+    answers: () => [registers.recentAnswers.map((a) => `- [${keyOf(history, a.from)}] ${a.text}`)],
   };
 
   // Each kind is its heading and items (or "none"), plus any extra headed block; whole lines in order until the budget.

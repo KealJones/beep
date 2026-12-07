@@ -292,15 +292,15 @@ test("a pull reads settings.json when it changed, and a sync of settings alone s
   assert.equal(calls.find((c) => c.url.endsWith("/git/commits") && c.body?.message)!.body!.message, "Update settings.json");
 });
 
-test("provider, profile, review, topic and welcome settings move in; provider keys stay hidden", async () => {
+test("provider, review, topic and welcome settings move in; provider keys stay hidden", async () => {
   const { PRESETS } = await import("../src/presets.ts");
   assert.deepEqual(Object.keys(PROVIDERS), PRESETS.map((p) => p.id));
   const { store, s } = device({
     "beep:provider": "local", "beep:key": "sk-ant-secret", "beep:model:local": "lfm3-1.7b",
-    "beep:profile": "small-local", "beep:review": "on", "beep:topic-quiet": "3", "beep:welcome-hours": "0",
+    "beep:review": "on", "beep:topic-quiet": "3", "beep:welcome-hours": "0",
   });
-  assert.deepEqual([s.get("provider"), s.get(providerSetting("anthropic", "key")), s.get("model:local"), s.get("profile"), s.get("review"), s.get("topic-quiet"), s.get("welcome-hours")],
-    ["local", "sk-ant-secret", "lfm3-1.7b", "small-local", true, 3, 0]);
+  assert.deepEqual([s.get("provider"), s.get(providerSetting("anthropic", "key")), s.get("model:local"), s.get("review"), s.get("topic-quiet"), s.get("welcome-hours")],
+    ["local", "sk-ant-secret", "lfm3-1.7b", true, 3, 0]);
   assert.deepEqual([providerSetting("anthropic", "key"), providerSetting("anthropic", "model"), providerSetting("local", "model")], ["anthropic-key", "model", "model:local"]);
   assert.deepEqual([...store.m.keys()], [STORE_KEY]);
   const ls = (await runConfig(["ls"], s)).stdout;

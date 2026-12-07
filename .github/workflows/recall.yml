@@ -86,18 +86,22 @@ jobs:
           cd "$RUNNER_TEMP"
           {
             echo "<!-- beep-recall -->"
-            echo "# Recall: this PR against its base"
+            echo "## Packet recall: this PR against ${{ github.event.pull_request.base.ref }}"
             echo
             if [ ! -s pr.md ] || [ ! -s base.md ]; then
               echo "A recall run didn't finish, so there's nothing to compare. See the step logs."
-            elif diff -q base.md pr.md > /dev/null; then
-              echo "No change: same recall and packet sizes as the base."
             else
-              echo "Lines that changed (- base, + this PR). One question moves \"All evidence in packet\" by 2.1%, so small moves are mostly noise."
-              echo
-              echo '```diff'
-              diff -U0 base.md pr.md | grep -v '^@@' | tail -n +3 || true
-              echo '```'
+              node --experimental-strip-types --no-warnings "$GITHUB_WORKSPACE/scripts/recall-verdict.ts" base.md pr.md
+              if ! diff -q base.md pr.md > /dev/null; then
+                echo
+                echo "<details><summary>Every line that changed (- base, + this PR)</summary>"
+                echo
+                echo '```diff'
+                diff -U0 base.md pr.md | grep -v '^@@' | tail -n +3 || true
+                echo '```'
+                echo
+                echo "</details>"
+              fi
             fi
             if [ "$STALE" = "true" ]; then
               echo

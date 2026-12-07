@@ -27,7 +27,7 @@ test("'those convos … yesterday' with no matching words gets yesterday's diges
     assert.equal(p.segments.length, 0, "the words matched nothing");
     assert.ok(p.text.includes(DIGEST("yesterday")), p.text);
     for (const said of [/pasta night/, /cat who runs a pasta shop/, /phoenix hotter than tucson/, /tucson from phoenix/]) assert.match(p.text, said, profile.name);
-    for (const t of log.slice(2).filter((t) => t.role === "assistant")) assert.ok(p.text.includes(`[${t.id}]`), profile.name);
+    for (const t of log.slice(2).filter((t) => t.role === "assistant")) assert.ok(p.text.includes(`[${t.id.slice(-4)}]`), profile.name);
     assert.doesNotMatch(p.text, /Arrival/, "the day before isn't yesterday");
     assert.doesNotMatch(p.text, /nothing relevant found/);
     assert.ok(p.tokens <= profile.packetTokens);

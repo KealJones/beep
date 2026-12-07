@@ -145,9 +145,10 @@ test("a chat reads messages line by line, each a turn, and the next turn sends t
   input.end("hi\nagain\n/exit\n");
   assert.equal(await r.done, 0);
   assert.equal(api.bodies.length, 2);
-  // rawTurns 1: only the last reply rides along raw; "hi" would come through the packet, which finds nothing to add here.
-  assert.deepEqual(api.bodies[1]!.messages.map((m) => m.content), ["hello", "again"]);
-  assert.match(r.text(), /no packet · 0 tokens · plus the last 1 turn sent raw/);
+  // rawTurns 1: only the last reply rides along raw; the packet says it answered "hi".
+  assert.deepEqual(api.bodies[1]!.messages.slice(1).map((m) => m.content), ["hello", "again"]);
+  assert.match(String(api.bodies[1]!.messages[0]!.content), /answered this message from the user \[[a-z0-9]{4}\]: "hi"/);
+  assert.match(r.text(), /packet · \d+ tokens · plus the last 1 turn sent raw/);
   assert.equal(read(r.dir, "log.json").length, 4);
 });
 

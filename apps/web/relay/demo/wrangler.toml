@@ -1,0 +1,13 @@
+name = "beep-demo"
+main = "../demo.ts"
+compatibility_date = "2026-11-30"
+
+[vars]
+# Dollars the whole demo may spend per UTC day, and one visitor (by IP hash) per day.
+DAILY_USD = "30"
+VISITOR_USD = "0.10"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "beep-demo"
+database_id = "7efb01b5-8de3-4e67-b76f-e99581de74de"

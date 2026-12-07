@@ -20,6 +20,12 @@ export const LOCAL_MODELS: LocalFile[] = [
 ];
 export const localFile = (id: string): LocalFile => LOCAL_MODELS.find((m) => m.id === id) ?? LOCAL_MODELS[0]!;
 
+/** iPhone and iPad (an iPad's Safari says "Macintosh", but has touch): a tab gets about 1.9 GB, so the model runs small. */
+export const onIOS = () =>
+  typeof navigator !== "undefined" && (/iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1));
+/** The model's context on a computer, where the long profile runs it (presets.ts profileOf). */
+const DESKTOP_CTX = 32_768;
+
 export const hasWebGPU = () => typeof navigator !== "undefined" && !!(navigator as { gpu?: unknown }).gpu;
 export const NO_WEBGPU = "This browser has no WebGPU, so the model can't run here. Try a recent Chrome, Edge or Safari.";
 
@@ -96,8 +102,8 @@ export async function loadLocal(m: LocalFile): Promise<TildeModel> {
     if (!hasWebGPU()) throw new Error(NO_WEBGPU);
     const t = await loadTilde<TildeLib>();
     if (!(await localStatus(m)).complete) throw new Error(`Download ${m.name} in Settings first.`);
-    // The window the small-local profile is sized for.
-    return t.Tilde.load(m.url, { ctx: PROFILES.smallLocal.contextWindow });
+    // The small-local profile's window on iPhone and iPad; a long one on a computer.
+    return t.Tilde.load(m.url, { ctx: onIOS() ? PROFILES.smallLocal.contextWindow : DESKTOP_CTX });
   })();
   loaded.set(m.id, ready);
   // A failed load is tried again next time.

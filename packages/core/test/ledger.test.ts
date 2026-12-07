@@ -141,3 +141,11 @@ test("a menu of next steps counts as offers, one per item", async () => {
   assert.deepEqual(detectOffers("Here's what I found:\n- one\n- two"), []);
   assert.deepEqual(detectOffers("Done. Want me to add tests too?\n\nI can also:\n- update the README"), ["Want me to add tests too?", "update the README"]);
 });
+
+test("a bare \"just say the word\" takes the sentence before it as the offer", async () => {
+  const { detectOffers } = await import("../src/index.ts");
+  assert.deepEqual(detectOffers("Fixed. I can dig through the repo for where the cache key lives. Just say the word."), ["I can dig through the repo for where the cache key lives. Just say the word."]);
+  // Already an offer, or nothing before it: no second, wordless one.
+  assert.deepEqual(detectOffers("Want me to add tests? Just say the word."), ["Want me to add tests?"]);
+  assert.deepEqual(detectOffers("Just say the word."), ["Just say the word."]);
+});

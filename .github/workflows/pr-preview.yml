@@ -35,6 +35,7 @@ jobs:
         env:
           # Previews report too, marked preview: true, so a PR can be QA'd (apps/web/relay/telemetry.ts).
           VITE_TELEMETRY_URL: https://beep-telemetry.kealjones.workers.dev/e
+          VITE_DEMO_URL: https://beep-demo.kealjones.workers.dev/v1/messages
       - name: Publish or remove the preview
         uses: rossjrw/pr-preview-action@v1
         with:

@@ -3,6 +3,7 @@
 import { byDay, compareCost, dayOf, MINUTE, priceOf, searchResults, loopStates, rebuildLedger, sessionsOf, tapOffer, tapsOf, topicTree, turnKeys, updateLedger, WELCOME, type CostTurn, type Ledger, type LogTurn, type LoopState, type TopicArea, type TopicMark, type TopicThread, type TurnRef } from "@beep/core";
 import { ATTACHED, dayLabel, lookBackSession, MODELS, packetRecord, PROFILE, replyText, rounds, sendTurn, trimSteps, type Ask, type Attachment, type Step } from "./chat.ts";
 import { presetById, PRESETS, profileOf, providerOf } from "./presets.ts";
+import * as Demo from "./demo.ts";
 import { downloadInWorker, hasWebGPU, localFile, localStatus, NO_WEBGPU, sizeOf } from "./local.ts";
 import * as Files from "./files.ts";
 import * as P from "./permissions.ts";
@@ -12,13 +13,15 @@ import * as Voice from "./voice.ts";
 import * as GH from "./github.ts";
 import * as Store from "./store.ts";
 import * as R from "./remembered.ts";
-import { clearFiles, FILES_KEY, homeFiles, replaceHome, warmShell } from "./tools.ts";
+import { clearFiles, downloadBlob, FILES_KEY, homeFiles, previewHtml, replaceHome, seedRepo, warmShell } from "./tools.ts";
+import { previewsIn, previewTarget } from "./preview.ts";
+import { downloadsIn } from "./download.ts";
 import { badge, cleanTopics, dayName, digHits, lastSentAt, markThread, rekeyTopicMarks, rememberWildcard, threadPage, visibleTopics, welcomeFor } from "./topics.ts";
 import { loadEmbedder } from "./embedder.ts";
 import * as Sounds from "./sounds.ts";
 import { FILE as SETTINGS_FILE, PERMISSION_SETTINGS, permissionsOf, providerSetting, Settings, SETTINGS } from "./settings.ts";
 import { renderMarkdown } from "./markdown.ts";
-import { embedModelOf, GIST_CUE, profileFor, PROFILES, RULE_CUE, SESSION_GAP, sessionsToLookBack, type Embed } from "@beep/core";
+import { embedModelOf, GIST_CUE, PROFILES, RULE_CUE, SESSION_GAP, sessionsToLookBack, type Embed } from "@beep/core";
 import * as Telemetry from "./telemetry.ts";
 
 // Anonymous crash and usage reports (Settings → Privacy): uncaught errors, and a tab that died mid-work last time.
@@ -277,7 +280,6 @@ async function loadFirst<T>(load: (key: string) => Promise<T | undefined>, keys:
 // Provider, key and model. Each provider keeps its own key and model (settings.ts providerSetting); Claude's keep their old names.
 const providerSelect = $<HTMLSelectElement>("provider");
 const modelName = $<HTMLInputElement>("model-name");
-const profileSelect = $<HTMLSelectElement>("profile");
 const rawSelect = $<HTMLSelectElement>("raw-turns");
 for (const p of PRESETS) providerSelect.add(new Option(p.name, p.id));
 providerSelect.value = presetById(config.get<string>("provider")).id;
@@ -287,14 +289,20 @@ const slot = (what: "key" | "model") => providerSetting(preset().id, what);
 const slotValue = (what: "key" | "model") => (config.defs.has(slot(what)) && config.isSet(slot(what)) ? String(config.get(slot(what))) : null);
 const setSlot = (what: "key" | "model", v: string) => void (config.defs.has(slot(what)) && config.set(slot(what), v));
 const modelValue = () => (preset().models.length ? modelSelect.value : modelName.value.trim());
-const currentProfile = () => profileOf(profileSelect.value, modelValue());
+const currentProfile = () => profileOf(modelValue());
 /** What the model call needs, as sendTurn takes it. */
-const connection = () => ({ apiKey: keyInput.value.trim(), model: modelValue(), provider: providerOf(preset(), keyInput.value.trim(), modelValue(), currentProfile().name), profile: currentProfile() });
+const demoOn = () => !!Demo.DEMO_URL && localStorage.getItem(Demo.DEMO_KEY) === "1";
+const connection = () =>
+  demoOn()
+    ? { apiKey: "demo", model: Demo.DEMO_MODEL, provider: providerOf(presetById("anthropic"), "demo", Demo.DEMO_MODEL, PROFILES.claude.name), profile: PROFILES.claude, fetch: Demo.demoFetch, systemNote: Demo.DEMO_NOTE }
+    : { apiKey: keyInput.value.trim(), model: modelValue(), provider: providerOf(preset(), keyInput.value.trim(), modelValue(), currentProfile().name), profile: currentProfile() };
 /** Whether the on-device model's file is all in this browser; undefined until checked (a send then says if it isn't). */
 let localReady: boolean | undefined;
 /** What's still missing before a message can go, or "" when nothing is. */
 const missing = () =>
-  preset().kind === "local"
+  demoOn()
+    ? Demo.demoLeft() > 0 ? "" : `That's the demo's ${Demo.DEMO_MESSAGES} messages. Add your own Claude key, or use the free on-device model, in Settings.`
+    : preset().kind === "local"
     ? !hasWebGPU() ? NO_WEBGPU : localReady === false ? `Download ${localFile(modelValue()).name} in Settings first.` : ""
     : !keyInput.value.trim() ? `Add your ${preset().keyLabel} in Settings first.` : !modelValue() ? "Add a model in Settings first." : "";
 
@@ -363,15 +371,8 @@ localButton.addEventListener("click", async () => {
 const showKeyHint = () => {
   $("key-hint").textContent = "Stays in this browser and goes only to api.anthropic.com.";
 };
-/** The profile picker, with what Auto means for this model, and the raw-turn choices up to the profile's default. */
+/** The raw-turn choices, up to the model's profile's default. */
 function showProfile() {
-  const choice = config.get<string>("profile");
-  profileSelect.replaceChildren(
-    new Option(`Auto (${profileFor(modelValue()).name === "claude" ? "long" : "small"} for this model)`, "auto"),
-    new Option("Long (claude)", PROFILES.claude.name),
-    new Option("Small (small-local, about 3K tokens)", PROFILES.smallLocal.name),
-  );
-  profileSelect.value = choice;
   const top = currentProfile().rawTurns;
   const saved = config.isSet("raw-turns") ? config.get<number>("raw-turns") : top;
   rawSelect.replaceChildren(...Array.from({ length: top + 1 }, (_, n) => new Option(n === top ? `${n} (default)` : String(n), String(n))));
@@ -386,8 +387,6 @@ providerSelect.addEventListener("change", () => (config.set("provider", provider
 keyInput.addEventListener("input", () => setSlot("key", keyInput.value.trim()));
 modelSelect.addEventListener("change", () => (setSlot("model", modelSelect.value), showProfile()));
 modelName.addEventListener("change", () => (setSlot("model", modelName.value.trim()), showProfile()));
-// A new profile starts from its own raw-turn default.
-profileSelect.addEventListener("change", () => (config.set("profile", profileSelect.value), config.reset("raw-turns"), showProfile()));
 rawSelect.addEventListener("change", () => config.set("raw-turns", Number(rawSelect.value)));
 // The reviewer gate: off unless turned on here, since it costs extra calls.
 const reviewSelect = $<HTMLSelectElement>("review");
@@ -766,7 +765,7 @@ async function withFullSteps(list: T.Thread[]): Promise<T.Thread[]> {
 }
 
 function saveToGitHub(loud = false) {
-  if (!GH.signedIn(ghEnv) || !GH.savedRepo(ghEnv)) return;
+  if (demoOn() || !GH.signedIn(ghEnv) || !GH.savedRepo(ghEnv)) return;
   if (loud) renderGitHub("Saving…");
   ghQueue = ghQueue.then(async () => {
     try {
@@ -1404,6 +1403,18 @@ function addTurn(turn: LogTurn, animate: boolean) {
       chip.addEventListener("click", () => (calls.hidden = chip.getAttribute("aria-expanded") !== "true"));
       row.append(chip, ...(packet.text ? [box] : []), calls);
     } else row.append(...parts);
+    // The demo points at the packet until it's been opened once: it's the whole idea.
+    if (demoOn() && !localStorage.getItem(Demo.SEEN_PACKET_KEY)) {
+      const chip = parts[0] as HTMLElement;
+      const tip = el("p", "coach", "↑ That's the packet: everything Beep found in the old chats and handed Claude before it read your message. Tap it to read it.");
+      chip.classList.add("coached");
+      chip.addEventListener("click", () => {
+        localStorage.setItem(Demo.SEEN_PACKET_KEY, "1");
+        log.querySelectorAll(".coach").forEach((c) => c.remove());
+        log.querySelectorAll(".coached").forEach((c) => c.classList.remove("coached"));
+      }, { once: true });
+      chip.after(tip);
+    }
   }
   if (steps?.length && !said) row.append(...toolCalls(steps).parts);
   // Only the note's key matters for its chip, so its place in a session is left out.
@@ -1502,7 +1513,16 @@ function toolCalls(steps: readonly Step[]) {
     list.hidden = !list.hidden;
     chip.setAttribute("aria-expanded", String(!list.hidden));
   });
+  // A page the model ran `preview` on shows under the calls, live.
+  const previews = el("div", "previews");
+  const shownPages = new Set<string>();
   const update = (now: readonly Step[]) => {
+    for (const s of now)
+      for (const file of s.tool === "bash" && s.output ? previewsIn(s.output) : [])
+        if (!shownPages.has(file)) (shownPages.add(file), previews.append(previewCard(file)));
+    for (const s of now)
+      for (const path of s.tool === "bash" && s.output ? downloadsIn(s.output) : [])
+        if (!shownPages.has(`download ${path}`)) (shownPages.add(`download ${path}`), previews.append(downloadCard(path)));
     chip.innerHTML = `<svg viewBox="0 0 24 24">${TOOLS_ICON}</svg>`;
     chip.append(`${now.length} tool ${now.length === 1 ? "call" : "calls"}`);
     chip.hidden = !now.length;
@@ -1523,7 +1543,65 @@ function toolCalls(steps: readonly Step[]) {
     );
   };
   update(steps);
-  return { parts: [chip, list], update };
+  return { parts: [chip, list, previews], update };
+}
+
+/** A download button for a file or folder the model offered: built from the files when clicked, so it's what's there now. */
+function downloadCard(path: string) {
+  const name = path.slice(path.lastIndexOf("/") + 1);
+  const b = btn("download-card", `Download ${name}`);
+  b.title = path;
+  b.addEventListener("click", async () => {
+    b.disabled = true;
+    try {
+      const { name: file, blob } = await downloadBlob(path);
+      const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: file });
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+    } catch (e) {
+      b.textContent = `Can't download ${name}: it's not in your files anymore`;
+      console.warn("download", e);
+    }
+    b.disabled = false;
+  });
+  return b;
+}
+
+/** A live look at a page from the shell's files, in a sandboxed frame: links between its pages open here, others in a tab. */
+function previewCard(file: string) {
+  const root = file.slice(0, file.lastIndexOf("/"));
+  let page = file;
+  const card = el("div", "preview-card");
+  const path = el("span", "preview-path");
+  const reload = btn("", "Reload");
+  const grow = btn("", "Full page");
+  const head = el("div", "preview-head");
+  head.append(path, reload, grow);
+  const frame = document.createElement("iframe");
+  frame.setAttribute("sandbox", "allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox");
+  frame.title = "Preview of the site";
+  const show = async () => {
+    path.textContent = page.replace(/^\/repos\//, "");
+    frame.srcdoc = await previewHtml(page, root).catch((e) => `<p style="font:14px system-ui;color:#888;padding:12px">Can't show ${page.replace(/[<&]/g, "")}: ${String((e as Error).message ?? e).replace(/[<&]/g, "")}</p>`);
+  };
+  reload.addEventListener("click", () => void show());
+  // Full page: the card itself goes fixed over the app, so the frame isn't moved and nothing reloads.
+  const full = (on: boolean) => {
+    card.classList.toggle("full", on);
+    grow.textContent = on ? "Close" : "Full page";
+    document.body.style.overflow = on ? "hidden" : "";
+  };
+  grow.addEventListener("click", () => full(!card.classList.contains("full")));
+  document.addEventListener("keydown", (e) => e.key === "Escape" && card.classList.contains("full") && full(false));
+  const onMessage = (e: MessageEvent) => {
+    if (!card.isConnected) return window.removeEventListener("message", onMessage);
+    const to = e.source === frame.contentWindow ? previewTarget(page, (e.data as { beepPreview?: string })?.beepPreview, root) : undefined;
+    if (to) ((page = to), void show());
+  };
+  window.addEventListener("message", onMessage);
+  card.append(head, frame);
+  void show();
+  return card;
 }
 
 /** One thing the model said between tool calls, as its own bubble, with the chip for the calls after it. */
@@ -1573,7 +1651,8 @@ function peek(icon: string, label: string, text: string) {
   chip.setAttribute("aria-expanded", "false");
   chip.innerHTML = `<svg viewBox="0 0 24 24">${icon}</svg>`;
   chip.append(label);
-  const box = el("div", "packet", text);
+  const box = el("div", "packet");
+  box.append(...linkTurns(text));
   box.hidden = true;
   chip.addEventListener("click", () => {
     box.hidden = !box.hidden;
@@ -1582,6 +1661,24 @@ function peek(icon: string, label: string, text: string) {
   return [chip, box];
 }
 
+/** A turn the packet names, by its whole ID or by the tag that ends it ("assistant [rje3]: …"), made a link to that message. */
+const TURN_REF = /\b\d{8}-\d{9}-[a-z0-9]{4}\b|(?<=\[)[a-z0-9]{4}(?=\])/g;
+function linkTurns(text: string): Node[] {
+  const out: Node[] = [];
+  let at = 0;
+  for (const m of text.matchAll(TURN_REF)) {
+    const full = m[0].length > 4 ? m[0] : chatLog.filter((t) => t.id.endsWith(`-${m[0]}`)).map((t) => t.id);
+    if (Array.isArray(full) && full.length !== 1) continue;
+    out.push(document.createTextNode(text.slice(at, m.index)));
+    const link = btn("turn-link", m[0]);
+    link.title = "Show this message";
+    link.addEventListener("click", () => jumpAny(Array.isArray(full) ? full[0]! : full));
+    out.push(link);
+    at = m.index + m[0].length;
+  }
+  out.push(document.createTextNode(text.slice(at)));
+  return out;
+}
 function renderLog() {
   log.replaceChildren();
   lastDay = "";
@@ -1770,10 +1867,18 @@ form.addEventListener("submit", (event) => {
 async function ask(message: string, voice = false, signal?: AbortSignal): Promise<string | null> {
   const files = voice ? [] : mainFiles.files.slice();
   if (!message && !files.length) return null;
+  if (demoOn() && !Demo.demoLeft()) {
+    showDemoEnd();
+    return null;
+  }
   if (missing()) {
     setStatus(missing());
     settings.showModal();
     return null;
+  }
+  if (demoOn()) {
+    Demo.useDemoMessage();
+    renderDemo();
   }
   Sounds.beepIfNew(() => JSON.stringify([chatLog, message]));
   const conn = connection();
@@ -1790,7 +1895,9 @@ async function ask(message: string, voice = false, signal?: AbortSignal): Promis
   log.scrollTop = log.scrollHeight;
   // A cancelled turn (a call heard more words before the reply came) leaves no bubble; the call sends it again whole.
   signal?.addEventListener("abort", () => pending.remove(), { once: true });
-  return awakeWhile(() => mainLane.run(() => reply(message, files, voice, conn, pending, signal)));
+  const replied = await awakeWhile(() => mainLane.run(() => reply(message, files, voice, conn, pending, signal)));
+  if (demoOn() && !Demo.demoLeft()) showDemoEnd();
+  return replied;
 }
 
 /** Keeps the screen on from send until the reply is back (or fails), so the phone doesn't sleep while waiting. */
@@ -2380,7 +2487,7 @@ let settingsSave: ReturnType<typeof setTimeout> | undefined;
 config.onChange((name, origin) => {
   const v = config.get(name);
   // The provider's fields: redrawn only when they don't already show it, so typing in a box isn't disturbed.
-  const shown: Record<string, string> = { provider: providerSelect.value, profile: profileSelect.value, [slot("key")]: keyInput.value.trim(), [slot("model")]: modelValue() };
+  const shown: Record<string, string> = { provider: providerSelect.value, [slot("key")]: keyInput.value.trim(), [slot("model")]: modelValue() };
   if (Object.hasOwn(shown, name) && shown[name] !== String(v)) {
     providerSelect.value = presetById(config.get<string>("provider")).id;
     showProvider();
@@ -2448,6 +2555,19 @@ function option(title: string, text: string, pressed: boolean, onPick: () => voi
   });
   return b;
 }
+/** The setup's way into the demo: tagged so it reads as one, not as a third way to run Beep. */
+function demoOption() {
+  const b = option("Try the demo first", `No key needed: a made-up month of chats about a pottery shop, answered by Claude Haiku 5.5 on my dime. ${Demo.DEMO_MESSAGES} messages.`, false, () => void startDemo());
+  b.classList.add("demo-choice");
+  b.querySelector("b")!.append(" ", el("span", "demo-tag", "Demo"));
+  // Today's messages already used (from this network, even in a cleared browser): the option stays, closed.
+  void Demo.demoStatus().then((left) => {
+    if (left !== 0) return;
+    b.disabled = true;
+    b.querySelector("span:not(.demo-tag)")!.textContent = "Sorry, you're out of demo messages for today. Use your own Claude key, or the free on-device model, above.";
+  });
+  return b;
+}
 const choices = (...items: HTMLElement[]) => {
   const d = el("div", "choices");
   d.append(...items);
@@ -2484,6 +2604,7 @@ function setupStep(n: number) {
       choices(
         option("Claude", "The best answers. Each message and its packet go to Anthropic on your API key, paid per message.", !local, () => pick("anthropic")),
         option("On this device (LFM3)", "Free and private: a small model that runs in this browser. A one-time 1 GB download, and slower.", local, () => pick("local")),
+        ...(Demo.DEMO_URL && !chatLog.length ? [demoOption()] : []),
       ),
       more, why, nav,
     );
@@ -2550,6 +2671,167 @@ setup.addEventListener("close", () => {
 });
 $("rerun-setup").addEventListener("click", () => (settings.close(), openSetup()));
 
+/** Demo mode: the made-up chat goes in, the banner shows, and setup closes. */
+async function startDemo() {
+  await logOpened;
+  const { log: seeded, lookBack: lb } = Demo.demoChat();
+  await seedRepo(Demo.DEMO_REPO, Demo.DEMO_FILES, "Kiln & Co: the site so far", { name: "Kiln & Co", email: "hello@kilnandco.studio" }).catch((e) => console.warn("demo repo", e));
+  config.set("preset", "auto"); // The files are made up, so the demo doesn't stop to ask before editing them.
+  chatLog.push(...seeded);
+  R.mergeLookBack(lookBack, lb);
+  saveLookBack();
+  offers = rebuildLedger(chatLog, []);
+  saveOffers();
+  localStorage.setItem(Demo.DEMO_KEY, "1");
+  saveChat();
+  setup.close();
+  renderLog();
+  renderSidebar();
+  renderDemo();
+  input.value = "ok, go";
+  sync();
+  void Demo.demoStatus().then((left) => {
+    if (left === undefined) return;
+    Demo.syncDemoLeft(left);
+    renderDemo();
+    if (!Demo.demoLeft()) showDemoEnd();
+  });
+}
+/** The demo's reminder: a card that rides along after the last message, so it scrolls away with the chat. */
+const demoCard = el("section", "demo-card");
+demoCard.setAttribute("aria-label", "About this demo");
+{
+  const tries = el("div", "demo-tries");
+  for (const s of Demo.SUGGESTIONS) {
+    const b = btn("demo-try");
+    b.append(el("b", "", s.prompt), el("span", "", s.shows));
+    b.addEventListener("click", () => ((input.value = s.prompt), sync(), input.focus()));
+    tries.append(b);
+  }
+  demoCard.append(
+    el("div", "demo-head"),
+    demoAbout(el("p", "demo-about", "A made-up month of chats about a pottery shop and its little site, which it can edit. It runs on Claude Haiku 5.5 instead of Opus, because I'm paying for everyone's demo out of my own pocket. Haiku works well with Beep, but it's still Haiku and does Haiku things, so expect more slips than Beep on Opus. Give it (and me) a little grace :) Thank you! Enjoy, and let me know if you like it!")),
+    el("p", "demo-hint", "Try one, then open the packet under your message to see what Beep sent:"),
+    tries,
+    feedbackForm(),
+  );
+}
+/** After the first demo message the about text folds to one line; a tap opens it again. */
+function demoAbout(p: HTMLElement): HTMLElement {
+  p.tabIndex = 0;
+  p.setAttribute("role", "button");
+  const toggle = () => {
+    p.classList.toggle("open");
+    p.setAttribute("aria-expanded", String(p.classList.contains("open")));
+  };
+  p.addEventListener("click", toggle);
+  p.addEventListener("keydown", (e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), toggle()));
+  return p;
+}
+/** "Leave feedback": a button that opens a rating, a note and an optional contact, sent to the demo worker. */
+function feedbackForm(opened = false): HTMLElement {
+  const box = el("div", "feedback");
+  const open = btn("feedback-open", "Leave feedback");
+  box.append(open);
+  open.addEventListener("click", (e) => {
+    let rating = "";
+    const ratings = el("div", "feedback-ratings");
+    ratings.setAttribute("role", "group");
+    ratings.setAttribute("aria-label", "How was it?");
+    for (const [value, label] of [["love", "😍 Love it"], ["like", "🙂 Like it"], ["meh", "😐 Meh"], ["nope", "👎 Not for me"]]) {
+      const b = btn("feedback-rating", label);
+      b.setAttribute("aria-pressed", "false");
+      b.addEventListener("click", () => {
+        rating = rating === value ? "" : value!;
+        for (const o of ratings.children) o.setAttribute("aria-pressed", String(o === b && rating !== ""));
+      });
+      ratings.append(b);
+    }
+    const text = Object.assign(el("textarea", "") as HTMLTextAreaElement, { rows: 3, maxLength: 2000, placeholder: "What worked? What didn't? Anything Haiku got wrong?" });
+    text.setAttribute("aria-label", "Your feedback");
+    const contact = Object.assign(el("input", "") as HTMLInputElement, { type: "text", maxLength: 200, placeholder: "Email or @handle, if you'd like a reply (optional)" });
+    contact.setAttribute("aria-label", "How to reach you (optional)");
+    const status = el("span", "feedback-status");
+    status.setAttribute("role", "status");
+    const send = btn("primary", "Send");
+    const cancel = btn("", "Cancel");
+    cancel.addEventListener("click", () => box.replaceChildren(open));
+    send.addEventListener("click", async () => {
+      if (!rating && !text.value.trim()) return void (status.textContent = "Pick a rating or write something first.");
+      send.disabled = true;
+      status.textContent = "Sending…";
+      const body = { rating: rating || undefined, text: text.value, contact: contact.value, used: Demo.DEMO_MESSAGES - Demo.demoLeft(), version: typeof __BEEP_VERSION__ === "string" ? __BEEP_VERSION__ : "" };
+      const res = await fetch(Demo.FEEDBACK_URL!, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).catch(() => undefined);
+      if (res?.ok) return box.replaceChildren(el("p", "feedback-thanks", "Got it, thank you! I read every one of these."));
+      send.disabled = false;
+      status.textContent = ((await res?.json().catch(() => undefined)) as { error?: string } | undefined)?.error ?? "That didn't send. Try again in a bit?";
+    });
+    const acts = el("div", "acts");
+    acts.append(send, cancel, status);
+    box.replaceChildren(ratings, text, contact, acts);
+    // Opened by a tap, typing starts; opened on its own (the end card), no keyboard pops up.
+    if (e.isTrusted) text.focus();
+  });
+  if (opened) open.click();
+  return box;
+}
+// Every path that adds to the log appends, so the card just moves back to the end after each change.
+let demoCardShown = false;
+new MutationObserver(() => demoCardShown && log.lastElementChild !== demoCard && log.append(demoCard)).observe(log, { childList: true });
+function renderDemo() {
+  $("leave-demo").hidden = !demoOn();
+  const left = Demo.demoLeft();
+  // Used up, the end card says the rest.
+  demoCardShown = demoOn() && left > 0;
+  if (!demoCardShown) return demoCard.remove();
+  const about = demoCard.querySelector<HTMLElement>(".demo-about")!;
+  const folded = left < Demo.DEMO_MESSAGES;
+  about.classList.toggle("folded", folded);
+  if (folded) about.setAttribute("aria-expanded", String(about.classList.contains("open")));
+  else about.removeAttribute("aria-expanded");
+  const meter = el("span", "demo-meter");
+  meter.setAttribute("aria-hidden", "true");
+  for (let i = 0; i < Demo.DEMO_MESSAGES; i++) meter.append(el("i", i < left ? "on" : ""));
+  demoCard.firstElementChild!.replaceChildren(el("span", "demo-tag", "Demo"), el("span", "demo-model", "Claude Haiku 5.5"), meter, el("span", "demo-left", `${left} of ${Demo.DEMO_MESSAGES} messages left`));
+  // Reading at the bottom stays at the bottom, so the card shows; scrolled up stays put.
+  const pinned = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+  log.append(demoCard);
+  if (pinned) log.scrollTop = log.scrollHeight;
+}
+/** Ends the demo: the made-up chat and its files go, and setup starts over. */
+async function leaveDemo() {
+  await logOpened;
+  forget([...chatLog]);
+  // The chat, packets and ledger all live in this one IndexedDB store; awaited, so the reload can't beat it.
+  await Files.clearFiles().catch(() => {});
+  await clearFiles().catch(() => {});
+  for (const k of Object.keys(localStorage)) if (k.startsWith("beep:") && k !== Telemetry.TELEMETRY_KEY) localStorage.removeItem(k);
+  location.reload();
+}
+$("leave-demo").addEventListener("click", () => confirm("Leave the demo? This deletes the made-up chat and starts setup.") && void leaveDemo());
+/** The demo's last word, once its messages are used up: a card in the chat like a permission ask, not an error. */
+function showDemoEnd() {
+  // The end card says it all: the demo card and the refusal's error line go.
+  renderDemo();
+  setStatus("");
+  if (log.querySelector(".demo-end")) return log.querySelector(".demo-end")!.scrollIntoView({ block: "center" });
+  const card = el("div", "approval demo-end");
+  card.setAttribute("role", "status");
+  const acts = el("div", "acts");
+  const own = btn("primary", "Use my own key or a local model");
+  own.addEventListener("click", () => void leaveDemo());
+  const star = Object.assign(el("a", "", "Star it on GitHub"), { href: "https://github.com/KealJones/beep", target: "_blank", rel: "noopener" });
+  acts.append(own, star);
+  card.append(
+    el("b", "", "That's the demo!"),
+    el("p", "", "Thanks for trying Beep. Sorry to cut you off, but inference is expensive af. If you liked it, star it on GitHub and give me a job at Anthropic."),
+    el("p", "", "To keep going, use your own Claude API key or a free model that runs right on this device. That clears this made-up chat and starts setup."),
+    acts,
+    feedbackForm(true),
+  );
+  log.append(card);
+  card.scrollIntoView({ behavior: "smooth", block: "end" });
+}
 declare const __BEEP_VERSION__: string;
 $("version").textContent = typeof __BEEP_VERSION__ === "string" ? `v${__BEEP_VERSION__}` : "";
 
@@ -2557,12 +2839,14 @@ renderRules();
 renderSpent();
 sync();
 renderLog();
+renderDemo();
 renderGitHub();
 if (GH.signedIn(ghEnv) && !GH.savedRepo(ghEnv)) setUpRepo();
 saveToGitHub(); // Anything a failed save left behind, after pulling what other browsers saved.
 document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && saveToGitHub());
 setSidebar(!narrow.matches && config.get<boolean>("sidebar"));
-// First visit: the setup steps; after that, Settings whenever something is still missing.
+// First visit: the setup steps; after that, Settings whenever something is still missing (a used-up demo only says so).
 if (missing() && !localStorage.getItem(SETUP_KEY)) openSetup();
+else if (demoOn() && !Demo.demoLeft()) showDemoEnd();
 else if (missing()) settings.showModal();
 else input.focus();
