@@ -30,7 +30,7 @@ import { DEMO_TURNS, FEEDBACK_PER_DAY, MAX_BODY, ORIGINS, costOf, demoRequest, f
 
 const json = (status: number, body: unknown, origin: string) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...cors(origin) } });
-const cors = (origin: string) => ({ "access-control-allow-origin": origin, "access-control-allow-methods": "GET, POST, OPTIONS", "access-control-allow-headers": "content-type, anthropic-version, x-demo-pass", "access-control-max-age": "86400", vary: "origin" });
+const cors = (origin: string) => ({ "access-control-allow-origin": origin, "access-control-allow-methods": "GET, POST, OPTIONS", "access-control-allow-headers": "content-type, anthropic-version, x-demo-pass, x-demo-turn", "access-control-max-age": "86400", vary: "origin" });
 const limit = (message: string, origin: string) => json(429, { type: "error", error: { type: "demo_limit", message } }, origin);
 
 async function visitorOf(request: Request, day: string): Promise<string> {
@@ -49,7 +49,7 @@ export default {
     const day = new Date().toISOString().slice(0, 10);
     const who = await visitorOf(request, day);
     const pass = !!env.DEMO_PASS && request.headers.get("x-demo-pass") === env.DEMO_PASS;
-    const turns = async () => pass ? 0 : (await env.DB.prepare("SELECT n FROM demo_turns WHERE day = ? AND who = ?").bind(day, who).first<{ n: number }>())?.n ?? 0;
+    const turns = async () => (pass ? 0 : ((await env.DB.prepare("SELECT COUNT(*) AS n FROM demo_messages WHERE day = ? AND who = ?").bind(day, who).first<{ n: number }>())?.n ?? 0));
     // What the setup asks before offering the demo: how many of today's messages this visitor has left.
     if (path === "/v1/status") return json(200, { left: Math.max(0, DEMO_TURNS - (await turns())) }, origin);
     if (request.method !== "POST") return new Response("Method not allowed", { status: 405, headers: cors(origin) });
@@ -65,7 +65,11 @@ export default {
     }
     if (!body) return json(400, { type: "error", error: { type: "invalid_request_error", message: "Not a chat request." } }, origin);
 
-    const turn = startsTurn(body);
+    // The app names the user message every request of it belongs to (x-demo-turn), so tool rounds, retries and fresh
+    // contexts of one message count once; without the name, a request that starts a message counts as a new one.
+    const named = request.headers.get("x-demo-turn");
+    const id = named && /^[\w-]{1,64}$/.test(named) ? named : startsTurn(body) ? crypto.randomUUID() : undefined;
+    const turn = !!id && !(await env.DB.prepare("SELECT 1 AS y FROM demo_messages WHERE day = ? AND who = ? AND id = ?").bind(day, who, id).first());
     if (turn && (await turns()) >= DEMO_TURNS) return limit(`That's today's ${DEMO_TURNS} demo messages. Add your own Claude key, or use the free on-device model, to keep going.`, origin);
     const spent = async (key: string) => (await env.DB.prepare("SELECT cost FROM spend WHERE day = ? AND who = ?").bind(day, key).first<{ cost: number }>())?.cost ?? 0;
     if ((await spent("*")) >= Number(env.DAILY_USD ?? 30)) return limit("The demo is out of budget for today. It comes back at midnight UTC; or add your own Claude key, or use the free on-device model.", origin);
@@ -83,7 +87,7 @@ export default {
     } catch {
       usage = undefined;
     }
-    if (turn && res.ok) await env.DB.prepare("INSERT INTO demo_turns (day, who, n) VALUES (?, ?, 1) ON CONFLICT (day, who) DO UPDATE SET n = n + 1").bind(day, who).run();
+    if (turn && res.ok) await env.DB.prepare("INSERT OR IGNORE INTO demo_messages (day, who, id) VALUES (?, ?, ?)").bind(day, who, id).run();
     const cost = costOf(usage);
     if (cost > 0)
       for (const key of ["*", who])

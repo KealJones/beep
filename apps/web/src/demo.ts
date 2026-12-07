@@ -261,7 +261,12 @@ export function demoChat(now = new Date()): { log: LogTurn[]; lookBack: LookBack
 /** Demo messages left on this browser. */
 export const demoLeft = () => Number(localStorage.getItem(LEFT_KEY) ?? DEMO_MESSAGES);
 // With a tester's pass (below) messages aren't used up.
-export const useDemoMessage = () => pass() || localStorage.setItem(LEFT_KEY, String(Math.max(0, demoLeft() - 1)));
+export const useDemoMessage = () => {
+  // Every request for this message carries its name, so the worker counts the message once, however many rounds it takes.
+  messageId = crypto.randomUUID();
+  if (!pass()) localStorage.setItem(LEFT_KEY, String(Math.max(0, demoLeft() - 1)));
+};
+let messageId: string | undefined;
 export const clearDemo = () => (localStorage.removeItem(DEMO_KEY), localStorage.removeItem(LEFT_KEY));
 
 /** fetch with Claude calls sent to the demo worker instead, without a key; anything else goes as it would. */
@@ -272,6 +277,7 @@ export const demoFetch: typeof fetch = async (input, init) => {
   headers.delete("x-api-key");
   headers.delete("anthropic-dangerous-direct-browser-access");
   if (pass()) headers.set("x-demo-pass", pass()!);
+  if (messageId) headers.set("x-demo-turn", messageId);
   const res = await fetch(DEMO_URL, { ...init, headers });
   // The worker's own count says today's messages are used (a cleared browser forgot them): this one has none left either.
   if (res.status === 429) localStorage.setItem(LEFT_KEY, "0");

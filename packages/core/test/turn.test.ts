@@ -344,3 +344,25 @@ test("the claude profile gets none of the small-window extras, and still never s
 test("a gist counts lines without the trailing newline", () => {
   assert.match(gistOf("hello\nhome\nrepos\ntmp\n"), / · 4 lines, /);
 });
+
+test("a call cut off at the reply limit doesn't run: the model hears why and goes on in smaller pieces", async () => {
+  const sent: LoopRequest[] = [];
+  const ran: string[] = [];
+  let n = 0;
+  const out = await runTurn(
+    turn({
+      profile: PROFILES.claude,
+      async call(req) {
+        sent.push(structuredClone(req));
+        n++;
+        if (n === 1) return { content: [{ type: "text", text: "Building all three now." }, { type: "tool_use", id: "big", name: "bash", input: { command: "cat > shop.js <<'EOF'\n…" } }], stop_reason: "max_tokens" };
+        if (n === 2) return bash("small", "cat > modal.js <<'EOF'\nok\nEOF");
+        return say("Done: modal, carousel and glitter, with the preview below.");
+      },
+      runTool: async (c) => (ran.push(String(c.input.command)), { output: "ok" }),
+    }),
+  );
+  assert.deepEqual(ran, ["cat > modal.js <<'EOF'\nok\nEOF"], "the cut-off call never ran");
+  assert.match(lastResult(sent[1]!), /cut off: your reply ran past its 4,000-token limit/);
+  assert.equal(out.answer, "Done: modal, carousel and glitter, with the preview below.");
+});
