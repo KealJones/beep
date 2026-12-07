@@ -2664,6 +2664,8 @@ function showDemoEnd() {
   log.append(card);
   card.scrollIntoView({ behavior: "smooth", block: "end" });
 }
+declare const __BEEP_VERSION__: string;
+$("version").textContent = typeof __BEEP_VERSION__ === "string" ? `v${__BEEP_VERSION__}` : "";
 
 renderRules();
 renderSpent();
