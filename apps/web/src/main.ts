@@ -2630,7 +2630,7 @@ demoCard.setAttribute("aria-label", "About this demo");
   }
   demoCard.append(
     el("div", "demo-head"),
-    el("p", "demo-about", "A made-up month of chats about a pottery shop and its little site, which it can edit. It runs on Claude Haiku 5.5 instead of Opus, because I'm paying for everyone's demo out of my own pocket. Give it (and me) a little break: Beep on Opus is a different experience."),
+    el("p", "demo-about", "A made-up month of chats about a pottery shop and its little site, which it can edit. It runs on Claude Haiku 5.5 instead of Opus, because I'm paying for everyone's demo out of my own pocket. Haiku works well with Beep, but it's still Haiku and does Haiku things, so expect more slips than Beep on Opus. Give it (and me) a little break."),
     el("p", "demo-hint", "Try one, then open the packet under your message to see what Beep sent:"),
     tries,
   );
