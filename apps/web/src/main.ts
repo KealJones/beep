@@ -21,7 +21,7 @@ import { loadEmbedder } from "./embedder.ts";
 import * as Sounds from "./sounds.ts";
 import { FILE as SETTINGS_FILE, PERMISSION_SETTINGS, permissionsOf, providerSetting, Settings, SETTINGS } from "./settings.ts";
 import { renderMarkdown } from "./markdown.ts";
-import { embedModelOf, GIST_CUE, profileFor, PROFILES, RULE_CUE, SESSION_GAP, sessionsToLookBack, type Embed } from "@beep/core";
+import { embedModelOf, GIST_CUE, PROFILES, RULE_CUE, SESSION_GAP, sessionsToLookBack, type Embed } from "@beep/core";
 import * as Telemetry from "./telemetry.ts";
 
 // Anonymous crash and usage reports (Settings → Privacy): uncaught errors, and a tab that died mid-work last time.
@@ -280,7 +280,6 @@ async function loadFirst<T>(load: (key: string) => Promise<T | undefined>, keys:
 // Provider, key and model. Each provider keeps its own key and model (settings.ts providerSetting); Claude's keep their old names.
 const providerSelect = $<HTMLSelectElement>("provider");
 const modelName = $<HTMLInputElement>("model-name");
-const profileSelect = $<HTMLSelectElement>("profile");
 const rawSelect = $<HTMLSelectElement>("raw-turns");
 for (const p of PRESETS) providerSelect.add(new Option(p.name, p.id));
 providerSelect.value = presetById(config.get<string>("provider")).id;
@@ -290,12 +289,12 @@ const slot = (what: "key" | "model") => providerSetting(preset().id, what);
 const slotValue = (what: "key" | "model") => (config.defs.has(slot(what)) && config.isSet(slot(what)) ? String(config.get(slot(what))) : null);
 const setSlot = (what: "key" | "model", v: string) => void (config.defs.has(slot(what)) && config.set(slot(what), v));
 const modelValue = () => (preset().models.length ? modelSelect.value : modelName.value.trim());
-const currentProfile = () => profileOf(profileSelect.value, modelValue());
+const currentProfile = () => profileOf(modelValue());
 /** What the model call needs, as sendTurn takes it. */
 const demoOn = () => !!Demo.DEMO_URL && localStorage.getItem(Demo.DEMO_KEY) === "1";
 const connection = () =>
   demoOn()
-    ? { apiKey: "demo", model: Demo.DEMO_MODEL, provider: providerOf(presetById("anthropic"), "demo", Demo.DEMO_MODEL, PROFILES.claude.name), profile: profileOf(PROFILES.claude.name, Demo.DEMO_MODEL), fetch: Demo.demoFetch, systemNote: Demo.DEMO_NOTE }
+    ? { apiKey: "demo", model: Demo.DEMO_MODEL, provider: providerOf(presetById("anthropic"), "demo", Demo.DEMO_MODEL, PROFILES.claude.name), profile: PROFILES.claude, fetch: Demo.demoFetch, systemNote: Demo.DEMO_NOTE }
     : { apiKey: keyInput.value.trim(), model: modelValue(), provider: providerOf(preset(), keyInput.value.trim(), modelValue(), currentProfile().name), profile: currentProfile() };
 /** Whether the on-device model's file is all in this browser; undefined until checked (a send then says if it isn't). */
 let localReady: boolean | undefined;
@@ -372,15 +371,8 @@ localButton.addEventListener("click", async () => {
 const showKeyHint = () => {
   $("key-hint").textContent = "Stays in this browser and goes only to api.anthropic.com.";
 };
-/** The profile picker, with what Auto means for this model, and the raw-turn choices up to the profile's default. */
+/** The raw-turn choices, up to the model's profile's default. */
 function showProfile() {
-  const choice = config.get<string>("profile");
-  profileSelect.replaceChildren(
-    new Option(`Auto (${profileFor(modelValue()).name === "claude" ? "long" : "small"} for this model)`, "auto"),
-    new Option("Long (claude)", PROFILES.claude.name),
-    new Option("Small (small-local, about 3K tokens)", PROFILES.smallLocal.name),
-  );
-  profileSelect.value = choice;
   const top = currentProfile().rawTurns;
   const saved = config.isSet("raw-turns") ? config.get<number>("raw-turns") : top;
   rawSelect.replaceChildren(...Array.from({ length: top + 1 }, (_, n) => new Option(n === top ? `${n} (default)` : String(n), String(n))));
@@ -395,8 +387,6 @@ providerSelect.addEventListener("change", () => (config.set("provider", provider
 keyInput.addEventListener("input", () => setSlot("key", keyInput.value.trim()));
 modelSelect.addEventListener("change", () => (setSlot("model", modelSelect.value), showProfile()));
 modelName.addEventListener("change", () => (setSlot("model", modelName.value.trim()), showProfile()));
-// A new profile starts from its own raw-turn default.
-profileSelect.addEventListener("change", () => (config.set("profile", profileSelect.value), config.reset("raw-turns"), showProfile()));
 rawSelect.addEventListener("change", () => config.set("raw-turns", Number(rawSelect.value)));
 // The reviewer gate: off unless turned on here, since it costs extra calls.
 const reviewSelect = $<HTMLSelectElement>("review");
@@ -2497,7 +2487,7 @@ let settingsSave: ReturnType<typeof setTimeout> | undefined;
 config.onChange((name, origin) => {
   const v = config.get(name);
   // The provider's fields: redrawn only when they don't already show it, so typing in a box isn't disturbed.
-  const shown: Record<string, string> = { provider: providerSelect.value, profile: profileSelect.value, [slot("key")]: keyInput.value.trim(), [slot("model")]: modelValue() };
+  const shown: Record<string, string> = { provider: providerSelect.value, [slot("key")]: keyInput.value.trim(), [slot("model")]: modelValue() };
   if (Object.hasOwn(shown, name) && shown[name] !== String(v)) {
     providerSelect.value = presetById(config.get<string>("provider")).id;
     showProvider();

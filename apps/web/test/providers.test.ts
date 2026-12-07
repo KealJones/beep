@@ -138,8 +138,8 @@ test("a turn on the on-device model sends the packet's search as an LFM3 tool ca
   // A fake Tilde: no model, no GPU.
   const llm: LocalModel = { model: { ctx: 6000 }, items: (p) => p.split(/\s+/), generate: async (p, o) => (prompts.push(p), maxTokens.push(o.maxTokens), replies.shift() ?? "") };
   const history = chat(day(18, "Thinking about repainting the kitchen green.", "Sage green works well with wood."), day(20, "My dog Biscuit hates the vacuum.", "Poor Biscuit."));
-  const profile = profileOf("auto", presetById("local").models[0]!);
-  assert.equal(profile, PROFILES.smallLocal);
+  // The small window, as on an iPhone.
+  const profile = PROFILES.smallLocal;
   const result = await sendTurn(history, "Does Biscuit still hate the vacuum?", { apiKey: "", model: "lfm3-1.7b", provider: localProvider("LFM3 1.7B", async () => llm), profile, now, permissions: { ...DEFAULT_PERMISSIONS, capPerHour: Infinity }, packetAs: "tools" });
 
   assert.equal(prompts.length, 2);
@@ -183,7 +183,14 @@ test("presets: only Claude and LFM3, Claude stays the default, and Auto picks th
   const local = presetById("local");
   assert.equal(local.kind, "local");
   assert.equal(local.name, "On this device (LFM3)");
-  assert.equal(profileOf("auto", local.models[0]!), PROFILES.smallLocal);
+  // The on-device model runs small only on iPhone and iPad; on a computer it takes the long profile.
+  assert.equal(profileOf(local.models[0]!), PROFILES.claude);
+  const real = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  for (const ua of ["Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Safari/604.1", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Safari/605.1.15"]) {
+    Object.defineProperty(globalThis, "navigator", { value: { userAgent: ua, maxTouchPoints: 5 }, configurable: true });
+    assert.equal(profileOf(local.models[0]!), PROFILES.smallLocal, ua);
+  }
+  if (real) Object.defineProperty(globalThis, "navigator", real);
   // Making the provider loads nothing; only a call does.
   const lfm = providerOf(local, "", local.models[0]!);
   assert.equal(lfm.name, "LFM3 1.7B");
@@ -192,10 +199,9 @@ test("presets: only Claude and LFM3, Claude stays the default, and Auto picks th
   // The model file is pinned to a revision, so a re-upload can't mix two files under one cache key.
   assert.match(LOCAL_MODELS[0]!.url, /^https:\/\/huggingface\.co\/LiquidAI\/LFM3-1\.7B-GGUF\/resolve\/[0-9a-f]{40}\/LFM3-1\.7B-QAD-Q4_0\.gguf$/);
   assert.match(TILDE, /\/tilde@[0-9a-f]{40}\//);
-  assert.equal(profileOf("auto", "liquid/lfm-3-1.7b:free"), PROFILES.smallLocal);
-  assert.equal(profileOf("auto", "claude-opus-5-5"), PROFILES.claude);
-  assert.equal(profileOf("claude", "liquid/lfm-3-1.7b:free"), PROFILES.claude);
-  assert.equal(profileOf("small-local", "claude-opus-5-5"), PROFILES.smallLocal);
+  // Any other model goes by its size, wherever it runs.
+  assert.equal(profileOf("liquid/lfm-3-1.7b:free"), PROFILES.smallLocal);
+  assert.equal(profileOf("claude-opus-5-5"), PROFILES.claude);
 });
 
 test("without WebGPU the on-device model says so, and nothing loads", async () => {

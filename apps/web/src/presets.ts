@@ -1,8 +1,8 @@
 // The providers the settings offer: Claude, which the evals test, and LFM3 on this device. The key stays in this browser.
 
-import { anthropicProvider, profileByName, profileFor, PROFILES, type Profile, type Provider } from "@beep/core";
+import { anthropicProvider, profileFor, PROFILES, type Profile, type Provider } from "@beep/core";
 import { MODELS } from "./chat.ts";
-import { LOCAL_MODELS, localProviderOf } from "./local.ts";
+import { LOCAL_MODELS, localProviderOf, onIOS } from "./local.ts";
 
 export interface Preset {
   id: string;
@@ -34,6 +34,9 @@ export const presetById = (id: string | null): Preset => PRESETS.find((p) => p.i
 export const providerOf = (p: Preset, key: string, model = "", profile?: string): Provider =>
   p.kind === "anthropic" ? anthropicProvider(key) : localProviderOf(model, profile);
 
-/** The profile picked in settings: "auto" goes by the model (core's profileFor). */
-export const profileOf = (choice: string, model: string): Profile =>
-  choice === "auto" ? profileFor(model) : (profileByName(choice) ?? PROFILES.claude);
+/**
+ * The profile for a model, with no setting: the on-device model gets the small window only on iPhone and iPad, whose
+ * tabs can't hold more; on a computer it takes the long one. Any other model goes by its size (core's profileFor).
+ */
+export const profileOf = (model: string): Profile =>
+  LOCAL_MODELS.some((m) => m.id === model) ? (onIOS() ? PROFILES.smallLocal : PROFILES.claude) : profileFor(model);

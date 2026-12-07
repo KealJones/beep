@@ -243,9 +243,9 @@ test("the provider's errors: a prompt over the window, a load that fails, a mode
   await localProvider("LFM3 1.7B", async () => small.llm).call(req);
   assert.equal(small.calls[0]!.o.maxTokens, 400 - small.calls[0]!.prompt.length);
   const tiny = fakeTilde([], 100);
-  // On small-local (or no profile given) the advice is about the message; another profile is suggested only off it.
+  // The advice is about the message, whatever the profile.
   await assert.rejects(localProvider("LFM3 1.7B", async () => tiny.llm, { profile: PROFILES.smallLocal.name }).call(req), /^ContextFullError: This message needs \d+ tokens, over LFM3 1\.7B's 100-token window\. Send a shorter message or fewer recent turns\.$/);
-  await assert.rejects(localProvider("LFM3 1.7B", async () => tiny.llm, { profile: PROFILES.claude.name }).call(req), /or pick the Small profile in Settings/);
+  await assert.rejects(localProvider("LFM3 1.7B", async () => tiny.llm, { profile: PROFILES.claude.name }).call(req), /fewer recent turns\.$/);
   // A tool's output mid-turn is what's too big; the packet's own lookup isn't counted as one.
   const withOutput = (id: string): ModelCall => ({ ...req, messages: [...req.messages, { role: "assistant", content: [{ type: "tool_use", id, name: "bash", input: {} }] }, { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: "y".repeat(50) }] }] });
   await assert.rejects(localProvider("LFM3 1.7B", async () => tiny.llm).call(withOutput("t9")), /^ContextFullError: A tool's output was too big for LFM3 1\.7B: the prompt came to \d+ tokens, over its 100-token window\. Ask for less at a time/);
