@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Per-Turn Context Packets vs. Transcript Replay (technical report)</title>
+<meta name="description" content="Technical report: a preregistered comparison of per-turn context packets against Claude Code's compaction, memory and retrieval on BEAM-500K.">
+<link rel="icon" href="/beep/favicon.svg" type="image/svg+xml">
+<meta name="twitter:card" content="summary_large_image">
+<meta property="og:title" content="Per-Turn Context Packets vs. Transcript Replay (technical report)">
+<meta property="og:description" content="Technical report: a preregistered comparison of per-turn context packets against Claude Code's compaction, memory and retrieval on BEAM-500K.">
+<meta property="og:image" content="https://kealjones.com/beep/blog/card.png">
+<meta property="og:url" content="https://kealjones.com/beep/blog/report/">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a preprint. Dry, exact, every number with its interval and its n.
+   IDEA: the typeset PDF on arXiv, set for the web.
+   PICTURE: Table 3 and Figure 1, the paired differences against the preregistered margin.
+   COLOUR and TYPE: black on white, STIX Two Text, numbered sections, captions above tables and below figures.
+   LAYOUT: one 700px column, justified with hyphenation, tables in scroll boxes on phones. */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#161616);--ink:light-dark(#111,#e9e9e9);--mute:light-dark(#555,#a6a6a6);--line:light-dark(#111,#bbb)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.55 "STIX Two Text","Times New Roman",serif;overflow-x:clip}
+main{max-width:700px;margin:0 auto;padding:56px 20px 90px}
+p,li{text-align:justify;hyphens:auto}p{margin:0 0 12px}h1{font-size:clamp(24px,4vw,30px);line-height:1.2;text-align:center;font-weight:600;margin:0 0 16px;text-wrap:balance}
+h2{font-size:20px;margin:34px 0 10px;font-weight:600}h3{font-size:17px;margin:20px 0 8px;font-weight:600;font-style:italic}
+.auth{text-align:center;margin:0 0 4px}.date{text-align:center;color:var(--mute);margin:0 0 26px;font-size:15px}
+.abs{margin:0 26px 26px;font-size:15.5px}.abs b{display:block;text-align:center;margin-bottom:6px}
+.scroll{overflow-x:auto;margin:6px 0 18px}table{border-collapse:collapse;width:100%;font-size:14.5px;font-variant-numeric:tabular-nums}
+caption{caption-side:top;text-align:left;font-size:14.5px;padding-bottom:6px}
+thead tr{border-top:1.5px solid var(--line);border-bottom:.8px solid var(--line)}tbody tr:last-child{border-bottom:1.5px solid var(--line)}
+th,td{padding:4px 8px;text-align:right;white-space:nowrap;font-weight:400}th:first-child,td:first-child{text-align:left}td.l{text-align:left;white-space:normal}
+figure{margin:16px 0 20px}figcaption{font-size:14.5px;margin-top:6px}.fig{position:relative;min-height:250px}.fig>svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.eq{text-align:center;margin:10px 0 14px;font-style:italic}code{font-size:.85em;overflow-wrap:anywhere}pre{overflow-x:auto;font-size:13px;line-height:1.45;border-top:.8px solid var(--line);border-bottom:.8px solid var(--line);padding:8px 0}
+a{color:inherit}ol.refs li{text-align:left;font-size:15px}.note{font-size:14px;color:var(--mute)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style></head><body><main>
+
+<h1>Per-Turn Context Packets as a Replacement for Transcript Replay in Long-Horizon Conversational Memory: A Preregistered Comparison on BEAM-500K</h1>
+<p class="auth"><a href="https://kealjones.com/">Keal Jones</a></p>
+<p class="date">Technical report · December 5, 2026 · <a href="https://github.com/KealJones/beep">github.com/KealJones/beep</a></p>
+
+<div class="abs"><b>Abstract</b>
+<p>Conversational agents usually condition each response on the full interaction history, compacting it into summaries once it exceeds the context window. We evaluate an alternative in which the history is never replayed: for every user turn, a retrieval-only procedure constructs a bounded context packet (≈6K tokens) from a lossless turn log, and the reader conditions on the packet, the immediately preceding assistant message, and the new message. We compare this system (Beep) against three configurations of Claude Code (automatic compaction, automatic memory files, and a retrieval tool over the history) on five held-out BEAM-500K conversations (n = 100 questions; 0.67–1.01M reader tokens per conversation, against a 1M-token context window), with Claude Opus 5.5 as the reader in every condition. The protocol, hypotheses and decision rules were preregistered. Under the primary judge (GPT-6 Luna, blind), Beep scored 82.3% against 81.0% for Claude Code with retrieval; the paired difference was +1.6 points (95% bootstrap CI −4.1 to +7.2), satisfying the preregistered non-inferiority margin of −10 (H1). Beep's cost per correct answer was lower than every Claude Code configuration under all three pricing assumptions, by factors of 3.8–7.1 (as run), 20–25 (no cache hits) and 4.0–4.7 (all cache hits), with every ratio's CI excluding 1 (H2). The test of token growth with history length (H3) is not yet complete. Results under a second judge (Claude Sonnet 5.5) lead to the same conclusions.</p></div>
+
+<h2>1&nbsp;&nbsp;Introduction</h2>
+<p>The default memory mechanism of chat-based language model applications is transcript replay: the complete history is resubmitted with each request. Its per-request cost grows linearly with history length, and its cumulative cost quadratically. When the history exceeds the context window, applications summarize it (compaction), which is lossy and compounds over successive compactions. Independently of cost, model accuracy has been shown to degrade as input length grows even on simple tasks [2], motivating the view of context as a finite resource to be allocated [3].</p>
+<p>This report tests whether a bounded, per-turn context packet built by retrieval alone can match the accuracy of production compaction, memory and retrieval configurations on very long conversations, at lower cost. The packet is intended to carry whatever the reader is likely to need (history, code, reference resolution, job results); this study evaluates only its conversational-memory component. The contributions are: (i) a description of the packet construction procedure as deployed; (ii) a preregistered comparison against Claude Code on BEAM-500K with a non-Claude primary judge; and (iii) an accounting of deviations from the preregistered protocol and of measurement errors found during the study.</p>
+
+<h2>2&nbsp;&nbsp;Related work</h2>
+<p>BEAM [1] provides 100 synthetic conversations of up to 10M tokens with 2,000 questions spanning ten memory abilities and rubric-based scoring. Context-rot measurements [2] document accuracy loss with input length across frontier models. Anthropic's context-engineering guidance [3] frames retrieval, compaction and structured note-taking as complementary strategies. Mem0 [5] reports large token reductions from extracted-memory retrieval relative to full-context baselines on LoCoMo. Letta [4] reports that a general agent with filesystem tools is competitive with specialized memory systems on LoCoMo and documents disputes over baseline configuration in prior comparisons. Kumar [6] argues that agents should retrieve from an immutable verbatim log through their own SQL and full-text queries rather than through write-time extraction, and proposes, without evaluating, cache and index tiers in front of the log. The present system shares the lossless log but moves retrieval out of the agent loop: the packet is constructed deterministically from the incoming message before the reader runs. Results from those systems are not directly comparable with those here because splits, readers and judges differ.</p>
+
+<h2>3&nbsp;&nbsp;System</h2>
+<h3>3.1&nbsp;&nbsp;Turn log</h3>
+<p>All user and assistant turns are appended to a log that is never rewritten or summarized. Tool calls and their results are logged with the turn that produced them.</p>
+<h3>3.2&nbsp;&nbsp;Packet construction</h3>
+<p>For each incoming message, the packet is assembled without model calls from: (a) standing rules recorded by the user; (b) notes and a dated event timeline (Section 3.3); (c) verbatim history spans ranked by a fusion of BM25 and cosine similarity under a static embedding model (potion-retrieval-32M), subject to a token budget; (d) unresolved assistant offers and recent tool results; (e) when the message names code, definitions located by exact identifier match, with path and line span; (f) a deterministic resolution of anaphoric follow-ups ("go", "the second one") against the registers; (g) completed background jobs. Retrieval items are presented as tool calls already executed, with their results. The reader additionally receives the immediately preceding assistant message (one raw turn) and retains the retrieval tools used to build the packet (<code>search_history</code>, <code>read_registers</code>), which return identical results for identical queries within a turn. On the profile evaluated here the packet budget is ≈6K tokens; median packet construction time was 223 ms (M2 Max; 326 ms on a 2.3 GHz Xeon) over the 100 study questions.</p>
+<h3>3.3&nbsp;&nbsp;Look-back</h3>
+<p>When a conversation has been idle, a smaller model (Claude Haiku 5.5) reads the unprocessed stretch once and records notes, rules and timeline entries through tool calls. This is the only model-dependent ingestion step; its cost is included in all cost figures.</p>
+<h3>3.4&nbsp;&nbsp;Parity</h3>
+<p>The web application, command-line client and evaluation harness share one implementation of packet construction with identical defaults. The evaluated system is the shipped system.</p>
+
+<h2>4&nbsp;&nbsp;Experimental design</h2>
+<h3>4.1&nbsp;&nbsp;Data</h3>
+<p>Five conversations (IDs 7, 3, 14, 1, 15) were drawn from the BEAM 500K split with seed 20261202, giving 100 questions (two per ability per conversation). BEAM's nominal lengths are counted in a different tokenizer. Measured by the tokens Claude Code ingested, the conversations contain 1.01M (7), 0.94M (14), 0.81M (15), 0.69M (1) and 0.67M (3) reader tokens, at 2.1–2.9 characters per token. Every Claude Code session compacted during ingestion (21 compactions over 15 sessions), so all Claude Code conditions answered from partly summarized histories. Development used three BEAM-100K conversations; no 500K conversation was inspected before its run.</p>
+<h3>4.2&nbsp;&nbsp;Conditions</h3>
+<div class="scroll" tabindex="0"><table><caption>Table 1: Conditions. All use Claude Opus 5.5 as reader via <code>claude -p</code>.</caption>
+<thead><tr><th>Condition</th><th style="text-align:left">Context given to the reader</th></tr></thead><tbody>
+<tr><td>Beep (D)</td><td class="l">Packet + one raw turn + message; retrieval tools available. Primary system.</td></tr>
+<tr><td>Beep, tools off (D0)</td><td class="l">As D, no tools.</td></tr>
+<tr><td>Retrieval only (B)</td><td class="l">Message + retrieval tools; no packet.</td></tr>
+<tr><td>CC-compact</td><td class="l">Claude Code session with default automatic compaction.</td></tr>
+<tr><td>CC-memory</td><td class="l">As CC-compact, with automatic memory files enabled.</td></tr>
+<tr><td>CC-search</td><td class="l">As CC-compact, with a retrieval tool over the history. Preregistered comparator for H1.</td></tr>
+<tr><td>Classic compaction (C)</td><td class="l">Running summary at the packet's budget. Conversations 7 and 3 only (Section 6).</td></tr>
+<tr><td>Full context (A)</td><td class="l">Entire history. Conversation 7 only, truncated to fit (Section 6).</td></tr>
+</tbody></table></div>
+<p>For Claude Code conditions, each conversation was ingested into a persistent session one session-chat at a time, and each question was asked in a fork of the final session state, so questions do not observe one another.</p>
+<h3>4.3&nbsp;&nbsp;Judging</h3>
+<p>The primary judge is GPT-6 Luna (high reasoning effort) via Codex, scoring all conditions' answers to a question in one call with condition labels removed and order shuffled per question, using BEAM's rubric guidance verbatim. Each rubric item receives 1, 0.5 or 0; a question's score is the mean over its items. The secondary judge is Claude Sonnet 5.5, scoring one rubric item per call with BEAM's prompt. Failed or empty answers score 0; answers lost to a service error (an outage, or a refusal that was a false positive) are excluded.</p>
+<h3>4.4&nbsp;&nbsp;Metrics</h3>
+<p>Accuracy is the mean question score. Cost per correct answer for condition <i>k</i> is</p>
+<p class="eq">CPC<sub>k</sub> = (Σ<sub>q</sub> c<sub>k,q</sub> + Σ<sub>conv</sub> I<sub>k,conv</sub>) / Σ<sub>q</sub> s<sub>k,q</sub></p>
+<p>where <i>c</i> is the per-question cost, <i>I</i> the ingestion cost per conversation (Claude Code session construction; Beep look-back), and <i>s</i> the judge score. Costs use list prices (Opus 5.5: $4 input, $20 output, $0.20 cache read, cache write 1.25× or 2× per TTL, per million tokens) under three assumptions: as run (reported cache reads and writes), all prompt tokens priced as misses, and all prompt tokens priced as cache reads.</p>
+<h3>4.5&nbsp;&nbsp;Hypotheses and decision rules</h3>
+<p><b>H1</b> (non-inferiority): the lower bound of the 95% paired bootstrap CI for D − CC-search exceeds −M, M = 10 points. <b>H2</b> (cost): CPC<sub>D</sub> is below every Claude Code condition's and full context's under both the miss and hit pricings, with the bootstrap CI of each ratio excluding 1. <b>H3</b> (growth): Beep's fitted slope of input tokens on history size is under 10% of full context's.</p>
+<h3>4.6&nbsp;&nbsp;Statistical analysis</h3>
+<p>Differences use a paired bootstrap over questions (10,000 resamples, seed 20261202, percentile intervals). McNemar's exact test is reported on fully correct answers (score = 1). No run was stopped early or excluded on the basis of its results.</p>
+
+<h2>5&nbsp;&nbsp;Results</h2>
+<div class="scroll" tabindex="0"><table><caption>Table 2: Accuracy (%) by condition and judge. n = 100 except D (99; one question lost to a safety-filter refusal).</caption>
+<thead><tr><th>Condition</th><th>Luna</th><th>Sonnet</th><th>Fully correct (Luna)</th></tr></thead><tbody>
+<tr><td>Beep (D)</td><td>82.3</td><td>73.5</td><td>61 / 99</td></tr>
+<tr><td>Beep, tools off (D0)</td><td>82.3</td><td>73.7</td><td>57 / 100</td></tr>
+<tr><td>CC-memory</td><td>81.9</td><td>74.1</td><td>59 / 100</td></tr>
+<tr><td>CC-search</td><td>81.0</td><td>71.8</td><td>56 / 100</td></tr>
+<tr><td>CC-compact</td><td>72.3</td><td>63.1</td><td>46 / 100</td></tr>
+<tr><td>Retrieval only (B)</td><td>62.2</td><td>51.8</td><td>43 / 100</td></tr>
+</tbody></table></div>
+
+<div class="scroll" tabindex="0"><table><caption>Table 3: Paired differences, D minus condition (points; 95% bootstrap CI), and McNemar's exact test on fully correct answers (D-only / other-only, two-sided p).</caption>
+<thead><tr><th>Comparison</th><th>Luna Δ (CI)</th><th>Sonnet Δ (CI)</th><th>McNemar (Luna)</th><th>McNemar (Sonnet)</th></tr></thead><tbody>
+<tr><td>D − CC-search (H1)</td><td>+1.6 (−4.1, +7.2)</td><td>+2.0 (−3.9, +8.3)</td><td>11/5, p = 0.21</td><td>10/5, p = 0.30</td></tr>
+<tr><td>D − CC-memory</td><td>+0.6 (−5.3, +6.4)</td><td>−0.3 (−7.2, +6.8)</td><td>12/9, p = 0.66</td><td>9/6, p = 0.61</td></tr>
+<tr><td>D − CC-compact</td><td>+10.3 (+2.8, +18.2)</td><td>+10.7 (+2.3, +19.2)</td><td>20/4, p = 0.0015</td><td>15/4, p = 0.019</td></tr>
+<tr><td>D − B</td><td>+20.5 (+13.2, +28.1)</td><td>+22.1 (+14.4, +30.3)</td><td>21/2, p &lt; 0.001</td><td>22/2, p &lt; 0.001</td></tr>
+<tr><td>D − D0</td><td>+0.3 (−2.0, +2.4)</td><td>+0.1 (−4.1, +4.1)</td><td>5/0, p = 0.063</td><td>5/3, p = 0.73</td></tr>
+</tbody></table></div>
+<figure><div class="fig" id="f1"><svg></svg></div><figcaption>Figure 1: Paired differences (Luna) with 95% bootstrap CIs. Dashed line: non-inferiority margin (−10). H1 holds.</figcaption></figure>
+<p>H1 holds under both judges. D is not distinguishable from CC-search or CC-memory and exceeds CC-compact and B. Removing tools (D0) did not measurably change accuracy.</p>
+<p>Condition B isolates agent-driven retrieval over the same log with the same tools and reader. D exceeded B by 20.5 points (CI +13.2, +28.1) at similar cost per correct answer (as run: D $0.163, B $0.131; D0 $0.131), so the gain is attributable to retrieval performed before, rather than by, the reader.</p>
+
+<div class="scroll" tabindex="0"><table><caption>Table 4: Cost per correct answer (USD, Luna scores) and ratio of each Claude Code condition to D (95% bootstrap CI).</caption>
+<thead><tr><th>Pricing</th><th>D</th><th>CC-search</th><th>CC-memory</th><th>CC-compact</th></tr></thead><tbody>
+<tr><td>As run</td><td>0.163</td><td>0.627 · 3.8 (3.4, 4.4)</td><td>0.650 · 4.0 (3.5, 4.6)</td><td>1.152 · 7.1 (5.4, 9.0)</td></tr>
+<tr><td>All misses</td><td>0.129</td><td>3.264 · 25.4 (21.3, 30.3)</td><td>3.232 · 25.2 (21.3, 29.4)</td><td>2.515 · 19.6 (16.7, 23.3)</td></tr>
+<tr><td>All hits</td><td>0.047</td><td>0.212 · 4.6 (3.8, 5.6)</td><td>0.220 · 4.7 (3.9, 5.8)</td><td>0.186 · 4.0 (3.3, 4.8)</td></tr>
+</tbody></table></div>
+<p>H2 holds against all Claude Code conditions. The full-context arm of H2 cannot be evaluated as preregistered (Section 6). D's look-back cost, like Claude Code's ingestion, is spread evenly over each conversation's 20 questions.</p>
+
+<div class="scroll" tabindex="0"><table><caption>Table 5: Reader input tokens. Per question: median over 100 questions. Per conversation: ingestion plus 20 questions (millions).</caption>
+<thead><tr><th>Condition</th><th>Per question</th><th>Conv. 7</th><th>3</th><th>14</th><th>1</th><th>15</th></tr></thead><tbody>
+<tr><td>D</td><td>14K</td><td>0.73</td><td>0.76</td><td>0.75</td><td>0.77</td><td>0.67</td></tr>
+<tr><td>CC-compact</td><td>294K</td><td>9.42</td><td>9.98</td><td>8.02</td><td>10.69</td><td>6.05</td></tr>
+<tr><td>CC-memory</td><td>335K</td><td>12.22</td><td>15.41</td><td>12.03</td><td>15.36</td><td>9.70</td></tr>
+<tr><td>CC-search</td><td>503K</td><td>12.73</td><td>17.03</td><td>11.08</td><td>15.80</td><td>8.34</td></tr>
+</tbody></table></div>
+
+<div class="scroll" tabindex="0"><table><caption>Table 6: Tool calls per question and median latency (s). D's latency adds the median packet construction time (0.22 s). Claude Code's includes process start-up.</caption>
+<thead><tr><th>Condition</th><th>Tool calls / q</th><th>Median latency</th></tr></thead><tbody>
+<tr><td>D</td><td>0.27</td><td>11.0</td></tr><tr><td>D0</td><td>0</td><td>8.1</td></tr><tr><td>B</td><td>1.28</td><td>n/r</td></tr>
+<tr><td>CC-compact</td><td>0</td><td>12.1</td></tr><tr><td>CC-memory</td><td>0.30<sup>a</sup></td><td>12.1</td></tr><tr><td>CC-search</td><td>0.77<sup>a</sup></td><td>13.6</td></tr>
+</tbody></table></div>
+<p class="note">a: conversations 14, 1 and 15 only; a harness defect recorded zero calls on conversations 7 and 3. n/r: not recorded.</p>
+
+<div class="scroll" tabindex="0"><table><caption>Table 7: Accuracy (%, Luna) by BEAM ability. n = 10 per cell (D: 9 for abstention).</caption>
+<thead><tr><th>Ability</th><th>D</th><th>D0</th><th>B</th><th>CC-search</th><th>CC-memory</th><th>CC-compact</th></tr></thead><tbody>
+<tr><td>Abstention</td><td>72.2</td><td>75.0</td><td>80.0</td><td>65.0</td><td>90.0</td><td>80.0</td></tr>
+<tr><td>Contradiction resolution</td><td>77.5</td><td>76.2</td><td>60.0</td><td>68.8</td><td>67.5</td><td>51.2</td></tr>
+<tr><td>Event ordering</td><td>60.0</td><td>61.1</td><td>32.0</td><td>73.2</td><td>70.3</td><td>73.5</td></tr>
+<tr><td>Information extraction</td><td>83.3</td><td>85.0</td><td>73.3</td><td>79.0</td><td>74.0</td><td>62.3</td></tr>
+<tr><td>Instruction following</td><td>90.0</td><td>91.7</td><td>76.7</td><td>100.0</td><td>100.0</td><td>100.0</td></tr>
+<tr><td>Knowledge update</td><td>95.0</td><td>95.0</td><td>40.0</td><td>95.0</td><td>90.0</td><td>70.0</td></tr>
+<tr><td>Multi-session reasoning</td><td>85.0</td><td>79.6</td><td>62.9</td><td>87.5</td><td>77.5</td><td>65.8</td></tr>
+<tr><td>Preference following</td><td>92.5</td><td>92.5</td><td>73.3</td><td>91.7</td><td>93.3</td><td>93.3</td></tr>
+<tr><td>Summarization</td><td>66.8</td><td>66.5</td><td>53.6</td><td>72.0</td><td>69.1</td><td>72.1</td></tr>
+<tr><td>Temporal reasoning</td><td>100.0</td><td>100.0</td><td>70.0</td><td>77.5</td><td>87.5</td><td>55.0</td></tr>
+</tbody></table></div>
+
+<div class="scroll" tabindex="0"><table><caption>Table 8: Accuracy (%, Luna) by conversation. n = 20 (D on conversation 3: 19).</caption>
+<thead><tr><th>Conversation</th><th>D</th><th>D0</th><th>B</th><th>CC-search</th><th>CC-memory</th><th>CC-compact</th></tr></thead><tbody>
+<tr><td>7</td><td>89.7</td><td>89.5</td><td>57.3</td><td>79.3</td><td>80.0</td><td>75.4</td></tr>
+<tr><td>3</td><td>81.4</td><td>81.5</td><td>64.5</td><td>88.9</td><td>81.7</td><td>82.5</td></tr>
+<tr><td>14</td><td>81.4</td><td>81.7</td><td>56.6</td><td>83.7</td><td>90.8</td><td>62.4</td></tr>
+<tr><td>1</td><td>79.0</td><td>75.4</td><td>63.2</td><td>78.1</td><td>82.9</td><td>82.3</td></tr>
+<tr><td>15</td><td>80.0</td><td>83.1</td><td>69.4</td><td>74.8</td><td>74.1</td><td>59.1</td></tr>
+</tbody></table></div>
+<p>Between-conversation variation in the best Claude Code condition is large (CC-compact ranges from 59.1 to 82.5), and D exceeds every Claude Code condition on two of five conversations (7 and 15). Variance across repeated runs has not yet been measured (Section 6).</p>
+
+<div class="scroll" tabindex="0"><table><caption>Table 9: Agreement between judges on rubric items scored by both (exact agreement; Cohen's κ over {0, 0.5, 1}).</caption>
+<thead><tr><th>Condition</th><th>Items</th><th>Exact</th><th>κ</th></tr></thead><tbody>
+<tr><td>D (by conversation)</td><td>58–67</td><td>64.5–77.3%</td><td>0.38–0.60</td></tr>
+<tr><td>D0 (by conversation)</td><td>58–67</td><td>61.9–77.6%</td><td>0.28–0.61</td></tr>
+<tr><td>CC-search</td><td>315</td><td>74.3%</td><td>0.51</td></tr>
+<tr><td>CC-memory</td><td>315</td><td>76.5%</td><td>0.56</td></tr>
+<tr><td>CC-compact</td><td>315</td><td>72.1%</td><td>0.54</td></tr>
+</tbody></table></div>
+<p>Agreement is moderate. Luna's scores exceed Sonnet's by 7.8–10.4 points per condition; the ordering of D, D0 and CC-memory differs between judges by less than one point, and every decision in Table 3 is unchanged.</p>
+
+<h2>6&nbsp;&nbsp;Deviations from the preregistration</h2>
+<ol>
+<li><b>Full context (A) on 500K.</b> Conversation lengths in the reader's tokenizer exceed its 1M-token window. A was run on conversation 7 only, truncated to the most recent history that fits (66.8% Luna, against D's 89.7% on that conversation), and the full-context clause of H2 is not evaluated.</li>
+<li><b>Classic compaction (C)</b> was run on conversations 7 and 3 only, to conserve plan usage (46.7% against D's 85.7% on the same 39 questions).</li>
+<li><b>Look-back.</b> The preregistration described Beep's ingestion as model-free; the shipped system's look-back pass calls Claude Haiku 5.5. Its cost is included.</li>
+<li><b>Outstanding:</b> H3; hand labels on 50 seeded answers; repeated-run variance on two BEAM-100K conversations (three runs each); true tool-call counts for CC conditions on conversations 7 and 3.</li>
+</ol>
+
+<h2>7&nbsp;&nbsp;Threats to validity</h2>
+<p><b>Internal.</b> The author built both the system and the harness. Development used BEAM-100K conversations, disclosed; 500K conversations were not inspected before their runs. Claude Code is evaluated through its command-line interface with forked sessions, which may differ from interactive use. One D answer was lost to a safety-filter false positive; the comparison treats it as missing rather than incorrect. Two BEAM reference answers were found to be incorrect and were not altered.</p>
+<p><b>Construct.</b> Rubric scoring by language-model judges has moderate inter-judge agreement (Table 9). Conclusions were checked under both judges; human labels are outstanding.</p>
+<p><b>External.</b> BEAM conversations are synthetic. Five conversations bound the precision of all estimates, and each condition was run once. Only the conversational-memory component of the packet is evaluated; code lookup and reference resolution are not. Results are for one reader model; the system's small-model profile (≈2.5K-token packet) was not evaluated.</p>
+
+<h2>8&nbsp;&nbsp;Conclusion</h2>
+<p>On five held-out BEAM-500K conversations, a bounded per-turn packet built by retrieval from a lossless log achieved accuracy statistically indistinguishable from Claude Code's retrieval and memory configurations, exceeded its default compaction, and did so at 3.8–7.1× lower cost per correct answer as run and 20–25× lower when no cache reads are assumed. The remaining preregistered analyses (H3, human labels, run-to-run variance) are required before the result can be considered complete.</p>
+
+<h2>Appendix A&nbsp;&nbsp;Reproduction</h2>
+<p>All answers and judge verdicts are published in <code>evals/results/beam-500K-raw/</code>. Tables 2 and 3 are recomputed from them without inference by <code>python3 evals/scripts/beam-pool.py evals/results/beam-500K-raw/judged-luna.jsonl</code>. A full rerun:</p>
+<pre tabindex="0"><code>npm ci && python3 evals/scripts/prep-beam.py 500K && bash evals/scripts/fetch-embedders.sh
+node --experimental-strip-types evals/beam/session.ts --split 500K --conversations 7,3,14,1,15 --judge claude-sonnet-5-5 --claude claude --out evals/runs/beam-500K-cc
+npm run cli -- eval run --set beam --split 500K --conversations 7,3,14,1,15 --arms bare,packet,packet-notools \
+  --backend claude-cli --claude claude --reader claude-opus-5-5 --judge claude-sonnet-5-5 --out evals/runs/beam-500K-beep
+npm run cli -- eval rejudge --judge-backend codex evals/runs/beam-500K-cc evals/runs/beam-500K-beep --out evals/runs/beam-500K-luna
+python3 evals/scripts/beam-pool.py evals/runs/beam-500K-luna/judged-codex.jsonl
+node --experimental-strip-types evals/scripts/packet-time.ts 500K 7,3,14,1,15</code></pre>
+<p class="note">Preregistration: <code>PREREGISTRATION.md</code>. Results and judge summaries: <code>evals/results/beam-500K.md</code>, <code>beam-500K-luna.md</code>. A less formal account of the same study, including its development history: <a href="../research/">kealjones.com/beep/research</a>.</p>
+
+<h2>References</h2>
+<ol class="refs">
+<li>M. Tavakoli et al. Beyond a Million Tokens: Benchmarking and Enhancing Long-Term Memory in LLMs. ICLR 2026. <a href="https://arxiv.org/abs/2510.27246">arXiv:2510.27246</a>.</li>
+<li>K. Hong, A. Troynikov, J. Huber. Context Rot: How Increasing Input Tokens Impacts LLM Performance. Chroma, 2025. <a href="https://research.trychroma.com/context-rot">research.trychroma.com/context-rot</a>.</li>
+<li>Anthropic. Effective context engineering for AI agents. 2025. <a href="https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents">anthropic.com/engineering</a>.</li>
+<li>Letta. Benchmarking AI Agent Memory: Is a Filesystem All You Need? 2025. <a href="https://www.letta.com/blog/benchmarking-ai-agent-memory">letta.com/blog</a>.</li>
+<li>P. Chhikara et al. Mem0: Building Production-Ready AI Agents with Scalable Long-Term Memory. 2025. <a href="https://arxiv.org/abs/2504.19413">arXiv:2504.19413</a>.</li>
+<li>A. Kumar. The bitter lesson for agent memory. Hatchery, December 2, 2026. <a href="https://hatchery.build/blog/the-bitter-lesson-for-agent-memory">hatchery.build/blog</a>.</li>
+</ol>
+</main>
+<script>
+{
+const el=document.querySelector('#f1'),s=el.querySelector('svg');
+const F=[['D − CC-search',1.6,-4.1,7.2],['D − CC-memory',0.6,-5.3,6.4],['D − CC-compact',10.3,2.8,18.2],['D − B',20.5,13.2,28.1],['D − D0',0.3,-2.0,2.4]];
+const draw=()=>{const W=el.clientWidth,H=el.clientHeight,m={l:112,r:16,t:6,b:30},w=W-m.l-m.r,rh=(H-m.t-m.b)/F.length,x=v=>m.l+(v+15)/45*w;
+ let g=`<line x1="${x(-10)}" x2="${x(-10)}" y1="${m.t}" y2="${H-m.b}" stroke="currentColor" stroke-dasharray="4 3"/>`;
+ for(const t of [-10,0,10,20,30])g+=`<line x1="${x(t)}" x2="${x(t)}" y1="${H-m.b}" y2="${H-m.b+4}" stroke="currentColor"/><text x="${x(t)}" y="${H-m.b+18}" text-anchor="middle" font-size="13" fill="currentColor">${t}</text>`;
+ g+=`<line x1="${m.l}" x2="${m.l+w}" y1="${H-m.b}" y2="${H-m.b}" stroke="currentColor"/><line x1="${x(0)}" x2="${x(0)}" y1="${m.t}" y2="${H-m.b}" stroke="currentColor" opacity=".3"/>`;
+ F.forEach(([n,d,lo,hi],i)=>{const y=m.t+rh*i+rh/2;g+=`<text x="${m.l-10}" y="${y+5}" text-anchor="end" font-size="13.5" fill="currentColor">${n}</text><line x1="${x(lo)}" x2="${x(hi)}" y1="${y}" y2="${y}" stroke="currentColor" stroke-width="1.5"/><line x1="${x(lo)}" x2="${x(lo)}" y1="${y-5}" y2="${y+5}" stroke="currentColor"/><line x1="${x(hi)}" x2="${x(hi)}" y1="${y-5}" y2="${y+5}" stroke="currentColor"/><rect x="${x(d)-4}" y="${y-4}" width="8" height="8" fill="currentColor"/>`});
+ s.innerHTML=g};
+const ro=new ResizeObserver(draw);ro.observe(el);
+}
+</script>
+</body></html>

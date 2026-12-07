@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>The Beep blog</title>
+<meta name="description" content="Writing about Beep, an endless chat for Claude: the results, the research and the design.">
+<link rel="icon" href="/beep/favicon.svg" type="image/svg+xml">
+<meta name="twitter:card" content="summary_large_image">
+<meta property="og:title" content="The Beep blog">
+<meta property="og:description" content="Writing about Beep, an endless chat for Claude: the results, the research and the design.">
+<meta property="og:image" content="https://kealjones.com/beep/blog/card.png">
+<meta property="og:url" content="https://kealjones.com/beep/blog/">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Jost:wght@400;500;700;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f3ecdf,#1b1916);--ink:light-dark(#232220,#f1ece2);--mute:light-dark(#6c675e,#aaa398);--line:light-dark(#d9d0c1,#3a3631);--red:#e0452b}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.55 Jost,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(36px,5vw,80px) max(5vw,18px)}.wrap{max-width:1180px;margin:0 auto}
+h1{font-size:clamp(40px,6.4vw,76px);line-height:.98;margin:0 0 18px;font-weight:800}
+h2{font-size:clamp(30px,4.4vw,46px);line-height:1.05;margin:0 0 12px;text-wrap:balance;font-weight:800}
+p{margin:0 0 16px;max-width:64ch}.mute{color:var(--mute)}
+a{color:inherit;text-decoration-color:var(--red);text-underline-offset:3px;text-decoration-thickness:2px}
+.mark{display:block;width:min(240px,60%);fill:var(--ink);margin:0 0 28px}
+.lede{font-size:clamp(18px,2vw,21px)}
+.posts{border-top:3px solid var(--ink)}
+.post{display:grid;grid-template-columns:180px minmax(0,1fr) auto;gap:6px 32px;align-items:baseline;padding:28px 0;border-bottom:1px solid var(--line);text-decoration:none}
+.post .k{font-size:14px;text-transform:uppercase;letter-spacing:.08em;color:light-dark(#c4351e,#ff7a5f);font-weight:700}
+.post b{font-size:clamp(24px,3vw,36px);line-height:1.1;font-weight:800}
+.post .d{grid-column:2;color:var(--mute);font-size:17px}
+.post .go{grid-row:1;grid-column:3;font-size:32px;font-weight:800;color:var(--red);transition:transform .15s}
+.post:hover .go,.post:focus-visible .go{transform:translateX(6px)}.post:hover b{text-decoration:underline;text-decoration-color:var(--red);text-decoration-thickness:3px;text-underline-offset:5px}
+.post:focus-visible{outline:3px solid var(--red);outline-offset:4px}
+.dark{background:var(--ink);color:var(--bg)}.dark .mute{color:light-dark(#b9b2a6,#5d5850)}
+@media(max-width:760px){.post{grid-template-columns:minmax(0,1fr) auto}.post .k,.post b,.post .d{grid-column:1}.post .go{grid-row:2}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style></head><body>
+<header class="band"><div class="wrap">
+<svg class="mark" viewBox="0 0 3044 772" role="img" aria-label="Beep"><path fill-rule="evenodd" d="M0.0,16.0Q0.0,0 16.0,0.0L304.0,0.0Q320.0,0 336.0,0.0C450.0,0 552.0,90 552.0,226C552.0,305 522.0,352 488.0,377C556.0,410 587.0,452 587.0,527C587.0,680 482.0,772 340.0,772L16.0,772.0Q0.0,772 0.0,756.0ZM200.0,178.0Q200.0,170 208.0,170.0C328.0,170 360.0,188.48000000000002 360.0,236C360.0,283.52 328.0,302 212.0,302L208.0,302.0Q200.0,302 200.0,294.0ZM200.0,460.0Q200.0,452 208.0,452.0C344.0,452 380.0,473 380.0,527C380.0,581 344.0,602 212.0,602L208.0,602.0Q200.0,602 200.0,594.0ZM905.0,16.0Q905.0,0 921.0,0.0L1345.0,0.0Q1361.0,0 1361.0,16.0L1361.0,154.0Q1361.0,170 1345.0,170.0L1121.0,170.0Q1105.0,170 1105.0,186.0L1105.0,280.0Q1105.0,296 1121.0,296.0L1345.0,296.0Q1361.0,296 1361.0,312.0L1361.0,450.0Q1361.0,466 1345.0,466.0L1121.0,466.0Q1105.0,466 1105.0,482.0L1105.0,586.0Q1105.0,602 1121.0,602.0L1345.0,602.0Q1361.0,602 1361.0,618.0L1361.0,756.0Q1361.0,772 1345.0,772.0L921.0,772.0Q905.0,772 905.0,756.0ZM1679.0,16.0Q1679.0,0 1695.0,0.0L2119.0,0.0Q2135.0,0 2135.0,16.0L2135.0,154.0Q2135.0,170 2119.0,170.0L1895.0,170.0Q1879.0,170 1879.0,186.0L1879.0,280.0Q1879.0,296 1895.0,296.0L2119.0,296.0Q2135.0,296 2135.0,312.0L2135.0,450.0Q2135.0,466 2119.0,466.0L1895.0,466.0Q1879.0,466 1879.0,482.0L1879.0,586.0Q1879.0,602 1895.0,602.0L2119.0,602.0Q2135.0,602 2135.0,618.0L2135.0,756.0Q2135.0,772 2119.0,772.0L1695.0,772.0Q1679.0,772 1679.0,756.0ZM2453.0,16.0Q2453.0,0 2469.0,0.0L2737.0,0.0Q2753.0,0 2769.0,0.0C2903.0,0 3044.0,110 3044.0,281C3044.0,457 2923.0,562 2753.0,562L2669.0,562.0Q2653.0,562 2653.0,578.0L2653.0,756.0Q2653.0,772 2637.0,772.0L2469.0,772.0Q2453.0,772 2453.0,756.0ZM2653.0,178.0Q2653.0,170 2661.0,170.0C2813.0,170 2853.0,201.07999999999998 2853.0,281C2853.0,360.92 2813.0,392 2665.0,392L2661.0,392.0Q2653.0,392 2653.0,384.0Z"/></svg>
+<h1>The Beep blog.</h1>
+<p class="lede">Beep is an endless chat for Claude. Every message starts fresh, and before Claude reads a word, Beep hands it what it needs. This is everything I’ve written about it.</p>
+</div></header>
+<main class="band" style="padding-top:0"><div class="wrap posts"><a class="post" href="intro/"><span class="k">Start here</span><b>Same answers. A quarter of the bill.</b><span class="d">What Beep is, why I built it, and how it did against Claude Code on million-token chats.</span><span class="go" aria-hidden="true">→</span></a><a class="post" href="research/"><span class="k">The full write-up</span><b>Beep on BEAM-500K.</b><span class="d">Every result, chart and caveat from the preregistered head-to-head.</span><span class="go" aria-hidden="true">→</span></a><a class="post" href="report/"><span class="k">Technical report</span><b>Per-turn context packets vs. transcript replay.</b><span class="d">The dry version: methods, tables, statistics and how to rerun it.</span><span class="go" aria-hidden="true">→</span></a><a class="post" href="branding/"><span class="k">Design</span><b>Branding Beep.</b><span class="d">The 1954 story behind the name, the wordmark, and the beep you can play.</span><span class="go" aria-hidden="true">→</span></a></div></main>
+<style>
+.end{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:24px;align-items:end}
+.cta{display:flex;flex-wrap:wrap;gap:10px}.cta a{display:inline-flex;align-items:center;min-height:48px;padding:0 20px;border-radius:999px;background:#c4351e;color:#fff;text-decoration:none;font-weight:500}
+.cta a.o{background:transparent;color:inherit;border:2px solid currentColor}
+@media(max-width:760px){.end{grid-template-columns:1fr}}
+</style>
+<footer class="band dark"><div class="wrap end">
+<div><h2>Preregistered. Judged blind. Reproducible.</h2>
+<p class="mute">I wrote down the conversations, the judge and the pass bar before running anything. GPT-6 Luna judged every answer without knowing which setup wrote it, and Claude Sonnet 5.5 judged them all again and reached the same verdict on every comparison. Five conversations is still a small sample: on accuracy it's a tie, not a win, except against Claude Code's own auto-compaction, which Beep beat by 10 points. All of it ran on my Claude Max plan.</p></div>
+<div class="cta"><a href="../">Try Beep</a><a class="o" href="https://github.com/KealJones/beep">Code</a></div>
+</div></footer>
+</body></html>
