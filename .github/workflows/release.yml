@@ -1,0 +1,35 @@
+# Every commit on main that passes CI becomes a GitHub release (scripts/release.ts): the patch number goes up by one,
+# unless packages/core/package.json asks for more. Its notes are CHANGELOG.md's section for that version, or the commits
+# since the last release.
+name: Release
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0
+      - id: next
+        run: node --experimental-strip-types --no-warnings scripts/release.ts >> "$GITHUB_OUTPUT"
+      - if: steps.next.outputs.version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node --experimental-strip-types --no-warnings scripts/release.ts notes > notes.md
+          gh release create "v${{ steps.next.outputs.version }}" --target "$(git rev-parse HEAD)" --title "Beep ${{ steps.next.outputs.version }}" --notes-file notes.md

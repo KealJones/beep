@@ -6,8 +6,9 @@ import { defineConfig } from "vite";
 const output = { chunkFileNames: (c: { name: string }) => `assets/${c.name.replace(/^_+/, "")}-[hash].js` };
 export default defineConfig({
   base: "./",
-  // The app's version (package.json), shown in the Data panel; CHANGELOG.md says what each one changed.
-  define: { __BEEP_VERSION__: JSON.stringify(JSON.parse(readFileSync(new URL("package.json", import.meta.url), "utf8")).version) },
+  // The version shown in the Data panel: the release this commit is (pages.yml sets BEEP_VERSION from scripts/release.ts),
+  // or package.json's in a local build.
+  define: { __BEEP_VERSION__: JSON.stringify(process.env.BEEP_VERSION || JSON.parse(readFileSync(new URL("package.json", import.meta.url), "utf8")).version) },
   build: { rollupOptions: { output } },
   worker: { format: "es", rollupOptions: { output } },
 });

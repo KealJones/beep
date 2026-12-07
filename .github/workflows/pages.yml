@@ -21,11 +21,15 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the release tags, for the version the app shows
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
       - run: npm ci
+      # shortcut: a deploy that starts before the last commit's release finishes can show one version behind; fine for a label.
+      - run: echo "BEEP_VERSION=$(node --experimental-strip-types --no-warnings scripts/release.ts current)" >> "$GITHUB_ENV"
       - run: npm run build -w @beep/web
         env:
           # Where anonymous crash and usage reports go (apps/web/relay/telemetry.ts); unset, the build sends none.
