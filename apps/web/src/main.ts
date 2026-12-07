@@ -2561,6 +2561,7 @@ async function startDemo() {
   await logOpened;
   const { log: seeded, lookBack: lb } = Demo.demoChat();
   await replaceHome(Demo.DEMO_FILES).catch(() => {});
+  config.set("preset", "auto"); // The files are made up, so the demo doesn't stop to ask before editing them.
   chatLog.push(...seeded);
   R.mergeLookBack(lookBack, lb);
   saveLookBack();
