@@ -29,3 +29,18 @@ export function demoRequest(body: unknown): Record<string, unknown> | undefined 
     ...(tools?.length && keepChoice ? { tool_choice: choice } : {}),
   };
 }
+
+export const RATINGS = ["love", "like", "meh", "nope"] as const;
+/** Most feedback one visitor can leave in a day. */
+export const FEEDBACK_PER_DAY = 5;
+
+/** A feedback post as it's stored: a rating from RATINGS, text and contact trimmed and capped. Undefined when it's neither. */
+export function feedbackRow(body: unknown): { rating: string | null; text: string; contact: string; used: number; version: string } | undefined {
+  const b = (body ?? {}) as Record<string, unknown>;
+  const str = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
+  const rating = RATINGS.includes(b.rating as never) ? (b.rating as string) : null;
+  const text = str(b.text, 2000);
+  if (!rating && !text) return undefined;
+  const used = Math.min(Math.max(0, Math.floor(Number(b.used) || 0)), 100);
+  return { rating, text, contact: str(b.contact, 200), used, version: str(b.version, 20) };
+}

@@ -2630,10 +2630,56 @@ demoCard.setAttribute("aria-label", "About this demo");
   }
   demoCard.append(
     el("div", "demo-head"),
-    el("p", "demo-about", "A made-up month of chats about a pottery shop and its little site, which it can edit. It runs on Claude Haiku 5.5 instead of Opus, because I'm paying for everyone's demo out of my own pocket. Haiku works well with Beep, but it's still Haiku and does Haiku things, so expect more slips than Beep on Opus. Give it (and me) a little break."),
+    el("p", "demo-about", "A made-up month of chats about a pottery shop and its little site, which it can edit. It runs on Claude Haiku 5.5 instead of Opus, because I'm paying for everyone's demo out of my own pocket. Haiku works well with Beep, but it's still Haiku and does Haiku things, so expect more slips than Beep on Opus. Give it (and me) a little grace :) Thank you! Enjoy, and let me know if you like it!"),
     el("p", "demo-hint", "Try one, then open the packet under your message to see what Beep sent:"),
     tries,
+    feedbackForm(),
   );
+}
+/** "Leave feedback": a button that opens a rating, a note and an optional contact, sent to the demo worker. */
+function feedbackForm(): HTMLElement {
+  const box = el("div", "feedback");
+  const open = btn("feedback-open", "Leave feedback");
+  box.append(open);
+  open.addEventListener("click", () => {
+    let rating = "";
+    const ratings = el("div", "feedback-ratings");
+    ratings.setAttribute("role", "group");
+    ratings.setAttribute("aria-label", "How was it?");
+    for (const [value, label] of [["love", "😍 Love it"], ["like", "🙂 Like it"], ["meh", "😐 Meh"], ["nope", "👎 Not for me"]]) {
+      const b = btn("feedback-rating", label);
+      b.setAttribute("aria-pressed", "false");
+      b.addEventListener("click", () => {
+        rating = rating === value ? "" : value!;
+        for (const o of ratings.children) o.setAttribute("aria-pressed", String(o === b && rating !== ""));
+      });
+      ratings.append(b);
+    }
+    const text = Object.assign(el("textarea", "") as HTMLTextAreaElement, { rows: 3, maxLength: 2000, placeholder: "What worked? What didn't? Anything Haiku got wrong?" });
+    text.setAttribute("aria-label", "Your feedback");
+    const contact = Object.assign(el("input", "") as HTMLInputElement, { type: "text", maxLength: 200, placeholder: "Email or @handle, if you'd like a reply (optional)" });
+    contact.setAttribute("aria-label", "How to reach you (optional)");
+    const status = el("span", "feedback-status");
+    status.setAttribute("role", "status");
+    const send = btn("primary", "Send");
+    const cancel = btn("", "Cancel");
+    cancel.addEventListener("click", () => box.replaceChildren(open));
+    send.addEventListener("click", async () => {
+      if (!rating && !text.value.trim()) return void (status.textContent = "Pick a rating or write something first.");
+      send.disabled = true;
+      status.textContent = "Sending…";
+      const body = { rating: rating || undefined, text: text.value, contact: contact.value, used: Demo.DEMO_MESSAGES - Demo.demoLeft(), version: typeof __BEEP_VERSION__ === "string" ? __BEEP_VERSION__ : "" };
+      const res = await fetch(Demo.FEEDBACK_URL!, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).catch(() => undefined);
+      if (res?.ok) return box.replaceChildren(el("p", "feedback-thanks", "Got it, thank you! I read every one of these."));
+      send.disabled = false;
+      status.textContent = ((await res?.json().catch(() => undefined)) as { error?: string } | undefined)?.error ?? "That didn't send. Try again in a bit?";
+    });
+    const acts = el("div", "acts");
+    acts.append(send, cancel, status);
+    box.replaceChildren(ratings, text, contact, acts);
+    text.focus();
+  });
+  return box;
 }
 // Every path that adds to the log appends, so the card just moves back to the end after each change.
 let demoCardShown = false;
@@ -2681,6 +2727,7 @@ function showDemoEnd() {
     el("p", "", "Thanks for trying Beep. Sorry to cut you off, but inference is expensive af. If you liked it, star it on GitHub and give me a job at Anthropic."),
     el("p", "", "To keep going, use your own Claude API key or a free model that runs right on this device. That clears this made-up chat and starts setup."),
     acts,
+    feedbackForm(),
   );
   log.append(card);
   card.scrollIntoView({ behavior: "smooth", block: "end" });

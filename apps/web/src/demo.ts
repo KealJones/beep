@@ -7,6 +7,8 @@ import type { LookBack } from "./remembered.ts";
 /** The worker's Messages endpoint, when the build has one (VITE_DEMO_URL). No URL, no demo. */
 export const DEMO_URL: string | undefined = import.meta.env?.VITE_DEMO_URL;
 export const DEMO_MODEL = "claude-haiku-5-5";
+/** The same worker's feedback endpoint. */
+export const FEEDBACK_URL = DEMO_URL?.replace(/\/v1\/messages$/, "/feedback");
 /** Framing only: it says this is a demo and keeps replies short. It never tells the model anything the packet should find. */
 export const DEMO_NOTE =
   "This is Beep's public demo. The person typing is a visitor trying Beep, and the chat before today is a made-up month of chats about their pottery shop, Kiln & Co: answer as if it's theirs. Keep replies short. If they ask what this is or how it works, say it in a sentence or two and point them to the packet under their message.";

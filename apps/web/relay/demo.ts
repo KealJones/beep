@@ -9,6 +9,8 @@
 // schema.sql`, `npx wrangler secret put ANTHROPIC_API_KEY`, `npx wrangler deploy`, then point VITE_DEMO_URL in
 // .github/workflows/pages.yml and pr-preview.yml at https://beep-demo.<subdomain>.workers.dev/v1/messages.
 // Today's spend: npx wrangler d1 execute beep-demo --remote --command "SELECT * FROM spend WHERE day = date('now')"
+//
+// It also takes feedback: POST /feedback from the app, FEEDBACK_PER_DAY per visitor. Read it in the feedback table.
 
 interface D1 {
   prepare(sql: string): { bind(...values: unknown[]): { run(): Promise<unknown>; first<T>(): Promise<T | null> } };
@@ -22,7 +24,7 @@ interface Env {
   VISITOR_USD?: string;
 }
 
-import { MAX_BODY, ORIGINS, costOf, demoRequest } from "./demo-rules.ts";
+import { FEEDBACK_PER_DAY, MAX_BODY, ORIGINS, costOf, demoRequest, feedbackRow } from "./demo-rules.ts";
 
 const json = (status: number, body: unknown, origin: string) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...cors(origin) } });
@@ -37,11 +39,13 @@ async function visitorOf(request: Request, day: string): Promise<string> {
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
+    const path = new URL(request.url).pathname;
     const origin = request.headers.get("origin") ?? "";
     if (!ORIGINS.includes(origin)) return new Response("Forbidden", { status: 403 });
-    if (new URL(request.url).pathname !== "/v1/messages") return new Response("Not found", { status: 404, headers: cors(origin) });
+    if (path !== "/v1/messages" && path !== "/feedback") return new Response("Not found", { status: 404, headers: cors(origin) });
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors(origin) });
     if (request.method !== "POST") return new Response("Method not allowed", { status: 405, headers: cors(origin) });
+    if (path === "/feedback") return postFeedback(request, env, origin);
 
     const text = await request.text();
     if (text.length > MAX_BODY) return json(413, { type: "error", error: { type: "demo_limit", message: "That's more than the demo sends in one go." } }, origin);
@@ -78,3 +82,24 @@ export default {
     return new Response(reply, { status: res.status, headers: { "content-type": "application/json", ...cors(origin) } });
   },
 };
+
+/** Feedback from the app: a rating and a note, kept with the day's visitor hash so one visitor can't flood it. */
+async function postFeedback(request: Request, env: Env, origin: string): Promise<Response> {
+  const text = await request.text();
+  if (text.length > 10_000) return json(413, { error: "Too long." }, origin);
+  let row: ReturnType<typeof feedbackRow>;
+  try {
+    row = feedbackRow(JSON.parse(text));
+  } catch {
+    row = undefined;
+  }
+  if (!row) return json(400, { error: "Say something, or pick a rating." }, origin);
+  const day = new Date().toISOString().slice(0, 10);
+  const who = await visitorOf(request, day);
+  const sent = await env.DB.prepare("SELECT COUNT(*) AS n FROM feedback WHERE day = ? AND who = ?").bind(day, who).first<{ n: number }>();
+  if ((sent?.n ?? 0) >= FEEDBACK_PER_DAY) return json(429, { error: "That's plenty for today, thank you!" }, origin);
+  await env.DB.prepare("INSERT INTO feedback (at, day, who, rating, text, contact, used, version) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+    .bind(new Date().toISOString(), day, who, row.rating, row.text, row.contact, row.used, row.version)
+    .run();
+  return json(200, { ok: true }, origin);
+}

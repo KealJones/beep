@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { MAX_OUTPUT, MODEL, costOf, demoRequest } from "../relay/demo-rules.ts";
+import { MAX_OUTPUT, MODEL, costOf, demoRequest, feedbackRow } from "../relay/demo-rules.ts";
 
 test("demo requests are always Haiku, capped, and keep only the chat's own tools", () => {
   const sent = demoRequest({
@@ -45,4 +45,13 @@ test("the demo chat has seven sessions, one open offer, and the diff rule in the
   assert.ok(!offer!.events.some((e) => ["taken", "declined", "archived", "dismissed"].includes(e.status)), JSON.stringify(offer!.events));
   assert.ok(new Date(log.at(-1)!.at) < new Date(now.getTime() - 18 * 86_400_000));
   assert.ok(log.some((t) => t.content.includes("market on the 20th")), "the fair is 12 days after Dec 8");
+});
+
+test("feedback keeps a known rating and capped text, and needs one of them", () => {
+  assert.deepEqual(feedbackRow({ rating: "love", text: "  nice  ", contact: "@k", used: 3.7, version: "0.2.0", extra: 1 }), { rating: "love", text: "nice", contact: "@k", used: 3, version: "0.2.0" });
+  assert.equal(feedbackRow({ rating: "<script>" })?.rating, undefined);
+  assert.equal(feedbackRow({ rating: "<script>", text: "" }), undefined);
+  assert.equal(feedbackRow({ text: "x".repeat(5000) })!.text.length, 2000);
+  assert.equal(feedbackRow({ text: "hi", used: -4 })!.used, 0);
+  assert.equal(feedbackRow(null), undefined);
 });
