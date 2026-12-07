@@ -13,6 +13,12 @@ import { splitTopics } from "./topics.ts";
 
 /** Calls cut off at the reply limit that a context tells the model about before it gives up on them. */
 const MAX_CUT_CALLS = 3;
+/** The same call may run this many rounds in a row; past that it's refused. LFM3 once ran one grep 270 times. */
+const SAME_CALL_RUNS = 3;
+/** Refused repeats before the context has to answer. */
+const MAX_REPEATS = 3;
+const REPEAT = (n: number) =>
+  `You've run this exact call ${n} times in a row, and its result is above. It won't change: use that result, try something different, or answer.`;
 const CUT_CALL = (tokens: number) =>
   `This call was cut off: your reply ran past its ${tokens.toLocaleString("en-US")}-token limit while writing it, so it didn't run. Do it in smaller pieces: one file per call, or a long file in parts (write the first part, then append the rest).`;
 
@@ -512,6 +518,9 @@ class Turn {
     let rounds = 0;
     let retried = false;
     let cutCalls = 0;
+    let repeats = 0;
+    // Each call in the last round, with how many rounds in a row it has been made.
+    let streaks = new Map<string, number>();
     let roundAt = start;
     let logAt = this.log.length;
     let system = c.system;
@@ -520,7 +529,7 @@ class Turn {
       system = `${system}\n\n${budgetLine(used + 30, this.p)}`;
     }
     for (;;) {
-      const canCall = rounds < maxRounds && !retried;
+      const canCall = rounds < maxRounds && !retried && repeats < MAX_REPEATS;
       const tools = this.offered(c.kind, messages);
       // The final reply's prompt already says to write it; elsewhere a forced last round says so (core's LAST_ROUND_NOTE).
       const note = tools.length && !canCall && c.kind !== "final";
@@ -587,12 +596,18 @@ class Turn {
       logAt = this.log.length;
       const results: Block[] = [];
       let ran = false;
+      const next = new Map<string, number>();
+      let refusedRepeat = false;
       for (const b of calls) {
         const input = b.input ?? {};
         let out: ToolOutcome;
+        const key = `${b.name}\n${JSON.stringify(input)}`;
+        next.set(key, (streaks.get(key) ?? 0) + 1);
+        const repeat = next.get(key)! > SAME_CALL_RUNS;
+        if (repeat) (repeats++, (refusedRepeat = true));
         // A call to a tool this round didn't offer (made up, or a web stand-in on a provider without web tools), or one
         // whose arguments couldn't be read, comes back as an error and never runs.
-        const refused = !tools.some((t) => t.name === b.name) ? `There's no tool named ${b.name} here.` : b.error;
+        const refused = !tools.some((t) => t.name === b.name) ? `There's no tool named ${b.name} here.` : (b.error ?? (repeat ? REPEAT(SAME_CALL_RUNS) : undefined));
         if (refused) {
           out = { output: refused, isError: true };
           this.i.onEvent?.({ tool: b.name ?? "", label: callText(b.name ?? "", input), output: refused, isError: true, call: { id: b.id ?? "", name: b.name ?? "", input } });
@@ -609,7 +624,9 @@ class Turn {
         if (!["recent_calls", "plan", "done"].includes(b.name ?? "")) this.log.push({ call: callText(b.name ?? "", input), gist: gistOf(out.output, { isError: out.isError, saved: fit.saved }) });
         results.push({ type: "tool_result", tool_use_id: b.id, content: fit.text, ...(out.isError ? { is_error: true } : {}) });
       }
-      if (ran) rounds++;
+      // A refused repeat uses up a round, as running it would have.
+      if (ran || refusedRepeat) rounds++;
+      streaks = next;
       messages.push({ role: "user", content: results });
       // The budget line and low-room note ride on the round's last result.
       if (this.small) {
