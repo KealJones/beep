@@ -293,7 +293,7 @@ const currentProfile = () => profileOf(profileSelect.value, modelValue());
 const demoOn = () => !!Demo.DEMO_URL && localStorage.getItem(Demo.DEMO_KEY) === "1";
 const connection = () =>
   demoOn()
-    ? { apiKey: "demo", model: Demo.DEMO_MODEL, provider: providerOf(presetById("anthropic"), "demo", Demo.DEMO_MODEL, PROFILES.claude.name), profile: profileOf(PROFILES.claude.name, Demo.DEMO_MODEL), fetch: Demo.demoFetch }
+    ? { apiKey: "demo", model: Demo.DEMO_MODEL, provider: providerOf(presetById("anthropic"), "demo", Demo.DEMO_MODEL, PROFILES.claude.name), profile: profileOf(PROFILES.claude.name, Demo.DEMO_MODEL), fetch: Demo.demoFetch, systemNote: Demo.DEMO_NOTE }
     : { apiKey: keyInput.value.trim(), model: modelValue(), provider: providerOf(preset(), keyInput.value.trim(), modelValue(), currentProfile().name), profile: currentProfile() };
 /** Whether the on-device model's file is all in this browser; undefined until checked (a send then says if it isn't). */
 let localReady: boolean | undefined;
