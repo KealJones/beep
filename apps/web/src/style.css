@@ -419,23 +419,33 @@ label.rule-row { font-weight: 400; margin-top: 8px; }
 @media (prefers-reduced-motion: reduce) { :is(.pill button, .primary) { transition: none; } }
 
 /* Demo mode's banner: the articles' signal red, so it can't be missed. */
-.demo-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 16px; background: #c4351e; color: #fff; font-size: 0.86rem; line-height: 1.4; }
-.demo-bar[hidden] { display: none; }
-.demo-bar p { margin: 0; flex: 1; }
-.demo-bar button { flex: none; border: 0; border-radius: 999px; padding: 6px 14px; background: #fff; color: #8f2412; font: inherit; font-weight: 700; cursor: pointer; }
 .coach { margin: 4px 0 0; max-width: 34em; padding: 8px 12px; border-radius: 12px; background: #c4351e; color: #fff; font-size: 0.84rem; line-height: 1.4; }
 .coached { outline: 2px solid #c4351e; outline-offset: 2px; animation: coach 1.6s ease-in-out infinite; }
 @keyframes coach { 50% { outline-color: transparent; } }
 @media (prefers-reduced-motion: reduce) { .coached { animation: none; } }
 /* A message the packet quotes, linked back to where it was said. */
 .turn-link { border: 0; padding: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; }
-.demo-tries[hidden] { display: none; }
-.demo-tries { display: flex; gap: 8px; width: 100%; overflow-x: auto; padding-bottom: 2px; }
-.demo-try { flex: none; display: flex; flex-direction: column; align-items: flex-start; gap: 1px; border: 1px solid rgb(255 255 255 / 0.55); border-radius: 12px; padding: 6px 10px; background: rgb(255 255 255 / 0.12); color: #fff; font: inherit; text-align: left; cursor: pointer; }
-.demo-try b { font-weight: 600; }
-.demo-try span { font-size: 0.76rem; opacity: 0.9; }
-.demo-try:hover, .demo-try:focus-visible { background: rgb(255 255 255 / 0.24); }
 .demo-end p { margin: 6px 0; }
+/* Demo mode: a pill in the header to leave, and a card that follows the last message. */
+.demo-pill { flex: none; border: 1px solid var(--accent); border-radius: 999px; padding: 2px 10px; background: transparent; color: var(--accent); font: inherit; font-size: 0.72rem; font-weight: 600; line-height: 1.4; letter-spacing: 0.02em; cursor: pointer; }
+.demo-pill:hover, .demo-pill:focus-visible { background: var(--accent); color: #fff; }
+.demo-pill[hidden] { display: none; }
+.demo-card { margin-top: 16px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 16px; background: var(--panel); box-shadow: var(--shadow); font-size: 0.86rem; line-height: 1.45; }
+.demo-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.demo-tag { padding: 1px 8px; border-radius: 999px; background: var(--accent); color: #fff; font-size: 0.68rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
+.demo-model { font-weight: 600; }
+.demo-meter { display: inline-flex; gap: 3px; }
+.demo-meter i { width: 6px; height: 6px; border-radius: 50%; background: var(--line); }
+.demo-meter i.on { background: var(--accent); }
+.demo-left { color: var(--muted); font-size: 0.8rem; }
+.demo-card p { margin: 6px 0 0; }
+.demo-about { color: var(--muted); }
+.demo-hint { font-weight: 600; }
+.demo-tries { display: flex; gap: 8px; margin: 8px -14px -2px; padding: 0 14px 4px; overflow-x: auto; scrollbar-width: none; }
+.demo-try { flex: none; display: flex; flex-direction: column; align-items: flex-start; gap: 1px; max-width: 15rem; border: 1px solid var(--line); border-radius: 12px; padding: 7px 11px; background: var(--bg); color: var(--fg); font: inherit; text-align: left; cursor: pointer; transition: border-color 0.15s; }
+.demo-try b { font-weight: 600; }
+.demo-try span { color: var(--muted); font-size: 0.76rem; }
+.demo-try:hover, .demo-try:focus-visible { border-color: var(--accent); }
 .demo-end .acts a { align-self: center; padding: 5px 12px; color: var(--accent); font-size: 0.85rem; }
 /* An image a reply drew (data: URIs only, markdown.ts). */
 .bubble img { display: block; max-width: min(100%, 320px); height: auto; margin: 6px 0; border-radius: 8px; }

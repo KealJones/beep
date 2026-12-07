@@ -2617,20 +2617,41 @@ async function startDemo() {
   input.value = "ok, go";
   sync();
 }
+/** The demo's reminder: a card that rides along after the last message, so it scrolls away with the chat. */
+const demoCard = el("section", "demo-card");
+demoCard.setAttribute("aria-label", "About this demo");
+{
+  const tries = el("div", "demo-tries");
+  for (const s of Demo.SUGGESTIONS) {
+    const b = btn("demo-try");
+    b.append(el("b", "", s.prompt), el("span", "", s.shows));
+    b.addEventListener("click", () => ((input.value = s.prompt), sync(), input.focus()));
+    tries.append(b);
+  }
+  demoCard.append(
+    el("div", "demo-head"),
+    el("p", "demo-about", "A made-up month of chats about a pottery shop and its little site, which it can edit. Answered by Claude Haiku 5.5 instead of Opus, because I'm paying for it."),
+    el("p", "demo-hint", "Try one, then open the packet under your message to see what Beep sent:"),
+    tries,
+  );
+}
+// Every path that adds to the log appends, so the card just moves back to the end after each change.
+let demoCardShown = false;
+new MutationObserver(() => demoCardShown && log.lastElementChild !== demoCard && log.append(demoCard)).observe(log, { childList: true });
 function renderDemo() {
-  const bar = $("demo-bar");
-  bar.hidden = !demoOn();
+  $("leave-demo").hidden = !demoOn();
   const left = Demo.demoLeft();
-  $("demo-left").textContent = left ? `${left} of ${Demo.DEMO_MESSAGES} messages left.` : "That's all the demo messages.";
-  const tries = $("demo-tries");
-  tries.hidden = $("demo-hint").hidden = !left;
-  if (!tries.childElementCount)
-    for (const s of Demo.SUGGESTIONS) {
-      const b = btn("demo-try");
-      b.append(el("b", "", s.prompt), el("span", "", s.shows));
-      b.addEventListener("click", () => ((input.value = s.prompt), sync(), input.focus()));
-      tries.append(b);
-    }
+  // Used up, the end card says the rest.
+  demoCardShown = demoOn() && left > 0;
+  if (!demoCardShown) return demoCard.remove();
+  const meter = el("span", "demo-meter");
+  meter.setAttribute("aria-hidden", "true");
+  for (let i = 0; i < Demo.DEMO_MESSAGES; i++) meter.append(el("i", i < left ? "on" : ""));
+  demoCard.firstElementChild!.replaceChildren(el("span", "demo-tag", "Demo"), el("span", "demo-model", "Claude Haiku 5.5"), meter, el("span", "demo-left", `${left} of ${Demo.DEMO_MESSAGES} messages left`));
+  // Reading at the bottom stays at the bottom, so the card shows; scrolled up stays put.
+  const pinned = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+  log.append(demoCard);
+  if (pinned) log.scrollTop = log.scrollHeight;
 }
 /** Ends the demo: the made-up chat and its files go, and setup starts over. */
 async function leaveDemo() {
