@@ -11,7 +11,7 @@ const validate = md.validateLink.bind(md);
 md.validateLink = (url) => validate(url) || INLINE_IMAGE.test(url);
 const image = md.renderer.rules.image!;
 md.renderer.rules.image = (tokens, i, options, env, self) =>
-  INLINE_IMAGE.test(tokens[i]!.attrGet("src") ?? "") ? image(tokens, i, options, env, self) : md.utils.escapeHtml(self.renderInlineAsText(tokens[i]!.children ?? [], options, env));
+  INLINE_IMAGE.test(String(tokens[i]!.attrGet("src") ?? "")) ? image(tokens, i, options, env, self) : md.utils.escapeHtml(self.renderInlineAsText(tokens[i]!.children ?? [], options, env));
 
 const linkOpen = md.renderer.rules.link_open ?? ((tokens, i, options, _env, self) => self.renderToken(tokens, i, options));
 md.renderer.rules.link_open = (tokens, i, options, env, self) => {
