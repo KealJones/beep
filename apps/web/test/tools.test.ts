@@ -366,3 +366,14 @@ test("preview names a page under /home or /repos for the app to show, and refuse
   assert.deepEqual(previewsIn((await run("preview /repos/kiln-and-co/cart.html")).output), ["/repos/kiln-and-co/cart.html"]);
   for (const bad of ["preview /repos/kiln-and-co/styles.css", "preview /tmp", "preview /repos/nope"]) assert.match((await run(bad)).output, /preview: no page at/, bad);
 });
+
+test("download offers a file or folder under /home or /repos, and refuses /tmp and missing paths", async () => {
+  resetShell();
+  const { DEMO_FILES, DEMO_REPO } = await import("../src/demo.ts");
+  const { disk, run } = ctx();
+  await seedRepo(DEMO_REPO, DEMO_FILES, "start", { name: "K", email: "k@k" }, disk);
+  const { downloadsIn } = await import("../src/download.ts");
+  assert.deepEqual(downloadsIn((await run("cd /repos && download kiln-and-co/")).output), ["/repos/kiln-and-co"]);
+  assert.deepEqual(downloadsIn((await run("download /repos/kiln-and-co/pieces.js")).output), ["/repos/kiln-and-co/pieces.js"]);
+  for (const bad of ["download /tmp/x.zip", "download /repos/nope", "download"]) assert.match((await run(bad)).output, /download: nothing at|usage: download/, bad);
+});

@@ -433,6 +433,9 @@ label.rule-row { font-weight: 400; margin-top: 8px; }
 .preview-head button { border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px; background: var(--bg); color: var(--fg); font: inherit; cursor: pointer; }
 .preview-card iframe { display: block; width: 100%; height: 360px; border: 0; background: #fff; }
 .preview-card.big iframe { height: 75vh; }
+.download-card { display: inline-flex; align-items: center; gap: 6px; margin-top: 8px; border: 1px solid var(--accent); border-radius: 999px; padding: 6px 14px; background: var(--panel); color: var(--accent); font: inherit; font-size: 0.86rem; font-weight: 600; cursor: pointer; }
+.download-card::before { content: "↓"; }
+.download-card:hover, .download-card:focus-visible { background: var(--accent); color: #fff; }
 /* Demo mode: a pill in the header to leave, and a card that follows the last message. */
 .demo-pill { flex: none; border: 1px solid var(--accent); border-radius: 999px; padding: 2px 10px; background: transparent; color: var(--accent); font: inherit; font-size: 0.72rem; font-weight: 600; line-height: 1.4; letter-spacing: 0.02em; cursor: pointer; }
 .demo-pill:hover, .demo-pill:focus-visible { background: var(--accent); color: #fff; }

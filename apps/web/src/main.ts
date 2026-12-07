@@ -13,8 +13,9 @@ import * as Voice from "./voice.ts";
 import * as GH from "./github.ts";
 import * as Store from "./store.ts";
 import * as R from "./remembered.ts";
-import { clearFiles, FILES_KEY, homeFiles, previewHtml, replaceHome, seedRepo, warmShell } from "./tools.ts";
+import { clearFiles, downloadBlob, FILES_KEY, homeFiles, previewHtml, replaceHome, seedRepo, warmShell } from "./tools.ts";
 import { previewsIn, previewTarget } from "./preview.ts";
+import { downloadsIn } from "./download.ts";
 import { badge, cleanTopics, dayName, digHits, lastSentAt, markThread, rekeyTopicMarks, rememberWildcard, threadPage, visibleTopics, welcomeFor } from "./topics.ts";
 import { loadEmbedder } from "./embedder.ts";
 import * as Sounds from "./sounds.ts";
@@ -1529,6 +1530,9 @@ function toolCalls(steps: readonly Step[]) {
     for (const s of now)
       for (const file of s.tool === "bash" && s.output ? previewsIn(s.output) : [])
         if (!shownPages.has(file)) (shownPages.add(file), previews.append(previewCard(file)));
+    for (const s of now)
+      for (const path of s.tool === "bash" && s.output ? downloadsIn(s.output) : [])
+        if (!shownPages.has(`download ${path}`)) (shownPages.add(`download ${path}`), previews.append(downloadCard(path)));
     chip.innerHTML = `<svg viewBox="0 0 24 24">${TOOLS_ICON}</svg>`;
     chip.append(`${now.length} tool ${now.length === 1 ? "call" : "calls"}`);
     chip.hidden = !now.length;
@@ -1550,6 +1554,27 @@ function toolCalls(steps: readonly Step[]) {
   };
   update(steps);
   return { parts: [chip, list, previews], update };
+}
+
+/** A download button for a file or folder the model offered: built from the files when clicked, so it's what's there now. */
+function downloadCard(path: string) {
+  const name = path.slice(path.lastIndexOf("/") + 1);
+  const b = btn("download-card", `Download ${name}`);
+  b.title = path;
+  b.addEventListener("click", async () => {
+    b.disabled = true;
+    try {
+      const { name: file, blob } = await downloadBlob(path);
+      const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: file });
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+    } catch (e) {
+      b.textContent = `Can't download ${name}: it's not in your files anymore`;
+      console.warn("download", e);
+    }
+    b.disabled = false;
+  });
+  return b;
 }
 
 /** A live look at a page from the shell's files, in a sandboxed frame: links between its pages open here, others in a tab. */

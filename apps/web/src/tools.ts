@@ -15,6 +15,7 @@ import * as T from "./toolchain/commands.ts";
 import * as GH from "./github.ts";
 import { runGit } from "./gitcli.js";
 import { PREVIEW_MARK, previewPage } from "./preview.ts";
+import { DOWNLOAD_MARK, zip } from "./download.ts";
 import { runGh } from "./ghcli.js";
 import * as ops from "./gitops.ts";
 import { CONFIG_HELP, runConfig, type ApproveSetting, type Settings } from "./settings.ts";
@@ -64,6 +65,7 @@ export const HELP: Record<string, string> = {
   npx      npx <pkg> [args]: a package's bin (prettier, eslint, …) at the lockfile's version, else latest
   bc       echo "5*5/129" | bc -l: maths with decimals and %
   preview  preview [folder or .html file]: shows the user that page, live, under your reply (no build or server)
+  download download FILE|FOLDER: a download button under your reply (a folder comes as a .zip, without .git and node_modules)
   beep     beep config ls|get|set|reset|device: this app's settings, when the user asks to change one (man beep-config)
 Everything else is ordinary bash: cat, ls, grep, sed, awk, find, head, tail, wc, sort, jq, pipes, loops.
 For anything these don't cover, push a branch and read CI with gh run list / gh run view
@@ -165,6 +167,8 @@ For a web search use the web_search tool; for a page curl can't reach, the web_f
   Any other bin (prettier, eslint, …) runs in node from the package's own published files on jsDelivr, with its
   dependencies at the lockfile's versions; it reads and writes the shell's files and loads config files.
   It can't run what needs a child process, a native addon, or a server that listens.`,
+  download: `download FILE|FOLDER   (under /home or /repos): puts a download button under your reply. A folder comes as a .zip of
+  everything in it but .git and node_modules, made when the user clicks, so it has the files as they are then. No need to zip it yourself.`,
   preview: `preview [FOLDER or FILE.html]   (default: the folder you're in): shows the user that page, live, in a card under your reply.
   Styles, scripts and pictures from the same files are put in for it, and links between its pages work. Nothing to build
   or serve, and no screenshot needed: it shows the files as they are when the user looks.`,
@@ -497,6 +501,25 @@ export async function previewHtml(file: string, root: string, disk?: Disk): Prom
       )
     ).flat();
   return previewPage(file, root, { text: (p) => fsp.readFile(p, "utf8") as Promise<string>, bytes: async (p) => new Uint8Array((await fsp.readFile(p)) as unknown as ArrayBuffer), list });
+}
+
+/** What the download button saves: the file as it is, or a folder as a .zip. */
+export async function downloadBlob(path: string, disk?: Disk): Promise<{ name: string; blob: Blob }> {
+  disk ??= await openDisk();
+  const fsp = disk.fs.promises;
+  const name = path.slice(path.lastIndexOf("/") + 1);
+  const read = async (p: string) => new Uint8Array((await fsp.readFile(p)) as unknown as ArrayBuffer);
+  if (!(await fsp.stat(path)).isDirectory()) return { name, blob: new Blob([await read(path)]) };
+  const files: { path: string; bytes: Uint8Array }[] = [];
+  const walk = async (dir: string): Promise<void> => {
+    for (const n of (await fsp.readdir(dir)).sort()) {
+      if (n === ".git" || n === "node_modules") continue;
+      if ((await fsp.stat(`${dir}/${n}`)).isDirectory()) await walk(`${dir}/${n}`);
+      else files.push({ path: `${dir}/${n}`.slice(path.length - name.length), bytes: await read(`${dir}/${n}`) });
+    }
+  };
+  await walk(path);
+  return { name: `${name}.zip`, blob: new Blob([zip(files)], { type: "application/zip" }) };
 }
 
 /** Deletes /home and every clone in /repos (Delete everything). */
@@ -854,6 +877,16 @@ function commands(defineCommand: JustBash["defineCommand"], ctx: ToolContext, di
     return say(`${PREVIEW_MARK} ${file}\nIt shows the files as they are when the user looks: styles, scripts and pictures from the same folder, nothing to build or serve.`);
   });
 
+  // The web chat puts a download button under the reply (main.ts downloadCard); elsewhere it's only this line.
+  const download = cmd("download", async (argv, c) => {
+    const arg = argv.find((a) => !a.startsWith("-"));
+    if (!arg) return fail("usage: download FILE|FOLDER (under /home or /repos)");
+    const target = c.fs.resolvePath(c.cwd, arg).replace(/\/$/, "");
+    if (!/^\/(?:home|repos)\/./.test(target) || !(await ops.exists(disk.fs, target)))
+      return fail(`download: nothing at ${target}. Offer a file or folder under /home or /repos (copy it out of /tmp first: /tmp isn't kept).`);
+    return say(`${DOWNLOAD_MARK} ${target}\nThe user gets a button under your reply${(await disk.fs.promises.stat(target)).isDirectory() ? " that downloads the folder as a .zip (without .git and node_modules)" : ""}. Nothing more to do for it.`);
+  });
+
   const man = defineCommand("man", async (argv: string[]) => {
     const page = argv.filter((a) => !a.startsWith("-"))[0];
     if (page && !HELP[page]) return { stdout: "", stderr: `No manual entry for ${page}. Ordinary commands: try ${page} --help. Custom ones: man (no argument).\n`, exitCode: 16 };
@@ -866,7 +899,7 @@ function commands(defineCommand: JustBash["defineCommand"], ctx: ToolContext, di
     return runConfig(argv.slice(1), ctx.settings, ctx.approveSetting);
   });
 
-  return [git, gh, curl, wiki, history, node, npm, npx, tsc, esbuild, bc, preview, man, beep];
+  return [git, gh, curl, wiki, history, node, npm, npx, tsc, esbuild, bc, preview, download, man, beep];
 }
 
 /** A page's readable text: no scripts, styles or hidden parts. Browser only (DOMParser). */
