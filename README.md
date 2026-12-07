@@ -13,7 +13,7 @@ The packet is built before the model reads a word, with no model deciding what t
 
 ## Results
 
-A preregistered head-to-head against Claude Code on five held-out [BEAM](https://arxiv.org/abs/2510.27246) "500K" conversations, 0.67 to 1.01 million Claude tokens each. Claude Opus 5.5 answered the same 100 questions in every setup (a safety filter blocked one of Beep's as a false positive, so its comparisons use 99); GPT-6 Luna judged blind, and Claude Sonnet 5.5 rejudged everything and reached the same verdicts.
+A preregistered head-to-head against Claude Code on five held-out [BEAM](https://arxiv.org/abs/2510.27246) "500K" conversations, 0.67 to 1.01 million Claude tokens each. Measured on Beep v0.1.0 ([CHANGELOG](CHANGELOG.md) says what's changed since). Claude Opus 5.5 answered the same 100 questions in every setup (a safety filter blocked one of Beep's as a false positive, so its comparisons use 99); GPT-6 Luna judged blind, and Claude Sonnet 5.5 rejudged everything and reached the same verdicts.
 
 | Setup | Score | Cost per correct answer |
 | --- | --- | --- |

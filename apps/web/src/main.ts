@@ -2550,6 +2550,9 @@ setup.addEventListener("close", () => {
 });
 $("rerun-setup").addEventListener("click", () => (settings.close(), openSetup()));
 
+declare const __BEEP_VERSION__: string;
+$("version").textContent = typeof __BEEP_VERSION__ === "string" ? `v${__BEEP_VERSION__}` : "";
+
 renderRules();
 renderSpent();
 sync();
