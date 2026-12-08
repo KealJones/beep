@@ -133,6 +133,7 @@ test("beep runs the real Claude Code through its proxy: Beep's packet in place o
     const main = api.calls.filter((c) => c.body.tools && !c.headers["x-claude-code-agent-id"]);
     assert.equal(main.length, 3);
     for (const c of main) {
+      assert.ok(!JSON.stringify(c.body).includes("mcp__beep__packet"), "the packet call is for the screen only");
       assert.equal(c.body.system[0].text, "You are Claude Code.");
       assert.equal(c.body.system.length, 2, "Beep's system prompt after Claude Code's");
       assert.deepEqual(c.body.messages[0].content[0], REMINDER, "Claude Code's context reminders stay");
@@ -162,7 +163,7 @@ test("beep runs the real Claude Code through its proxy: Beep's packet in place o
     assert.deepEqual(log.map((t) => t.content), ["hello", "Hi.", "run something", "Ran it."]);
     assert.deepEqual(log[2]!.topics, ["work / shell: ran a command"]);
     const record = read(dir, "packets.json")[log[2]!.id];
-    assert.equal(record.calls.length, 3, "two main calls and the subagent's");
+    assert.equal(record.calls.length, 4, "two main calls and the subagent's after each tool call (the fake makes one after the packet call too)");
     assert.ok(JSON.stringify(read(dir, `turns/${log[2]!.id.slice(0, 4)}-${log[2]!.id.slice(4, 6)}-${log[2]!.id.slice(6, 8)}/${log[2]!.id}.json`)).includes("echo hi"));
 
     // The next launch opens on the whole chat.
