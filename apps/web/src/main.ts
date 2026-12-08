@@ -1687,6 +1687,10 @@ function renderLog() {
   if (!chatLog.length) {
     const empty = el("div", "empty");
     empty.append(el("h1", "", "One chat, forever"), el("p", "", "Text like you would a friend. Every reply gets a fresh packet of what matters from everything you've said, and you can peek at it under each message."));
+    const links = el("p", "links");
+    const go = (href: string, text: string) => Object.assign(el("a", "", text), { href, target: "_blank", rel: "noopener" });
+    links.append(go("blog/intro/", "How it works"), " · ", go("blog/research/", "The research"), " · ", go("https://github.com/KealJones/beep", "Code"));
+    empty.append(links);
     log.append(empty);
   }
   refreshLoops();

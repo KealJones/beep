@@ -188,6 +188,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .empty { margin: auto; text-align: center; color: var(--muted); max-width: 360px; }
 .empty h1 { font-size: clamp(1.8rem, 5vw, 2.6rem); line-height: 1; font-weight: 800; color: var(--fg); margin: 0 0 10px; }
 .empty p { margin: 0; font-size: 0.9rem; }
+.empty .links { margin-top: 14px; }
 
 /* Composer */
 .composer {
