@@ -66,7 +66,7 @@ For a web search use the web_search tool; for a page curl can't reach, the web_f
   curl https://example.com | grep -i -m5 word     find a line without reading the whole page`,
   wiki: `wiki NAME: the opening of the best-matching Wikipedia articles, with their links.   wiki "Emma Stone"`,
   node: `node -e "CODE" | node file.js | echo CODE | node: run JavaScript in a sandbox; prints console.log output
-  and the value of the last expression. No network, no files.`,
+  and the value of the last expression. No files.`,
   bc: `echo "EXPR" | bc -l   (or bc "EXPR"): maths with decimals; also 15% of 240, $1,200 * 3, sqrt(2).
   bash's own $((…)) is whole numbers only.`,
 };
@@ -474,11 +474,10 @@ function pageText(html: string): string {
   return title ? `${title}\n\n${text}` : text;
 }
 
-/** Runs JavaScript in a throwaway Worker with the network switched off, for 10 seconds at most. */
+/** Runs JavaScript in a throwaway Worker, for 10 seconds at most. */
 function runJs(code: string): Promise<Result> {
   if (typeof Worker === "undefined") return Promise.resolve(fail("node: no JavaScript sandbox here"));
   const src = `
-    for (const k of ["fetch", "XMLHttpRequest", "WebSocket", "EventSource", "importScripts"]) self[k] = () => { throw new Error(k + " is off here"); };
     const out = [];
     const show = (v) => typeof v === "string" ? v : (() => { try { return JSON.stringify(v); } catch { return String(v); } })();
     console.log = console.info = console.warn = console.error = (...a) => out.push(a.map(show).join(" "));
