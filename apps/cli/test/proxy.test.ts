@@ -26,6 +26,17 @@ test("turnStart finds the last typed prompt, past tool results and Claude Code's
   assert.equal(turnStart([{ role: "user", content: [REMINDER] }]), undefined);
 });
 
+test("turnStart skips the untagged instructions a skill or loaded tool sends with its result", () => {
+  const SKILL = "# Claude in Chrome browser automation\n\nNever reuse tab IDs from a previous/other session.";
+  const call = { role: "assistant", content: [{ type: "tool_use", id: "s", name: "Skill", input: {} }] };
+  const result = { type: "tool_result", tool_use_id: "s", content: "Launching skill: claude-in-chrome" };
+  const head = [{ role: "user", content: "can you control chrome?" }, call];
+  // merged into the result's message, as the API gets it
+  assert.deepEqual(turnStart([...head, { role: "user", content: [result, { type: "text", text: SKILL }] }]), { index: 0, prompt: "can you control chrome?" });
+  // or as its own message right after
+  assert.deepEqual(turnStart([...head, { role: "user", content: [result] }, { role: "user", content: SKILL }]), { index: 0, prompt: "can you control chrome?" });
+});
+
 test("isMain is the main agent only: not a subagent, a session title or compaction", () => {
   const body = { tools: [{ name: "Bash" }], messages: [{ role: "user", content: "hi" }] };
   assert.equal(isMain({}, body), true);

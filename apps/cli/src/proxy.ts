@@ -54,10 +54,16 @@ export function withoutPacket(messages: Msg[]): Msg[] {
   });
 }
 
-/** Where the current turn starts: the last user message with something the person typed (not only tool results or notices). */
+const hasResult = (m: Msg | undefined) => m?.role === "user" && blocksOf(m.content).some((b) => b.type === "tool_result");
+
+/**
+ * Where the current turn starts: the last user message with something the person typed (not only tool results or
+ * notices). Text that rides with a tool result, or follows one, is Claude Code's (a skill's or a loaded tool's
+ * instructions, sent untagged): the person can't type mid-call.
+ */
 export function turnStart(messages: Msg[]): { index: number; prompt: string } | undefined {
   for (let i = messages.length - 1; i >= 0; i--) {
-    if (messages[i]!.role !== "user") continue;
+    if (messages[i]!.role !== "user" || hasResult(messages[i]) || hasResult(messages[i - 1])) continue;
     const own = blocksOf(messages[i]!.content).filter(typed);
     if (own.length) return { index: i, prompt: own.map((b) => b.text).join("\n\n") };
   }
