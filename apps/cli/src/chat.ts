@@ -6,7 +6,8 @@
 //   offers.json                  the offers ledger (core's loops.ts), caught up after every turn
 //                                (a history.json of per-day sessions from before the log moves in, kept as history.json.migrated)
 //   days/, turns/                what its GitHub sync commits (each exchange's whole packet and tool records), and
-//                                synced.json, the IDs of messages already written there
+//                                synced.json, the IDs of messages already written there. With `beep github` set up
+//                                (github.ts), the same files also go to the web app's repo, and its turns come back
 //   home/, repos/                the shell's /home and /repos
 //   permissions.json, spend.json, muted-rules.json, store.json   the browser's beep:permissions, beep:spend, beep:muted-rules, the rest
 //   models/                      the search model, fetched once from Hugging Face and checked against core's pins
@@ -27,6 +28,7 @@ import { isLedger, rekey } from "@beep/web/store";
 import { loadEmbedder } from "@beep/web/embedder";
 import type { Disk } from "@beep/web/workspace";
 import { guardedFetch } from "./fetch.ts";
+import { syncFolder } from "./github.ts";
 import { claudeProvider } from "./claude.ts";
 import { lookupServer, mcpConfig, runCode, tokensOf, type CodeAnswer, type CodeAsk, type Plan } from "./claude-code.ts";
 import { codeProxy, PACKET_TOOL, writeReplay, type Agent } from "./proxy.ts";
@@ -265,6 +267,28 @@ export async function chat(argv: string[], io: ChatIO = {}): Promise<number> {
       return a === "a" && always ? "always" : a === "y" || a === "yes" ? "yes" : "no";
     };
 
+    /** Saved the way the web chat saves a turn: trimmed copies in packets.json, whole records (`full`, by key) in turns/. */
+    const save = (full: Record<string, Step[]>) => {
+      writeJson(file("log.json"), log);
+      writeJson(file("packets.json"), packets);
+      writeJson(file("offers.json"), updateLedger(offers, log));
+      for (const [name, text] of Object.entries(changedFiles(log, packets, synced, full))) {
+        fs.mkdirSync(path.dirname(file(name)), { recursive: true });
+        fs.writeFileSync(file(name), text);
+      }
+      for (const t of log) if (t.role === "user") synced.add(t.id);
+      writeJson(file("synced.json"), [...synced]);
+    };
+    /** With `beep github` set up, pulls the repo's new turns, then pushes this folder's. A failure only says so. */
+    const remote = async () => {
+      try {
+        const { pulled } = await syncFolder(dir, { store, fetch: doFetch }, log, packets, save);
+        if (pulled) say(`  ${pulled} ${pulled === 1 ? "turn" : "turns"} from GitHub`, "dim");
+      } catch (e) {
+        say(`  GitHub sync: ${(e as Error).message}`, "dim");
+      }
+    };
+
     /** One turn, saved; `given` runs it in place of `--code`'s agent (the --tui proxy's). */
     const turn = async (message: string, given?: Agent): Promise<boolean> => {
       running = new AbortController();
@@ -276,6 +300,8 @@ export async function chat(argv: string[], io: ChatIO = {}): Promise<number> {
       const history = log.reduce((n, t) => n + estimateTokens(t.content), 0);
       streamed = false;
       let result: TurnResult;
+      // Turns saved from the web app (or another computer) come in first, so this message's packet can find them.
+      await remote();
       try {
         const embed = await embedder();
         const agent = given ?? (args.code
@@ -307,19 +333,11 @@ export async function chat(argv: string[], io: ChatIO = {}): Promise<number> {
       if (!code) result.steps.forEach(show);
       else if (midLine) out.write("\n"), (midLine = false);
 
-      // Saved the way the web chat saves a turn: trimmed copies in packets.json, whole records in turns/.
       const key = result.message.id;
       packets[key] = packetRecord(result, code ? codeModel : model);
       if (code) writeJson(file("plan.json"), plan);
-      writeJson(file("log.json"), log);
-      writeJson(file("packets.json"), packets);
-      writeJson(file("offers.json"), updateLedger(offers, log));
-      for (const [name, text] of Object.entries(changedFiles(log, packets, synced, { [key]: result.steps, [`${key}:prefetch`]: result.prefetch }))) {
-        fs.mkdirSync(path.dirname(file(name)), { recursive: true });
-        fs.writeFileSync(file(name), text);
-      }
-      for (const t of log) if (t.role === "user") synced.add(t.id);
-      writeJson(file("synced.json"), [...synced]);
+      save({ [key]: result.steps, [`${key}:prefetch`]: result.prefetch });
+      await remote();
 
       say(`  ${packetLabel(packets[key]!)}`, "dim");
       if (args.packet) {
@@ -523,7 +541,7 @@ const alive = (pid: number) => {
 };
 
 /** The browser's localStorage for the rest of what the web chat keeps (like a GitHub sign-in), as one JSON file. */
-function fileStore(file: string) {
+export function fileStore(file: string) {
   const data = readJson<Record<string, string>>(file, {});
   return {
     getItem: (k: string) => data[k] ?? null,
