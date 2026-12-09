@@ -270,16 +270,13 @@ export interface CallOptions {
 }
 
 /**
- * How long a pause ends your turn on a call: Squiggle's 1.2 s after a settled phrase, 2.2 s while the recognizer is
- * still guessing, and 3.5 s after "um" or a word a sentence rarely ends on ("play the", "do you have like"). The
- * "Pause before sending" setting scales all three.
+ * How long a pause ends your turn on a call: 1.2 s, scaled by the "Pause before sending" setting. Short on purpose:
+ * snappy replies beat waiting out every "um", and words said before the reply starts cancel it and go as one turn.
  */
-export const pauseMs = (text: string, interim: boolean, scale = 1) => Math.round((TRAILING.test(text) ? 3500 : interim ? 2200 : 1200) * scale);
+export const pauseMs = (scale = 1) => Math.round(1200 * scale);
 const words = (text: string) => text.split(/\s+/).filter(Boolean).length;
 /** Whether more was said than was sent; the recognizer rewording what it already heard doesn't count. */
 export const saidMore = (sent: string, now: string) => words(now) > words(sent);
-const TRAILING =
-  /\b(?:u+h+|u+m+|h?m+|e+r+m*|ah+|like|and|but|or|so|because|cause|the|a|an|to|of|for|with|in|on|at|from|about|my|your|his|her|their|our|i|i'm|is|was|are|were|be|that|if|then|than|just|actually|really|want|wanna|gonna|gotta|kinda|can|could|would|should|will|do|does|did|have|has|it's|what's|um+)[\s,.…-]*$/i;
 // Talking over a reply: this loud (RMS, after echo cancellation) for this long. The phone's own speaker shouldn't reach it.
 const BARGE_LEVEL = 0.05;
 const BARGE_MS = 300;
@@ -520,13 +517,13 @@ export function listen(signal: AbortSignal, heard: (text: string) => void, scale
       check();
     });
   const session = recognize(
-    (t, interim) => {
+    (t) => {
       if (stopped) return; // Safari sends one last result after stop, which would bring back what was just sent
       text = t;
       paused = false;
       if (!sent || saidMore(sent, t)) heard(t);
       clearTimeout(timer);
-      if (t) timer = setTimeout(() => ((paused = true), wake()), pauseMs(t, interim, scale));
+      if (t) timer = setTimeout(() => ((paused = true), wake()), pauseMs(scale));
       wake();
     },
     (err) => {

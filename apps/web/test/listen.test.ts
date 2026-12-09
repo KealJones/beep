@@ -42,15 +42,10 @@ test("dictation keeps going when Safari ends its own session mid-sentence, and k
   assert.ok(ended);
 });
 
-test("a call waits longer after a word a sentence rarely ends on, or an um", () => {
-  assert.equal(pauseMs("I might go home and play the", false), 3500);
-  assert.equal(pauseMs("No but do you have like", false), 3500);
-  assert.equal(pauseMs("so I actually want", true), 3500);
-  assert.equal(pauseMs("it was um", false), 3500);
-  assert.equal(pauseMs("I'm gonna play Switch Sports with Milo", true), 2200);
-  assert.equal(pauseMs("My time zone is Phoenix time", false), 1200);
-  assert.equal(pauseMs("My time zone is Phoenix time", false, 1.6), 1920);
-  assert.equal(pauseMs("it was um", false, 0.6), 2100);
+test("a call sends after a short pause, scaled by the setting, whatever the last word was", () => {
+  assert.equal(pauseMs(), 1200);
+  assert.equal(pauseMs(1.6), 1920);
+  assert.equal(pauseMs(0.6), 720);
 });
 
 test("a call keeps listening after a turn goes: more words come through whole, rewording and late results don't", async () => {
