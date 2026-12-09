@@ -20,7 +20,7 @@ A preregistered head-to-head against Claude Code on five held-out [BEAM](https:/
 | **Beep** | **82.3%** | **$0.16** |
 | Claude Code with auto-memory | 81.9% | $0.65 |
 | Claude Code with search over the log | 81.0% | $0.63 |
-| Claude Code as it ships (auto-compact) | 72.3% | $1.15 |
+| Claude Code, compaction only (auto-memory off) | 72.3% | $1.15 |
 
 A tie with Claude Code's best setups and a 10-point win over compaction, at about a quarter of the cost (20 to 25× less with nothing cached). Five conversations is a small sample, and only the memory piece is benchmarked.
 

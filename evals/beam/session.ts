@@ -4,7 +4,7 @@
 // leak into each other. See evals/README.md, "BEAM on a Claude plan", for how to run it.
 //
 // Arms, named for what they are:
-//   cc-autocompact   Claude Code's default auto-compaction, no tools
+//   cc-autocompact   Claude Code's default auto-compaction, auto-memory off, no tools
 //   cc-automemory    auto memory on (file tools to write it, into a folder of this run's own), auto-compaction as default
 //   cc-search        its own ingested session, with Beep's search_history over the conversation (search-mcp.ts) from the first chat
 //

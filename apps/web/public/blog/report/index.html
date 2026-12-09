@@ -81,7 +81,7 @@ a{color:inherit}ol.refs li{text-align:left;font-size:15px}.note{font-size:14px;c
 <tr><td>Beep (D)</td><td class="l">Packet + one raw turn + message; retrieval tools available. Primary system.</td></tr>
 <tr><td>Beep, tools off (D0)</td><td class="l">As D, no tools.</td></tr>
 <tr><td>Retrieval only (B)</td><td class="l">Message + retrieval tools; no packet.</td></tr>
-<tr><td>CC-compact</td><td class="l">Claude Code session with default automatic compaction.</td></tr>
+<tr><td>CC-compact</td><td class="l">Claude Code session with default automatic compaction and auto-memory turned off.</td></tr>
 <tr><td>CC-memory</td><td class="l">As CC-compact, with automatic memory files enabled.</td></tr>
 <tr><td>CC-search</td><td class="l">As CC-compact, with a retrieval tool over the history. Preregistered comparator for H1.</td></tr>
 <tr><td>Classic compaction (C)</td><td class="l">Running summary at the packet's budget. Conversations 7 and 3 only (Section 6).</td></tr>
@@ -193,7 +193,7 @@ a{color:inherit}ol.refs li{text-align:left;font-size:15px}.note{font-size:14px;c
 <p><b>External.</b> BEAM conversations are synthetic. Five conversations bound the precision of all estimates, and each condition was run once. Only the conversational-memory component of the packet is evaluated; code lookup and reference resolution are not. Results are for one reader model; the system's small-model profile (≈2.5K-token packet) was not evaluated.</p>
 
 <h2>8&nbsp;&nbsp;Conclusion</h2>
-<p>On five held-out BEAM-500K conversations, a bounded per-turn packet built by retrieval from a lossless log achieved accuracy statistically indistinguishable from Claude Code's retrieval and memory configurations, exceeded its default compaction, and did so at 3.8–7.1× lower cost per correct answer as run and 20–25× lower when no cache reads are assumed. The remaining preregistered analyses (H3, human labels, run-to-run variance) are required before the result can be considered complete.</p>
+<p>On five held-out BEAM-500K conversations, a bounded per-turn packet built by retrieval from a lossless log achieved accuracy statistically indistinguishable from Claude Code's retrieval and memory configurations, exceeded its compaction-only configuration (auto-memory off), and did so at 3.8–7.1× lower cost per correct answer as run and 20–25× lower when no cache reads are assumed. The remaining preregistered analyses (H3, human labels, run-to-run variance) are required before the result can be considered complete.</p>
 
 <h2>Appendix A&nbsp;&nbsp;Reproduction</h2>
 <p>All answers and judge verdicts are published in <code>evals/results/beam-500K-raw/</code>. Tables 2 and 3 are recomputed from them without inference by <code>python3 evals/scripts/beam-pool.py evals/results/beam-500K-raw/judged-luna.jsonl</code>. A full rerun:</p>
