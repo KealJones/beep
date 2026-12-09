@@ -257,6 +257,8 @@ export interface CallOptions {
   speed: () => number;
   /** Scales how long a pause sends your turn (see pauseMs). */
   pause: () => number;
+  /** "warm" runs Kokoro through outputFor's EQ and compression; "raw" plays it dry. */
+  finish: () => string;
   /** Sends what was said; returns the reply, or null if it failed or `cancel` aborted it (then nothing is saved). */
   ask: (text: string, cancel: AbortSignal) => Promise<string | null>;
   /** The reply was talked over: this note goes on the next message. */
@@ -281,6 +283,30 @@ const TRAILING =
 // Talking over a reply: this loud (RMS, after echo cancellation) for this long. The phone's own speaker shouldn't reach it.
 const BARGE_LEVEL = 0.05;
 const BARGE_MS = 300;
+
+/**
+ * Where Kokoro's audio goes. Kokoro hands back dry, raw 24 kHz speech; "warm" masters it a little like the big voice
+ * apps do: cut rumble, a touch of low warmth, tame the harsh top, and a gentle compressor so it sits close and even.
+ * Built once per context, so every sentence shares one chain.
+ */
+const chains = new WeakMap<BaseAudioContext, AudioNode>();
+export function outputFor(ctx: BaseAudioContext, finish: string): AudioNode {
+  if (finish !== "warm") return ctx.destination;
+  let input = chains.get(ctx);
+  if (input) return input;
+  const filter = (type: BiquadFilterType, frequency: number, gain = 0, Q = 0.707) => new BiquadFilterNode(ctx, { type, frequency, gain, Q });
+  const nodes: AudioNode[] = [
+    filter("highpass", 80),
+    filter("lowshelf", 200, 3), // body
+    filter("peaking", 3000, -1.5, 1), // the slightly synthetic edge lives around here
+    filter("highshelf", 8000, -3), // soften sibilance
+    // No makeup gain: louder always sounds "better", which would rig a Warm vs Raw comparison.
+    new DynamicsCompressorNode(ctx, { threshold: -24, knee: 12, ratio: 3, attack: 0.005, release: 0.2 }),
+  ];
+  nodes.reduce((a, b) => a.connect(b)).connect(ctx.destination);
+  chains.set(ctx, (input = nodes[0]!));
+  return input;
+}
 
 /** Starts a call. Must run inside the tap, so iPhone lets audio play. Returns the hang-up function. */
 export function startCall(opts: CallOptions): () => void {
@@ -406,7 +432,7 @@ export function startCall(opts: CallOptions): () => void {
       buffer.copyToChannel(a.audio as Float32Array<ArrayBuffer>, 0);
       const src = ctx.createBufferSource();
       src.buffer = buffer;
-      src.connect(ctx.destination);
+      src.connect(outputFor(ctx, opts.finish()));
       const start = ctx.currentTime;
       const end = (fraction: number) => {
         src.onended = null;
@@ -547,7 +573,7 @@ let reading: Reader | null = null;
 export const stopReading = () => reading?.stop();
 
 /** Reads one message with the call's voice. Must run inside the tap. Starting another stops this one. */
-export function readAloud(text: string, voice: string, speed: number, state: (s: ReadState) => void): Reader {
+export function readAloud(text: string, voice: string, speed: number, finish: string, state: (s: ReadState) => void): Reader {
   stopReading();
   const parts = sentences(speakable(text));
   const ctx = new AudioContext();
@@ -596,7 +622,7 @@ export function readAloud(text: string, voice: string, speed: number, state: (s:
         if (buffer) {
           src = ctx.createBufferSource();
           src.buffer = buffer;
-          src.connect(ctx.destination);
+          src.connect(outputFor(ctx, finish));
           src.onended = () => done();
           src.start();
         } else {

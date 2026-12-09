@@ -2271,6 +2271,7 @@ function choice(name: string) {
 }
 const voiceSelect = choice("voice");
 const speedSelect = choice("speed");
+const finishSelect = choice("finish");
 const pauseSelect = choice("pause");
 const soundsSelect = choice("sounds");
 const vocabInput = $<HTMLTextAreaElement>("vocab");
@@ -2389,7 +2390,7 @@ menu.addEventListener("click", (e) => {
   }
   if (act === "read") {
     if (hangUp) endCall();
-    reading = Voice.readAloud(menuText, voiceSelect.value, Number(speedSelect.value), (s) => {
+    reading = Voice.readAloud(menuText, voiceSelect.value, Number(speedSelect.value), finishSelect.value, (s) => {
       reader.hidden = s === "done";
       readerState.textContent = s === "loading" ? "Loading the voice…" : s === "paused" ? "Paused" : "Reading aloud";
       reader.classList.toggle("paused", s === "paused");
@@ -2417,6 +2418,7 @@ callButton.addEventListener("click", () => {
     voice: () => voiceSelect.value,
     speed: () => Number(speedSelect.value),
     pause: () => Number(pauseSelect.value),
+    finish: () => finishSelect.value,
     ask: async (text, cancel) => {
       showHeard("");
       // A reply that was talked over stays whole; the note on this message says where they stopped hearing it.
@@ -2508,6 +2510,7 @@ config.onChange((name, origin) => {
   }
   if (name === "voice") voiceSelect.value = String(v);
   if (name === "speed") speedSelect.value = String(v);
+  if (name === "finish") finishSelect.value = String(v);
   if (name === "pause") pauseSelect.value = String(v);
   if (name === "sounds") soundsSelect.value = String(v);
   if (name === "vocab" && vocabInput.value !== v) vocabInput.value = String(v);
