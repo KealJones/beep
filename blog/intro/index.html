@@ -290,7 +290,7 @@ input[type=range]{width:100%;height:44px;accent-color:var(--red)}
 {
 const D={score:{beep:82.3,search:81.0,memory:81.9,compact:72.3},
 cost:{run:{beep:.163,search:.627,memory:.650,compact:1.152},miss:{beep:.129,search:3.264,memory:3.232,compact:2.515},hit:{beep:.047,search:.212,memory:.220,compact:.186}},
-name:{beep:"Beep",search:"Claude Code + search",memory:"Claude Code + memory",compact:"Claude Code as it ships"}};
+name:{beep:"Beep",search:"Claude Code + search",memory:"Claude Code + memory",compact:"Claude Code, compaction only"}};
 const NS='http://www.w3.org/2000/svg',$=s=>document.querySelector(s),money=v=>'$'+(v<1?v.toFixed(2):v<100?v.toFixed(2):Math.round(v).toLocaleString());
 const bolt=(x,y,s)=>`<path transform="translate(${x-s/2} ${y-s/2}) scale(${s/24})" d="M13 1 3 14h7l-2 9 11-14h-7z" fill="#fff" stroke="none"/>`;
 let mode='run';
@@ -302,7 +302,7 @@ function drawHero(){const W=hero.clientWidth,H=hero.clientHeight,m={l:44,r:18,t:
  for(const t of [60,70,80,90])g+=`<line x1="${m.l}" x2="${m.l+w}" y1="${y(t)}" y2="${y(t)}" stroke="currentColor" opacity=".12"/><text x="${m.l-8}" y="${y(t)+4}" text-anchor="end" font-size="12" fill="currentColor" opacity=".6">${t}%</text>`;
  for(const t of [.05,.1,.5,1,5])g+=`<text x="${x(t)}" y="${m.t+h+20}" text-anchor="middle" font-size="12" fill="currentColor" opacity=".6">${money(t)}</text>`;
  g+=`<text x="${m.l+w}" y="${m.t+h+36}" text-anchor="end" font-size="12" fill="currentColor" opacity=".6">cost per correct answer →</text>`;
- for(const k of ['search','memory','compact']){const px=x(c[k]),py=y(D.score[k]);g+=`<g class="pt" data-k="${k}"><circle cx="${px}" cy="${py}" r="9" fill="var(--cc)" stroke="var(--bg)" stroke-width="2"/><text x="${px+14}" y="${py+(k==='memory'?-10:k==='search'?20:5)}" font-size="13" fill="currentColor">${W>520?D.name[k]:{search:'CC + search',memory:'CC + memory',compact:'CC as it ships'}[k]}</text><circle cx="${px}" cy="${py}" r="22" fill="transparent"/></g>`}
+ for(const k of ['search','memory','compact']){const px=x(c[k]),py=y(D.score[k]);g+=`<g class="pt" data-k="${k}"><circle cx="${px}" cy="${py}" r="9" fill="var(--cc)" stroke="var(--bg)" stroke-width="2"/><text x="${px+14}" y="${py+(k==='memory'?-10:k==='search'?20:5)}" font-size="13" fill="currentColor">${W>520?D.name[k]:{search:'CC + search',memory:'CC + memory',compact:'CC, compaction only'}[k]}</text><circle cx="${px}" cy="${py}" r="22" fill="transparent"/></g>`}
  const bx=x(c.beep),by=y(D.score.beep);g+=`<g class="pt" data-k="beep"><circle cx="${bx}" cy="${by}" r="17" fill="#e0452b" stroke="var(--bg)" stroke-width="3"/>${bolt(bx,by,20)}<text x="${bx-26}" y="${by+6}" text-anchor="end" font-size="16" font-weight="700" fill="currentColor">Beep</text><circle cx="${bx}" cy="${by}" r="26" fill="transparent"/></g>`;
  hs.innerHTML=g;
  hs.querySelectorAll('.pt').forEach(p=>{const k=p.dataset.k;p.onpointerenter=e=>{ht.textContent=`${D.name[k]}: ${D.score[k]}%, ${money(c[k])} per correct answer`;ht.style.opacity=1;const r=hero.getBoundingClientRect();ht.style.left=Math.min(e.clientX-r.left+12,W-260)+'px';ht.style.top=(e.clientY-r.top-34)+'px'};p.onpointerleave=()=>ht.style.opacity=0})}
@@ -310,8 +310,8 @@ const heroRO=new ResizeObserver(drawHero);heroRO.observe(hero);
 document.querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>{mode=b.dataset.p;document.querySelectorAll('[data-p]').forEach(o=>o.setAttribute('aria-pressed',o===b));drawHero()});
 
 const rows=(el,data,unit,max)=>{el.innerHTML=data.map(([n,v,me])=>`<div class="row${me?' b':''}"><span>${n}</span><div class="t" data-w="${v/max*100}"></div><span class="v">${unit(v)}</span></div>`).join('')};
-rows($('#tok'),[['Beep',14,1],['Claude Code as it ships',294],['Claude Code + memory',335],['Claude Code + search',503]],v=>v+'K',503);
-rows($('#lat'),[['Beep, tools off',8.1,1],['Beep',11.0,1],['Claude Code as it ships',12.1],['Claude Code + memory',12.1],['Claude Code + search',13.6]],v=>v.toFixed(1)+'s',13.6);
+rows($('#tok'),[['Beep',14,1],['Claude Code, compaction only',294],['Claude Code + memory',335],['Claude Code + search',503]],v=>v+'K',503);
+rows($('#lat'),[['Beep, tools off',8.1,1],['Beep',11.0,1],['Claude Code, compaction only',12.1],['Claude Code + memory',12.1],['Claude Code + search',13.6]],v=>v.toFixed(1)+'s',13.6);
 rows($('#calls'),[['Beep, tools off',0,1],['Beep',.27,1],['Claude Code + memory',.30],['Claude Code + search',.77]],v=>v.toFixed(2),.77);
 $('#times').textContent='~'+Math.round(294/14)+'×';
 const grow=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){e.target.querySelectorAll('.t').forEach(t=>t.style.width=Math.max(t.dataset.w,.6)+'%');grow.unobserve(e.target)}}),{threshold:.3});
