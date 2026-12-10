@@ -26,6 +26,24 @@ test("turnStart finds the last typed prompt, past tool results and Claude Code's
   assert.equal(turnStart([{ role: "user", content: [REMINDER] }]), undefined);
 });
 
+test("turnStart makes a background task finishing after the answer its own turn, not part of the one before", () => {
+  const NOTICE = "<task-notification>\n<task-id>b1</task-id>\n<status>failed</status>\n<summary>Background command \"run poker\" failed with exit code 1</summary>\n</task-notification>";
+  const head = [
+    { role: "user", content: "start the run" },
+    { role: "assistant", content: [{ type: "tool_use", id: "t", name: "Bash", input: {} }] },
+    { role: "user", content: [{ type: "tool_result", tool_use_id: "t", content: "started" }] },
+    { role: "assistant", content: "It's running." },
+  ];
+  // after the answer, alone or behind Claude Code's warning text: a new turn
+  const prompt = '(Background task finished: Background command "run poker" failed with exit code 1.)';
+  assert.deepEqual(turnStart([...head, { role: "user", content: [{ type: "text", text: "[SYSTEM NOTIFICATION - NOT USER INPUT]\n\n" + NOTICE }] }]), { index: 4, prompt });
+  assert.deepEqual(turnStart([...head, { role: "user", content: [REMINDER, { type: "text", text: NOTICE }] }]), { index: 4, prompt });
+  // mid-turn, riding with a tool result: still the typed prompt's turn
+  assert.deepEqual(turnStart([...head.slice(0, 2), { role: "user", content: [{ type: "tool_result", tool_use_id: "t", content: "started" }, { type: "text", text: NOTICE }] }]), { index: 0, prompt: "start the run" });
+  // with something typed alongside: the typed words are the prompt
+  assert.deepEqual(turnStart([...head, { role: "user", content: [{ type: "text", text: NOTICE }, { type: "text", text: "go" }] }]), { index: 4, prompt: "go" });
+});
+
 test("turnStart skips the untagged instructions a skill or loaded tool sends with its result", () => {
   const SKILL = "# Claude in Chrome browser automation\n\nNever reuse tab IDs from a previous/other session.";
   const call = { role: "assistant", content: [{ type: "tool_use", id: "s", name: "Skill", input: {} }] };

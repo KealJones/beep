@@ -8,6 +8,7 @@ With no command, beep opens Claude Code on your one endless chat (beep --help).
 Commands:
   help    Show this message
   chat    Chat in the terminal (beep chat --help)
+  serve   Beep's proxy for a Claude Code running elsewhere, like a benchmark's container (beep serve --help)
   eval    Run the evals: recall, estimate, run or rejudge (see evals/README.md)`;
 
 const command = process.argv[2];
@@ -21,6 +22,11 @@ switch (command) {
   case "chat": {
     const { chat } = await import("./chat.ts");
     process.exitCode = await chat(process.argv.slice(3));
+    break;
+  }
+  case "serve": {
+    const { chat } = await import("./chat.ts");
+    process.exitCode = await chat(["--tui", "--serve", ...process.argv.slice(3)]);
     break;
   }
   case "eval": {

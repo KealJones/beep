@@ -31,7 +31,7 @@ export type Agent = { tools: typeof SHELLESS_LOOKUP_TOOLS; run: (turn: AgentTurn
 const blocksOf = (c: Msg["content"] | undefined): Block[] => (typeof c === "string" ? [{ type: "text", text: c }] : (c ?? []));
 // Claude Code's own additions to a user message: context reminders, slash-command echoes, background-task notices.
 const ADDED = /^\s*<(system-reminder|local-command-|command-|task-notification)/;
-const typed = (b: Block) => b.type === "text" && typeof b.text === "string" && b.text.trim() !== "" && !ADDED.test(b.text);
+const typed = (b: Block) => b.type === "text" && typeof b.text === "string" && b.text.trim() !== "" && !ADDED.test(b.text) && !b.text.includes("<task-notification>");
 const COMPACTION = /^CRITICAL: Respond with TEXT ONLY/;
 
 /** Whether a Messages call is the main agent's: not a subagent's (they send their id), a session title's (no tools) or compaction's. */
@@ -64,9 +64,21 @@ const hasResult = (m: Msg | undefined) => m?.role === "user" && blocksOf(m.conte
 export function turnStart(messages: Msg[]): { index: number; prompt: string } | undefined {
   for (let i = messages.length - 1; i >= 0; i--) {
     if (messages[i]!.role !== "user" || hasResult(messages[i]) || hasResult(messages[i - 1])) continue;
-    const own = blocksOf(messages[i]!.content).filter(typed);
+    const blocks = blocksOf(messages[i]!.content);
+    const own = blocks.filter(typed);
     if (own.length) return { index: i, prompt: own.map((b) => b.text).join("\n\n") };
+    // A background task finishing after the answer wakes the agent with no typed prompt: its reply is a turn of its own.
+    const notice = blocks.map((b) => (b.type === "text" ? finished(b.text ?? "") : undefined)).find(Boolean);
+    if (notice) return { index: i, prompt: notice };
   }
+}
+
+/** What a `<task-notification>` block says finished, as the turn's prompt; undefined for any other text. */
+function finished(text: string): string | undefined {
+  const block = /<task-notification>([\s\S]*?)<\/task-notification>/.exec(text)?.[1];
+  if (block === undefined) return;
+  const summary = /<summary>([\s\S]*?)<\/summary>/.exec(block)?.[1]?.trim();
+  return `(Background task finished${summary ? `: ${summary}` : ""}.)`;
 }
 
 /**
@@ -204,6 +216,8 @@ export interface ProxyOptions {
   runTurn: (prompt: string, agent: Agent) => Promise<unknown>;
   /** The model Claude Code's main agent asked for. */
   onModel?: (model: string) => void;
+  /** Whether each turn starts with the packet call Claude Code shows on screen (default true). `beep serve` has no screen. */
+  showPacket?: boolean;
 }
 
 /** Starts the server on localhost under a random path; Claude Code gets `url` as its ANTHROPIC_BASE_URL. */
@@ -286,7 +300,7 @@ export async function codeProxy(o: ProxyOptions) {
         } catch (e) {
           return void res.writeHead(500, { "content-type": "application/json" }).end(JSON.stringify({ type: "error", error: { type: "api_error", message: `Beep: ${e instanceof Error ? e.message : e}` } }));
         }
-        if (!turn.shown) {
+        if (!turn.shown && o.showPacket !== false) {
           // The turn's first call: Claude Code gets a packet call to run, and shows the packet before the answer.
           turn.shown = true;
           return void packetCall(res, body);
