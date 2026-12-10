@@ -226,6 +226,9 @@ test("the lookup server only answers at its own address, and only for the tools 
     const post = (url: string, body: unknown) => fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
     assert.equal((await post(server.url.replace(/[\w-]+$/, "wrong"), { jsonrpc: "2.0", id: 1, method: "ping" })).status, 404);
     assert.equal((await fetch(server.url)).status, 405);
+    // Named localhost so an org allowlist like http://localhost:*/* matches it, and reachable on IPv4 whatever localhost resolves to.
+    assert.match(server.url, /^http:\/\/localhost:\d+\/mcp\//);
+    assert.equal((await fetch(server.url.replace("localhost", "127.0.0.1"))).status, 405);
     assert.equal((await fetch(server.url, { method: "POST", body: "{" })).status, 400);
     const bash = await (await post(server.url, { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "bash", arguments: { command: "rm -rf /" } } })).json();
     assert.equal(bash.result.isError, true);

@@ -64,7 +64,7 @@ export const ownName = (name: string) => (name.startsWith(MCP_PREFIX) ? name.sli
  */
 export async function lookupServer(tools: readonly McpTool[], call: AgentTurn["tool"]) {
   const secret = `/mcp/${randomUUID()}`;
-  const server = http.createServer(async (req, res) => {
+  const handle: http.RequestListener = async (req, res) => {
     // Streamable HTTP: requests come as POSTs and are answered as JSON; no stream to open, so a GET is refused (405).
     if (req.url !== secret) return void res.writeHead(404).end();
     if (req.method !== "POST") return void res.writeHead(405, { allow: "POST" }).end();
@@ -82,10 +82,17 @@ export async function lookupServer(tools: readonly McpTool[], call: AgentTurn["t
     });
     if (!out) return void res.writeHead(202).end();
     res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(out));
-  });
-  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-  const { port } = server.address() as { port: number };
-  return { url: `http://127.0.0.1:${port}${secret}`, close: () => new Promise<void>((r) => (server.close(() => r()), server.closeAllConnections())) };
+  };
+  // The URL says "localhost", not 127.0.0.1: an org's MCP allowlist matches by hostname, and `http://localhost:*/*` is
+  // the usual way to allow local servers. localhost can resolve to either address, so the same port listens on both.
+  const v4 = http.createServer(handle);
+  await new Promise<void>((r) => v4.listen(0, "127.0.0.1", r));
+  const { port } = v4.address() as { port: number };
+  const v6 = http.createServer(handle);
+  const v6Up = await new Promise<boolean>((r) => v6.once("error", () => r(false)).listen(port, "::1", () => r(true)));
+  const servers = v6Up ? [v4, v6] : [v4];
+  const stop = (s: http.Server) => new Promise<void>((r) => (s.close(() => r()), s.closeAllConnections()));
+  return { url: `http://localhost:${port}${secret}`, close: async () => void (await Promise.all(servers.map(stop))) };
 }
 
 /**
