@@ -70,7 +70,7 @@ if (positionals[0] === "gen") {
     for (let b = batches.shift(); b; b = batches.shift()) {
       const input = `${PROMPT}\n\n${b.map((t, i) => `${i + 1}. ${t.replace(/\s+/g, " ").slice(0, 2000)}`).join("\n\n")}`;
       try {
-        const r = await claudeOnce(["-p", "--output-format", "json", "--model", values.model!, "--tools", "", "--strict-mcp-config", "--no-session-persistence"], { input, cwd, bin: values.bin, env: QUIET_ENV });
+        const r = await claudeOnce(["-p", "--output-format", "json", "--model", values.model!, "--system-prompt", "You write short search questions as JSON.", "--tools", "", "--strict-mcp-config", "--no-session-persistence"], { input, cwd, bin: values.bin, env: QUIET_ENV });
         cost += r.cost;
         const json = JSON.parse(r.text.slice(r.text.indexOf("{"), r.text.lastIndexOf("}") + 1)) as Record<string, unknown>;
         const lines = b.map((t, i) => {

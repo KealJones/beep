@@ -111,6 +111,12 @@ export interface ExpandOptions {
   k: number;
   links?: Readonly<Record<string, readonly string[]>>;
   discount?: number;
+  /** Chat search only: every expanded word's weight times this (1 when absent), so expansions tip ties more than they lead. */
+  weight?: number;
+  /** Chat search only: expand only message words in at most this share of units (absent words always qualify): the gap words, not "saturday". */
+  maxDf?: number;
+  /** Chat search only: the bar and the gate's absolute scores come from the plain words, so expanded words can rank a unit but can't open an empty packet. */
+  plainBar?: boolean;
 }
 
 /** The word and its likely singular forms ("siblings" -> sibling, "families" -> family), for looking up links. */

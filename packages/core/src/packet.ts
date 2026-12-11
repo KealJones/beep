@@ -465,7 +465,8 @@ export function pickPointers(units: { rank: number; p: number; sim?: number }[],
  * in either ranking, so it says how close a unit comes to the best match. Score is its best score as a share of
  * the most any unit could score on the query: absolute, so a weak best match shows as weak. Features feed the unit gate (gate.ts).
  */
-export function searchUnits(history: Session[], query: string, segmentTokens: number, currentId?: string, recentStart = 0, stemmer: Stemmer = "suffix", gateKey: KeyDenoise = "", expand?: ExpandOptions & { embed: Embed }) {
+export function searchUnits(history: Session[], query: string, segmentTokens: number, currentId?: string, recentStart = 0, stemmer: Stemmer = "suffix", gateKey: KeyDenoise = "", extras: SearchExtras = {}) {
+  const { embed, expand, prf, embedList } = extras;
   // Each unit is indexed two ways, all its words and the user's words alone, then the rankings are fused.
   const all = new Bm25<Segment>();
   const user = new Bm25<Segment>();
@@ -479,7 +480,7 @@ export function searchUnits(history: Session[], query: string, segmentTokens: nu
     const searchable = session.id === currentId ? { ...session, turns: session.turns.slice(0, recentStart) } : session;
     for (const seg of splitIntoSegments(searchable, segmentTokens)) {
       const text = seg.turns.map((t) => t.content).join("\n");
-      if (expand) texts.push(text);
+      if (expand && embed) texts.push(text);
       const words = contentWords(text, stemmer);
       length.set(seg, words.length);
       all.add(seg, words);
@@ -489,10 +490,30 @@ export function searchUnits(history: Session[], query: string, segmentTokens: nu
   }
   const words = contentWords(query, stemmer);
   const terms = [...new Set(words)];
-  const extra = expand ? closeStems(query, texts, expand.embed, expand, stemmer) : undefined;
+  let extra: Map<string, number> | undefined;
+  if (expand && embed) {
+    const n = Math.max(1, length.size);
+    // maxDf: only the message's words the history rarely or never uses get stretched.
+    const asked = expand.maxDf === undefined ? query : query.toLowerCase().split(/[^a-z0-9]+/).filter((w) => {
+      const stem = contentWords(w, stemmer)[0];
+      return stem && Math.exp(all.idf(stem)) - 1 >= (n + 1) / (expand.maxDf! * n + 0.5) - 1;
+    }).join(" ");
+    extra = asked ? closeStems(asked, texts, embed, expand, stemmer) : undefined;
+    if (extra && expand.weight !== undefined) for (const [w, s] of extra) extra.set(w, s * expand.weight);
+  }
+  if (prf) {
+    // The plain search's top units lend their rarest words, unless they're already asked.
+    const top = all.search(words, prf.docs);
+    const pool = new Map<string, number>();
+    for (const h of top) for (const w of new Set(contentWords(h.item.turns.map((t) => t.content).join("\n"), stemmer))) if (!terms.includes(w)) pool.set(w, all.idf(w));
+    extra = new Map(extra);
+    for (const [w] of [...pool].sort((a, b) => b[1] - a[1]).slice(0, prf.terms)) extra.set(w, Math.max(extra.get(w) ?? 0, prf.weight));
+  }
   const lists = [all.search(words, Infinity, extra), user.search(words, Infinity, extra)];
   const ceilings = [key.ceiling(words), user.ceiling(words)];
-  const keyHits = key === all ? undefined : new Map(key.search(words, Infinity, extra).map((h) => [h.item, h]));
+  const plain = expand?.plainBar && extra;
+  const keyHits = key === all ? (plain ? new Map(all.search(words).map((h) => [h.item, h])) : undefined) : new Map(key.search(words, Infinity, plain ? undefined : extra).map((h) => [h.item, h]));
+  const plainUser = plain ? new Map(user.search(words).map((h) => [h.item, h])) : undefined;
   // "+matched" also takes the matched-share features from the denoised key (plus the user index).
   const userMatched = new Map(lists[1]!.map((h) => [h.item, h.matched]));
   const gateMatched = (hit: Hit<Segment>) =>
@@ -503,7 +524,7 @@ export function searchUnits(history: Session[], query: string, segmentTokens: nu
   lists.forEach((list, i) => {
     for (const h of list) {
       share.set(h.item, Math.max(share.get(h.item) ?? 0, h.score / list[0]!.score));
-      const score = i === 0 && keyHits ? (keyHits.get(h.item)?.score ?? 0) : h.score;
+      const score = i === 0 && keyHits ? (keyHits.get(h.item)?.score ?? 0) : plainUser ? (plainUser.get(h.item)?.score ?? 0) : h.score;
       absolute.set(h.item, Math.max(absolute.get(h.item) ?? 0, score / ceilings[i]!));
     }
   });
@@ -511,7 +532,17 @@ export function searchUnits(history: Session[], query: string, segmentTokens: nu
   const top5 = lists.map((l) => new Set(l.slice(0, 5).map((h) => h.item)));
   const agreement = [...top5[0]!].filter((x) => top5[1]!.has(x)).length / 5;
   const idfAll = terms.reduce((a, t) => a + all.idf(t), 0) || 1;
-  const hits = fuse(...lists).map((hit) => {
+  // embedList: units by their best user turn's cosine to the message, as a third ranking in the fusion only.
+  const third: Hit<Segment>[] = [];
+  if (embedList && embed) {
+    const q = embed(query);
+    for (const seg of length.keys()) {
+      const own = seg.turns.filter((t) => t.role === "user");
+      if (own.length) third.push({ item: seg, score: Math.max(...own.map((t) => cosine(q, embed(t.content)))), matched: [] });
+    }
+    third.sort((a, b) => b.score - a.score).splice(embedList.k);
+  }
+  const hits = fuse(...lists, third).map((hit) => {
     const rank = (i: number) => (ranks[i]!.has(hit.item) ? 1 / (1 + ranks[i]!.get(hit.item)!) : 0);
     const features = [
       absolute.get(hit.item)!,
@@ -525,15 +556,21 @@ export function searchUnits(history: Session[], query: string, segmentTokens: nu
       Math.log(1 + (length.get(hit.item) ?? 0)),
       Math.log(1 + terms.length),
     ];
-    return { hit, confidence: share.get(hit.item)!, score: absolute.get(hit.item)!, features };
+    return { hit, confidence: share.get(hit.item) ?? 0, score: absolute.get(hit.item) ?? 0, features: features.map((f) => f ?? 0) };
   });
   // Rarest words first, so the "matched" label shows what actually tied the unit to the message, not filler.
   for (const { hit } of hits) hit.matched = [...hit.matched].sort((a, b) => all.idf(b) - all.idf(a));
   return { hits, idf: (w: string) => all.idf(w) };
 }
 
-/** The search's word expansion for a profile, when it has one and an embedder was passed. */
-const expandOf = (profile: Profile, embed?: Embed) => (embed && profile.queryExpand ? { embed, ...profile.queryExpand } : undefined);
+/** Evals-only search extras (profile.queryExpand, profile.searchExtras): word expansion, pseudo-relevance feedback, a cosine ranking. */
+export interface SearchExtras {
+  embed?: Embed;
+  expand?: ExpandOptions;
+  prf?: { docs: number; terms: number; weight: number };
+  embedList?: { k: number };
+}
+const expandOf = (profile: Profile, embed?: Embed): SearchExtras => ({ embed, expand: profile.queryExpand, ...profile.searchExtras });
 
 /** The message's cosine to a unit, memoized per unit: the whole unit's text, or its best turn's ("maxsim"). */
 export function unitSimilarity(embed: Embed, query: string, mode: "segment" | "maxsim") {
