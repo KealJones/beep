@@ -1,5 +1,6 @@
 // Per-model settings. Defaults are starting points; the evals sweep them per model.
 
+import type { ExpandOptions } from "./about.ts";
 import type { KeyDenoise } from "./segments.ts";
 import type { Stemmer } from "./text.ts";
 
@@ -88,7 +89,7 @@ export interface Profile {
    * Evals only for now: chat search also scores the history's words that Potion puts closest to each of the message's
    * words, each at its cosine as weight ("family" also matches "sister"), as about.ts does for about-you lines. Needs `embed`. Absent: off.
    */
-  queryExpand?: { floor: number; k: number };
+  queryExpand?: ExpandOptions;
   /** Tokens for the timeline of the look-back's gists (one line per stretch of past chat), behind the same gate as the rest. Absent: off. */
   timeline?: number;
   /** How many of the model's own latest answers in this chat go in the registers. */

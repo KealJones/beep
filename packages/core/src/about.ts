@@ -86,22 +86,41 @@ export function aboutLines(history: Session[], embed: Embed, minP: number, skip:
 }
 
 /** For each query word, the other index words the static embedder puts closest to it (at floor or above), by cosine. */
-export function closeWords(terms: string[], vocab: Iterable<string>, embed: Embed, { floor, k }: { floor: number; k: number }): Map<string, number> {
+export function closeWords(terms: string[], vocab: Iterable<string>, embed: Embed, { floor, k, links, discount = 1 }: ExpandOptions): Map<string, number> {
   const words = [...vocab].filter((w) => !terms.includes(w));
   const out = new Map<string, number>();
   for (const t of terms) {
     const v = embed(t);
+    const named = links ? new Set(lemmas(t).flatMap((l) => links[l] ?? [])) : undefined;
     const near = words.map((w) => [w, cosine(v, embed(w))] as const).filter(([, s]) => s >= floor).sort((a, b) => b[1] - a[1]).slice(0, k);
-    for (const [w, s] of near) out.set(w, Math.max(out.get(w) ?? 0, s));
+    // With links, a word the asked word's definition names keeps its cosine; a mere neighbour is discounted.
+    for (const [w, s] of near) {
+      const weight = !named || lemmas(w).some((l) => named.has(l)) ? s : s * discount;
+      out.set(w, Math.max(out.get(w) ?? 0, weight));
+    }
   }
   return out;
 }
 
 /**
+ * Word expansion settings. `links` maps a word to the words its definitions name, its synonyms and kinds (one way:
+ * "sibling" names "sister", "sister" doesn't name "brother"); with it, neighbours it doesn't name count at `discount`.
+ */
+export interface ExpandOptions {
+  floor: number;
+  k: number;
+  links?: Readonly<Record<string, readonly string[]>>;
+  discount?: number;
+}
+
+/** The word and its likely singular forms ("siblings" -> sibling, "families" -> family), for looking up links. */
+const lemmas = (w: string) => [w, ...(w.endsWith("ies") ? [w.slice(0, -3) + "y"] : []), ...(w.endsWith("es") ? [w.slice(0, -2)] : []), ...(w.endsWith("s") ? [w.slice(0, -1)] : [])];
+
+/**
  * closeWords over the words as written, then back to the index's stems: Porter's "sibl" means nothing to the
  * embedder, "siblings" does.
  */
-export function closeStems(message: string, texts: string[], embed: Embed, o: { floor: number; k: number }, stemmer?: Stemmer): Map<string, number> {
+export function closeStems(message: string, texts: string[], embed: Embed, o: ExpandOptions, stemmer?: Stemmer): Map<string, number> {
   const surface = (text: string) => text.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w && contentWords(w, stemmer).length);
   const stemOf = (w: string) => contentWords(w, stemmer)[0]!;
   const near = closeWords([...new Set(surface(message))], new Set(texts.flatMap(surface)), embed, o);

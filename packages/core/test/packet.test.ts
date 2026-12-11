@@ -4,6 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildPacket, pickPointers, PROFILES, searchHistory, searchUnits, type Session } from "../src/index.ts";
 import { filler } from "./fixtures.ts";
+import { closeWords } from "../src/about.ts";
 
 const chat = (s: Session): Session => s;
 
@@ -372,4 +373,16 @@ test("with queryExpand, chat search also matches the history's words closest in 
   assert.doesNotMatch(searchHistory(history, message, PROFILES.claude, embed), /necklace/);
   // The tool and the packet share searchUnits, so this is the packet's search too.
   assert.match(searchHistory(history, message, { ...PROFILES.claude, queryExpand: { floor: 0.6, k: 5 } }, embed), /necklace/);
+});
+
+test("with definition links, expansion keeps full weight only for words the asked word names", () => {
+  const vocab = ["sister", "brother"];
+  // Both read equally close to "siblings" by cosine.
+  const embed = (_: string) => new Float32Array([1, 0]);
+  const links = { sibling: ["sister"] };
+  const near = closeWords(["siblings"], vocab, embed, { floor: 0.5, k: 5, links, discount: 0.5 });
+  assert.equal(near.get("sister"), 1);
+  assert.equal(near.get("brother"), 0.5);
+  // No links: plain cosine for both, as about.ts has always done.
+  assert.equal(closeWords(["siblings"], vocab, embed, { floor: 0.5, k: 5 }).get("brother"), 1);
 });
