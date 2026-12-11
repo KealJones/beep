@@ -1,7 +1,8 @@
 # Local, deterministic document expansion for user turns (evals/loop/gap-sweep.ts reads the output):
 #   t5      doc2query/msmarco-t5-small-v1 (60M), 3 questions per turn by beam search (no sampling, so the same every run)
 #   sparse  opensearch-neural-sparse-encoding-doc-v3-distill: an "inference-free" learned-sparse model, only the stored
-#           side runs a model; its top expansion words (ones the turn doesn't already use) are appended
+#           side runs a model; its top expansion words (ones the turn doesn't already use) are appended. First 128
+#           tokens of a turn (MAXLEN), where people say what the turn is about.
 #
 #   node ... evals/loop/dump-turns.ts --split dev                     (writes expansions/turns-dev.jsonl)
 #   python3 evals/scripts/expand-turns.py t5|sparse --split dev       # needs torch (CPU) and transformers
@@ -21,9 +22,12 @@ if os.path.exists(out_path):
         if line.strip(): done.add(json.loads(line)["h"])
 todo = [json.loads(l) for l in open(os.path.join(root, f"turns-{split}.jsonl")) if l.strip()]
 todo = [t for t in todo if t["h"] not in done]
+# Similar lengths batched together: padding, not the model, was most of the time.
+todo.sort(key=lambda t: len(t["text"]))
 print(f"{len(done)} done, {len(todo)} to go", file=sys.stderr)
 out = open(out_path, "a")
-B = 16
+B = 32
+MAXLEN = int(os.environ.get("MAXLEN", "128"))
 
 if mode == "t5":
     from transformers import AutoTokenizer, AutoModelForSeq2SeqLM
@@ -49,7 +53,7 @@ elif mode == "sparse":
     keep = torch.tensor([bool(re.fullmatch(r"[a-z]{3,}", vocab[i])) for i in range(len(vocab))])
     for i in range(0, len(todo), B):
         batch = todo[i:i + B]
-        enc = tok([t["text"] for t in batch], max_length=256, truncation=True, padding=True, return_tensors="pt")
+        enc = tok([t["text"] for t in batch], max_length=MAXLEN, truncation=True, padding=True, return_tensors="pt")
         with torch.no_grad():
             logits = model(**enc).logits
         w = torch.log1p(torch.relu(logits)) * enc["attention_mask"].unsqueeze(-1)

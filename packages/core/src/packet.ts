@@ -41,6 +41,8 @@ export interface BuildPacketInput {
   embed?: Embed;
   /** Evals only for now: embeds the message for embedding recall in place of `embed` (evals/loop/reply-adapter.ts). */
   embedQuery?: Embed;
+  /** Evals only for now: extra words a turn carries in the keyword indexes only, never in what's shown or embedded (evals/loop/gap-sweep.ts). */
+  indexTurn?: (content: string) => string;
   /** Notes the remember tool saved (notes.ts rememberNote). They go through the same section and bar as rule notes. */
   notes?: Note[];
   /**
@@ -255,7 +257,7 @@ export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(i
 
   if (gateOpen) {
     const seen = new Set<string>();
-    const { hits, idf } = searchUnits(history, resolution.query, profile.segmentTokens, current?.id, recentStart, profile.stemmer, profile.gateKey, expandOf(profile, embed));
+    const { hits, idf } = searchUnits(history, resolution.query, profile.segmentTokens, current?.id, recentStart, profile.stemmer, profile.gateKey, expandOf(profile, embed, input.indexTurn));
     idfOf = idf;
     // Embedding gate: the message's cosine to a unit (whole, or its best turn) vetoes units under embedFloor and, when the
     // weights carry one more entry than the search's features, is one more unit-gate feature.
@@ -466,7 +468,8 @@ export function pickPointers(units: { rank: number; p: number; sim?: number }[],
  * the most any unit could score on the query: absolute, so a weak best match shows as weak. Features feed the unit gate (gate.ts).
  */
 export function searchUnits(history: Session[], query: string, segmentTokens: number, currentId?: string, recentStart = 0, stemmer: Stemmer = "suffix", gateKey: KeyDenoise = "", extras: SearchExtras = {}) {
-  const { embed, expand, prf, embedList } = extras;
+  const { embed, expand, prf, embedList, indexTurn } = extras;
+  const indexed = (t: Turn) => (indexTurn ? indexTurn(t.content) : t.content);
   // Each unit is indexed two ways, all its words and the user's words alone, then the rankings are fused.
   const all = new Bm25<Segment>();
   const user = new Bm25<Segment>();
@@ -479,13 +482,13 @@ export function searchUnits(history: Session[], query: string, segmentTokens: nu
     // Turns already riding along raw don't need retrieving, but every turn before them does, so the cut comes before segmenting.
     const searchable = session.id === currentId ? { ...session, turns: session.turns.slice(0, recentStart) } : session;
     for (const seg of splitIntoSegments(searchable, segmentTokens)) {
-      const text = seg.turns.map((t) => t.content).join("\n");
+      const text = seg.turns.map(indexed).join("\n");
       if (expand && embed) texts.push(text);
       const words = contentWords(text, stemmer);
       length.set(seg, words.length);
       all.add(seg, words);
       if (key !== all) key.add(seg, contentWords(segmentKey(session, seg, gateKey, (t) => contentWords(t, stemmer)), stemmer), gateKey.includes("fulllen") ? words.length : undefined);
-      user.add(seg, contentWords(seg.turns.filter((t) => t.role === "user").map((t) => t.content).join("\n"), stemmer));
+      user.add(seg, contentWords(seg.turns.filter((t) => t.role === "user").map(indexed).join("\n"), stemmer));
     }
   }
   const words = contentWords(query, stemmer);
@@ -569,8 +572,9 @@ export interface SearchExtras {
   expand?: ExpandOptions;
   prf?: { docs: number; terms: number; weight: number };
   embedList?: { k: number };
+  indexTurn?: (content: string) => string;
 }
-const expandOf = (profile: Profile, embed?: Embed): SearchExtras => ({ embed, expand: profile.queryExpand, ...profile.searchExtras });
+const expandOf = (profile: Profile, embed?: Embed, indexTurn?: (content: string) => string): SearchExtras => ({ embed, expand: profile.queryExpand, ...profile.searchExtras, indexTurn });
 
 /** The message's cosine to a unit, memoized per unit: the whole unit's text, or its best turn's ("maxsim"). */
 export function unitSimilarity(embed: Embed, query: string, mode: "segment" | "maxsim") {

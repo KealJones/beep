@@ -139,6 +139,8 @@ interface Variant {
   turns?: (content: string) => string;
   message?: (m: string, history: Session[]) => string;
   embedQuery?: Embed;
+  /** Extra words for the keyword indexes only (BuildPacketInput.indexTurn); the shown and embedded text stays the turn's own. */
+  indexTurn?: (content: string) => string;
   needs?: () => string | undefined;
 }
 const EXP = { floor: 0.6, k: 5 };
@@ -163,6 +165,12 @@ const VARIANTS: Record<string, Variant> = {
   "sparse-5": { turns: withExpansion("sparse", 5), needs: needsExpansion("sparse") },
   "sparse-5+alias": { turns: withExpansion("sparse", 5), message: (m, h) => withAliases(m, h), needs: needsExpansion("sparse") },
   t5: { turns: withExpansion("t5", 3), needs: needsExpansion("t5") },
+  "sparse-5-bm25": { indexTurn: withExpansion("sparse", 5), needs: needsExpansion("sparse") },
+  "sparse-10-bm25": { indexTurn: withExpansion("sparse", 10), needs: needsExpansion("sparse") },
+  "sparse-10-bm25+alias": { indexTurn: withExpansion("sparse", 10), message: (m, h) => withAliases(m, h), needs: needsExpansion("sparse") },
+  "tags-0.35-bm25": { indexTurn: (c) => tag(c, 0.35) },
+  "d2q-bm25": { indexTurn: withQuestions, needs: () => (d2q.size ? undefined : "no doc2query cache") },
+  "t5-bm25": { indexTurn: withExpansion("t5", 3), needs: needsExpansion("t5") },
   alias: { message: withAliases },
   "alias+exp-rare": { message: withAliases, profile: { queryExpand: { ...EXP, maxDf: 0.01 } } },
   "adapter-floor0.35": { embedQuery: blend, profile: { embedRecall: base.embedRecall && { ...base.embedRecall, floor: 0.35 } }, needs: () => (W ? undefined : "no adapter") },
@@ -184,7 +192,7 @@ for (const name of names) {
   console.error(`${name}`);
   const profile: Profile = { ...base, ...v.profile };
   const history = (s: Session[]) => (v.turns ? s.map((x) => ({ ...x, turns: x.turns.map((t) => (t.role === "user" ? { ...t, content: v.turns!(t.content) } : t)) })) : s);
-  const build = (h: Session[], m: string, current?: string) => buildPacket({ history: history(h), message: v.message ? v.message(m, h) : m, profile, currentSessionId: current, embed, embedQuery: v.embedQuery });
+  const build = (h: Session[], m: string, current?: string) => buildPacket({ history: history(h), message: v.message ? v.message(m, h) : m, profile, currentSessionId: current, embed, embedQuery: v.embedQuery, indexTurn: v.indexTurn });
   const rows = questions.map((q) => {
     const p = build(q.sessions, q.question, q.current);
     return { ok: packetRecall(q, p, profile.segmentTokens).complete, tokens: p.tokens };
