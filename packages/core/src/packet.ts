@@ -39,6 +39,8 @@ export interface BuildPacketInput {
   mutedRules?: string[];
   /** A text embedder (embed.ts), for profiles that also judge units by cosine (profile.embedSim). Optional. */
   embed?: Embed;
+  /** Evals only for now: embeds the message for embedding recall in place of `embed` (evals/loop/reply-adapter.ts). */
+  embedQuery?: Embed;
   /** Notes the remember tool saved (notes.ts rememberNote). They go through the same section and bar as rule notes. */
   notes?: Note[];
   /**
@@ -378,7 +380,7 @@ export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(i
   // and only when the BM25 units found something (evals/loop/embed-recall.ts: on dev +8.5 all-evidence on claude for about 400 tokens).
   // Every user turn is embedded once: fileEmbedder caches per text, so later messages pay only the cosines.
   if (gateOpen && embed && profile.embedRecall && (chosen.length || pointed.length)) {
-    const q = embed(resolution.query);
+    const q = (input.embedQuery ?? embed)(resolution.query);
     const covered = (sid: string, t: number) => [...chosen, ...pointed].some((c) => c.segment.sessionId === sid && t >= c.segment.start && t <= c.segment.end);
     const near = history
       .flatMap((session) => session.turns.map((turn, t) => ({ session, turn, t })))
