@@ -101,10 +101,10 @@ export function closeWords(terms: string[], vocab: Iterable<string>, embed: Embe
  * closeWords over the words as written, then back to the index's stems: Porter's "sibl" means nothing to the
  * embedder, "siblings" does.
  */
-function closeStems(message: string, lines: AboutLine[], embed: Embed, o: { floor: number; k: number }, stemmer?: Stemmer): Map<string, number> {
+export function closeStems(message: string, texts: string[], embed: Embed, o: { floor: number; k: number }, stemmer?: Stemmer): Map<string, number> {
   const surface = (text: string) => text.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w && contentWords(w, stemmer).length);
   const stemOf = (w: string) => contentWords(w, stemmer)[0]!;
-  const near = closeWords([...new Set(surface(message))], new Set(lines.flatMap((l) => surface(l.text))), embed, o);
+  const near = closeWords([...new Set(surface(message))], new Set(texts.flatMap(surface)), embed, o);
   const out = new Map<string, number>();
   const asked = new Set(surface(message).map(stemOf));
   for (const [w, s] of near) {
@@ -129,7 +129,7 @@ export function pickAbout(history: Session[], message: string, embed: Embed, o: 
   for (const l of lines) index.add(l, contentWords(l.text, o.stemmer));
   const terms = [...new Set(contentWords(message, o.stemmer))];
   if (!terms.length) return [];
-  const extra = o.expand ? closeStems(message, lines, embed, o.expand, o.stemmer) : undefined;
+  const extra = o.expand ? closeStems(message, lines.map((l) => l.text), embed, o.expand, o.stemmer) : undefined;
   const picked: AboutLine[] = [];
   let left = o.tokens;
   const ceiling = index.ceiling(terms);

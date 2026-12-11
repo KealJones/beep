@@ -84,6 +84,11 @@ export interface Profile {
   noteRecall?: { k: number; floor: number };
   /** About-you lines (about.ts): user sentences the intent classifier reads as facts, preferences, events, ongoing things or corrections, matched to the message (needs `embed`). Absent: off. */
   about?: { tokens: number; minP: number; minCover?: number; expand?: { floor: number; k: number } };
+  /**
+   * Evals only for now: chat search also scores the history's words that Potion puts closest to each of the message's
+   * words, each at its cosine as weight ("family" also matches "sister"), as about.ts does for about-you lines. Needs `embed`. Absent: off.
+   */
+  queryExpand?: { floor: number; k: number };
   /** Tokens for the timeline of the look-back's gists (one line per stretch of past chat), behind the same gate as the rest. Absent: off. */
   timeline?: number;
   /** How many of the model's own latest answers in this chat go in the registers. */
