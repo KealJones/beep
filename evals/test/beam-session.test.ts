@@ -168,3 +168,17 @@ test("compactions are counted from the context shrinking when Claude Code's reco
   assert.equal(contextDrops([582, 722, 509, 804, 198].map(k)), 1);
   assert.equal(contextDrops([]), 0);
 });
+
+test("LongMemEval: each question gets its own ingest of its own history, then one fork for the question", async () => {
+  const log = useFake();
+  const fixture = new URL("../sets/should-be-empty/fixture-haystack.json", import.meta.url).pathname;
+  const o = { ...opts(fixture), split: "longmemeval", conversations: ["fx-trip", "fx-dog"] };
+  assert.equal(await runSessions({ ...o, arms: ["cc-automemory"], judgeModel: "claude-sonnet-5-5" }), 0);
+  const calls = log();
+  const ingest = calls.filter((c) => c.args.includes("stream-json") && !c.args.includes("--fork-session"));
+  assert.equal(ingest.length, 8); // two questions, four sessions each
+  assert.equal(new Set(ingest.map((c) => c.args[c.args.indexOf(c.args.includes("--session-id") ? "--session-id" : "--resume") + 1])).size, 2);
+  assert.equal(calls.filter((c) => c.args.includes("--fork-session")).length, 2);
+  const answers = readFileSync(join(o.out, "answers.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  assert.deepEqual(answers.map((a) => a.questionId).sort(), ["fx-dog", "fx-trip"]);
+});

@@ -20,7 +20,7 @@ import { BEAM_SEED, BEAM_SPLITS, beamOrder, beamQuestions, loadBeamFile, pickCon
 import { ClaudeCliFatal, ClaudeCliModel, claudeOnce, claudeVersion, QUIET_ENV, type ClaudeResult } from "../src/claude-cli.ts";
 import { judge } from "../src/judge.ts";
 import { CodexJudge, codexJudgeAnswers, codexLogin, DEFAULT_CODEX_MODEL, type Judgeable } from "../src/codex-judge.ts";
-import type { Question } from "../src/longmemeval.ts";
+import { loadLongMemEval, type Question } from "../src/longmemeval.ts";
 import { isOutage } from "../src/model.ts";
 import { scoreOf, type Answer } from "../src/run.ts";
 import type { ArmName } from "../src/arms.ts";
@@ -219,14 +219,22 @@ const quote = (a: string) => (/^[\w@%+=:,./-]+$/.test(a) ? a : `'${a.replaceAll(
 
 export async function runSessions(o: Options): Promise<number> {
   const log = o.log ?? ((l: string) => console.error(l));
-  const all = loadBeamFile(o.data);
-  const conversations = pickConversations(all, { conversations: o.conversations, limit: o.limit });
-  log(`BEAM-${o.split}: conversations ${conversations.map((c) => c.conversation_id).join(", ")} (seeded order ${beamOrder(all.map((c) => c.conversation_id)).join(", ")}, seed ${BEAM_SEED}). Arms: ${o.arms.join(", ")}.`);
+  // A group is one history and the questions asked on it: a BEAM conversation, or one LongMemEval question (each has its own).
+  let groups: { id: string; questions: Question[] }[];
+  if (o.split === "longmemeval") {
+    const ids = o.conversations && new Set(o.conversations);
+    groups = loadLongMemEval(o.data).filter((q) => !ids || ids.has(q.id)).slice(0, o.limit).map((q) => ({ id: q.id, questions: [q] }));
+    log(`LongMemEval: questions ${groups.map((g) => g.id).join(", ")}. Arms: ${o.arms.join(", ")}.`);
+  } else {
+    const all = loadBeamFile(o.data);
+    groups = pickConversations(all, { conversations: o.conversations, limit: o.limit }).map((c) => ({ id: c.conversation_id, questions: beamQuestions(c) }));
+    log(`BEAM-${o.split}: conversations ${groups.map((g) => g.id).join(", ")} (seeded order ${beamOrder(all.map((c) => c.conversation_id)).join(", ")}, seed ${BEAM_SEED}). Arms: ${o.arms.join(", ")}.`);
+  }
   const ingests = [...new Set(o.arms.map((a) => INGEST_OF[a]))];
 
   if (o.dryRun) {
-    for (const c of conversations) {
-      const questions = beamQuestions(c);
+    for (const c of groups) {
+      const questions = c.questions;
       const sessions = questions[0]!.sessions;
       const messages = sessions.map((s, i) => ingestMessage(s, i, sessions.length));
       const sizes = messages.map(estimateTokens);
@@ -235,9 +243,9 @@ export async function runSessions(o: Options): Promise<number> {
       // Each live step re-reads the whole session so far (cached on the plan); summed, as if nothing compacted.
       const reread = sizes.reduce((acc, _, i) => acc + sizes.slice(0, i + 1).reduce((a, b) => a + b, 0), 0);
       const rubric = questions.reduce((a, q) => a + (q.rubric?.length ?? 0), 0);
-      log(`\nConversation ${c.conversation_id}: ${sessions.length} sessions, ~${transcript.toLocaleString("en-US")} tokens of transcript (core's estimateTokens), ~${reread.toLocaleString("en-US")} read across a live ingest if nothing compacts; ${questions.length} questions, ${rubric} rubric items to judge per arm.`);
+      log(`\n${o.split === "longmemeval" ? "Question" : "Conversation"} ${c.id}: ${sessions.length} sessions, ~${transcript.toLocaleString("en-US")} tokens of transcript (core's estimateTokens), ~${reread.toLocaleString("en-US")} read across a live ingest if nothing compacts; ${questions.length} questions, ${rubric} rubric items to judge per arm.`);
       for (const ingest of ingests) {
-        const args = [...baseArgs(o, ingest, "<run>/system-prompt.txt", "<run>/memory"), ...(ingest === "search" ? searchArgs(o.data, c.conversation_id) : [])];
+        const args = [...baseArgs(o, ingest, "<run>/system-prompt.txt", "<run>/memory"), ...(ingest === "search" ? searchArgs(o.data, c.id) : [])];
         log(`  ingest ${ingest} (${o.arms.filter((a) => INGEST_OF[a] === ingest).join(", ")}), in an empty folder, env ${Object.entries(envOf(ingest)).map(([k, v]) => `${k}=${v}`).join(" ")}:`);
         if (prefilled) log(`    write ${prefilled} of ${sessions.length} sessions by hand into <session file> (experimental, ~${sizes.slice(0, prefilled).reduce((a, b) => a + b, 0).toLocaleString("en-US")} tokens)`);
         sessions.forEach((s, i) => {
@@ -247,7 +255,7 @@ export async function runSessions(o: Options): Promise<number> {
         });
       }
       for (const arm of o.arms) {
-        const args = [...baseArgs(o, INGEST_OF[arm], "<run>/system-prompt.txt", "<run>/memory"), "--resume", "<uuid>", "--fork-session", "--output-format", "stream-json", "--verbose", ...(arm === "cc-search" ? searchArgs(o.data, c.conversation_id) : [])];
+        const args = [...baseArgs(o, INGEST_OF[arm], "<run>/system-prompt.txt", "<run>/memory"), "--resume", "<uuid>", "--fork-session", "--output-format", "stream-json", "--verbose", ...(arm === "cc-search" ? searchArgs(o.data, c.id) : [])];
         log(`  ${arm}, ${questions.length} times: claude ${args.map(quote).join(" ")} < question`);
       }
       if (o.codexJudge) {
@@ -277,25 +285,25 @@ export async function runSessions(o: Options): Promise<number> {
   mkdirSync(o.out, { recursive: true });
   const systemFile = join(o.out, "system-prompt.txt");
   writeFileSync(systemFile, SYSTEM);
-  writeFileSync(join(o.out, "run.json"), JSON.stringify({ claude: version, model: o.model, judge: o.codexJudge ? `codex ${o.codexJudge.model ?? DEFAULT_CODEX_MODEL}` : (o.judgeModel ?? null), split: o.split, conversations: conversations.map((c) => c.conversation_id), arms: o.arms, autocompact: o.autocompact ?? "default", prefillUnder: o.prefillUnder ?? null, seed: BEAM_SEED }, null, 2));
+  writeFileSync(join(o.out, "run.json"), JSON.stringify({ claude: version, model: o.model, judge: o.codexJudge ? `codex ${o.codexJudge.model ?? DEFAULT_CODEX_MODEL}` : (o.judgeModel ?? null), split: o.split, conversations: groups.map((c) => c.id), arms: o.arms, autocompact: o.autocompact ?? "default", prefillUnder: o.prefillUnder ?? null, seed: BEAM_SEED }, null, 2));
   const answersFile = join(o.out, "answers.jsonl");
   const done = new Set(existsSync(answersFile) ? readFileSync(answersFile, "utf8").split("\n").filter(Boolean).map((l) => { const a = JSON.parse(l) as Answer; return `${a.arm}|${a.questionId}`; }) : []);
   const judgeClient = o.judgeModel ? new ClaudeCliModel({ bin: o.bin }) : undefined;
 
   try {
-    for (const c of conversations) {
-      const questions = beamQuestions(c);
+    for (const c of groups) {
+      const questions = c.questions;
       const sessions = questions[0]!.sessions;
       for (const ingest of ingests) {
-        const dir = join(o.out, c.conversation_id, ingest);
+        const dir = join(o.out, c.id, ingest);
         mkdirSync(dir, { recursive: true });
         const stateFile = join(dir, "state.json");
         const state: State = existsSync(stateFile)
           ? JSON.parse(readFileSync(stateFile, "utf8"))
-          : { cwd: realpathSync(mkdtempSync(join(tmpdir(), `beep-beam-${c.conversation_id}-`))), sessionId: randomUUID(), next: 0, prefilled: 0, totals: ZERO };
+          : { cwd: realpathSync(mkdtempSync(join(tmpdir(), `beep-beam-${c.id}-`))), sessionId: randomUUID(), next: 0, prefilled: 0, totals: ZERO };
         if (ingest === "automemory") mkdirSync((state.memDir ??= join(dir, "memory")), { recursive: true });
         const save = () => writeFileSync(stateFile, JSON.stringify(state, null, 2));
-        const base = [...baseArgs(o, ingest, systemFile, state.memDir), ...(ingest === "search" ? searchArgs(o.data, c.conversation_id) : [])];
+        const base = [...baseArgs(o, ingest, systemFile, state.memDir), ...(ingest === "search" ? searchArgs(o.data, c.id) : [])];
         // Experimental: the first sessions written by hand, under the compaction threshold.
         // Not for auto memory: a chat written in by hand is one the model never got a turn to save notes from.
         if (state.next === 0 && o.prefillUnder && ingest !== "automemory") {
@@ -303,7 +311,7 @@ export async function runSessions(o: Options): Promise<number> {
           if (n) {
             writePrefill(sessionFile(state.cwd, state.sessionId), { cwd: state.cwd, sessionId: state.sessionId, version: version.split(" ")[0]!, model: o.model }, sessions.slice(0, n).map((s, i) => ({ user: ingestMessage(s, i, sessions.length), assistant: ACK })));
             state.next = state.prefilled = n;
-            appendFileSync(join(dir, "ingest.jsonl"), JSON.stringify({ conversation: c.conversation_id, ingest, steps: n, mode: "prefill", estTokens: sessions.slice(0, n).reduce((a, s, i) => a + estimateTokens(ingestMessage(s, i, sessions.length)), 0) }) + "\n");
+            appendFileSync(join(dir, "ingest.jsonl"), JSON.stringify({ conversation: c.id, ingest, steps: n, mode: "prefill", estTokens: sessions.slice(0, n).reduce((a, s, i) => a + estimateTokens(ingestMessage(s, i, sessions.length)), 0) }) + "\n");
             save();
           }
         }
@@ -316,9 +324,9 @@ export async function runSessions(o: Options): Promise<number> {
           const file = readSession(findSessionFile(state.sessionId, state.cwd));
           appendFileSync(
             join(dir, "ingest.jsonl"),
-            JSON.stringify({ conversation: c.conversation_id, ingest, step: i, mode: "live", estTokens: estimateTokens(message), usage: step.usage, cost: step.cost, reportedCost: step.reportedCost, accounting: step.accounting, compactionsInStream: r.compactions, compactionsInFile: file.compactions, reply: r.text.slice(0, 200), latencyMs: Date.now() - started }) + "\n",
+            JSON.stringify({ conversation: c.id, ingest, step: i, mode: "live", estTokens: estimateTokens(message), usage: step.usage, cost: step.cost, reportedCost: step.reportedCost, accounting: step.accounting, compactionsInStream: r.compactions, compactionsInFile: file.compactions, reply: r.text.slice(0, 200), latencyMs: Date.now() - started }) + "\n",
           );
-          log(`  ${c.conversation_id} ${ingest}: chat ${i + 1}/${sessions.length} in, list price $${step.cost.toFixed(4)}, ${file.compactions} compaction(s) so far`);
+          log(`  ${c.id} ${ingest}: chat ${i + 1}/${sessions.length} in, list price $${step.cost.toFixed(4)}, ${file.compactions} compaction(s) so far`);
           state.totals = { usage: r.usage, cost: r.cost, reportedCost: r.reportedCost };
           state.next = i + 1;
           save();
@@ -326,7 +334,7 @@ export async function runSessions(o: Options): Promise<number> {
         const after = readSession(findSessionFile(state.sessionId, state.cwd));
         const memoryFiles = state.memDir && existsSync(state.memDir) ? readdirSync(state.memDir, { recursive: true }).length : undefined;
         writeFileSync(join(dir, "ingested.json"), JSON.stringify({ sessionId: state.sessionId, cwd: state.cwd, compactions: after.compactions, memoryFiles, totals: state.totals }, null, 2));
-        if (memoryFiles === 0) log(`  ${c.conversation_id} automemory: no memory files after ingest, so cc-automemory had nothing of its own to read.`);
+        if (memoryFiles === 0) log(`  ${c.id} automemory: no memory files after ingest, so cc-automemory had nothing of its own to read.`);
 
         for (const arm of o.arms.filter((a) => INGEST_OF[a] === ingest)) {
           for (const q of questions) {
@@ -341,7 +349,7 @@ export async function runSessions(o: Options): Promise<number> {
             }
             const answer = await askOne(q, arm, { ...o, cumulative, judgeClient }, [...args, "--resume", state.sessionId, "--fork-session", "--output-format", "stream-json", "--verbose"], state, questionEnv(ingest), after);
             appendFileSync(answersFile, JSON.stringify(answer) + "\n");
-            log(`  ${c.conversation_id} ${arm} ${q.type}: ${answer.error ? `error: ${answer.error.slice(0, 120)}` : `score ${scoreOf(answer)}`}`);
+            log(`  ${c.id} ${arm} ${q.type}: ${answer.error ? `error: ${answer.error.slice(0, 120)}` : `score ${scoreOf(answer)}`}`);
           }
         }
       }
@@ -357,7 +365,7 @@ export async function runSessions(o: Options): Promise<number> {
   if (o.codexJudge) {
     const answers = readFileSync(answersFile, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as Judgeable);
     try {
-      await codexJudgeAnswers(answers, new Map(conversations.flatMap(beamQuestions).map((q) => [q.id, q])), { ...o.codexJudge, out: o.out, log });
+      await codexJudgeAnswers(answers, new Map(groups.flatMap((g) => g.questions).map((q) => [q.id, q])), { ...o.codexJudge, out: o.out, log });
     } catch (e) {
       log(`${(e as Error).message}\nThe answers are kept; the same command judges what's left without asking anything again.`);
       return 1;
@@ -476,7 +484,8 @@ const usage = `Usage: node --experimental-strip-types evals/beam/session.ts [opt
 
 Runs the Claude Code arms of the BEAM head-to-head through \`claude -p\` on a Claude plan.
 
-  --split <name>          100K (default), 500K or 1M
+  --split <name>          100K (default), 500K or 1M, or longmemeval (needs --data: a LongMemEval file, _S or a cut of
+                          _M; each question gets its own ingest; --conversations takes question ids; no cc-search)
   --data <file>           Default evals/data/beam/<split>.jsonl (python3 evals/scripts/prep-beam.py)
   --conversations <ids>   These conversation ids, comma-separated
   --limit <n>             The first n conversations in the order seeded with ${BEAM_SEED}
@@ -522,14 +531,20 @@ export async function main(argv: string[]): Promise<number> {
     return 0;
   }
   if (values["check-prefill"]) return checkPrefill({ model: values.model, bin: values.claude });
-  if (!(BEAM_SPLITS as readonly string[]).includes(values.split)) {
-    console.error(`Unknown split ${values.split}: use ${BEAM_SPLITS.join(", ")}.`);
+  const lme = values.split === "longmemeval";
+  if (!lme && !(BEAM_SPLITS as readonly string[]).includes(values.split)) {
+    console.error(`Unknown split ${values.split}: use ${BEAM_SPLITS.join(", ")} or longmemeval.`);
     return 1;
   }
   const arms = values.arms.split(",").map((a) => a.trim()) as CcArm[];
   const unknown = arms.filter((a) => !CC_ARMS.includes(a));
   if (unknown.length) {
     console.error(`Unknown arm ${unknown.join(", ")}: use ${CC_ARMS.join(", ")}.`);
+    return 1;
+  }
+  // shortcut: cc-search's server reads BEAM's file; on LongMemEval it would need search-mcp.ts taught that format.
+  if (lme && (arms.includes("cc-search") || !values.data)) {
+    console.error("--split longmemeval needs --data, and runs cc-autocompact and cc-automemory only.");
     return 1;
   }
   const limit = values.limit ? Number(values.limit) : undefined;
@@ -541,6 +556,7 @@ export async function main(argv: string[]): Promise<number> {
   // Absolute, since claude and the search server run from a temp folder.
   const data = resolve(values.data ?? join(ROOT, "evals/data/beam", `${values.split}.jsonl`));
   if (!existsSync(data)) {
+    if (lme) return (console.error(`No file at ${data}.`), 1);
     console.error(`No BEAM data at ${data}. Run python3 evals/scripts/prep-beam.py ${values.split} first.`);
     return 1;
   }
