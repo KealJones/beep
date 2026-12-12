@@ -42,6 +42,16 @@ Top scores on _S:
 | Zep | gpt-4o | 71.2% | third-party table |
 | Full context | gpt-4o | 60.2-60.6% | paper |
 
+Whole history in context with newer readers (looked up Dec 12, 2026; nobody has published plain Claude Opus 5.5):
+
+| Reader, whole history | Score | Who measured |
+| --- | --- | --- |
+| Gemini 3 Pro | 92.0% (460/500), GPT-4o judge | [a gist by dr-frmr](https://gist.github.com/dr-frmr/0a4cd33a2341dc4b4ea725bbf39f8e46), Dec 2025 |
+| GPT-5-mini | 82.4%, GPT-5-mini judge | [arXiv 2603.04814](https://arxiv.org/abs/2603.04814) |
+| Claude Opus 5.5 | 48/50 on Beep's dev slice, Opus 5.5 judge (not comparable: 50 questions, not GPT-4o) | this repo, [results](https://github.com/KealJones/beep/blob/tally-search-note/evals/results/longmemeval-s-dev50-opus-full-vs-packet/summary.md) (branch tally-search-note) |
+
+The closest Claude number published is ContextStream's own memory system with Opus 5.5 reading: 96.8% (484/500, GPT-4o judge, [Oct 2026](https://contextstream.io/benchmarks)). That's their retrieval, not the whole history.
+
 Fits "packet + one message": **yes.** Sessions arrive in order and the question comes once after them. Rules to keep: ingest must not see the question, pass `question_date`, keep assistant turns in the log (single-session-assistant questions ask about them), and treat oracle as an upper bound and ablation, never as a claimed score.
 
 Flaws: _S fits in a modern window, so critics call it a context test more than a memory test. [StateMemBench](https://arxiv.org/abs/2608.19652) finds knowledge-update questions only partly check that a stale value was replaced. Top scores are near the ceiling.

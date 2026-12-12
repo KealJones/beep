@@ -2,6 +2,10 @@
 
 Newest first. Each entry says what was decided and, where it matters, what it replaced.
 
+## 2026-12-12
+
+- **Two open questions closed, already built:** voice is in (voice calls: the browser's speech recognition listens, Kokoro speaks, talking over a reply stops it; `apps/web/src/voice.ts`), and the evals run on real history (`--set real-chats` over the private picked chats). Both came off [open-questions.md](open-questions.md).
+
 ## 2026-12-06
 
 - **The web app offers only Claude and LFM3 on the device.** The write-ups test Claude, and the other providers were never tested, so the Groq, Gemini, OpenRouter, Cloudflare Workers AI and custom OpenAI-compatible presets are gone, with their base-URL settings and the Workers AI relay. Replaces the 2026-11-30 "Any OpenAI-compatible provider" and "Workers AI goes through a relay" entries. Core's `openAIProvider` stays.
