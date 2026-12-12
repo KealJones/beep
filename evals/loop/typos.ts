@@ -44,8 +44,8 @@ console.log("| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---:
 for (const base of [PROFILES.claude, PROFILES.smallLocal] as Profile[]) {
   const embed = embedderFor(base);
   let before: boolean[] = [];
-  for (const spellGuess of [false, true]) {
-    const profile: Profile = { ...base, spellGuess };
+  for (const [spellGuess, spellWeight] of [[false, 1], [true, 1], [true, 0.5]] as const) {
+    const profile: Profile = { ...base, spellGuess, spellWeight };
     const recall = (m: (q: string) => string) => questions.map((q) => packetRecall(q, buildPacket({ history: q.sessions, message: m(q.question), profile, currentSessionId: q.current, embed }), profile.segmentTokens).complete);
     const clean = recall((x) => x);
     const typod = recall(typo);
@@ -54,6 +54,6 @@ for (const base of [PROFILES.claude, PROFILES.smallLocal] as Profile[]) {
     const fi = (t: string) => tiers.find((r) => r.tier === t)?.falseInclusions.toFixed(2) ?? "–";
     const pct = (xs: boolean[]) => `${((100 * xs.filter(Boolean).length) / xs.length).toFixed(1)}%`;
     const perQ = spellGuess ? (questions.reduce((a, q) => a + (buildPacket({ history: q.sessions, message: typo(q.question), profile, currentSessionId: q.current, embed }).text.match(/" as "/g)?.length ?? 0), 0) / questions.length).toFixed(2) : "–";
-    console.log(`| ${base.name} | ${spellGuess ? "on" : "off (shipped)"} | ${pct(clean)} | ${pct(typod)} | ${typod.filter((x, i) => x && !before[i]).length} | ${typod.filter((x, i) => !x && before[i]).length} | ${perQ} | ${fi("tier1-off-history")} | ${fi("tier1t-time-phrases")} | ${fi("tier2-cross-history")} | ${fi("tier3-evidence-ablated")} |`);
+    console.log(`| ${base.name} | ${spellGuess ? `on, weight ${spellWeight}` : "off (shipped)"} | ${pct(clean)} | ${pct(typod)} | ${typod.filter((x, i) => x && !before[i]).length} | ${typod.filter((x, i) => !x && before[i]).length} | ${perQ} | ${fi("tier1-off-history")} | ${fi("tier1t-time-phrases")} | ${fi("tier2-cross-history")} | ${fi("tier3-evidence-ablated")} |`);
   }
 }

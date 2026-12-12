@@ -44,6 +44,8 @@ export interface Profile {
   stemmer: Stemmer;
   /** Spelling guesses (spell.ts): a message word the history never uses is also searched as the closest word it does, and the packet says so. */
   spellGuess?: boolean;
+  /** The weight a spelling guess searches at, next to the words as typed at 1 (absent: 1). */
+  spellWeight?: number;
   /** P26: denoise mode (segments.ts) for the text the absolute score and the gate judge; ranking keeps the full text. */
   gateKey?: KeyDenoise;
   /** Recent turns of the current session that ride along raw, outside the packet. */

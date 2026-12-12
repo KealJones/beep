@@ -256,7 +256,7 @@ export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(i
 
   if (gateOpen) {
     const seen = new Set<string>();
-    const { hits, idf } = searchUnits(history, resolution.query, profile.segmentTokens, current?.id, recentStart, profile.stemmer, profile.gateKey, guesses);
+    const { hits, idf } = searchUnits(history, resolution.query, profile.segmentTokens, current?.id, recentStart, profile.stemmer, profile.gateKey, guesses, profile.spellWeight);
     idfOf = idf;
     // Embedding gate: the message's cosine to a unit (whole, or its best turn) vetoes units under embedFloor and, when the
     // weights carry one more entry than the search's features, is one more unit-gate feature.
@@ -466,7 +466,7 @@ export function pickPointers(units: { rank: number; p: number; sim?: number }[],
  * in either ranking, so it says how close a unit comes to the best match. Score is its best score as a share of
  * the most any unit could score on the query: absolute, so a weak best match shows as weak. Features feed the unit gate (gate.ts).
  */
-export function searchUnits(history: Session[], query: string, segmentTokens: number, currentId?: string, recentStart = 0, stemmer: Stemmer = "suffix", gateKey: KeyDenoise = "", guesses: readonly SpellGuess[] = []) {
+export function searchUnits(history: Session[], query: string, segmentTokens: number, currentId?: string, recentStart = 0, stemmer: Stemmer = "suffix", gateKey: KeyDenoise = "", guesses: readonly SpellGuess[] = [], guessWeight = 1) {
   // Each unit is indexed two ways, all its words and the user's words alone, then the rankings are fused.
   const all = new Bm25<Segment>();
   const user = new Bm25<Segment>();
@@ -487,9 +487,9 @@ export function searchUnits(history: Session[], query: string, segmentTokens: nu
   }
   const words = contentWords(query, stemmer);
   const terms = [...new Set(words)];
-  // A spelling guess is searched next to the word as typed, at full weight, so a wrong guess can't hide the real match.
+  // A spelling guess is searched next to the word as typed (at the profile's spellWeight), so a wrong guess can't hide the real match.
   const meant = guesses.flatMap((g) => contentWords(g.meant, stemmer)).filter((w) => !terms.includes(w));
-  const extra = meant.length ? new Map(meant.map((w) => [w, 1])) : undefined;
+  const extra = meant.length ? new Map(meant.map((w) => [w, guessWeight])) : undefined;
   const lists = [all.search(words, Infinity, extra), user.search(words, Infinity, extra)];
   const ceilings = [key.ceiling(words), user.ceiling(words)];
   const keyHits = key === all ? undefined : new Map(key.search(words, Infinity, extra).map((h) => [h.item, h]));
@@ -732,7 +732,7 @@ export interface SearchSkip {
 /** The units search_history returns, best first, with their marks. */
 export function searchResults(history: Session[], query: string, profile: Profile, embed?: Embed, skip?: SearchSkip): SearchResult[] {
   const masked = maskTurns(history, skip?.hide ?? []);
-  const { hits } = searchUnits(masked, query, profile.segmentTokens, skip?.sessionId, skip?.from ?? 0, profile.stemmer, profile.gateKey, profile.spellGuess ? guessesFor(masked, query) : []);
+  const { hits } = searchUnits(masked, query, profile.segmentTokens, skip?.sessionId, skip?.from ?? 0, profile.stemmer, profile.gateKey, profile.spellGuess ? guessesFor(masked, query) : [], profile.spellWeight);
   return markResults(hits, profile, embed && profile.embedSim ? unitSimilarity(embed, query, profile.embedSim) : undefined);
 }
 
