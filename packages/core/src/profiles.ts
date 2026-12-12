@@ -75,8 +75,11 @@ export interface Profile {
   embedSim?: "segment" | "maxsim";
   /** Embedding veto: a unit the gate kept stays out when its cosine to the message is under this. 0 or absent: off. */
   embedFloor?: number;
-  /** Up to `k` user turns the packet adds by cosine to the message, each at `floor` or above, on top of the BM25 units (needs `embed`). Absent: off. */
-  embedRecall?: { k: number; floor: number };
+  /**
+   * Up to `k` user turns the packet adds by cosine to the message, each at `floor` or above, on top of the BM25 units (needs `embed`).
+   * `alone` runs it, with its own k and floor, when the BM25 units found nothing; absent, it doesn't run then. Absent: off.
+   */
+  embedRecall?: { k: number; floor: number; alone?: { k: number; floor: number } };
   /**
    * Up to `k` note groups (notes.ts) the packet adds by cosine to the message, each at `floor` or above, on top of the
    * ones that share its words, behind the same bar (needs `embed`). Absent: off.

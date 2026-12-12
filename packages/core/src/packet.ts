@@ -377,16 +377,19 @@ export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(i
   // a necklace". The user turns reading closest to the message by cosine come in too, up to embedRecall.k of them over its floor,
   // and only when the BM25 units found something (evals/loop/embed-recall.ts: on dev +8.5 all-evidence on claude for about 400 tokens).
   // Every user turn is embedded once: fileEmbedder caches per text, so later messages pay only the cosines.
-  if (gateOpen && embed && profile.embedRecall && (chosen.length || pointed.length)) {
+  // With nothing found by words, `alone` decides: "do I have a pet?" shares no word with "took the dog to the vet". A
+  // message that names a time skips it, since that stretch's digest answers it better.
+  const recall = chosen.length || pointed.length ? profile.embedRecall : input.now && timeWindow(message, input.now) ? undefined : profile.embedRecall?.alone;
+  if (gateOpen && embed && recall) {
     const q = embed(resolution.query);
     const covered = (sid: string, t: number) => [...chosen, ...pointed].some((c) => c.segment.sessionId === sid && t >= c.segment.start && t <= c.segment.end);
     const near = history
       .flatMap((session) => session.turns.map((turn, t) => ({ session, turn, t })))
       .filter(({ session, turn, t }) => turn.role === "user" && !(session.id === current?.id && t >= recentStart) && !covered(session.id, t))
       .map((x) => ({ ...x, sim: cosine(q, embed(x.turn.content)) }))
-      .filter((x) => x.sim >= profile.embedRecall!.floor)
+      .filter((x) => x.sim >= recall.floor)
       .sort((a, b) => b.sim - a.sim)
-      .slice(0, profile.embedRecall.k);
+      .slice(0, recall.k);
     const seen = new Set(chosen.map((c) => c.segment.turns.map((t) => t.content).join("\n")));
     for (const { session, turn, t, sim } of near) {
       if (seen.has(turn.content)) continue;
