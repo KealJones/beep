@@ -33,6 +33,10 @@ export interface ClaudeResult {
   compactions: number;
   /** tool_use blocks the model wrote in a stream-json run (0 for --output-format json). */
   toolUses: number;
+  /** Those blocks themselves: Claude Code's own tool calls, which a run with no tools turns away (see ClaudeCliModel). */
+  nativeCalls: { name: string; input: Record<string, unknown> }[];
+  /** The result's subtype: success, error_max_turns, ... */
+  subtype?: string;
 }
 
 /** Claude Code's ModelUsage (code.claude.com/docs/en/agent-sdk/typescript#modelusage). */
@@ -133,12 +137,17 @@ export function parseResult(stdout: string): ClaudeResult {
     terminalReason: r.terminal_reason as string | undefined,
     compactions: events.filter((e) => e.type === "system" && e.subtype === "compact_boundary").length,
     toolUses: events.reduce((n, e) => n + (e.type === "assistant" ? ((e.message as { content?: { type: string }[] } | undefined)?.content ?? []).filter((b) => b.type === "tool_use").length : 0), 0),
+    subtype: typeof r.subtype === "string" ? r.subtype : undefined,
+    nativeCalls: events.flatMap((e) =>
+      e.type === "assistant" ? ((e.message as { content?: { type: string; name?: string; input?: Record<string, unknown> }[] } | undefined)?.content ?? []).filter((b) => b.type === "tool_use").map((b) => ({ name: String(b.name), input: b.input ?? {} })) : [],
+    ),
   };
 }
 
 /** Throws the right error for a failed result: fatal for a missing login, an outage for limits and API errors. */
 export function checkResult(r: ClaudeResult, stderr = ""): ClaudeResult {
-  if (!r.isError) return r;
+  // --max-turns 1 stopping at a tool call is the reply, not a failure (ClaudeCliModel).
+  if (!r.isError || (r.subtype === "error_max_turns" && r.nativeCalls.length)) return r;
   const said = `${r.text} ${stderr}`.slice(0, 400).trim();
   if (LOGIN.test(said)) throw new ClaudeCliFatal(`${NOT_LOGGED_IN} (claude said: ${said})`);
   if (LIMIT.test(said) || r.terminalReason === "api_error" || r.terminalReason === "prompt_too_long" || (r.apiErrorStatus ?? 0) >= 400)
@@ -207,8 +216,11 @@ export class ClaudeCliModel implements ModelClient {
   }
 
   /** The argv for one request; the system prompt goes in a file, since a long one could pass argv's size limit. */
+  // stream-json, to see the tool calls; --max-turns 1, so Claude Code stops at one instead of answering it with "No such tool
+  // available" and letting the model go on without it. Opus 5.5 often calls Beep's tools natively here rather than as a
+  // <tool_call> line: before this, those calls were turned away unseen and the reader answered without searching (#105).
   args(req: ModelRequest, systemFile: string): string[] {
-    return ["-p", "--output-format", "json", "--model", req.model, "--system-prompt-file", systemFile, "--tools", "", "--strict-mcp-config", "--no-session-persistence", ...(req.effort ? ["--effort", req.effort] : [])];
+    return ["-p", "--output-format", "stream-json", "--verbose", "--max-turns", "1", "--model", req.model, "--system-prompt-file", systemFile, "--tools", "", "--strict-mcp-config", "--no-session-persistence", ...(req.effort ? ["--effort", req.effort] : [])];
   }
 
   /** Full-arm transcripts sent as a session turn, by model, system prompt and transcript: made once, forked per question. */
@@ -258,9 +270,12 @@ export class ClaudeCliModel implements ModelClient {
       }
       const r = await claudeOnce(args, { input, cwd: this.cwd, bin: this.bin, env });
       // BEEP_CLI_RAW=<file>: every raw reply, for checking what the model actually wrote.
-      if (process.env.BEEP_CLI_RAW) appendFileSync(process.env.BEEP_CLI_RAW, `=== ${req.purpose ?? ""}\n${r.text}\n\n`);
+      if (process.env.BEEP_CLI_RAW) appendFileSync(process.env.BEEP_CLI_RAW, `=== ${req.purpose ?? ""}\n${r.text}${r.nativeCalls.map((c) => `\n[native] ${JSON.stringify(c)}`).join("")}\n\n`);
       const usage = ingest ? addUsage(r.usage, ingest.usage) : r.usage;
-      return { ...replyFrom(req, r.text, `toolu_${r.sessionId.slice(-12) || "cli"}`, usage, r.durationMs || Date.now() - started), cost: r.cost + (ingest?.cost ?? 0), reportedCost: r.reportedCost + (ingest?.reportedCost ?? 0) };
+      // Native calls go through as <tool_call> lines; a value written as a JSON string ("[\"a\", \"b\"]") is parsed, since
+      // Claude Code had no schema to hold it to.
+      const text = r.nativeCalls.length ? [r.text, ...r.nativeCalls.map((c) => `<tool_call>${JSON.stringify({ name: c.name, input: jsonValues(c.input) })}</tool_call>`)].filter(Boolean).join("\n") : r.text;
+      return { ...replyFrom(req, text, `toolu_${r.sessionId.slice(-12) || "cli"}`, usage, r.durationMs || Date.now() - started), cost: r.cost + (ingest?.cost ?? 0), reportedCost: r.reportedCost + (ingest?.reportedCost ?? 0) };
     } catch (e) {
       if (e instanceof ClaudeCliFatal) this.fatal = e;
       throw e;
@@ -268,6 +283,19 @@ export class ClaudeCliModel implements ModelClient {
       rmSync(systemFile, { force: true });
     }
   }
+}
+
+/** String values that hold JSON arrays or objects, parsed. */
+export function jsonValues(input: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(input)) {
+    try {
+      out[k] = typeof v === "string" && /^\s*[[{]/.test(v) ? JSON.parse(v) : v;
+    } catch {
+      out[k] = v;
+    }
+  }
+  return out;
 }
 
 /** Asked after the full arm's transcript when it goes in on its own, since the question comes in the next turn. */
