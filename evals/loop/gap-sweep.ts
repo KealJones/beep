@@ -4,7 +4,7 @@
 // the should-be-empty tiers (empty-rate.ts). Free unless a variant reads doc2query's cache (doc2query.ts gen made it).
 // None of these is in the app.
 //
-//   node --max-old-space-size=6144 --experimental-strip-types --no-warnings evals/loop/gap-sweep.ts [--split held-out] [--profile small-local] [--only a,b]
+//   node --max-old-space-size=6144 --experimental-strip-types --no-warnings evals/loop/gap-sweep.ts [--split held-out] [--profile small-local] [--only a,b] [--data file --ids slice]
 
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
@@ -17,12 +17,13 @@ import { loadLongMemEval } from "../src/longmemeval.ts";
 import { packetRecall } from "../src/recall.ts";
 import { buildProbes, DATA, devQuestions, loadTier1, runProbe, summarize, TIER1_TIME } from "./empty-rate.ts";
 
-const { values } = parseArgs({ options: { split: { type: "string", default: "dev" }, profile: { type: "string", default: "claude" }, only: { type: "string" } } });
+const { values } = parseArgs({ options: { split: { type: "string", default: "dev" }, profile: { type: "string", default: "claude" }, only: { type: "string" }, data: { type: "string" }, ids: { type: "string" } } });
 const base = profileByName(values.profile!)!;
 const embed = embedderFor(base)!;
-const all = loadLongMemEval(DATA);
+const all = loadLongMemEval(values.data ?? DATA);
 const dev = devQuestions(all);
-const questions = (values.split === "held-out" ? headlineHeldOut(all, dev).questions : dev).filter((q) => q.evidence.turns.length);
+// --ids takes a slice file of question ids, for running a cut of a dataset too big to load whole (LongMemEval_M).
+const questions = (values.ids ? devQuestions(all, values.ids) : values.split === "held-out" ? headlineHeldOut(all, dev).questions : dev).filter((q) => q.evidence.turns.length);
 const probes = values.split === "dev" ? buildProbes(dev, loadTier1(), { timePrompts: loadTier1(TIER1_TIME) }).filter((p) => /^tier[123]/.test(p.tier)) : [];
 const data = (f: string) => join(import.meta.dirname, "../data", f);
 
