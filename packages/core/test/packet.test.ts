@@ -2,7 +2,7 @@
 // the model would, by its words, and don't care how it's laid out or built.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildPacket, pickPointers, PROFILES, searchUnits, type Session } from "../src/index.ts";
+import { buildPacket, pickPointers, PROFILES, searchUnits, TALLY_NOTE, type Session } from "../src/index.ts";
 import { filler } from "./fixtures.ts";
 
 const chat = (s: Session): Session => s;
@@ -362,4 +362,11 @@ test("every packet line quoted from a message carries that turn's ID", async () 
   const p = buildPacket({ history, message: "what domain did I get for my shop again?", profile: PROFILES.claude, currentSessionId: "now" });
   assert.match(p.text, /\n- \[ab12\] "From now on, always give prices in USD\."/);
   assert.equal(aboutLine({ text: "I run a pottery shop", label: "fact" as never, p: 1, date: "2026/11/08", from: { sessionId: "s1", turn: 0 }, key: "20261108-131000000-ab12" }), "- [20261108-131000000-ab12] 2026/11/08: I run a pottery shop");
+});
+
+test("a counting question tells the reader the packet may hold only some of them, when it can search", () => {
+  const history = [...filler, chat({ id: "sis", date: "2026/03/06 (Fri) 21:15", turns: [{ role: "user", content: "got my sister a necklace for her birthday" }, { role: "assistant", content: "Nice pick." }] })];
+  assert.ok(packetFor(history, "how many siblings do I have in total?").text.includes(TALLY_NOTE));
+  assert.ok(!packetFor(history, "what did I get my sister?").text.includes(TALLY_NOTE));
+  assert.ok(!buildPacket({ history, message: "how many siblings do I have in total?", profile: { ...profile, maxToolRounds: 0 } }).text.includes(TALLY_NOTE), "no search, no nudge to search");
 });
