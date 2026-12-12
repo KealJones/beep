@@ -39,7 +39,7 @@ test("ingest makes one session per arm group, then each question runs on its own
   delete process.env.FAKE_CLAUDE_COMPACT_AT;
   assert.equal(code, 0);
   const calls = log();
-  const ingest = calls.filter((c) => c.args.includes("stream-json") && !c.args.includes("--fork-session"));
+  const ingest = calls.filter((c) => c.args.includes("stream-json") && !c.args.includes("--fork-session") && !c.args.includes("--max-turns"));
   // Three ingests (autocompact, automemory, and cc-search's own, with the search tool from the first chat), two BEAM sessions each.
   assert.equal(ingest.length, 6);
   const [first, second] = ingest.filter((c) => c.args.includes("") && !c.args.includes("--mcp-config")); // --tools "": the autocompact group
@@ -100,7 +100,7 @@ test("prefill writes the first sessions by hand and feeds the rest live", async 
   const n = prefillCount(sessions, 160);
   assert.equal(n, 1);
   assert.equal(await runSessions({ ...o, arms: ["cc-autocompact"], prefillUnder: 160 }), 0);
-  const ingest = log().filter((c) => c.args.includes("stream-json") && !c.args.includes("--fork-session"));
+  const ingest = log().filter((c) => c.args.includes("stream-json") && !c.args.includes("--fork-session") && !c.args.includes("--max-turns"));
   // Only the second chat went in live, resuming the hand-written session.
   assert.equal(ingest.length, 1);
   assert.ok(ingest[0]!.args.includes("--resume"));
