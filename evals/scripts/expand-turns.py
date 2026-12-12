@@ -4,6 +4,9 @@
 #           side runs a model; its top expansion words (ones the turn doesn't already use) are appended. First 128
 #           tokens of a turn (MAXLEN), where people say what the turn is about.
 #
+#   shimmer minishlab/shimmer (851 KB, model2vec sparse): the turn's top-weighted vocabulary tokens it doesn't already
+#           use, from the document side alone (no corpus statistics); pip install "model2vec[sparse]>=0.12.1"
+#
 #   node ... evals/loop/dump-turns.ts --split dev                     (writes expansions/turns-dev.jsonl)
 #   python3 evals/scripts/expand-turns.py t5|sparse --split dev       # needs torch (CPU) and transformers
 #
@@ -65,4 +68,18 @@ elif mode == "sparse":
             out.write(json.dumps({"h": t["h"], "q": words}) + "\n")
         out.flush()
         if i % (B * 50) == 0: print(f"{i + len(batch)}/{len(todo)}", file=sys.stderr)
+elif mode == "shimmer":
+    from model2vec.sparse import SparseStaticModel
+    model = SparseStaticModel.from_pretrained("minishlab/shimmer")
+    inv = {i: w for w, i in model.tokenizer.get_vocab().items()}
+    for i in range(0, len(todo), 512):
+        batch = todo[i:i + 512]
+        D = model.encode_document([t["text"] for t in batch]).tocsr()
+        for j, t in enumerate(batch):
+            own = set(re.findall(r"[a-z]+", t["text"].lower()))
+            row = D[j]
+            pairs = sorted(zip(row.indices, row.data), key=lambda x: -x[1])
+            words = [inv[int(c)] for c, v in pairs if v >= 0.3 and re.fullmatch(r"[a-z]{3,}", inv[int(c)]) and inv[int(c)] not in own][:10]
+            out.write(json.dumps({"h": t["h"], "q": words}) + "\n")
+        out.flush()
 print("done", file=sys.stderr)
