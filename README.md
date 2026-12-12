@@ -43,6 +43,14 @@ ANTHROPIC_API_KEY=… npm run cli -- chat
 
 The packet works end to end in the browser and the terminal, and the web app runs the same packet code as the evals. Only the memory piece is benchmarked so far; code lookups and the on-device LFM3 track are built but not measured yet. Where each step stands is in [docs/plan.md](docs/plan.md#where-each-step-stands).
 
+**English only, for now.** The model can chat in any language it knows, but the packet builder is tuned for English, and every benchmark is in English:
+
+- The keyword search splits words on a to z and digits only, drops English stopwords and stems English word endings (`packages/core/src/text.ts`). An accent breaks a word ("mañana" becomes "ma" and "ana"), and scripts like Japanese or Russian aren't keyword-searchable at all.
+- The embedder, [potion-base-8M](https://huggingface.co/minishlab/potion-base-8M), is distilled from an English model (bge-base-en-v1.5). Its multilingual sibling, potion-multilingual-128M, covers 101 languages but is 16 times bigger.
+- The classifier that spots rules, "remember this" and facts about you was trained on English sentences, and time phrases like "yesterday" are read by English patterns (`packages/core/src/when.ts`).
+
+So in another language the packet mostly misses, and the model leans on its search tools instead.
+
 ## Layout
 
 ```
