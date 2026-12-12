@@ -13,7 +13,7 @@ import { isTallyQuestion, SEG_GATE, tallySearch } from "./tally.ts";
 import { unitProbability } from "./gate.ts";
 import { contentWords, estimateTokens, type Stemmer } from "./text.ts";
 import { lookupSymbols, type SymbolIndex, type SymbolItem } from "./symbols.ts";
-import { aboutLine, pickAbout, type AboutLine } from "./about.ts";
+import { aboutLine, closeStems, pickAbout, type AboutLine, type ExpandOptions } from "./about.ts";
 import { cosine, type Embed } from "./embed.ts";
 import { GIST_CUE, RULE_CUE } from "./lookback.ts";
 import { timeDigest, timeWindow } from "./when.ts";
@@ -39,6 +39,10 @@ export interface BuildPacketInput {
   mutedRules?: string[];
   /** A text embedder (embed.ts), for profiles that also judge units by cosine (profile.embedSim). Optional. */
   embed?: Embed;
+  /** Evals only for now: embeds the message for embedding recall in place of `embed` (evals/loop/reply-adapter.ts). */
+  embedQuery?: Embed;
+  /** Evals only for now: extra words a turn carries in the keyword indexes only, never in what's shown or embedded (evals/loop/gap-sweep.ts). */
+  indexTurn?: (content: string) => string;
   /** Notes the remember tool saved (notes.ts rememberNote). They go through the same section and bar as rule notes. */
   notes?: Note[];
   /**
@@ -253,7 +257,7 @@ export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(i
 
   if (gateOpen) {
     const seen = new Set<string>();
-    const { hits, idf } = searchUnits(history, resolution.query, profile.segmentTokens, current?.id, recentStart, profile.stemmer, profile.gateKey);
+    const { hits, idf } = searchUnits(history, resolution.query, profile.segmentTokens, current?.id, recentStart, profile.stemmer, profile.gateKey, expandOf(profile, embed, input.indexTurn));
     idfOf = idf;
     // Embedding gate: the message's cosine to a unit (whole, or its best turn) vetoes units under embedFloor and, when the
     // weights carry one more entry than the search's features, is one more unit-gate feature.
@@ -317,13 +321,26 @@ export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(i
     const gate = tally ? profile.tallyGate : profile.unitGate;
     const probability = (f: number[]) =>
       !tally ? unitProbability(f, profile.unitWeights) : profile.tallyWeights ? unitProbability(f, profile.tallyWeights) : f[SEG_GATE]!;
+    // relGate / relSim (evals only): a unit must also reach that share of the best candidate's gate probability or
+    // cosine, so a long tail of weak units can't ride in behind one strong one.
+    const pTop = profile.relGate ? Math.max(0, ...ranked.map(({ features }) => (features && gate > 0 ? probability(features) : 1))) : 0;
+    const sTop = profile.relSim && sim ? Math.max(0, ...ranked.map(({ hit }) => sim(hit.item))) : 0;
+    // gapCut (evals only): sort the candidates' gate probabilities and cut at the first drop to under gapCut of the one
+    // before it, so the units past the knee stay out (largest-gap truncation, with no buffer after the knee).
+    let pCut = 0;
+    if (profile.gapCut) {
+      const ps = ranked.map(({ features }) => (features && gate > 0 ? probability(features) : 1)).filter((p) => p >= gate).sort((a, b) => b - a);
+      const knee = ps.findIndex((p, i) => i > 0 && p < profile.gapCut! * ps[i - 1]!);
+      if (knee > 0) pCut = ps[knee - 1]!;
+    }
     for (const { hit, confidence, features } of ranked) {
       // The budget is a ceiling, not a target: weak matches stay out even when there's room.
       if (confidence < profile.minConfidence) continue;
       const p = features && gate > 0 ? probability(features) : 1;
-      if (p < gate) continue;
+      if (p < gate || p < (profile.relGate ?? 0) * pTop || p < pCut) continue;
       const s = sim?.(hit.item);
       if (s !== undefined && (profile.embedFloor ?? 0) > 0 && s < profile.embedFloor!) continue;
+      if (s !== undefined && s < (profile.relSim ?? 0) * sTop) continue;
       // The same exchange saved twice only needs to come in once.
       const text = hit.item.turns.map((t) => t.content).join("\n");
       if (seen.has(text)) continue;
@@ -378,7 +395,7 @@ export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(i
   // and only when the BM25 units found something (evals/loop/embed-recall.ts: on dev +8.5 all-evidence on claude for about 400 tokens).
   // Every user turn is embedded once: fileEmbedder caches per text, so later messages pay only the cosines.
   if (gateOpen && embed && profile.embedRecall && (chosen.length || pointed.length)) {
-    const q = embed(resolution.query);
+    const q = (input.embedQuery ?? embed)(resolution.query);
     const covered = (sid: string, t: number) => [...chosen, ...pointed].some((c) => c.segment.sessionId === sid && t >= c.segment.start && t <= c.segment.end);
     const near = history
       .flatMap((session) => session.turns.map((turn, t) => ({ session, turn, t })))
@@ -463,7 +480,9 @@ export function pickPointers(units: { rank: number; p: number; sim?: number }[],
  * in either ranking, so it says how close a unit comes to the best match. Score is its best score as a share of
  * the most any unit could score on the query: absolute, so a weak best match shows as weak. Features feed the unit gate (gate.ts).
  */
-export function searchUnits(history: Session[], query: string, segmentTokens: number, currentId?: string, recentStart = 0, stemmer: Stemmer = "suffix", gateKey: KeyDenoise = "") {
+export function searchUnits(history: Session[], query: string, segmentTokens: number, currentId?: string, recentStart = 0, stemmer: Stemmer = "suffix", gateKey: KeyDenoise = "", extras: SearchExtras = {}) {
+  const { embed, expand, prf, embedList, indexTurn } = extras;
+  const indexed = (t: Turn) => (indexTurn ? indexTurn(t.content) : t.content);
   // Each unit is indexed two ways, all its words and the user's words alone, then the rankings are fused.
   const all = new Bm25<Segment>();
   const user = new Bm25<Segment>();
@@ -471,22 +490,46 @@ export function searchUnits(history: Session[], query: string, segmentTokens: nu
   // bar and the gate's absolute features) while ranking stays on the full text.
   const key = gateKey ? new Bm25<Segment>() : all;
   const length = new Map<Segment, number>();
+  const texts: string[] = [];
   for (const session of history) {
     // Turns already riding along raw don't need retrieving, but every turn before them does, so the cut comes before segmenting.
     const searchable = session.id === currentId ? { ...session, turns: session.turns.slice(0, recentStart) } : session;
     for (const seg of splitIntoSegments(searchable, segmentTokens)) {
-      const words = contentWords(seg.turns.map((t) => t.content).join("\n"), stemmer);
+      const text = seg.turns.map(indexed).join("\n");
+      if (expand && embed) texts.push(text);
+      const words = contentWords(text, stemmer);
       length.set(seg, words.length);
       all.add(seg, words);
       if (key !== all) key.add(seg, contentWords(segmentKey(session, seg, gateKey, (t) => contentWords(t, stemmer)), stemmer), gateKey.includes("fulllen") ? words.length : undefined);
-      user.add(seg, contentWords(seg.turns.filter((t) => t.role === "user").map((t) => t.content).join("\n"), stemmer));
+      user.add(seg, contentWords(seg.turns.filter((t) => t.role === "user").map(indexed).join("\n"), stemmer));
     }
   }
   const words = contentWords(query, stemmer);
   const terms = [...new Set(words)];
-  const lists = [all.search(words), user.search(words)];
+  let extra: Map<string, number> | undefined;
+  if (expand && embed) {
+    const n = Math.max(1, length.size);
+    // maxDf: only the message's words the history rarely or never uses get stretched.
+    const asked = expand.maxDf === undefined ? query : query.toLowerCase().split(/[^a-z0-9]+/).filter((w) => {
+      const stem = contentWords(w, stemmer)[0];
+      return stem && Math.exp(all.idf(stem)) - 1 >= (n + 1) / (expand.maxDf! * n + 0.5) - 1;
+    }).join(" ");
+    extra = asked ? closeStems(asked, texts, embed, expand, stemmer) : undefined;
+    if (extra && expand.weight !== undefined) for (const [w, s] of extra) extra.set(w, s * expand.weight);
+  }
+  if (prf) {
+    // The plain search's top units lend their rarest words, unless they're already asked.
+    const top = all.search(words, prf.docs);
+    const pool = new Map<string, number>();
+    for (const h of top) for (const w of new Set(contentWords(h.item.turns.map((t) => t.content).join("\n"), stemmer))) if (!terms.includes(w)) pool.set(w, all.idf(w));
+    extra = new Map(extra);
+    for (const [w] of [...pool].sort((a, b) => b[1] - a[1]).slice(0, prf.terms)) extra.set(w, Math.max(extra.get(w) ?? 0, prf.weight));
+  }
+  const lists = [all.search(words, Infinity, extra), user.search(words, Infinity, extra)];
   const ceilings = [key.ceiling(words), user.ceiling(words)];
-  const keyHits = key === all ? undefined : new Map(key.search(words).map((h) => [h.item, h]));
+  const plain = expand?.plainBar && extra;
+  const keyHits = key === all ? (plain ? new Map(all.search(words).map((h) => [h.item, h])) : undefined) : new Map(key.search(words, Infinity, plain ? undefined : extra).map((h) => [h.item, h]));
+  const plainUser = plain ? new Map(user.search(words).map((h) => [h.item, h])) : undefined;
   // "+matched" also takes the matched-share features from the denoised key (plus the user index).
   const userMatched = new Map(lists[1]!.map((h) => [h.item, h.matched]));
   const gateMatched = (hit: Hit<Segment>) =>
@@ -497,7 +540,7 @@ export function searchUnits(history: Session[], query: string, segmentTokens: nu
   lists.forEach((list, i) => {
     for (const h of list) {
       share.set(h.item, Math.max(share.get(h.item) ?? 0, h.score / list[0]!.score));
-      const score = i === 0 && keyHits ? (keyHits.get(h.item)?.score ?? 0) : h.score;
+      const score = i === 0 && keyHits ? (keyHits.get(h.item)?.score ?? 0) : plainUser ? (plainUser.get(h.item)?.score ?? 0) : h.score;
       absolute.set(h.item, Math.max(absolute.get(h.item) ?? 0, score / ceilings[i]!));
     }
   });
@@ -505,7 +548,17 @@ export function searchUnits(history: Session[], query: string, segmentTokens: nu
   const top5 = lists.map((l) => new Set(l.slice(0, 5).map((h) => h.item)));
   const agreement = [...top5[0]!].filter((x) => top5[1]!.has(x)).length / 5;
   const idfAll = terms.reduce((a, t) => a + all.idf(t), 0) || 1;
-  const hits = fuse(...lists).map((hit) => {
+  // embedList: units by their best user turn's cosine to the message, as a third ranking in the fusion only.
+  const third: Hit<Segment>[] = [];
+  if (embedList && embed) {
+    const q = embed(query);
+    for (const seg of length.keys()) {
+      const own = seg.turns.filter((t) => t.role === "user");
+      if (own.length) third.push({ item: seg, score: Math.max(...own.map((t) => cosine(q, embed(t.content)))), matched: [] });
+    }
+    third.sort((a, b) => b.score - a.score).splice(embedList.k);
+  }
+  const hits = fuse(...lists, third).map((hit) => {
     const rank = (i: number) => (ranks[i]!.has(hit.item) ? 1 / (1 + ranks[i]!.get(hit.item)!) : 0);
     const features = [
       absolute.get(hit.item)!,
@@ -519,12 +572,22 @@ export function searchUnits(history: Session[], query: string, segmentTokens: nu
       Math.log(1 + (length.get(hit.item) ?? 0)),
       Math.log(1 + terms.length),
     ];
-    return { hit, confidence: share.get(hit.item)!, score: absolute.get(hit.item)!, features };
+    return { hit, confidence: share.get(hit.item) ?? 0, score: absolute.get(hit.item) ?? 0, features: features.map((f) => f ?? 0) };
   });
   // Rarest words first, so the "matched" label shows what actually tied the unit to the message, not filler.
   for (const { hit } of hits) hit.matched = [...hit.matched].sort((a, b) => all.idf(b) - all.idf(a));
   return { hits, idf: (w: string) => all.idf(w) };
 }
+
+/** Evals-only search extras (profile.queryExpand, profile.searchExtras): word expansion, pseudo-relevance feedback, a cosine ranking. */
+export interface SearchExtras {
+  embed?: Embed;
+  expand?: ExpandOptions;
+  prf?: { docs: number; terms: number; weight: number };
+  embedList?: { k: number };
+  indexTurn?: (content: string) => string;
+}
+const expandOf = (profile: Profile, embed?: Embed, indexTurn?: (content: string) => string): SearchExtras => ({ embed, expand: profile.queryExpand, ...profile.searchExtras, indexTurn });
 
 /** The message's cosine to a unit, memoized per unit: the whole unit's text, or its best turn's ("maxsim"). */
 export function unitSimilarity(embed: Embed, query: string, mode: "segment" | "maxsim") {
@@ -713,7 +776,7 @@ export interface SearchSkip {
 
 /** The units search_history returns, best first, with their marks. */
 export function searchResults(history: Session[], query: string, profile: Profile, embed?: Embed, skip?: SearchSkip): SearchResult[] {
-  const { hits } = searchUnits(maskTurns(history, skip?.hide ?? []), query, profile.segmentTokens, skip?.sessionId, skip?.from ?? 0, profile.stemmer, profile.gateKey);
+  const { hits } = searchUnits(maskTurns(history, skip?.hide ?? []), query, profile.segmentTokens, skip?.sessionId, skip?.from ?? 0, profile.stemmer, profile.gateKey, expandOf(profile, embed));
   return markResults(hits, profile, embed && profile.embedSim ? unitSimilarity(embed, query, profile.embedSim) : undefined);
 }
 
