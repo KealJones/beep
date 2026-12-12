@@ -325,11 +325,19 @@ export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(i
     // cosine, so a long tail of weak units can't ride in behind one strong one.
     const pTop = profile.relGate ? Math.max(0, ...ranked.map(({ features }) => (features && gate > 0 ? probability(features) : 1))) : 0;
     const sTop = profile.relSim && sim ? Math.max(0, ...ranked.map(({ hit }) => sim(hit.item))) : 0;
+    // gapCut (evals only): sort the candidates' gate probabilities and cut at the first drop to under gapCut of the one
+    // before it, so the units past the knee stay out (largest-gap truncation, with no buffer after the knee).
+    let pCut = 0;
+    if (profile.gapCut) {
+      const ps = ranked.map(({ features }) => (features && gate > 0 ? probability(features) : 1)).filter((p) => p >= gate).sort((a, b) => b - a);
+      const knee = ps.findIndex((p, i) => i > 0 && p < profile.gapCut! * ps[i - 1]!);
+      if (knee > 0) pCut = ps[knee - 1]!;
+    }
     for (const { hit, confidence, features } of ranked) {
       // The budget is a ceiling, not a target: weak matches stay out even when there's room.
       if (confidence < profile.minConfidence) continue;
       const p = features && gate > 0 ? probability(features) : 1;
-      if (p < gate || p < (profile.relGate ?? 0) * pTop) continue;
+      if (p < gate || p < (profile.relGate ?? 0) * pTop || p < pCut) continue;
       const s = sim?.(hit.item);
       if (s !== undefined && (profile.embedFloor ?? 0) > 0 && s < profile.embedFloor!) continue;
       if (s !== undefined && s < (profile.relSim ?? 0) * sTop) continue;

@@ -99,6 +99,8 @@ export interface Profile {
   relGate?: number;
   /** Evals only for now: a unit must reach this share of the best candidate's cosine to the message (needs `embed`; 0 or absent: off). */
   relSim?: number;
+  /** Evals only for now: cut the candidates at the first gate-probability drop to under this share of the one before (0 or absent: off). */
+  gapCut?: number;
   searchExtras?: { prf?: { docs: number; terms: number; weight: number }; embedList?: { k: number } };
   /** Tokens for the timeline of the look-back's gists (one line per stretch of past chat), behind the same gate as the rest. Absent: off. */
   timeline?: number;
