@@ -321,13 +321,18 @@ export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(i
     const gate = tally ? profile.tallyGate : profile.unitGate;
     const probability = (f: number[]) =>
       !tally ? unitProbability(f, profile.unitWeights) : profile.tallyWeights ? unitProbability(f, profile.tallyWeights) : f[SEG_GATE]!;
+    // relGate / relSim (evals only): a unit must also reach that share of the best candidate's gate probability or
+    // cosine, so a long tail of weak units can't ride in behind one strong one.
+    const pTop = profile.relGate ? Math.max(0, ...ranked.map(({ features }) => (features && gate > 0 ? probability(features) : 1))) : 0;
+    const sTop = profile.relSim && sim ? Math.max(0, ...ranked.map(({ hit }) => sim(hit.item))) : 0;
     for (const { hit, confidence, features } of ranked) {
       // The budget is a ceiling, not a target: weak matches stay out even when there's room.
       if (confidence < profile.minConfidence) continue;
       const p = features && gate > 0 ? probability(features) : 1;
-      if (p < gate) continue;
+      if (p < gate || p < (profile.relGate ?? 0) * pTop) continue;
       const s = sim?.(hit.item);
       if (s !== undefined && (profile.embedFloor ?? 0) > 0 && s < profile.embedFloor!) continue;
+      if (s !== undefined && s < (profile.relSim ?? 0) * sTop) continue;
       // The same exchange saved twice only needs to come in once.
       const text = hit.item.turns.map((t) => t.content).join("\n");
       if (seen.has(text)) continue;

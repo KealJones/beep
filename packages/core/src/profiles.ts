@@ -95,6 +95,10 @@ export interface Profile {
    * added at `weight` (`terms` of them). embedList: a third ranking for the fusion, units by their best user turn's
    * cosine to the message (top `k`), next to the two BM25 rankings. Both need nothing but the history (embedList, `embed`).
    */
+  /** Evals only for now: a unit must reach this share of the best candidate's unit-gate probability (0 or absent: off). */
+  relGate?: number;
+  /** Evals only for now: a unit must reach this share of the best candidate's cosine to the message (needs `embed`; 0 or absent: off). */
+  relSim?: number;
   searchExtras?: { prf?: { docs: number; terms: number; weight: number }; embedList?: { k: number } };
   /** Tokens for the timeline of the look-back's gists (one line per stretch of past chat), behind the same gate as the rest. Absent: off. */
   timeline?: number;
