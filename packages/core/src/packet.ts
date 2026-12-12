@@ -4,6 +4,7 @@
 import type { Session, Turn, TurnRef } from "./chat.ts";
 import { currentSession, SESSION_GAP, type Current } from "./log.ts";
 import { Bm25, type Hit } from "./bm25.ts";
+import { spellGuesses, wordCounts, type SpellGuess } from "./spell.ts";
 import { buildRegisters, isAck, isBundle, isSmallTalk, refKey, type Registers } from "./registers.ts";
 import { resolve, type Resolution } from "./resolver.ts";
 import { segmentKey, splitIntoSegments, type KeyDenoise, type Segment } from "./segments.ts";
@@ -221,6 +222,8 @@ export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(i
   }
   const resolved = resolutionLine(resolution);
   if (resolved) head.push("", resolved);
+  const guesses = profile.spellGuess ? guessesFor(history, resolution.query) : [];
+  if (guesses.length) head.push("", spellLine(guesses));
   if (registers.recentAnswers.length) {
     head.push("", RECENT_ANSWERS);
     for (const a of registers.recentAnswers) head.push(`- [${keyOf(history, a.from)}] ${a.text}`);
@@ -253,7 +256,7 @@ export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(i
 
   if (gateOpen) {
     const seen = new Set<string>();
-    const { hits, idf } = searchUnits(history, resolution.query, profile.segmentTokens, current?.id, recentStart, profile.stemmer, profile.gateKey);
+    const { hits, idf } = searchUnits(history, resolution.query, profile.segmentTokens, current?.id, recentStart, profile.stemmer, profile.gateKey, guesses);
     idfOf = idf;
     // Embedding gate: the message's cosine to a unit (whole, or its best turn) vetoes units under embedFloor and, when the
     // weights carry one more entry than the search's features, is one more unit-gate feature.
@@ -463,7 +466,7 @@ export function pickPointers(units: { rank: number; p: number; sim?: number }[],
  * in either ranking, so it says how close a unit comes to the best match. Score is its best score as a share of
  * the most any unit could score on the query: absolute, so a weak best match shows as weak. Features feed the unit gate (gate.ts).
  */
-export function searchUnits(history: Session[], query: string, segmentTokens: number, currentId?: string, recentStart = 0, stemmer: Stemmer = "suffix", gateKey: KeyDenoise = "") {
+export function searchUnits(history: Session[], query: string, segmentTokens: number, currentId?: string, recentStart = 0, stemmer: Stemmer = "suffix", gateKey: KeyDenoise = "", guesses: readonly SpellGuess[] = []) {
   // Each unit is indexed two ways, all its words and the user's words alone, then the rankings are fused.
   const all = new Bm25<Segment>();
   const user = new Bm25<Segment>();
@@ -484,9 +487,12 @@ export function searchUnits(history: Session[], query: string, segmentTokens: nu
   }
   const words = contentWords(query, stemmer);
   const terms = [...new Set(words)];
-  const lists = [all.search(words), user.search(words)];
+  // A spelling guess is searched next to the word as typed, at full weight, so a wrong guess can't hide the real match.
+  const meant = guesses.flatMap((g) => contentWords(g.meant, stemmer)).filter((w) => !terms.includes(w));
+  const extra = meant.length ? new Map(meant.map((w) => [w, 1])) : undefined;
+  const lists = [all.search(words, Infinity, extra), user.search(words, Infinity, extra)];
   const ceilings = [key.ceiling(words), user.ceiling(words)];
-  const keyHits = key === all ? undefined : new Map(key.search(words).map((h) => [h.item, h]));
+  const keyHits = key === all ? undefined : new Map(key.search(words, Infinity, extra).map((h) => [h.item, h]));
   // "+matched" also takes the matched-share features from the denoised key (plus the user index).
   const userMatched = new Map(lists[1]!.map((h) => [h.item, h.matched]));
   const gateMatched = (hit: Hit<Segment>) =>
@@ -525,6 +531,18 @@ export function searchUnits(history: Session[], query: string, segmentTokens: nu
   for (const { hit } of hits) hit.matched = [...hit.matched].sort((a, b) => all.idf(b) - all.idf(a));
   return { hits, idf: (w: string) => all.idf(w) };
 }
+
+/** The history's word counts, once per history array (the evals ask many messages of one history). */
+const countsMemo = new WeakMap<Session[], Map<string, number>>();
+function guessesFor(history: Session[], query: string): SpellGuess[] {
+  let counts = countsMemo.get(history);
+  if (!counts) countsMemo.set(history, (counts = wordCounts(history.flatMap((s) => s.turns.map((t) => t.content)))));
+  return spellGuesses(query, counts);
+}
+
+/** The packet's line saying what it guessed, so the model can overrule a wrong guess. */
+export const spellLine = (guesses: readonly SpellGuess[]) =>
+  `Spelling guesses, searched alongside the words as typed: ${guesses.map((g) => `"${g.typed}" as "${g.meant}"`).join(", ")}.`;
 
 /** The message's cosine to a unit, memoized per unit: the whole unit's text, or its best turn's ("maxsim"). */
 export function unitSimilarity(embed: Embed, query: string, mode: "segment" | "maxsim") {
@@ -713,7 +731,8 @@ export interface SearchSkip {
 
 /** The units search_history returns, best first, with their marks. */
 export function searchResults(history: Session[], query: string, profile: Profile, embed?: Embed, skip?: SearchSkip): SearchResult[] {
-  const { hits } = searchUnits(maskTurns(history, skip?.hide ?? []), query, profile.segmentTokens, skip?.sessionId, skip?.from ?? 0, profile.stemmer, profile.gateKey);
+  const masked = maskTurns(history, skip?.hide ?? []);
+  const { hits } = searchUnits(masked, query, profile.segmentTokens, skip?.sessionId, skip?.from ?? 0, profile.stemmer, profile.gateKey, profile.spellGuess ? guessesFor(masked, query) : []);
   return markResults(hits, profile, embed && profile.embedSim ? unitSimilarity(embed, query, profile.embedSim) : undefined);
 }
 
