@@ -2,6 +2,10 @@
 
 Each has a current lean. None is settled until it moves to [decisions.md](decisions.md).
 
+## Search cost as the history grows
+
+Every message rebuilds the keyword index from the whole history, so a packet takes about a second per million tokens of history (2 cores, [history-scale.md](research/history-scale.md)): about 3 seconds at 2.7M tokens, 11 at 11M. A busy chat gets to a few million tokens within months. Lean: keep each turn's words and the BM25 index between messages, adding only new turns, and save the index with the history; no vector database until tens of millions of tokens.
+
 ## History storage and encryption
 
 Storage is either/or: GitHub sync (built in the web app) for people who want history in a repo they own, and a hosted service with accounts for everyone else. Leading option: its own backend on Cloudflare (Workers plus D1), where deleting history is a row delete rather than a git history rewrite. Lookups hit a local copy either way, so the backend is about sync, accounts and deletes, not speed.
