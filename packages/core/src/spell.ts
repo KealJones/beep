@@ -1,7 +1,8 @@
 // Spelling guesses for search, with the user's own history as the dictionary. A message word the history has used is
 // never touched (names, slang, project words: "Keal" stays "Keal" even though it sounds like "kale"). A word it has
 // never used gets the closest word it has used: the same letters in another order first (typing too fast: "waht"),
-// then the same sound (Double Metaphone: "sistr" is "sister"), then a sound one step off ("dinfrint" for "different");
+// then the same sound (Double Metaphone: "sistr" is "sister"), then a sound one step off with the same first letter
+// ("dinfrint" for "different"); a sound match must also share some letter pairs with the typed word;
 // ties go to the word used most. The search keeps the word as typed too, and the packet says what it guessed.
 
 import { doubleMetaphone } from "double-metaphone";
@@ -21,6 +22,22 @@ const codeOf = (w: string) => {
 const sorted = (w: string) => [...w].sort().join("");
 // Stretched words ("yesssss", "yooooo"): runs of three or more become two, then one.
 const squashes = (w: string) => [...new Set([w.replace(/(.)\1{2,}/g, "$1$1"), w.replace(/(.)\1+/g, "$1")])];
+
+// Letter-pair overlap (Dice): a sound match also has to look somewhat like the typed word, or gibberish finds one
+// ("zyxwv" sounds one step from "six" and shares no letter pair with it).
+const pairs = (w: string) => Array.from({ length: Math.max(0, w.length - 1) }, (_, i) => w.slice(i, i + 2));
+function dice(a: string, b: string): number {
+  const pa = pairs(a);
+  const pb = pairs(b);
+  const left = [...pb];
+  let shared = 0;
+  for (const p of pa) {
+    const i = left.indexOf(p);
+    if (i >= 0) (shared++, left.splice(i, 1));
+  }
+  return pa.length + pb.length ? (2 * shared) / (pa.length + pb.length) : 0;
+}
+const MIN_DICE = 0.2;
 
 function oneStep(a: string, b: string): boolean {
   if (Math.abs(a.length - b.length) > 1 || a === b) return false;
@@ -59,8 +76,9 @@ export function spellGuesses(message: string, counts: ReadonlyMap<string, number
       if (Math.abs(w.length - typed.length) > 3 || /\d/.test(w)) continue;
       if (w.length === typed.length && sorted(w) === letters) consider(w, 3);
       const [wp, wq] = codeOf(w);
+      if (dice(typed, w) < MIN_DICE) continue;
       if (wp === p || wp === q || wq === p) consider(w, 2);
-      else if (p.length >= 3 && oneStep(wp, p)) consider(w, 1);
+      else if (p.length >= 3 && w[0] === typed[0] && oneStep(wp, p)) consider(w, 1);
     }
     if (best) out.push({ typed, meant: best.meant });
   }
