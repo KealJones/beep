@@ -1,0 +1,86 @@
+[
+ {
+  "id": "0977f2af",
+  "type": "knowledge-update",
+  "question": "What new kitchen gadget did I invest in before getting the Air Fryer?",
+  "turnRecall": 0.5
+ },
+ {
+  "id": "945e3d21",
+  "type": "knowledge-update",
+  "question": "How often do I attend yoga classes to help with my anxiety?",
+  "turnRecall": 0.5
+ },
+ {
+  "id": "157a136e",
+  "type": "multi-session",
+  "question": "How many years older is my grandma than me?",
+  "turnRecall": 0.6666666666666666
+ },
+ {
+  "id": "gpt4_2f8be40d",
+  "type": "multi-session",
+  "question": "How many weddings have I attended in this year?",
+  "turnRecall": 0.6666666666666666
+ },
+ {
+  "id": "8e91e7d9",
+  "type": "multi-session",
+  "question": "What is the total number of siblings I have?",
+  "turnRecall": 0
+ },
+ {
+  "id": "ba358f49",
+  "type": "multi-session",
+  "question": "How many years will I be when my friend Rachel gets married?",
+  "turnRecall": 0.5
+ },
+ {
+  "id": "6d550036",
+  "type": "multi-session",
+  "question": "How many projects have I led or am currently leading?",
+  "turnRecall": 0.5
+ },
+ {
+  "id": "07b6f563",
+  "type": "single-session-preference",
+  "question": "Can you suggest some useful accessories for my phone?",
+  "turnRecall": 0
+ },
+ {
+  "id": "0a34ad58",
+  "type": "single-session-preference",
+  "question": "I’m a bit anxious about getting around Tokyo. Do you have any helpful tips?",
+  "turnRecall": 0
+ },
+ {
+  "id": "d6233ab6",
+  "type": "single-session-preference",
+  "question": "I've been feeling nostalgic lately. Do you think it would be a good idea to attend my high school reunion?",
+  "turnRecall": 0.5
+ },
+ {
+  "id": "gpt4_93159ced",
+  "type": "temporal-reasoning",
+  "question": "How long have I been working before I started my current job at NovaTech?",
+  "turnRecall": 0.6666666666666666
+ },
+ {
+  "id": "gpt4_7f6b06db",
+  "type": "temporal-reasoning",
+  "question": "What is the order of the three trips I took in the past three months, from earliest to latest?",
+  "turnRecall": 0
+ },
+ {
+  "id": "gpt4_d6585ce9",
+  "type": "temporal-reasoning",
+  "question": "Who did I go with to the music event last Saturday?",
+  "turnRecall": 0
+ },
+ {
+  "id": "gpt4_1e4a8aec",
+  "type": "temporal-reasoning",
+  "question": "What gardening-related activity did I do two weeks ago?",
+  "turnRecall": 0
+ }
+]

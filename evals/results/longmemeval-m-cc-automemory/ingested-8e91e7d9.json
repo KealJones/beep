@@ -1,0 +1,17 @@
+{
+  "sessionId": "90f60258-cdd8-44e7-8b17-eaab3b0d388c",
+  "cwd": "/tmp/beep-beam-8e91e7d9-a6z5dH",
+  "compactions": 2,
+  "memoryFiles": 0,
+  "totals": {
+    "usage": {
+      "input": 5734,
+      "output": 154494,
+      "cacheRead": 173303642,
+      "cacheWrite": 610,
+      "cacheWrite1h": 1823004
+    },
+    "cost": 52.3606264,
+    "reportedCost": 52.36062639999995
+  }
+}
