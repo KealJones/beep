@@ -205,5 +205,9 @@ for (const name of names) {
   const tiers = probes.length ? summarize(probes.map((p) => runProbe(p, profile, (x) => build(x.history, x.message)))) : [];
   const fi = (t: string) => tiers.find((r) => r.tier === t)?.falseInclusions.toFixed(2) ?? "–";
   const ok = rows.filter((r) => r.ok).length;
+  // Which questions moved, on stderr, so a gain can be read and not just counted.
+  questions.forEach((q, i) => {
+    if (rows[i]!.ok !== before![i]) console.error(`${rows[i]!.ok ? "GAINED" : "LOST"} ${name}: [${q.type}] ${q.question}`);
+  });
   console.log(`| ${name} | ${((100 * ok) / rows.length).toFixed(1)}% | ${rows.filter((r, i) => r.ok && !before![i]).length} | ${rows.filter((r, i) => !r.ok && before![i]).length} | ${Math.round(rows.reduce((a, r) => a + r.tokens, 0) / rows.length)} | ${fi("tier1-off-history")} | ${fi("tier1t-time-phrases")} | ${fi("tier2-cross-history")} | ${fi("tier3-evidence-ablated")} |`);
 }
