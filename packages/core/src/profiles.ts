@@ -42,6 +42,10 @@ export interface Profile {
   pointerFloor?: number;
   /** How search stems words (see text.ts). minScore depends on it: a stemmer that matches more words lifts every score. */
   stemmer: Stemmer;
+  /** Spelling guesses (spell.ts): a message word the history never uses is also searched as the closest word it does, and the packet says so. */
+  spellGuess?: boolean;
+  /** The weight a spelling guess searches at, next to the words as typed at 1 (absent: 1). */
+  spellWeight?: number;
   /** P26: denoise mode (segments.ts) for the text the absolute score and the gate judge; ranking keeps the full text. */
   gateKey?: KeyDenoise;
   /** Recent turns of the current session that ride along raw, outside the packet. */
@@ -165,6 +169,9 @@ export const PROFILES = {
     pointerFloor: 0.3,
     // Porter matched more wrong units at every bar that kept recall (P17 sweep), so claude keeps the suffix stripper.
     stemmer: "suffix",
+    // evals/loop/typos.ts held-out: typo'd questions 37.0% -> 55.7% all-evidence (+63, -2), clean 82.9% -> 83.2%.
+    // Half weight held clean recall too but won only +37.
+    spellGuess: true,
     // P26 on the gate only: the bar and the gate judge units with stock assistant sentences dropped, at the full text's
     // length; ranking keeps the full text. Same recall, fewer tokens, fewer false inclusions on every tier. Without
     // "fulllen" the shorter keys scored higher and tier 2 gained a unit. The bar stays (0.18 loses a question, 0.16 adds FI).
@@ -239,6 +246,8 @@ export const PROFILES = {
     // Two-word queries where one word never matches ("concerts ... this year") come back empty at this bar.
     minScore: 0.25,
     stemmer: "porter",
+    // evals/loop/typos.ts held-out: typo'd questions 17.7% -> 34.6% (+55, -0), clean unchanged at 73.1%.
+    spellGuess: true,
     // No gateKey: at 0.25 it added tokens and tier-3 false inclusions, and 0.26 loses a question (P26 gate-key sweep).
     // Embedding veto, as on claude with the same potion-base-8M (one 30 MB model for both, against 125 MB for
     // potion-retrieval-32M): 0.25 holds every recall row with 5% fewer tokens and 17-38% fewer false inclusions per tier;
