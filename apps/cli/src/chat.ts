@@ -4,6 +4,8 @@
 // Everything lives in one folder (~/.beep, or --dir), in the web app's shapes:
 //   log.json, packets.json       the turn log and packets, keyed by turn ID, as the browser keeps them in IndexedDB
 //   offers.json                  the offers ledger (core's loops.ts), caught up after every turn
+//   search-index.bin             the search index over the log (core's history-index.ts), saved after a turn that
+//                                changed it; derived, so a missing or damaged one is rebuilt from the log
 //                                (a history.json of per-day sessions from before the log moves in, kept as history.json.migrated)
 //   days/, turns/                what its GitHub sync commits (each exchange's whole packet and tool records), and
 //                                synced.json, the IDs of messages already written there
@@ -19,7 +21,7 @@ import readline from "node:readline/promises";
 import { parseArgs } from "node:util";
 import * as git from "isomorphic-git";
 import http from "isomorphic-git/http/node";
-import { compareCost, costOf, EMBED_FILES, SHELLESS_LOOKUP_TOOLS, estimateTokens, gistOf, isTurnId, MINUTE, type CostTurn, mergeTurns, migrateDays, orderLog, rebuildLedger, updateLedger, type Embed, type LogTurn, type Provider, type Session } from "@beep/core";
+import { compareCost, costOf, EMBED_FILES, SHELLESS_LOOKUP_TOOLS, estimateTokens, gistOf, historyIndexToSave, isTurnId, loadHistoryIndex, MINUTE, type CostTurn, mergeTurns, migrateDays, orderLog, rebuildLedger, updateLedger, type Embed, type LogTurn, type Provider, type Session } from "@beep/core";
 import { MODELS, packetRecord, PROFILE, sendTurn, type AgentTurn, type Ask, type Step, type TurnResult } from "@beep/web/chat";
 import { DEFAULT_PERMISSIONS, PRESETS, remember, type Permissions, type Preset, type Spend } from "@beep/web/permissions";
 import { changedFiles, packetLabel, type Packets } from "@beep/web/github";
@@ -171,6 +173,8 @@ export async function chat(argv: string[], io: ChatIO = {}): Promise<number> {
     const store = fileStore(file("store.json"));
     const savedOffers = readJson<object>(file("offers.json"), {});
     const offers = isLedger(savedOffers) ? savedOffers : rebuildLedger(log);
+    // The search index from the last run; sessions that changed since are indexed again by the first search.
+    if (fs.existsSync(file("search-index.bin"))) loadHistoryIndex(fs.readFileSync(file("search-index.bin")));
     // --ask is for this run only; what gets saved is the "always allow" answers.
     const savedPreset = perms.preset;
     if (args.ask) perms.preset = args.ask as Preset;
@@ -314,6 +318,12 @@ export async function chat(argv: string[], io: ChatIO = {}): Promise<number> {
       writeJson(file("log.json"), log);
       writeJson(file("packets.json"), packets);
       writeJson(file("offers.json"), updateLedger(offers, log));
+      const index = historyIndexToSave();
+      if (index) {
+        // Written whole, then moved into place, like the JSON files.
+        fs.writeFileSync(file("search-index.bin.tmp"), index);
+        fs.renameSync(file("search-index.bin.tmp"), file("search-index.bin"));
+      }
       for (const [name, text] of Object.entries(changedFiles(log, packets, synced, { [key]: result.steps, [`${key}:prefetch`]: result.prefetch }))) {
         fs.mkdirSync(path.dirname(file(name)), { recursive: true });
         fs.writeFileSync(file(name), text);
