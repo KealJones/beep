@@ -31,6 +31,7 @@ export const TOOL_NAMES: Record<string, string> = {
   read_registers: "Read rules, open offers and corrections from past chats",
   resolve_reference: "Check what a follow-up like \"go\" points at",
   search_files: "Search your files (/home and /repos)",
+  package_info: "Check npm for the latest version of a package",
   remember: "Save notes about you",
   add_hook: "Turn your rules into hooks (asks every time)",
   job_status: "Check background jobs",

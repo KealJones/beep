@@ -53,7 +53,7 @@ test("a turn sends system, the packet with its search inside, then the message, 
   assert.match(body.messages[0].content, /^<packet>[\s\S]*Biscuit hates the vacuum[\s\S]*<\/packet>$/);
   assert.doesNotMatch(body.messages[0].content, /already ran tool calls/);
   assert.ok(!JSON.stringify(body.messages).includes("tool_use"));
-  assert.deepEqual(body.tools.map((t: { name: string }) => t.name), ["bash", "search_history", "recall", "read_registers", "resolve_reference", "search_files", "remember", "add_hook", "job_status", "web_search", "web_fetch"]);
+  assert.deepEqual(body.tools.map((t: { name: string }) => t.name), ["bash", "search_history", "recall", "read_registers", "resolve_reference", "search_files", "package_info", "remember", "add_hook", "job_status", "web_search", "web_fetch"]);
   assert.deepEqual(body.messages.at(-1), { role: "user", content: "Does Biscuit still hate the vacuum?" });
   assert.match(result.packet, /Biscuit hates the vacuum/);
   assert.deepEqual(result.prefetch, []);
@@ -667,4 +667,57 @@ test("an offer left unanswered yesterday comes back in today's packet", async ()
   await sendTurn(history, "what should i get my mom for her birthday", { apiKey: "k", model: "claude-sonnet-5-5", now, fetch: api.fetch });
   const body = JSON.parse(String(api.calls[0]!.init.body));
   assert.match(body.messages[0].content, /never answered[\s\S]*splits the files/);
+});
+
+test("a message asking about a new version of a dependency gets a package_info call, and the model's own call returns the same text", async () => {
+  const disk = tempDisk();
+  const put = (p: string, text: string) => {
+    fs.mkdirSync(path.dirname(path.join(disk.root, p)), { recursive: true });
+    fs.writeFileSync(path.join(disk.root, p), text);
+  };
+  put("/repos/app/package.json", JSON.stringify({ name: "app", dependencies: { vite: "^5.0.0" } }));
+  put("/repos/app/package-lock.json", JSON.stringify({ lockfileVersion: 3, packages: { "node_modules/vite": { version: "5.4.1", resolved: "https://registry.npmjs.org/vite/-/vite-5.4.1.tgz" } } }));
+  // Words as vectors (core's real embedder is checked against the gate in evals/test/packages-gate.test.ts).
+  const embed = (text: string) => {
+    const v = new Float32Array(64);
+    for (const w of text.toLowerCase().match(/[a-z0-9']+/g) ?? []) v[[...w].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 0) % 64]! += 1;
+    const n = Math.hypot(...v) || 1;
+    return v.map((x) => x / n);
+  };
+  const replies = [
+    { content: [{ type: "tool_use", id: "t1", name: "package_info", input: { names: ["vite"] } }], stop_reason: "tool_use" },
+    { content: [{ type: "text", text: "8.4.2 is out." }], stop_reason: "end_turn" },
+  ];
+  const sent: { messages: { role: string; content: { type: string; name?: string; content?: string }[] | string }[] }[] = [];
+  const registry: string[] = [];
+  const fetch = (async (url: string, init: RequestInit) => {
+    if (url.startsWith("https://registry.npmjs.org/")) {
+      registry.push(url);
+      return new Response(JSON.stringify({ name: "vite", version: "8.4.2", _npmOperationalInternal: { tmp: `tmp/vite_8.4.2_${Date.UTC(2026, 11, 8)}_0.5` } }), { status: 200 });
+    }
+    sent.push(JSON.parse(String(init.body)));
+    return new Response(JSON.stringify(replies[sent.length - 1]), { status: 200 });
+  }) as unknown as typeof globalThis.fetch;
+  const store = new Map<string, string>();
+  const result = await sendTurn([], "is there a newer version of vite?", {
+    apiKey: "k", model: "claude-sonnet-5-5", now, fetch, disk, embed,
+    store: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => void store.set(k, v) },
+  });
+  const pre = result.prefetch.find((s) => s.tool === "package_info")!;
+  assert.equal(pre.label, "checked npm for “vite”");
+  assert.match(pre.output!, /^vite: latest 8\.4\.2 \(published 2026-12-08, after your training cutoff\); this project uses 5\.4\.1 \(\/repos\/app\/package-lock\.json\)\.$/m);
+  // Sent to the model as a tool result after the message.
+  const results = sent[0]!.messages.at(-1)!.content as { type: string; content?: string }[];
+  assert.equal(results.at(-1)!.content, pre.output);
+  // The model's own call: the same function, the same text (the answer is cached, so one registry request in all).
+  assert.equal(result.steps[0]!.output, pre.output);
+  assert.equal(registry.length, 1);
+  // "Ask before everything" keeps the registry out of a turn nobody approved.
+  registry.length = 0;
+  sent.length = 0;
+  await sendTurn([], "is there a newer version of vite?", {
+    apiKey: "k", model: "claude-sonnet-5-5", now, fetch, disk, embed, permissions: { ...DEFAULT_PERMISSIONS, preset: "ask" }, approve: async () => false,
+    store: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => void store.set(k, v) },
+  }).catch(() => undefined);
+  assert.equal(registry.length, 0);
 });
