@@ -4,7 +4,7 @@
 // through bytes, and check that a saved index that doesn't fit is thrown away rather than used.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Bm25, buildPacket, contentWords, HistoryIndex, historyIndex, historyIndexToSave, loadHistoryIndex, PROFILES, resetHistoryIndexes, splitIntoSegments, type IndexSetup, type Segment, type Session } from "../src/index.ts";
+import { Bm25, buildPacket, contentWords, HistoryIndex, newTurn, orderLog, sessionsOf, type LogTurn, historyIndex, historyIndexToSave, loadHistoryIndex, PROFILES, resetHistoryIndexes, splitIntoSegments, type IndexSetup, type Segment, type Session } from "../src/index.ts";
 import { segmentKey } from "../src/segments.ts";
 import { filler } from "./fixtures.ts";
 
@@ -85,6 +85,31 @@ test("edits, deletes, reorders and masked turns are searched as they are now, ne
   same(h, setup, index, undefined, 0, "redated session");
   same([], setup, index, undefined, 0, "nothing");
   same(history(), setup, index, undefined, 0, "everything back");
+});
+
+test("on the turn log, a deleted turn or a pulled-in older one re-cuts only the sessions it touches", () => {
+  const setup = claude;
+  const at = (min: number) => new Date(Date.UTC(2026, 2, 1, 9, 0) + min * 60_000);
+  // Exchanges every 10 minutes, then an hour's break, then more: two sessions.
+  const said = ["rigatoni sausage zucchini dinner", "Brown the sausage first.", "cheapest way to san diego", "Driving, about 5 hours.", "flexbox cards overflowing", "Give them min-width: 0.", "priya moving to denver", "A short flight from Phoenix.", "vite port", "5173."];
+  let log: LogTurn[] = said.map((text, i) => newTurn(i % 2 ? "assistant" : "user", text, at(i < 6 ? i * 5 : 90 + i * 5)));
+  const index = new HistoryIndex(setup);
+  const check = (label: string) => same(sessionsOf(log), setup, index, undefined, 0, label);
+  check("two sessions");
+  const before = index.changes;
+  // A delete in the middle of the first session: only that session is cut again.
+  log = log.filter((t) => t !== log[2] && t !== log[3]);
+  check("a deleted exchange");
+  assert.equal(index.changes - before, 1, "one session re-indexed");
+  log = orderLog([...log, newTurn("user", "late note about rigatoni", at(40)), newTurn("assistant", "Noted.", at(41))]);
+  check("a pull brought in older turns");
+  // Without the exchange at 20 and 25 minutes, 5 to 40 is a gap of 30 minutes or more: the session splits in two.
+  log = log.filter((t) => t.content !== "flexbox cards overflowing" && t.content !== "Give them min-width: 0.");
+  check("a delete that splits a session");
+  log = log.slice(2);
+  check("the first exchange deleted: the session's id changes");
+  log = [];
+  check("the whole chat deleted");
 });
 
 test("an index saved and loaded searches like a fresh build, and checks each session against the history first", () => {

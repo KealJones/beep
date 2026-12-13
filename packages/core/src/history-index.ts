@@ -448,9 +448,12 @@ export function loadHistoryIndex(bytes: unknown): boolean {
   return true;
 }
 
-/** The last-searched index as bytes, when it changed since it was last loaded or saved; undefined when it didn't. */
-export function historyIndexToSave(): Uint8Array | undefined {
-  if (!latest || saved.get(latest) === latest.changes) return undefined;
+/**
+ * The last-searched index as bytes, when it changed since it was last loaded or saved; undefined when it didn't.
+ * `always` returns it anyway, for a place that has no good copy yet (one process can save to more than one).
+ */
+export function historyIndexToSave(always = false): Uint8Array | undefined {
+  if (!latest || (!always && saved.get(latest) === latest.changes)) return undefined;
   saved.set(latest, latest.changes);
   return latest.toBytes();
 }

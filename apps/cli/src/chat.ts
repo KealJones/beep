@@ -174,7 +174,7 @@ export async function chat(argv: string[], io: ChatIO = {}): Promise<number> {
     const savedOffers = readJson<object>(file("offers.json"), {});
     const offers = isLedger(savedOffers) ? savedOffers : rebuildLedger(log);
     // The search index from the last run; sessions that changed since are indexed again by the first search.
-    if (fs.existsSync(file("search-index.bin"))) loadHistoryIndex(fs.readFileSync(file("search-index.bin")));
+    let indexKept = fs.existsSync(file("search-index.bin")) && loadHistoryIndex(fs.readFileSync(file("search-index.bin")));
     // --ask is for this run only; what gets saved is the "always allow" answers.
     const savedPreset = perms.preset;
     if (args.ask) perms.preset = args.ask as Preset;
@@ -318,11 +318,12 @@ export async function chat(argv: string[], io: ChatIO = {}): Promise<number> {
       writeJson(file("log.json"), log);
       writeJson(file("packets.json"), packets);
       writeJson(file("offers.json"), updateLedger(offers, log));
-      const index = historyIndexToSave();
+      const index = historyIndexToSave(!indexKept);
       if (index) {
         // Written whole, then moved into place, like the JSON files.
         fs.writeFileSync(file("search-index.bin.tmp"), index);
         fs.renameSync(file("search-index.bin.tmp"), file("search-index.bin"));
+        indexKept = true;
       }
       for (const [name, text] of Object.entries(changedFiles(log, packets, synced, { [key]: result.steps, [`${key}:prefetch`]: result.prefetch }))) {
         fs.mkdirSync(path.dirname(file(name)), { recursive: true });
