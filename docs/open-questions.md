@@ -4,7 +4,7 @@ Each has a current lean. None is settled until it moves to [decisions.md](decisi
 
 ## Search cost as the history grows
 
-Every message rebuilds the keyword index from the whole history, so a packet takes about a second per million tokens of history (2 cores, [history-scale.md](research/history-scale.md)): about 3 seconds at 2.7M tokens, 11 at 11M. A busy chat gets to a few million tokens within months. Lean: keep each turn's words and the BM25 index between messages, adding only new turns, and save the index with the history; no vector database until tens of millions of tokens.
+The keyword index is now kept between messages and saved next to the log ([history-index.md](research/history-index.md)), so the BM25 part of a message went from about 4 s to 48 ms at 11M tokens (2 cores). A message still costs about 0.11 s per million tokens of history, from work that still reads the whole history each message: the about-you lines (every user sentence re-split and looked up) and the turn view (registers). After that, embedding every user turn again on the first message after the app opens (about 6 s at 11M) is the biggest cold-start cost. Lean: cache the about-you lines per turn text the same way, then the registers; keep the embeddings with the history; no vector database until tens of millions of tokens.
 
 ## History storage and encryption
 

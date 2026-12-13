@@ -2,6 +2,10 @@
 
 Newest first. Each entry says what was decided and, where it matters, what it replaced.
 
+## 2026-12-12
+
+- **The keyword index is kept between messages, not rebuilt from the whole history on each one** (`packages/core/src/history-index.ts`, [history-index.md](research/history-index.md)). It keeps raw counts (per word, the units holding it and how often; each unit's length) and works out IDF and the average length at search time over exactly the units searched, so a grown or loaded index gives the same packet, byte for byte, as a fresh build; tests and a dev-slice check hold it to that. Units are kept per session with the texts they were cut from: a delete, a pull that inserts older turns or a masked turn re-cuts only the sessions it touches, and a whole rebuild is the fallback for a saved copy that doesn't fit. It lives next to the log (IndexedDB in the browser, `search-index.bin` in the CLI's folder) and is not synced to GitHub: it's derived, about as big as the history itself, and a binary that changes every turn would bloat the repo's git history. `searchUnits` is its only reader, so the web chat, the CLI and the evals run the same index. Replaces building three BM25 indexes per message.
+
 ## 2026-12-06
 
 - **The web app offers only Claude and LFM3 on the device.** The write-ups test Claude, and the other providers were never tested, so the Groq, Gemini, OpenRouter, Cloudflare Workers AI and custom OpenAI-compatible presets are gone, with their base-URL settings and the Workers AI relay. Replaces the 2026-11-30 "Any OpenAI-compatible provider" and "Workers AI goes through a relay" entries. Core's `openAIProvider` stays.

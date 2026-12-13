@@ -87,7 +87,7 @@ Recall drops about 4 points on held-out (dev's 13-point drop overstated it; dev 
 
 ## What to do
 
-Speed, in order of payoff:
+Speed, in order of payoff (1 to 3 are done, measured in [history-index.md](history-index.md)):
 
 1. **Keep each turn's words.** Cache the word list and stems per turn text, the way embeddings already are. That removes the biggest piece of the profile with no change to what search returns.
 2. **Keep the index between messages.** Add new turns to the BM25 indexes as they come instead of building them again, so a message's cost follows the query, not the history.
