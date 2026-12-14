@@ -8,7 +8,7 @@ import { once } from "node:events";
 import { PassThrough } from "node:stream";
 import * as git from "isomorphic-git";
 import { test } from "node:test";
-import { toolDefs, type LogTurn, type Session } from "@beep/core";
+import { HistoryIndex, toolDefs, type LogTurn, type Session } from "@beep/core";
 import { dayLabel } from "@beep/web/chat";
 import { PINNED_SYSTEM } from "../../web/test/pinned.ts";
 import { chat, folderDisk, visible, type ChatIO } from "../src/chat.ts";
@@ -88,6 +88,20 @@ test("--once runs the web chat's turn, prints the packet line and answer, and sa
   // Every message in the folder's turn files, by ID.
   assert.deepEqual(read(dir, "synced.json"), log.filter((t) => t.role === "user").map((t) => t.id));
   assert.equal(read(dir, "spend.json").length, 1);
+});
+
+test("the search index is saved next to the log after a turn; a damaged one is rebuilt from the log, not used", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "beep-cli-"));
+  fs.writeFileSync(path.join(dir, "history.json"), JSON.stringify(oldHistory));
+  const file = path.join(dir, "search-index.bin");
+  assert.equal(await run(["--once", "Does Biscuit still hate the vacuum?"], { dir, fetch: fakeApi(say("Yes.")).fetch }).done, 0);
+  assert.ok(HistoryIndex.fromBytes(fs.readFileSync(file)), "a readable index");
+  fs.writeFileSync(file, fs.readFileSync(file).subarray(0, 40));
+  const api = fakeApi(say("Still yes."));
+  const nextDay = new Date(now.getTime() + 86_400_000);
+  assert.equal(await run(["--once", "Does Biscuit still hate the vacuum?"], { dir, fetch: api.fetch, now: () => nextDay }).done, 0);
+  assert.match(String(api.bodies[0]!.messages[0]!.content), /Biscuit hates the vacuum/, "the packet still finds it");
+  assert.ok(HistoryIndex.fromBytes(fs.readFileSync(file)), "and a good index is saved again");
 });
 
 test("--packet shows the whole packet and what its lookups returned", async () => {

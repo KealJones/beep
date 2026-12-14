@@ -1,6 +1,6 @@
 // The page: a texting-style chat, a settings dialog, and a sidebar for topics and your data.
 
-import { byDay, compareCost, dayOf, MINUTE, priceOf, searchResults, loopStates, rebuildLedger, sessionsOf, tapOffer, tapsOf, topicTree, turnKeys, updateLedger, WELCOME, type CostTurn, type Ledger, type LogTurn, type LoopState, type TopicArea, type TopicMark, type TopicThread, type TurnRef } from "@beep/core";
+import { byDay, compareCost, dayOf, historyIndexToSave, loadHistoryIndex, MINUTE, priceOf, refreshHistoryIndexes, searchResults, loopStates, rebuildLedger, sessionsOf, tapOffer, tapsOf, topicTree, turnKeys, updateLedger, WELCOME, type CostTurn, type Ledger, type LogTurn, type LoopState, type TopicArea, type TopicMark, type TopicThread, type TurnRef } from "@beep/core";
 import { ATTACHED, dayLabel, lookBackSession, MODELS, packetRecord, PROFILE, replyText, rounds, sendTurn, trimSteps, type Ask, type Attachment, type Step } from "./chat.ts";
 import { presetById, PRESETS, profileOf, providerOf } from "./presets.ts";
 import * as Demo from "./demo.ts";
@@ -97,8 +97,12 @@ const saveChat = () => {
       () => localStorage.removeItem("beep:packets"),
       () => setStatus("Couldn't save packets to this browser's storage. Export your chat so nothing is lost."),
     );
+  // The search index goes next to the log, once the saved one has been read and only when a search changed it.
+  const index = indexReady ? historyIndexToSave() : undefined;
+  if (index) Files.indexDb.save(index).catch(() => {}); // derived: the next open rebuilds what's missing
 };
 let packetsReady = false;
+let indexReady = false;
 let logReady = false;
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -132,6 +136,13 @@ const logOpened = Store.openLog(Files.logDb, localStorage).then(({ log, ready, e
   rekeyTopicMarks(sessionsOf(chatLog), topicMarks);
   localStorage.setItem("beep:topic-marks", JSON.stringify(topicMarks));
 }).catch((e) => setStatus(`Couldn't open the chat: ${e instanceof Error ? e.message : e}`));
+// The search index saved last time (core's history-index.ts), so the first message doesn't index the whole log again.
+// Sessions that changed since are indexed again on the first search; one that can't be read is dropped and rebuilt.
+const indexLoaded = logOpened
+  .then(() => Files.indexDb.load())
+  .then((bytes) => bytes === undefined || loadHistoryIndex(bytes) || Files.indexDb.remove())
+  .catch(() => {})
+  .finally(() => (indexReady = true));
 // Packets from before they moved to IndexedDB come from localStorage once; loadPackets merges them in and clears it.
 const packets: Packets = load("beep:packets", {});
 const packetsLoaded = logOpened
@@ -959,6 +970,8 @@ function forget(turns: LogTurn[]) {
   // Offers made in those turns go too; the user's taps on the rest are replayed.
   offers = rebuildLedger(chatLog, tapsOf(offers));
   saveOffers();
+  // The search index drops them now, so the next save doesn't keep their words.
+  refreshHistoryIndexes([...sessionsOf(chatLog), ...T.threadSessions(threads)]);
 }
 
 const BIN = `<svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>`;
@@ -1949,6 +1962,7 @@ async function reply(message: string, files: Attachment[], voice: boolean, conn:
     const today = dayLabel(new Date());
     await jobsLoaded;
     await offersLoaded;
+    await indexLoaded;
     // The last reply's calls and any plan it left waiting, so "continue" picks up instead of starting over.
     const lastAsked = chatLog.findLast((t) => t.role === "user");
     const before = lastAsked ? packets[lastAsked.id] : undefined;
@@ -2181,6 +2195,7 @@ async function threadReply(t: T.Thread, message: string, files: Attachment[], co
     const wasWrapped = !!t.wrap;
     await jobsLoaded;
     await offersLoaded;
+    await indexLoaded;
     const began = Date.now();
     const { steps, message: sent } = await T.sendThreadTurn(t, chatLog, threads, message, {
       ...conn, permissions: perms, approve: approver(threadLog), spend, attachments: files, mutedRules, notes: packetNotes(), memory: memoryOn(), offers, embed: await embedder(), settings: config, review: reviewSelect.value === "on", hooks, saveHooks,
