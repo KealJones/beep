@@ -2,8 +2,9 @@
 // the model would, by its words, and don't care how it's laid out or built.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildPacket, pickPointers, PROFILES, searchUnits, type Session } from "../src/index.ts";
+import { buildPacket, pickPointers, PROFILES, searchHistory, searchUnits, type Session } from "../src/index.ts";
 import { filler } from "./fixtures.ts";
+import { closeWords } from "../src/about.ts";
 
 const chat = (s: Session): Session => s;
 
@@ -362,4 +363,26 @@ test("every packet line quoted from a message carries that turn's ID", async () 
   const p = buildPacket({ history, message: "what domain did I get for my shop again?", profile: PROFILES.claude, currentSessionId: "now" });
   assert.match(p.text, /\n- \[ab12\] "From now on, always give prices in USD\."/);
   assert.equal(aboutLine({ text: "I run a pottery shop", label: "fact" as never, p: 1, date: "2026/11/08", from: { sessionId: "s1", turn: 0 }, key: "20261108-131000000-ab12" }), "- [20261108-131000000-ab12] 2026/11/08: I run a pottery shop");
+});
+
+test("with queryExpand, chat search also matches the history's words closest in meaning to the message's", () => {
+  const history = [...filler, chat({ id: "gift", date: "2026/03/08 (Sun) 18:00", turns: [{ role: "user", content: "I bought my sister a necklace for her birthday" }, { role: "assistant", content: "She'll love it." }] })];
+  // Family words point one way, everything else the other.
+  const embed = (text: string) => (/sister|sibling/i.test(text) ? new Float32Array([1, 0.1]) : new Float32Array([0, 1]));
+  const message = "how many siblings do I have?";
+  assert.doesNotMatch(searchHistory(history, message, PROFILES.claude, embed), /necklace/);
+  // The tool and the packet share searchUnits, so this is the packet's search too.
+  assert.match(searchHistory(history, message, { ...PROFILES.claude, queryExpand: { floor: 0.6, k: 5 } }, embed), /necklace/);
+});
+
+test("with definition links, expansion keeps full weight only for words the asked word names", () => {
+  const vocab = ["sister", "brother"];
+  // Both read equally close to "siblings" by cosine.
+  const embed = (_: string) => new Float32Array([1, 0]);
+  const links = { sibling: ["sister"] };
+  const near = closeWords(["siblings"], vocab, embed, { floor: 0.5, k: 5, links, discount: 0.5 });
+  assert.equal(near.get("sister"), 1);
+  assert.equal(near.get("brother"), 0.5);
+  // No links: plain cosine for both, as about.ts has always done.
+  assert.equal(closeWords(["siblings"], vocab, embed, { floor: 0.5, k: 5 }).get("brother"), 1);
 });
