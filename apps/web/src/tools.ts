@@ -12,13 +12,14 @@ import { runGit } from "./gitcli.js";
 import { runGh } from "./ghcli.js";
 import * as ops from "./gitops.ts";
 import { followLinks, normalize, openDisk, resolve, WorkspaceFs, written, type Disk } from "./workspace.ts";
+import { npmPlan } from "./npm.ts";
 
 /** Where /home used to be kept (a path → text map in localStorage). Read once to move the files to the disk, then removed. */
 export const FILES_KEY = "beep:files";
 
 export const BASH_DESCRIPTION =
   "Run bash: pipes, cat, ls, grep, sed, awk, find, jq, the usual tools. Files: /home (kept in this browser), /repos (git clones), /tmp. " +
-  "Custom commands: git, gh, curl, wiki, node, bc (`man` lists them, `<command> --help` explains one).";
+  "Custom commands: git, gh, curl, wiki, node, bc, npm (`man` lists them, `<command> --help` explains one).";
 
 export const HELP: Record<string, string> = {
   all: `Custom commands here (each has --help):
@@ -69,6 +70,8 @@ For a web search use the web_search tool; for a page curl can't reach, the web_f
   and the value of the last expression. No files.`,
   bc: `echo "EXPR" | bc -l   (or bc "EXPR"): maths with decimals; also 15% of 240, $1,200 * 3, sqrt(2).
   bash's own $((…)) is whole numbers only.`,
+  npm: `npm install: nothing is installed; packages load from esm.sh when a script imports them.
+  npm run [script] | npm test | npm start: runs the script line from package.json in this shell, from the folder you're in.`,
 };
 
 /** Tool definitions for the Messages API. Haiku takes the older server-tool versions. */
@@ -461,7 +464,16 @@ function commands(defineCommand: JustBash["defineCommand"], ctx: ToolContext, di
     return say(HELP[page ?? "all"].trim());
   });
 
-  return [git, gh, curl, wiki, node, bc, man];
+  // npm: nothing is installed (esm.sh loads on import); npm run executes the script in this same shell.
+  const npm = cmd("npm", async (argv, c) => {
+    const pkgJson = await c.fs.readFile(c.fs.resolvePath(c.cwd, "package.json")).catch(() => null);
+    const plan = npmPlan(argv, pkgJson);
+    if (plan.kind === "text") return { stdout: plan.stdout, stderr: plan.stderr ?? "", exitCode: plan.exitCode };
+    if (!c.exec) return fail("npm: running scripts isn't available here");
+    return c.exec(plan.line, { cwd: c.cwd });
+  });
+
+  return [git, gh, curl, wiki, node, bc, man, npm];
 }
 
 /** A page's readable text: no scripts, styles or hidden parts. Browser only (DOMParser). */
