@@ -21,7 +21,7 @@ import { loadEmbedder } from "./embedder.ts";
 import * as Sounds from "./sounds.ts";
 import { FILE as SETTINGS_FILE, PERMISSION_SETTINGS, permissionsOf, providerSetting, Settings, SETTINGS } from "./settings.ts";
 import { renderMarkdown } from "./markdown.ts";
-import { embedModelOf, GIST_CUE, PROFILES, RULE_CUE, SESSION_GAP, sessionsToLookBack, type Embed } from "@beep/core";
+import { embedModelOf, GIST_CUE, liveLookBack, PROFILES, RULE_CUE, SESSION_GAP, sessionsToLookBack, type Embed } from "@beep/core";
 import * as Telemetry from "./telemetry.ts";
 
 // Anonymous crash and usage reports (Settings → Privacy): uncaught errors, and a tab that died mid-work last time.
@@ -195,6 +195,7 @@ let lookingBack = false;
 /**
  * Reads the main chat's sessions that went quiet and haven't been read, oldest first, a couple at a time (after each
  * reply and at load), so catching up on an old chat spreads out instead of eating the hour's spending cap at once.
+ * Then the live pass over the newest turns of the session still going.
  * Claude only (lookBackSession); a failed one is tried again next time.
  */
 async function lookBackNow() {
@@ -209,6 +210,16 @@ async function lookBackNow() {
       lookBack.notes.push(...saved);
       lookBack.done.push(s.id);
       saveLookBack();
+    }
+    // The session still going: just the turns since the last live read, so what was said now is in the next packet.
+    const live = liveLookBack(sessionsOf(chatLog), (s) => (lookBack.live?.session === s.id ? lookBack.live.readTo : 0), new Date(), SESSION_GAP);
+    if (live) {
+      const saved = await lookBackSession(live.session, keptNotes(), { ...connection(), spend, permissions: perms, personal: config.get("remember-personal") === true, live: live.stretch });
+      if (saved) {
+        lookBack.notes.push(...saved);
+        lookBack.live = { session: live.session.id, readTo: live.stretch.end + 1 };
+        saveLookBack();
+      }
     }
   } catch {
     // Tried again after the next reply.

@@ -1,7 +1,7 @@
 // The look-back's pieces: which sessions are ready, the request it sends, and the notes it reads off the reply.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildPacket, lookBackNotes, lookBackRequest, lookBackStretches, PROFILES, TIMELINE, timelineLines, RULE_CUE, sessionsToLookBack, type Session } from "../src/index.ts";
+import { buildPacket, liveLookBack, lookBackNotes, lookBackRequest, lookBackStretches, PROFILES, TIMELINE, timelineLines, RULE_CUE, sessionsToLookBack, type Session } from "../src/index.ts";
 
 const session = (id: string, at: string, user = "I prefer short editing bursts"): Session => ({
   id,
@@ -112,4 +112,25 @@ test("a long gist is cut at a word with an ellipsis, not mid-word", () => {
   const s = { id: "s", date: "2024-03-15", turns: [{ role: "user", content: "hi" }, { role: "assistant", content: "ok" }] } as Session;
   const [n] = lookBackNotes([{ type: "tool_use", name: "gist", input: { gist: "word ".repeat(100) } }], s, []);
   assert.ok(n!.value.length <= 400 && n!.value.endsWith("word…"), n!.value);
+});
+
+test("the live pass reads the new turns of the session still going, after a reply, without a gist", () => {
+  const at = "2026-04-03T10:00:00Z";
+  const now = new Date("2026-04-03T10:05:00Z");
+  const going: Session = { id: "c", date: "2026-04-03", turns: [...session("c", at).turns, { role: "user", content: "always use tabs", at }, { role: "assistant", content: "Will do.", at }] };
+  const history = [session("a", "2026-04-01T10:00:00Z"), going];
+  // Nothing read yet: every turn of the live session; later, only what's new since.
+  assert.deepEqual(liveLookBack(history, () => 0, now, 30 * 60_000)?.stretch, { start: 0, end: 3 });
+  assert.deepEqual(liveLookBack(history, () => 2, now, 30 * 60_000)?.stretch, { start: 2, end: 3 });
+  // All read, or waiting on a reply, or quiet already (the full look-back's job), or no times (never live): nothing.
+  assert.equal(liveLookBack(history, () => 4, now, 30 * 60_000), undefined);
+  assert.equal(liveLookBack([{ ...going, turns: going.turns.slice(0, 3) }], () => 2, now, 30 * 60_000), undefined);
+  assert.equal(liveLookBack(history, () => 0, new Date("2026-04-03T11:00:00Z"), 30 * 60_000), undefined);
+  assert.equal(liveLookBack([{ ...going, turns: going.turns.map(({ at: _, ...t }) => t) }], () => 0, now, 30 * 60_000), undefined);
+  assert.equal(liveLookBack([{ ...going, sideThread: true }], () => 0, now, 30 * 60_000), undefined);
+  const body = lookBackRequest(going, [], { start: 2, end: 3 }, false);
+  assert.deepEqual(body.tools.map((t) => t.name), ["remember", "standing_rule"]);
+  assert.doesNotMatch(body.system, /gist/);
+  assert.match(body.messages[0]!.content, /always use tabs/);
+  assert.doesNotMatch(body.messages[0]!.content, /short editing bursts/);
 });

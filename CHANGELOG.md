@@ -2,6 +2,10 @@
 
 Benchmarks are pinned to the version they measured. The BEAM-500K head-to-head ([results](evals/results/beam-500K.md)) measured 0.1.0; nothing after it is covered by those numbers.
 
+## Unreleased
+
+- **Look-back:** reads each reply as it comes in, not only once the chat goes quiet, so a preference or standing rule you just said is in the next packet. The quiet-chat pass still runs afterward, catches what the live pass missed and writes the timeline. The evals replay the same live pass reply by reply on chats that have times (benchmark chats have none, so BEAM is unchanged).
+
 ## 0.2.0 (December 8, 2026)
 
 The launch. Changes since the benchmark, the ones that change what the model sees first:

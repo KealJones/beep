@@ -82,10 +82,14 @@ export function mergeMarks(into: NoteMarks, from: NoteMarks): NoteMarks {
   return into;
 }
 
-/** What the look-back (core's lookback.ts) has done: the sessions it read, by ID, and the notes and rules it saved. */
+/**
+ * What the look-back (core's lookback.ts) has done: the sessions it read, by ID, the notes and rules it saved, and how
+ * far the live pass has read the session still going (`readTo`, its first unread turn).
+ */
 export interface LookBack {
   done: string[];
   notes: Note[];
+  live?: { session: string; readTo: number };
 }
 
 /** The file it goes to in the GitHub repo, so every device knows what's been read and keeps the same notes. */
@@ -99,6 +103,8 @@ export const lookBackSaved = (lb: LookBack, marks: NoteMarks = {}): SavedNote[] 
 export function mergeLookBack(into: LookBack, from: unknown): LookBack {
   const other = from as Partial<LookBack> | null;
   for (const id of Array.isArray(other?.done) ? other.done : []) if (typeof id === "string" && !into.done.includes(id)) into.done.push(id);
+  const live = other?.live;
+  if (typeof live?.session === "string" && typeof live.readTo === "number" && (!into.live || (into.live.session === live.session && into.live.readTo < live.readTo))) into.live = { session: live.session, readTo: live.readTo };
   const keys = new Set(into.notes.map((n) => noteKey(n.from.sessionId, n)));
   for (const n of Array.isArray(other?.notes) ? other.notes : []) {
     if (typeof n?.topic !== "string" || typeof n.value !== "string" || typeof n.from?.sessionId !== "string") continue;
