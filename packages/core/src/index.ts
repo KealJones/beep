@@ -29,3 +29,5 @@ export { Jobs, jobHeadline, jobStarted, jobStatus, JOBS_TOOL, JOBS_PREFETCH_ID, 
 export { runTurn, gistOf, callText, renderCalls, recentCallsText, budgetLine, upfrontNote, fitOutput, requestTokens, asksUser, GO_ON, MAX_CHAINS, CHECKPOINT_TOOL, PLAN_TOOL, DONE_TOOL, RECENT_CALLS_TOOL, RECENT_CALLS_ID, type TurnInput, type TurnOutcome, type TurnError, type CallGist, type Task, type TaskStep, type Msg, type ToolDef, type ToolOutcome, type LoopRequest } from "./turn.ts";
 export { ContextFullError, anthropicProvider, openAIProvider, toOpenAI, fromOpenAI, profileFor, type ModelCall, type ModelReply, type Provider, type ReplyBlock } from "./providers.ts";
 export { localProvider, toLFM3, fromLFM3, neutralize, NO_ANSWER, type LocalModel } from "./local.ts";
+export { messagePromptAsync, withLateCalls, type PrefetchedCall } from "./prompt.ts";
+export { PACKAGE_TOOL, PACKAGES_PREFETCH_ID, PACKAGE_TIMEOUT_MS, PACKAGE_TTL_MS, STALE_MARGIN, namesIn, packageInfo, packagesToCheck, projectOf, resolveName, staleness, startPackageInfo, validNpmName, withoutNames, type NameMatch, type PackageCache, type PackageLookup, type Project } from "./packages.ts";

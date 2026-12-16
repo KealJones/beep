@@ -136,6 +136,11 @@ export interface Profile {
    * the packet gets a welcome back naming the open threads (topics.ts). Off when absent.
    */
   statuses?: boolean;
+  /**
+   * The model's reliable knowledge cutoff, "YYYY-MM", from its maker's published model card. package_info's knowledge
+   * line names it. Absent where it isn't published.
+   */
+  knowledgeCutoff?: string;
 }
 
 export const PROFILES = {
@@ -215,6 +220,9 @@ export const PROFILES = {
     compactAt: 30_000,
     topics: true,
     statuses: true,
+    // Reliable knowledge cutoff of every model the web chat offers on this profile (Claude Opus, Sonnet and Haiku 5.5):
+    // Jun 2026, per platform.claude.com/docs/en/about-claude/models (checked Dec 12, 2026).
+    knowledgeCutoff: "2026-06",
   },
   // LFM3 1.7B in the browser, with about 6K tokens of context to spend.
   smallLocal: {
@@ -274,6 +282,7 @@ export const PROFILES = {
     answerTokens: 600,
     compactAt: 2500,
     // Topics and statuses off: a 1.7B model writing the hidden line is untested, and the list would spend its small budget.
+    // No knowledgeCutoff: LiquidAI's LFM3-1.7B model card doesn't state one (checked Dec 12, 2026).
   },
 } satisfies Record<string, Profile>;
 

@@ -7,7 +7,7 @@
 // Files (workspace.ts): /home and /repos (git clones) are kept in this browser (IndexedDB) between chats; /tmp and
 // the rest live for the page. git and gh are Squiggle's (gitcli.js, ghcli.js) on isomorphic-git and Beep's GitHub sign-in.
 
-import { type Note, addHook, canHook, commandDir, FileIndexCache, firingHooks, hookCommand, jobStarted, jobStatus, recall, REMEMBER_TOOL, rememberResult, rangeOf, readTurns, runLookup, searchBudget, searchFiles, searchHistory, type FileIndex, type FileSearchInput, type Embed, type Hook, type JobDesk, type Profile, type Session, type TurnLookups } from "@beep/core";
+import { type Note, addHook, canHook, commandDir, FileIndexCache, firingHooks, hookCommand, jobStarted, jobStatus, PACKAGE_TOOL, packageInfo, projectOf, recall, REMEMBER_TOOL, rememberResult, rangeOf, readTurns, runLookup, searchBudget, searchFiles, searchHistory, type FileIndex, type FileSearchInput, type Embed, type Hook, type JobDesk, type Profile, type Session, type TurnLookups } from "@beep/core";
 import { calculate } from "./calc.ts";
 import { SNAP_LIMITS } from "./nodefs.ts";
 import { drive, WORKER_SRC, type Job, type OnFs } from "./runner.ts";
@@ -248,6 +248,18 @@ export async function fileIndex(disk?: Disk, store?: ToolContext["store"]): Prom
   }
 }
 
+/**
+ * What package_info reads and calls: lockfiles from the shell's disk and the registry through the tools' fetch. The
+ * packet's call (chat.ts) and the model's own (runTool) both take it from here, so they read the same files.
+ */
+export async function packageSources(disk?: Disk, doFetch?: typeof fetch): Promise<{ fs?: Disk["fs"]["promises"]; fetch: typeof fetch }> {
+  const d = disk ?? (typeof indexedDB === "undefined" ? undefined : await openDisk().catch(() => undefined));
+  return { fs: d?.fs.promises, fetch: doFetch ?? fetch };
+}
+
+/** "checked npm for “vite, react”", for the chat. */
+export const packagesLabel = (names: unknown) => `checked npm for “${(Array.isArray(names) ? names : [names]).map(String).join(", ").slice(0, 60)}”`;
+
 /** The tool's input as the model sent it: a query, and a path and glob when given. */
 export function filesInput(input: Record<string, unknown>): FileSearchInput {
   const out: FileSearchInput = { query: String(input.query ?? "") };
@@ -290,6 +302,11 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
     // nothing changed it's the same index the prefetched call used, so the same query gets the same text.
     const output = searchFiles(await fileIndex(ctx.disk, ctx.store), args, ctx.profile);
     return { output, isError: false, label: filesLabel(args) };
+  }
+  if (name === PACKAGE_TOOL.name) {
+    // core's packageInfo, the function the packet's call ran, over the files as they are now.
+    const output = await packageInfo(input.names, { ...(await packageSources(ctx.disk, ctx.fetch)), project: projectOf(await fileIndex(ctx.disk, ctx.store)), cutoff: ctx.profile.knowledgeCutoff });
+    return { output, isError: false, label: packagesLabel(input.names) };
   }
   // read_registers and resolve_reference, through core's dispatch, the way the evals run them.
   const looked = runLookup(name, input, { registers: ctx.registers, resolve: ctx.resolve });
