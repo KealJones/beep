@@ -26,6 +26,8 @@ export interface SymbolDef {
 export interface SourceFile {
   path: string;
   text: string;
+  /** When it was last modified, in ms, when the disk says. */
+  mtimeMs?: number;
 }
 
 export interface SymbolBudget {

@@ -13,6 +13,7 @@ import { estimateTokens } from "./text.ts";
 import { JOBS_PREFETCH_ID, JOBS_TOOL } from "./jobs.ts";
 import { sessionTime, topicList, topicSystem, topicTree, welcomeBack, type TopicOptions, type Welcome, type WelcomeOptions } from "./topics.ts";
 import { RECENT_CALLS_ID, RECENT_CALLS_TOOL, recentCallsText, type CallGist } from "./turn.ts";
+import { readToolResult, RESULT_TOOL, type SavedCall } from "./toolresults.ts";
 
 export interface PromptParts {
   system: string;
@@ -242,13 +243,15 @@ export function systemPrompt({ tools, today, notes = [], ownWeb = false }: Syste
 }
 
 /** The lookup tools every entry point offers the model, besides search_files (which needs the user's files). */
-export const LOOKUP_TOOLS = [SEARCH_TOOL, RECALL_TOOL, REGISTERS_TOOL, RESOLVE_TOOL];
+export const LOOKUP_TOOLS = [SEARCH_TOOL, RECALL_TOOL, REGISTERS_TOOL, RESOLVE_TOOL, RESULT_TOOL];
+/** The tools a profile gets: read_tool_result only where its pointers are on. */
+export const forProfile = <D extends { name: string }>(defs: D[], profile: Profile): D[] => (profile.toolPointers ? defs : defs.filter((d) => d.name !== RESULT_TOOL.name));
 /**
  * The lookup tools for a turn with no Beep shell (`beep` on Claude Code, whose Bash has no search_history command):
  * the same tools, with search_history's description saying nothing of the shell. Keal's one exception to every entry
  * point getting the same text (Dec 6), since the environments genuinely differ.
  */
-export const SHELLESS_LOOKUP_TOOLS = [{ ...SEARCH_TOOL, description: SEARCH_TOOL.description.replace(SEARCH_SHELL, "") }, RECALL_TOOL, REGISTERS_TOOL, RESOLVE_TOOL];
+export const SHELLESS_LOOKUP_TOOLS = [{ ...SEARCH_TOOL, description: SEARCH_TOOL.description.replace(SEARCH_SHELL, "") }, RECALL_TOOL, REGISTERS_TOOL, RESOLVE_TOOL, RESULT_TOOL];
 
 /** This turn's lookup tools. Each reads the same turn the packet builder read, so a rerun in the same turn returns identical text. */
 export interface TurnLookups {
@@ -266,6 +269,8 @@ export interface TurnLookups {
   registers: (kind?: string) => string;
   /** resolve_reference: what the resolver makes of a message (the current one by default), as the packet's line says it. */
   resolve: (message?: string) => string;
+  /** read_tool_result: a past call's saved output. `full` is that reply's calls with whole outputs, loaded by the front end. */
+  result: (input: Record<string, unknown>, full?: readonly SavedCall[]) => string;
   /** search_files over the user's files as given (with no files, it says so). */
   files: (input: FileSearchInput) => string;
 }
@@ -289,6 +294,7 @@ export function turnLookups(input: Omit<BuildPacketInput, "code">, view?: TurnVi
     recall: (gaps) => recall(search, gaps, input.profile.searchResults),
     registers: (kind) => readRegisters(at(), input.history, input.profile.packetTokens, kind),
     resolve: (message) => resolveReference(at(), message ?? input.message),
+    result: (call, full) => readToolResult(at().history, input.calls ?? (() => undefined), call, input.profile.packetTokens, index && ((p) => index.modified(p)), full),
     files: (query) => searchFiles(index, query, input.profile),
   };
 }
@@ -303,6 +309,7 @@ export function runLookup(name: string, input: Record<string, unknown>, lookups:
   if (name === RECALL_TOOL.name) return lookups.recall?.(input.gaps);
   if (name === REGISTERS_TOOL.name) return lookups.registers?.(text("kind"));
   if (name === RESOLVE_TOOL.name) return lookups.resolve?.(text("message"));
+  if (name === RESULT_TOOL.name) return lookups.result?.(input);
   return undefined;
 }
 
@@ -343,7 +350,7 @@ export function messagePrompt({ system: given, today, note: extra, topics, jobs,
   // In tools mode the code lookup is its own call, so the block gets no Code section.
   // One view for the packet and this turn's tools, so the registers are read once and both see the same turn.
   const view = turnView(input);
-  const packet = buildPacket(tools ? input : { ...input, code: index?.symbols }, view);
+  const packet = buildPacket(tools ? input : { ...input, code: index?.symbols, modified: index && ((p) => index.modified(p)) }, view);
   const { current } = view;
   const lookups = turnLookups(input, view, index);
   const { search } = lookups;

@@ -245,6 +245,7 @@ export async function runCode(turn: AgentTurn, o: CodeOptions): Promise<AgentRun
             if (!step) continue;
             delete step.running;
             step.output = textOf(b.content);
+            step.at = new Date().toISOString();
             if (b.is_error) step.isError = true;
             if (PLAN_TOOLS.has(step.tool!)) updatePlan(o.plan, step.tool!, step.input!, ev.tool_use_result);
             log.push({ call: step.label, gist: gistOf(step.output, { isError: step.isError }) });

@@ -53,7 +53,7 @@ test("a turn sends system, the packet with its search inside, then the message, 
   assert.match(body.messages[0].content, /^<packet>[\s\S]*Biscuit hates the vacuum[\s\S]*<\/packet>$/);
   assert.doesNotMatch(body.messages[0].content, /already ran tool calls/);
   assert.ok(!JSON.stringify(body.messages).includes("tool_use"));
-  assert.deepEqual(body.tools.map((t: { name: string }) => t.name), ["bash", "search_history", "recall", "read_registers", "resolve_reference", "search_files", "remember", "add_hook", "job_status", "web_search", "web_fetch"]);
+  assert.deepEqual(body.tools.map((t: { name: string }) => t.name), ["bash", "search_history", "recall", "read_registers", "resolve_reference", "read_tool_result", "search_files", "remember", "add_hook", "job_status", "web_search", "web_fetch"]);
   assert.deepEqual(body.messages.at(-1), { role: "user", content: "Does Biscuit still hate the vacuum?" });
   assert.match(result.packet, /Biscuit hates the vacuum/);
   assert.deepEqual(result.prefetch, []);
@@ -252,7 +252,7 @@ test("tool calls run and go back until the model answers", async () => {
   const bashLabel = "$ echo 6*7 | bc > /home/n.txt; cat /home/n.txt";
   assert.deepEqual(seen, [`${bashLabel} (running)`, bashLabel, `${bashLabel} | searched the web for “answer”`]);
   // What it wrote before the call rides on that call's step, not in the answer.
-  assert.deepEqual(result.steps[0], { text: "Let me look.", tool: "bash", id: "t1", input: { command: "echo 6*7 | bc > /home/n.txt; cat /home/n.txt" }, label: bashLabel, output: "42\n" });
+  assert.deepEqual(result.steps[0], { text: "Let me look.", tool: "bash", id: "t1", input: { command: "echo 6*7 | bc > /home/n.txt; cat /home/n.txt" }, label: bashLabel, output: "42\n", at: now.toISOString() });
   assert.deepEqual(result.steps[1], { tool: "web_search", id: "s1", input: { query: "answer" }, label: "searched the web for “answer”" });
   assert.equal(fs.readFileSync(path.join(disk.root, "home/n.txt"), "utf8"), "42\n");
   // Only the question and the final answer join the history.
@@ -361,7 +361,7 @@ test("a tool that throws keeps its command and is marked an error; server tools 
   const broken = { getItem: () => { throw new Error("storage is gone"); }, setItem: () => {} };
   const result = await sendTurn([], "go", { apiKey: "k", model: "m", now, fetch, store: broken, disk: tempDisk() });
   const [page, code, shell] = result.steps;
-  assert.deepEqual(page, { tool: "web_fetch", id: "s1", input: { url: "https://example.com" }, label: "read https://example.com", output: "https://example.com\n\nExample\n\nExample Domain" });
+  assert.deepEqual(page, { tool: "web_fetch", id: "s1", input: { url: "https://example.com" }, label: "read https://example.com", output: "https://example.com\n\nExample\n\nExample Domain", at: now.toISOString() });
   assert.equal(code!.label, "$ python3 -c 'print(2+2)' (Anthropic's sandbox)");
   assert.equal(code!.output, "4\n");
   // The failed call keeps its command and says why, instead of turning into a bare "bash".

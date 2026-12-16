@@ -3,7 +3,7 @@
 // tools (core's lookups among them), so `compaction` stays the classic approach and `compaction-search` is the fair comparison.
 
 import type Anthropic from "@anthropic-ai/sdk";
-import { lookBackNotes, lookBackRequest, lookBackStretches, messagePrompt, NO_WEB_NOTE, SESSION_GAP, sessionsToLookBack, type Note, RECALL_HINT, runTurn, sessionTime, splitTopics, systemPrompt, topicSystem, turnLookups, estimateTokens, HISTORY_NOTICE, type Msg, type Profile, type Provider, type ReplyBlock, type Session, type ToolDef, type TurnLookups } from "@beep/core";
+import { forProfile, lookBackNotes, lookBackRequest, lookBackStretches, messagePrompt, NO_WEB_NOTE, SESSION_GAP, sessionsToLookBack, type Note, RECALL_HINT, runTurn, sessionTime, splitTopics, systemPrompt, topicSystem, turnLookups, estimateTokens, HISTORY_NOTICE, type Msg, type Profile, type Provider, type ReplyBlock, type Session, type ToolDef, type TurnLookups } from "@beep/core";
 import { embedderFor } from "./embedder.ts";
 import type { Question } from "./longmemeval.ts";
 import { BilledError, costOf, type ModelClient, type ModelRequest, type ModelResponse } from "./model.ts";
@@ -241,7 +241,7 @@ async function readerLoop(cfg: ArmConfig, calls: Call[], messages: Anthropic.Mes
   // On a provider without Anthropic's server tools (the local LFM3 reader), the web chat offers no web tools and says
   // so (#27); the reader does the same.
   const web = !provider || provider.serverTools;
-  const tools = web ? READER_TOOLS : READER_TOOLS.filter((t) => t.name !== "web_search" && t.name !== "web_fetch");
+  const tools = forProfile(web ? READER_TOOLS : READER_TOOLS.filter((t) => t.name !== "web_search" && t.name !== "web_fetch"), cfg.profile);
   const out = await runTurn({
     profile: windowed ? cfg.profile : { ...cfg.profile, contextWindow: Infinity },
     system: readerSystem(q, defined ? tools : [], cfg.profile, web || !defined ? [] : [NO_WEB_NOTE]),
