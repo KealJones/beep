@@ -2,6 +2,10 @@
 
 Newest first. Each entry says what was decided and, where it matters, what it replaced.
 
+## 2026-12-15
+
+- **Past tool results come back as pointers, never through the search.** The packet gives a quoted reply one line per tool call behind it (the call, when it ran, a gist, an ID), and `read_tool_result` opens the whole result by that ID. Indexing the outputs was ruled out: a page pulled by mistake is full of words that match other things, and it would keep coming back. The same idea as the Code section: say where to look, and let the model decide whether to open it or run it again. See [architecture.md](architecture.md#past-tool-results-pointers-not-payloads).
+
 ## 2026-12-06
 
 - **The web app offers only Claude and LFM3 on the device.** The write-ups test Claude, and the other providers were never tested, so the Groq, Gemini, OpenRouter, Cloudflare Workers AI and custom OpenAI-compatible presets are gone, with their base-URL settings and the Workers AI relay. Replaces the 2026-11-30 "Any OpenAI-compatible provider" and "Workers AI goes through a relay" entries. Core's `openAIProvider` stays.

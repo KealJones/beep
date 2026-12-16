@@ -104,6 +104,7 @@ export class FileIndex {
   /** The symbol lookup over the code files, which the packet's Code section and search_files' definitions use. */
   readonly symbols: SymbolIndex;
   private lines = new Map<string, string[]>();
+  private mtimes = new Map<string, number>();
   private bm25 = new Bm25<Chunk>();
 
   constructor(files: SourceFile[]) {
@@ -120,6 +121,11 @@ export class FileIndex {
     return [...this.lines.keys()];
   }
 
+  /** When a file was last modified, in ms. */
+  modified(path: string): number | undefined {
+    return this.mtimes.get(path);
+  }
+
   fileLines(path: string): string[] {
     return this.lines.get(path) ?? [];
   }
@@ -133,6 +139,7 @@ export class FileIndex {
     const lines = file.text.split("\n");
     if (lines.length > 1 && lines.at(-1) === "") lines.pop();
     this.lines.set(file.path, lines);
+    if (file.mtimeMs !== undefined) this.mtimes.set(file.path, file.mtimeMs);
     // Each line belongs to the smallest definition around it, comments above it included.
     const owner: (SymbolDef | undefined)[] = new Array(lines.length);
     const defs = [...this.symbols.defsIn(file.path)].sort((a, b) => b.endLine - b.startLine - (a.endLine - a.startLine));
@@ -490,7 +497,7 @@ export class FileIndexCache {
         entry = { stamp, text: text !== null && !text.slice(0, 8000).includes("\u0000") ? text : null };
       }
       texts.set(f.path, entry);
-      if (entry.text !== null) files.push({ path: f.path, text: entry.text });
+      if (entry.text !== null) files.push({ path: f.path, text: entry.text, mtimeMs: f.mtimeMs });
     }
     this.texts = texts;
     this.key = key;

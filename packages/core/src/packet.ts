@@ -17,6 +17,7 @@ import { aboutLine, pickAbout, type AboutLine } from "./about.ts";
 import { cosine, type Embed } from "./embed.ts";
 import { GIST_CUE, RULE_CUE } from "./lookback.ts";
 import { timeDigest, timeWindow } from "./when.ts";
+import { callLines, type Modified, type SavedCalls } from "./toolresults.ts";
 import { loopLines, maskTurns, rebuildLedger, turnLoops, updateLedger, type Ledger, type LoopsDue, type LoopState } from "./loops.ts";
 
 export interface BuildPacketInput {
@@ -46,6 +47,10 @@ export interface BuildPacketInput {
    * saves it after the turn. Left out (the evals), it's built from the history.
    */
   offers?: Ledger;
+  /** Each message's saved tool calls, for the pointers under the replies quoted (toolresults.ts, profile.toolPointers). */
+  calls?: SavedCalls;
+  /** When a file was last modified, so a pointer can say a file it read has changed since. */
+  modified?: Modified;
   /**
    * `quiet` leaves out the lines that bring loops back, and nothing takes up the main chat's offers, for a side thread,
    * which stays on its one topic; archived material the user started fresh on stays hidden.
@@ -408,12 +413,22 @@ export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(i
   pointed.sort((a, b) => order(history, a.segment).localeCompare(order(history, b.segment)));
   const body = chosen.map((c) => renderSegment(c.segment, registers, c.confidence, c.hit.matched, history));
   const headLines = [...head, ...codeLines, ...(noteLines.length ? ["", NOTES, ...noteLines] : []), ...(about.length ? ["", ABOUT, ...about.map(aboutLine)] : []), ...(timeline.length ? ["", TIMELINE, ...timeline] : []), ...digest];
-  const text = [
+  const lines = [
     ...headLines,
     ...(body.length ? ["", RETRIEVED, ...body] : []),
     ...(pointed.length ? ["", POINTERS, ...pointed.map((p) => p.line)] : []),
     ...(gateOpen && profile.notFound && hasOlder && !body.length && !pointed.length && !noteLines.length && !codeLines.length && !about.length && !timeline.length && !digest.length ? notFoundLine(message) : []),
-  ].join("\n");
+  ];
+  // The calls behind the replies quoted above, as pointers. Last, with what room is left, so they can't change what was picked.
+  if (input.calls && profile.toolPointers && canSearch) {
+    const quoted = chosen.flatMap(({ segment: s }) => s.turns.flatMap((t, i) => (t.role === "assistant" ? [{ sessionId: s.sessionId, turn: s.start + i }] : [])));
+    // The latest answers are in every packet, so theirs come only when the answer shares a word with the message.
+    const asking = new Set(contentWords(resolution.query, profile.stemmer));
+    const latest = registers.recentAnswers.filter((a) => contentWords(a.text, profile.stemmer).some((w) => asking.has(w))).map((a) => a.from);
+    const replies = [...quoted, ...latest].filter((r) => !registers.rejected.has(refKey(r)));
+    lines.push(...callLines(history, replies, input.calls, resolution.query, { perReply: profile.toolPointers, room: profile.packetTokens - estimateTokens(lines.join("\n")), stemmer: profile.stemmer, modified: input.modified }));
+  }
+  const text = lines.join("\n");
   const shown = ({ segment, hit, confidence }: Pick<(typeof chosen)[number], "segment" | "hit" | "confidence">): PacketSegment => ({
     sessionId: segment.sessionId,
     date: segment.date,

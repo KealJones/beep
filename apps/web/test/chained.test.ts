@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { PROFILES, RECENT_CALLS_ID, toolDefs, type ModelCall, type ModelReply, type Provider, type LogTurn } from "@beep/core";
+import { forProfile, PROFILES, RECENT_CALLS_ID, toolDefs, type ModelCall, type ModelReply, type Provider, type LogTurn } from "@beep/core";
 import { sendTurn } from "../src/chat.ts";
 import { resetShell } from "../src/tools.ts";
 import { tempDisk } from "./disk.ts";
@@ -47,7 +47,7 @@ test("on the small profile a big output is saved whole to /tmp/out, the model re
   // Told up front that the window is small, in the system prompt.
   assert.match(first.sent[0]!.system, /Your context window is small: 6,000 tokens/);
   // The app's tools on a provider without server tools (the shared list grew with #24, #23, #45, #22, #26 and #21; web search and fetch run in the app), then #37's own.
-  assert.deepEqual(first.sent[0]!.tools!.map((t) => t.name), [...toolDefs("").map((d) => d.name), "checkpoint", "plan"]);
+  assert.deepEqual(first.sent[0]!.tools!.map((t) => t.name), [...forProfile(toolDefs(""), PROFILES.smallLocal).map((d) => d.name), "checkpoint", "plan"]);
 
   // "continue": the last reply's calls arrive as a recent_calls call the model already made, not as the user's words.
   const second = fake(() => say("Picking up from the saved count."));

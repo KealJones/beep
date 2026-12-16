@@ -67,7 +67,7 @@ test("Do whatever pushes any branch but main/master/gh-pages without asking; wor
 // Review of PR #24, finding 4: Settings couldn't block read_registers or resolve_reference, and blocking "Search past
 // chats" didn't reach them, though read_registers quotes past chats too.
 test("read_registers and resolve_reference are in Settings and follow search_history's rule unless given their own", () => {
-  for (const tool of ["read_registers", "resolve_reference"]) {
+  for (const tool of ["read_registers", "resolve_reference", "read_tool_result"]) {
     assert.ok(TOOL_NAMES[tool], `${tool} shows in Settings`);
     assert.equal(decide(perms({ preset: "auto", tools: { search_history: "deny" } }), tool), "deny");
     assert.equal(decide(perms({ preset: "auto", tools: { search_history: "ask" } }), tool), "ask");
@@ -75,7 +75,7 @@ test("read_registers and resolve_reference are in Settings and follow search_his
     assert.equal(decide(perms({ preset: "auto", tools: { search_history: "deny", [tool]: "allow" } }), tool), "allow", "its own rule wins");
   }
   const offered = offeredTools(toolDefs("claude-sonnet-5-5"), perms({ tools: { search_history: "deny" } }), new Set()).map((d) => d.name);
-  assert.ok(!offered.some((n) => ["search_history", "read_registers", "resolve_reference"].includes(n)));
+  assert.ok(!offered.some((n) => ["search_history", "read_registers", "resolve_reference", "read_tool_result"].includes(n)));
 });
 
 test("asking before read_registers says it reads past chats", async () => {
@@ -93,12 +93,12 @@ test("asking before read_registers says it reads past chats", async () => {
 test("web tools that need asking become stand-ins, and an OK turns the real one on for that site", () => {
   const defs = toolDefs("claude-sonnet-5-5");
   const names = (p: Permissions, a = new Set<string>()) => offeredTools(defs, p, a).map((d) => d.name);
-  assert.deepEqual(names(perms({ preset: "auto" })), ["bash", "search_history", "recall", "read_registers", "resolve_reference", "search_files", "remember", "add_hook", "job_status", "web_search", "web_fetch"]);
-  assert.deepEqual(names(perms({ preset: "ask" })), ["bash", "search_history", "recall", "read_registers", "resolve_reference", "search_files", "remember", "add_hook", "job_status", "ask_web_search", "ask_web_fetch"]);
-  assert.deepEqual(names(perms({ preset: "ask" }), new Set(["web_search", "a.com"])), ["bash", "search_history", "recall", "read_registers", "resolve_reference", "search_files", "remember", "add_hook", "job_status", "web_search", "web_fetch", "ask_web_fetch"]);
+  assert.deepEqual(names(perms({ preset: "auto" })), ["bash", "search_history", "recall", "read_registers", "resolve_reference", "read_tool_result", "search_files", "remember", "add_hook", "job_status", "web_search", "web_fetch"]);
+  assert.deepEqual(names(perms({ preset: "ask" })), ["bash", "search_history", "recall", "read_registers", "resolve_reference", "read_tool_result", "search_files", "remember", "add_hook", "job_status", "ask_web_search", "ask_web_fetch"]);
+  assert.deepEqual(names(perms({ preset: "ask" }), new Set(["web_search", "a.com"])), ["bash", "search_history", "recall", "read_registers", "resolve_reference", "read_tool_result", "search_files", "remember", "add_hook", "job_status", "web_search", "web_fetch", "ask_web_fetch"]);
   assert.deepEqual(offeredTools(defs, perms({ preset: "ask" }), new Set(["a.com"])).find((d) => d.name === "web_fetch")?.allowed_domains, ["a.com"]);
   const auto = offeredTools(defs, perms({ preset: "auto", tools: { bash: "deny" }, sites: { "bad.com": "deny", "careful.com": "ask" } }), new Set());
-  assert.deepEqual(auto.map((d) => d.name), ["search_history", "recall", "read_registers", "resolve_reference", "search_files", "remember", "add_hook", "job_status", "web_search", "web_fetch", "ask_web_fetch"]);
+  assert.deepEqual(auto.map((d) => d.name), ["search_history", "recall", "read_registers", "resolve_reference", "read_tool_result", "search_files", "remember", "add_hook", "job_status", "web_search", "web_fetch", "ask_web_fetch"]);
   assert.deepEqual(auto.find((d) => d.name === "web_fetch")?.blocked_domains, ["bad.com", "careful.com"]);
   assert.deepEqual(auto.find((d) => d.name === "web_search")?.blocked_domains, ["bad.com"]);
 });

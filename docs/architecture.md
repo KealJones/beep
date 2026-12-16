@@ -179,8 +179,25 @@ The packet is a head start, never the only path. Anything the builder can look u
 | Chat history | Search the whole chat |
 | Memory and facts | Search memory and facts |
 | Files | Find, read and edit files |
+| Past tool calls | Open one's whole result by ID |
 
-Built so far: `search_history` (chat history; given a turn ID instead of a query, it reads the chat word for word: `around` the turn with `before` and `after` counts, 3 by default, or `from` one turn ID `to` another, oldest first, cut to one search's size, `searchResults` × `segmentTokens`, with a line saying where to read on; core's `rangeOf`, `readTurns` and `runLookup`, so the web chat, the CLI and the evals dispatch it the same way), `find_code` (files), `read_registers` (standing rules, open offers and questions with when they were made, the numbers in recent replies, rejected answers and updated facts, the model's latest answers) and `resolve_reference` (what a follow-up like "go" or "it" points at, and why, or that it's unclear). Each runs the same function, on the same view of the turn, that the packet builder uses for that source, so the tool and the packet agree. The rest of the table has no tool yet.
+Built so far: `search_history` (chat history; given a turn ID instead of a query, it reads the chat word for word: `around` the turn with `before` and `after` counts, 3 by default, or `from` one turn ID `to` another, oldest first, cut to one search's size, `searchResults` × `segmentTokens`, with a line saying where to read on; core's `rangeOf`, `readTurns` and `runLookup`, so the web chat, the CLI and the evals dispatch it the same way), `find_code` (files), `read_registers` (standing rules, open offers and questions with when they were made, the numbers in recent replies, rejected answers and updated facts, the model's latest answers) and `resolve_reference` (what a follow-up like "go" or "it" points at, and why, or that it's unclear) and `read_tool_result` (what a past tool call returned, below). Each runs the same function, on the same view of the turn, that the packet builder uses for that source, so the tool and the packet agree. The rest of the table has no tool yet.
+
+### Past tool results: pointers, not payloads
+
+Every turn's tool calls are saved whole, but what they returned never joins the chat search: a web page shares words with everything and would outrank the conversation. A reply the packet quotes brings one line per call behind it instead (core's `toolresults.ts`):
+
+```
+- [k3f9/3] 2026/12/01 (Tue) 14:30 $ npm test → 2 failed, 41 passed: "uploads a shard", "retries"
+- [k3f9/4] 2026/12/01 (Tue) 14:31 $ cat src/upload.ts → const LIMIT = 10; · modified since: /repos/app/src/upload.ts
+```
+
+- **The ID** is the reply's, then the call's place in that turn. `read_tool_result` opens the whole result by it, a packet's worth at a time; a reply's ID alone lists its calls, and no ID lists the latest reply's.
+- **The gist** depends on the tool: a test run's totals and failing tests, a page's title, else the first lines and the size. No model calls.
+- **Out of date?** The line says when the call ran, and names any file in the command that was modified after it. The model decides whether to open the old result or run it again.
+- **Later test runs side by side.** Under a test run goes the latest test run since, anywhere in the chat, with its own command and result (`↳ latest test run since: …`), so an old failure never reads as the current state. Beep doesn't say the two ran the same tests: a pass under jsdom and a fail in the browser are both facts, and the model compares the commands. No room for both lines, neither shows.
+- **What's left out:** Beep's own lookups, and every call behind an answer the user rejected. At most `toolPointers` lines a reply (3 on claude), the ones sharing words with the message first, and only in the room the packet has left, so pointers never push history out.
+- **Off on small-local:** no lines and no tool, since neither is tested on a 1.7B model.
 
 Which of these tools a model gets is meant to be set in its profile, since a small model can drown in a long tool list. Today every profile with tool rounds gets them all.
 

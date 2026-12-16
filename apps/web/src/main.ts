@@ -1923,6 +1923,14 @@ async function welcomeOptions() {
   return welcomeFor(gapHours, lastSentAt(localStorage, packets), localStorage.getItem("beep:welcome-wildcard"));
 }
 
+/** Every message's saved tool calls, the main chat's and the side threads', for the packet's pointers. */
+const savedCalls = (id: string) => packets[id]?.steps ?? threads.find((t) => t.steps?.[id])?.steps![id];
+/** The same with whole outputs, from IndexedDB. */
+const fullCalls = (id: string) => {
+  const turn = [...chatLog, ...threads.flatMap((t) => t.turns)].find((t) => t.id === id);
+  return loadFirst(Files.loadSteps, turn ? Store.storeKeys(turn) : [id]);
+};
+
 async function reply(message: string, files: Attachment[], voice: boolean, conn: ReturnType<typeof connection>, pending: HTMLElement, signal?: AbortSignal): Promise<string | null> {
   await logOpened;
   if (signal?.aborted) return null;
@@ -1954,7 +1962,7 @@ async function reply(message: string, files: Attachment[], voice: boolean, conn:
     const before = lastAsked ? packets[lastAsked.id] : undefined;
     const result = await sendTurn(chatLog, message, {
       ...conn, voice, rawTurns: Number(rawSelect.value), onStep, embed: await embedder(), review: reviewSelect.value === "on",
-      lastCalls: before?.log, lastTask: before?.task,
+      lastCalls: before?.log, lastTask: before?.task, savedCalls, fullCalls,
       permissions: perms, approve: approver(log, signal), spend,
       extraSessions: T.threadSessions(threads), note: T.threadsNote(threads, today),
       attachments: files, mutedRules, notes: packetNotes(), memory: memoryOn(), offers, signal, settings: config, hooks, saveHooks, jobs, approveJob,
@@ -2184,7 +2192,7 @@ async function threadReply(t: T.Thread, message: string, files: Attachment[], co
     const began = Date.now();
     const { steps, message: sent } = await T.sendThreadTurn(t, chatLog, threads, message, {
       ...conn, permissions: perms, approve: approver(threadLog), spend, attachments: files, mutedRules, notes: packetNotes(), memory: memoryOn(), offers, embed: await embedder(), settings: config, review: reviewSelect.value === "on", hooks, saveHooks,
-      topicMarks, topicSettings: topicTimes(),
+      topicMarks, topicSettings: topicTimes(), savedCalls, fullCalls,
       onStep: (steps) => live.update(steps), jobs, approveJob,
     });
     localStorage.setItem("beep:last-sent", String(Date.now())); // a side thread counts as talking, for the welcome back

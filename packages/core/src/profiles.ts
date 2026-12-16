@@ -120,6 +120,11 @@ export interface Profile {
    * tool outputs saved to a file. Every profile chains to a fresh context when a round won't fit; this adds the rest.
    */
   managed?: boolean;
+  /**
+   * Up to this many lines under the packet's quoted replies for the tool calls behind each (toolresults.ts), and the
+   * read_tool_result tool that opens one. Left out, the profile has neither.
+   */
+  toolPointers?: number;
   /** With `managed`: one tool output bigger than this share of the window is saved whole and the model gets its start and end. */
   outputShare?: number;
   /** Room kept for the model's answer, thinking included. */
@@ -211,6 +216,8 @@ export const PROFILES = {
     // Off: a 200K window rarely fills in one turn, and Claude works through several steps in one context fine. Plan
     // steps would cost a round trip each and drop the working context. Chaining still catches a turn that fills it.
     managed: false,
+    // By eye, not swept: LongMemEval and BEAM chats have no tool calls, so neither can judge it.
+    toolPointers: 3,
     answerTokens: 4000,
     compactAt: 30_000,
     topics: true,
@@ -273,6 +280,7 @@ export const PROFILES = {
     outputShare: 0.25,
     answerTokens: 600,
     compactAt: 2500,
+    // No toolPointers: the lines and the tool's definition are untested on a 1.7B model and would spend its 6K window.
     // Topics and statuses off: a 1.7B model writing the hidden line is untested, and the list would spend its small budget.
   },
 } satisfies Record<string, Profile>;

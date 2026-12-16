@@ -1,7 +1,7 @@
 // One chat turn: build the packet from history, send it to the model, and add both turns to history.
 // No DOM here, so the test can run it in Node with a fake fetch.
 
-import { anthropicProvider, dayLabel as coreDayLabel, estimateTokens, hooksIn, LOOK_BACK_MODEL, lookBackNotes, lookBackRequest, lookBackStretches, messagePrompt, newTurn, orderLog, parseHook, PROFILES, REMEMBER_TOOL, REVIEW_MODEL, reviewNote, reviewRequest, REVISE_NOTE, ruleSources, runTurn, sessionsOf, splitTopics, systemPrompt, type CallGist, type TurnLookups, type CostCall, type Embed, type Hook, type Jobs, type Ledger, type LogTurn, type Msg, type Note, type Profile, type Provider, type ReplyBlock, type Session, type Task, type TopicMark, type TopicSettings, type TurnError, type Welcome, type WelcomeOptions } from "@beep/core";
+import { anthropicProvider, dayLabel as coreDayLabel, estimateTokens, forProfile, hooksIn, LOOK_BACK_MODEL, lookBackNotes, lookBackRequest, lookBackStretches, messagePrompt, newTurn, orderLog, parseHook, PROFILES, REMEMBER_TOOL, REVIEW_MODEL, reviewNote, reviewRequest, REVISE_NOTE, ruleSources, runTurn, sessionsOf, splitTopics, systemPrompt, toolGist, type CallGist, type TurnLookups, type CostCall, type Embed, type Hook, type Jobs, type Ledger, type LogTurn, type Msg, type Note, type Profile, type Provider, type ReplyBlock, type SavedCall, type SavedCalls, type Session, type Task, type TopicMark, type TopicSettings, type TurnError, type Welcome, type WelcomeOptions } from "@beep/core";
 import { bashRule, costOf, usageOf, decide, DEFAULT_PERMISSIONS, githubRule, offeredTools, siteOf, siteRule, spentLastHour, type Permissions, type Spend, type Usage } from "./permissions.ts";
 import { fileIndex, filesLabel, gapList, providerDefs, runTool, saveOutput, toolDefs, type ToolContext, type ToolRun } from "./tools.ts";
 import * as Telemetry from "./telemetry.ts";
@@ -24,8 +24,8 @@ export function turnProfile(opts: Pick<TurnOptions, "permissions" | "packetAs" |
 /** The tools a turn defines on its provider: web search and fetch are Anthropic's on Claude and ours elsewhere (providerDefs). */
 /** search_history's range read, mentioning the shell command only where the turn offers Beep's shell. */
 const shellRead = (read: TurnLookups["read"], tools: readonly { name: string }[]): TurnLookups["read"] => (tools.some((t) => t.name === "bash") ? read : (range, budget) => read(range, budget, false));
-export const turnTools = (opts: Pick<TurnOptions, "model" | "provider" | "memory">) =>
-  providerDefs(toolDefs(opts.model), !opts.provider || opts.provider.serverTools).filter((d) => opts.memory !== false || d.name !== REMEMBER_TOOL.name);
+export const turnTools = (opts: Pick<TurnOptions, "model" | "provider" | "memory" | "profile">) =>
+  providerDefs(forProfile(toolDefs(opts.model), opts.profile ?? PROFILE), !opts.provider || opts.provider.serverTools).filter((d) => opts.memory !== false || d.name !== REMEMBER_TOOL.name);
 
 /** Whether the turn's web search and fetch are ours (providerDefs) rather than Anthropic's. */
 export const ownWeb = (opts: Pick<TurnOptions, "provider">) => Boolean(opts.provider && !opts.provider.serverTools);
@@ -112,6 +112,10 @@ export interface TurnOptions {
   welcome?: WelcomeOptions;
   /** The previous reply's call log (TurnResult.log), so this turn sees what it already did. */
   lastCalls?: CallGist[];
+  /** Each message's saved tool calls, for the packet's pointers and read_tool_result (core's toolresults.ts). Outputs may be trimmed. */
+  savedCalls?: SavedCalls;
+  /** A message's calls with whole outputs, for read_tool_result; `savedCalls`' copy is used when there's none. */
+  fullCalls?: (id: string) => Promise<readonly SavedCall[] | undefined>;
   /** The previous reply's plan, when it waited on an answer or was paused (TurnResult.task). */
   lastTask?: Task;
   /**
@@ -170,6 +174,10 @@ export interface Step {
   isError?: boolean;
   /** This copy's output was cut to fit the browser's storage; the full one is in IndexedDB and the GitHub repo. */
   truncated?: boolean;
+  /** When the result came back (ISO 8601), so a later turn knows how old it is. */
+  at?: string;
+  /** With `truncated`: a one-line gist of the whole output. */
+  gist?: string;
   /** Set while the call is still going; never saved. */
   running?: boolean;
 }
@@ -195,7 +203,7 @@ export function replyText(answer: string, steps: readonly Step[]): string {
 
 /** The copy kept in localStorage: outputs over 4K characters cut short and marked, so storage doesn't fill up. */
 export const trimSteps = (steps: readonly Step[]): Step[] =>
-  steps.map((s) => (s.output !== undefined && s.output.length > 4000 ? { ...s, output: `${s.output.slice(0, 4000)}\n…`, truncated: true } : s));
+  steps.map((s) => (s.output !== undefined && s.output.length > 4000 ? { ...s, output: `${s.output.slice(0, 4000)}\n…`, truncated: true, gist: toolGist(s) } : s));
 
 export interface TurnResult {
   answer: string;
@@ -254,10 +262,10 @@ async function turnOnce(log: LogTurn[], message: string, opts: TurnOptions): Pro
   // packet that found nothing older isn't sent at all.
   const desk = opts.jobs?.at("main");
   const topics = { marks: opts.topicMarks, settings: opts.topicSettings, now: now.getTime(), welcome: opts.welcome };
-  const { packet, block, prefetched, tokens, prompt, search, read, registers, resolve, welcome } = messagePrompt({ system, history: searchable, message, profile, now, embed: opts.embed, note: opts.note, jobs: desk?.report().text, mutedRules: opts.mutedRules, offers: opts.offers, notes: opts.notes, files: await fileIndex(opts.disk, opts.store), topics, lastCalls: opts.lastCalls });
+  const { packet, block, prefetched, tokens, prompt, search, read, registers, resolve, result, welcome } = messagePrompt({ system, history: searchable, message, profile, now, embed: opts.embed, note: opts.note, jobs: desk?.report().text, mutedRules: opts.mutedRules, offers: opts.offers, notes: opts.notes, files: await fileIndex(opts.disk, opts.store), topics, lastCalls: opts.lastCalls, calls: opts.savedCalls });
   const messages: unknown[] = [...prompt.messages];
   withAttachments(messages, opts.attachments);
-  const toolCtx: ToolContext = { history: searchable, profile, store: opts.store, disk: opts.disk, fetch: opts.toolFetch ?? opts.fetch, embed: opts.embed, notes: opts.notes, search, read: shellRead(read, tools), registers, resolve, said: ruleSources(history.flatMap((s) => s.turns), message), jobs: desk };
+  const toolCtx: ToolContext = { history: searchable, profile, store: opts.store, disk: opts.disk, fetch: opts.toolFetch ?? opts.fetch, embed: opts.embed, notes: opts.notes, search, read: shellRead(read, tools), registers, resolve, result, calls: opts.savedCalls, fullCalls: opts.fullCalls, said: ruleSources(history.flatMap((s) => s.turns), message), jobs: desk };
   // The reviewer's revision pass (#23) starts from the turn's first context, prefetched calls included.
   const first = [...messages, ...prompt.prefetch];
   const run = opts.agent
@@ -393,7 +401,7 @@ export async function runModel(
           if (b.type === "tool_use") early.set(b.id!, said());
           if (b.type === "server_tool_use") report(steps, opts, { ...said(), tool: b.name, id: b.id, input: b.input ?? {}, label: serverLabel(b) });
           const step = b.tool_use_id && b.type.endsWith("_tool_result") ? steps.find((s) => s.id === b.tool_use_id) : undefined;
-          if (step) Object.assign(step, serverResult(b.content)), opts.onStep?.(steps);
+          if (step) Object.assign(step, serverResult(b.content), { at: ranAt(opts) }), opts.onStep?.(steps);
         }
         lastRuns = runs;
       },
@@ -409,7 +417,7 @@ export async function runModel(
         const run: ToolRun = await gated(b.name, b.input, perms, approved, opts, toolCtx).catch((e) => ({ output: String(e?.message ?? e), isError: true, label: startLabel({ type: "tool_use", ...b }) }));
         reported(run);
         delete step.running;
-        Object.assign(step, { label: run.label, output: run.output }, run.isError ? { isError: true } : {});
+        Object.assign(step, { label: run.label, output: run.output, at: ranAt(opts) }, run.isError ? { isError: true } : {});
         opts.onStep?.(steps);
         return { output: run.output, isError: run.isError };
       },
@@ -452,7 +460,7 @@ export interface ModelRun {
 }
 
 /** The only tools a revision pass gets: lookups, so a note that came from a page the draft quoted can't run a command or fetch. */
-export const REVISION_TOOLS = ["search_history", "recall", "read_registers", "resolve_reference", "search_files"] as const;
+export const REVISION_TOOLS = ["search_history", "recall", "read_registers", "resolve_reference", "read_tool_result", "search_files"] as const;
 
 /** One Messages API call from the browser. */
 function post(opts: TurnOptions, body: unknown) {
@@ -566,6 +574,8 @@ const textOf = (content: ReplyBlock[]) => content.filter((b) => b.type === "text
 /** The permissions a turn runs under: the user's, or (the evals, no settings) everything allowed. */
 const permsOf = (opts: TurnOptions): Permissions => opts.permissions ?? { ...DEFAULT_PERMISSIONS, preset: "auto", capPerHour: Infinity };
 
+const ranAt = (opts: TurnOptions) => (opts.now ?? new Date()).toISOString();
+
 /** Runs one tool call if the settings allow it, asking first when they say to. */
 async function gated(name: string, input: Record<string, unknown>, perms: Permissions, approved: Set<string>, opts: TurnOptions, ctx: ToolContext) {
   // Web search and fetch: the stand-ins on Claude (an OK turns Anthropic's tool on for the rest of this turn), and our
@@ -630,8 +640,8 @@ function askFor(name: string, input: Record<string, unknown>, firing: Hook[], ho
   if (hook) return { tool: name, label: "Add this hook?", detail: `Rule: "${hook.rule}"\n${hook.when === "before" ? "Before" : "After"}: ${hook.match}${hook.scope === "everywhere" ? "" : ` (in ${hook.scope})`}\nRuns: ${hook.run}`, fresh: true };
   if (name === REMEMBER_TOOL.name) return { tool: name, label: "Remember this for later chats?", detail: `${input.topic ?? ""}: ${input.value ?? ""}` };
   if (name === "recall") return { tool: "search_history", label: "Search your past chats?", detail: gapList(input.gaps) };
-  const label = name === "search_files" ? "Search your files?" : name === "search_history" ? "Search your past chats?" : name === "read_registers" ? "Read rules, open offers and corrections from your past chats?" : name === "resolve_reference" ? "Check what your message points at?" : `Use ${name}?`;
-  return { tool: name, label, detail: String(input.query ?? input.kind ?? input.message ?? "") };
+  const label = name === "search_files" ? "Search your files?" : name === "search_history" ? "Search your past chats?" : name === "read_registers" ? "Read rules, open offers and corrections from your past chats?" : name === "resolve_reference" ? "Check what your message points at?" : name === "read_tool_result" ? "Open what a past tool call returned?" : `Use ${name}?`;
+  return { tool: name, label, detail: String(input.query ?? input.kind ?? input.message ?? input.id ?? "") };
 }
 
 function report(steps: Step[], opts: TurnOptions, step: Step) {

@@ -7,7 +7,7 @@
 // Files (workspace.ts): /home and /repos (git clones) are kept in this browser (IndexedDB) between chats; /tmp and
 // the rest live for the page. git and gh are Squiggle's (gitcli.js, ghcli.js) on isomorphic-git and Beep's GitHub sign-in.
 
-import { type Note, addHook, canHook, commandDir, FileIndexCache, firingHooks, hookCommand, jobStarted, jobStatus, recall, REMEMBER_TOOL, rememberResult, rangeOf, readTurns, runLookup, searchBudget, searchFiles, searchHistory, type FileIndex, type FileSearchInput, type Embed, type Hook, type JobDesk, type Profile, type Session, type TurnLookups } from "@beep/core";
+import { type Note, addHook, canHook, commandDir, FileIndexCache, firingHooks, hookCommand, jobStarted, jobStatus, recall, REMEMBER_TOOL, RESULT_TOOL, resultRef, rememberResult, rangeOf, readTurns, runLookup, searchBudget, searchFiles, searchHistory, type FileIndex, type FileSearchInput, type Embed, type Hook, type JobDesk, type Profile, type SavedCall, type SavedCalls, type Session, type TurnLookups } from "@beep/core";
 import { calculate } from "./calc.ts";
 import { SNAP_LIMITS } from "./nodefs.ts";
 import { drive, WORKER_SRC, type Job, type OnFs } from "./runner.ts";
@@ -198,6 +198,10 @@ export interface ToolContext {
   /** This turn's read_registers and resolve_reference (core's messagePrompt), so they read what the packet read. */
   registers?: TurnLookups["registers"];
   resolve?: TurnLookups["resolve"];
+  /** This turn's read_tool_result (core's messagePrompt), the calls it reads, and a message's calls with whole outputs. */
+  result?: TurnLookups["result"];
+  calls?: SavedCalls;
+  fullCalls?: (id: string) => Promise<readonly SavedCall[] | undefined>;
   /** The chat's hooks, which add_hook adds to. Absent: add_hook isn't available. */
   hooks?: Hook[];
   /** Keeps the hooks after add_hook changes them. */
@@ -296,6 +300,11 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
   if (looked !== undefined) {
     const label = name === "read_registers" ? (input.kind ? `read the ${input.kind} register` : "read the registers") : `checked what ${input.message ? `“${input.message}”` : "the message"} points at`;
     return { output: looked, isError: false, label };
+  }
+  if (name === RESULT_TOOL.name && ctx.result) {
+    const ref = resultRef(ctx.history, ctx.calls ?? (() => undefined), input.id);
+    const full = typeof ref === "string" ? undefined : await ctx.fullCalls?.(ref.id).catch(() => undefined);
+    return { output: ctx.result(input, full), isError: false, label: input.id ? `opened tool result ${input.id}` : "listed the last reply's tool results" };
   }
   if (name === "add_hook") {
     if (!ctx.hooks) return { output: "Hooks aren't available here.", isError: true, label: "add_hook" };

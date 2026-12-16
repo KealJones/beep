@@ -100,6 +100,28 @@ test("--packet shows the whole packet and what its lookups returned", async () =
   assert.match(r.text(), /Retrieved history, oldest first:\n    ### 2026\/11\/20 \(Fri\)[^\n]*\n    user \[[^\]]+\]: My dog Biscuit hates the vacuum\./);
 });
 
+test("a later turn's packet points at an old call, and read_tool_result opens its whole output from the turn's file", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "beep-cli-"));
+  const turn = async (message: string, minute: number, ...replies: Parameters<typeof fakeApi>) => {
+    const api = fakeApi(...replies);
+    const r = run(["--once", message], { dir, fetch: api.fetch, now: () => new Date(now.getTime() + minute * 60_000) });
+    assert.equal(await r.done, 0, r.text());
+    return api.bodies;
+  };
+  await turn("count the zucchini harvest", 0, bash("seq 1 3000"), say("The zucchini harvest is 3000."));
+  await turn("nice weather today", 1, say("Enjoy it."));
+  const asked = read(dir, "log.json")[0].id;
+  const tag = read(dir, "log.json")[1].id.split("-").at(-1);
+  assert.equal(read(dir, "packets.json")[asked].steps[0].truncated, true, "packets.json keeps a trimmed copy");
+  const open = (from: number) => ({ content: [{ type: "tool_use", id: `o${from}`, name: "read_tool_result", input: { id: `${tag}/1`, from } }], stop_reason: "tool_use" });
+  const bodies = await turn("what was the last number in the zucchini harvest count?", 2, open(0), open(13_800), say("3000."));
+  const packet = String(bodies[0]!.messages[0]!.content);
+  assert.match(packet, new RegExp(`- \\[${tag}/1\\] 2026/[^$]*\\$ seq 1 3000 → 1 \\| 2 · 3,000 lines, ~[\\d,]+ tokens\n`));
+  const result = (i: number) => (bodies[i]!.messages.at(-1)!.content as { content: string }[])[0]!.content;
+  assert.match(result(1), /\n1500\n/, "past the trimmed copy's 4,000 characters");
+  assert.match(result(2), /\n3000\n?$/);
+});
+
 test("a bash call that overwrites a file asks first; with no terminal it's refused and the refusal is saved", async () => {
   const api = fakeApi(bash("echo hi > note.txt"), say("Couldn't write it."));
   const r = run(["--once", "write a note"], { fetch: api.fetch });
