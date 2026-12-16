@@ -1,7 +1,7 @@
 // One chat turn: build the packet from history, send it to the model, and add both turns to history.
 // No DOM here, so the test can run it in Node with a fake fetch.
 
-import { anthropicProvider, dayLabel as coreDayLabel, estimateTokens, hooksIn, LOOK_BACK_MODEL, lookBackNotes, lookBackRequest, lookBackStretches, messagePrompt, newTurn, orderLog, parseHook, PROFILES, REMEMBER_TOOL, REVIEW_MODEL, reviewNote, reviewRequest, REVISE_NOTE, ruleSources, runTurn, sessionsOf, splitTopics, systemPrompt, type CallGist, type TurnLookups, type CostCall, type Embed, type Hook, type Jobs, type Ledger, type LogTurn, type Msg, type Note, type Profile, type Provider, type ReplyBlock, type Session, type Task, type TopicMark, type TopicSettings, type TurnError, type Welcome, type WelcomeOptions } from "@beep/core";
+import { anthropicProvider, dayLabel as coreDayLabel, estimateTokens, hooksIn, LOOK_BACK_MODEL, lookBackNotes, lookBackRequest, lookBackStretches, messagePrompt, newTurn, orderLog, parseHook, PROFILES, REMEMBER_TOOL, REVIEW_MODEL, reviewNote, reviewRequest, REVISE_NOTE, ruleSources, runTurn, sessionsOf, splitTopics, systemPrompt, type CallGist, type TurnLookups, type CostCall, type Embed, type Hook, type Jobs, type Ledger, type LogTurn, type Msg, type Note, type Profile, type Provider, type ReplyBlock, type Session, type Stretch, type Task, type TopicMark, type TopicSettings, type TurnError, type Welcome, type WelcomeOptions } from "@beep/core";
 import { bashRule, costOf, usageOf, decide, DEFAULT_PERMISSIONS, githubRule, offeredTools, siteOf, siteRule, spentLastHour, type Permissions, type Spend, type Usage } from "./permissions.ts";
 import { fileIndex, filesLabel, gapList, providerDefs, runTool, saveOutput, toolDefs, type ToolContext, type ToolRun } from "./tools.ts";
 import * as Telemetry from "./telemetry.ts";
@@ -537,21 +537,22 @@ export async function reviewTurn(draft: ModelRun, ctx: ReviewContext): Promise<M
 }
 
 /**
- * The look-back (core's lookback.ts) for one session that went quiet: a call to Claude Haiku per stretch of the session,
+ * The look-back (core's lookback.ts) for one session that went quiet, or with `live`, the new turns of the one still going: a call to Claude Haiku per stretch of the session,
  * in order, each with the notes saved so far, returning the notes and rules they saved. Like the reply check, it needs the Anthropic key, so
  * it runs only when the chat's provider is Claude, and only under the hourly spending cap. Undefined when it didn't run.
  */
 /** Added to the look-back's prompt when Settings → "Remember personal topics" is on (off by default, as the evals run). */
 export const PERSONAL_OK = " The user turned on remembering personal matters: save health, religion, politics and similar details too, when they'd help in later chats.";
 
-export async function lookBackSession(session: Session, known: Note[], opts: Pick<TurnOptions, "apiKey" | "provider" | "fetch" | "spend" | "permissions"> & { personal?: boolean }): Promise<Note[] | undefined> {
+export async function lookBackSession(session: Session, known: Note[], opts: Pick<TurnOptions, "apiKey" | "provider" | "fetch" | "spend" | "permissions"> & { personal?: boolean; live?: Stretch }): Promise<Note[] | undefined> {
   if (!opts.apiKey || (opts.provider && !opts.provider.metered)) return undefined;
   const cap = (opts.permissions ?? DEFAULT_PERMISSIONS).capPerHour;
   const saved: Note[] = [];
-  for (const r of lookBackStretches(session)) {
+  // The live pass (core's liveLookBack) reads just the new turns of the session still going, without a gist.
+  for (const r of opts.live ? [opts.live] : lookBackStretches(session)) {
     // Over the cap partway through: what's saved so far is kept, and the session counts as looked back.
     if (opts.spend && spentLastHour(opts.spend.log) >= cap) return saved.length ? saved : undefined;
-    const req = lookBackRequest(session, [...known, ...saved], r);
+    const req = lookBackRequest(session, [...known, ...saved], r, !opts.live);
     const res = await post(opts as TurnOptions, opts.personal ? { ...req, system: req.system + PERSONAL_OK } : req);
     const body: { content?: ReplyBlock[]; usage?: Usage; error?: { message?: string } } | null = await res.json().catch(() => null);
     if (!res.ok) throw new Error(body?.error?.message ?? `Anthropic API error ${res.status}`);
