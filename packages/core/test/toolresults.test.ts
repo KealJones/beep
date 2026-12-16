@@ -82,6 +82,27 @@ test("only a few calls a reply, the ones sharing the message's words first, unde
   assert.ok(estimateTokens(packet.text) <= profile.packetTokens);
 });
 
+test("a test run shows the latest test run since under it, both commands as they ran, and never says they match", () => {
+  const talk: LogTurn[] = [];
+  const turns = [["why does the shard upload fail", "Two shard tests fail."], ["try it in the browser", "Ran it there."], ["thanks", "Sure."]];
+  for (const [i, [q, r]] of turns.entries()) {
+    const asked = newTurn("user", q!, day(20 + i));
+    talk.push(asked, newTurn("assistant", r!, day(20 + i, 50), asked.id));
+  }
+  const runs: Record<string, SavedCall[]> = {
+    [talk[0]!.id]: [{ tool: "bash", input: { command: "npm test -- --env=jsdom" }, label: "", output: NODE_RUN, at: day(20, 20).toISOString() }],
+    [talk[2]!.id]: [
+      { tool: "bash", input: { command: "cd app && npx vitest --browser" }, label: "", output: " Tests  3 passed (3)\n", at: day(21, 10).toISOString() },
+      { tool: "bash", input: { command: "ls" }, label: "", output: "a.ts", at: day(21, 20).toISOString() },
+    ],
+  };
+  const block = messagePrompt({ system: "S", history: sessionsOf(talk), message: "why did the shard upload test fail?", profile, now: day(25), calls: (id: string) => runs[id] }).block;
+  assert.match(block, /\$ npm test -- --env=jsdom → 2 failed, 1 passed: "uploads a shard", "retries"\n {2}↳ latest test run since: \[\w+\/1\] 2026\/11\/21 .* \$ cd app && npx vitest --browser → 3 passed \(3\)$/m);
+  assert.doesNotMatch(block, /since: .*\$ ls/, "only test runs count");
+  const none = messagePrompt({ system: "S", history: sessionsOf(talk.slice(0, 2)), message: "why did the shard upload test fail?", profile, now: day(25), calls: (id: string) => runs[id] }).block;
+  assert.doesNotMatch(none, /latest test run since/, "nothing ran since, nothing added");
+});
+
 test("a pointer says when a file it read was modified after it ran", () => {
   const file = (mtimeMs: number) => new FileIndex([{ path: "/repos/app/src/upload.ts", text: "const LIMIT = 50;\n", mtimeMs }]);
   assert.match(ask(MESSAGE, { calls, files: file(day(24).getTime()) }).block, /cat src\/upload\.ts → .* · modified since: \/repos\/app\/src\/upload\.ts$/m);

@@ -195,6 +195,7 @@ Every turn's tool calls are saved whole, but what they returned never joins the 
 - **The ID** is the reply's, then the call's place in that turn. `read_tool_result` opens the whole result by it, a packet's worth at a time; a reply's ID alone lists its calls, and no ID lists the latest reply's.
 - **The gist** depends on the tool: a test run's totals and failing tests, a page's title, else the first lines and the size. No model calls.
 - **Out of date?** The line says when the call ran, and names any file in the command that was modified after it. The model decides whether to open the old result or run it again.
+- **Later test runs side by side.** Under a test run goes the latest test run since, anywhere in the chat, with its own command and result (`↳ latest test run since: …`), so an old failure never reads as the current state. Beep doesn't say the two ran the same tests: a pass under jsdom and a fail in the browser are both facts, and the model compares the commands. No room for both lines, neither shows.
 - **What's left out:** Beep's own lookups, and every call behind an answer the user rejected. At most `toolPointers` lines a reply (3 on claude), the ones sharing words with the message first, and only in the room the packet has left, so pointers never push history out.
 - **Off on small-local:** no lines and no tool, since neither is tested on a 1.7B model.
 

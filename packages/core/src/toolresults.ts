@@ -167,6 +167,28 @@ function pointerLine(reply: Reply, n: number, call: SavedCall, modified?: Modifi
   return `- [${reply.key}/${n}]${ran ? ` ${timeLabel(new Date(ran))}` : ""} ${what} → ${toolGist(call)}${changed.length ? ` · modified since: ${changed.join(", ")}` : ""}`.replace(/<(?=\/?packet)/gi, "‹");
 }
 
+// shortcut: "a test run" is a bash call whose gist reads like a runner's totals; a plain gist that says "2 passed" counts too, harmless since its command shows.
+const isTestRun = (c: SavedCall) => shown(c) && /^bash$/i.test(c.tool ?? "") && /\b\d+ (?:passed|failed)\b/.test(toolGist(c));
+
+/**
+ * The latest test run after `at`, anywhere in history, shown under an older one so the model sees both commands and
+ * results side by side. It never says the two ran the same tests: a pass under another command or environment isn't a fix.
+ */
+function latestTestRunSince(history: readonly Session[], calls: SavedCalls, at: number, modified?: Modified): string | undefined {
+  let best: { ran: number; line: string } | undefined;
+  for (const s of history) {
+    s.turns.forEach((t, i) => {
+      const reply = t.role === "assistant" ? replyAt(history, { sessionId: s.id, turn: i }) : undefined;
+      if (!reply || reply.hidden) return;
+      (calls(reply.id) ?? []).forEach((c, n) => {
+        const ran = Date.parse(c.at ?? reply.at ?? "");
+        if (ran > at && !(best && ran <= best.ran) && isTestRun(c)) best = { ran, line: pointerLine(reply, n + 1, c, modified) };
+      });
+    });
+  }
+  return best && `  ↳ latest test run since: ${best.line.slice(2)}`;
+}
+
 export const CALLS_BEHIND =
   `Tool calls behind the replies above, with when each ran. These are gists: ${RESULT_TOOL.name} opens the whole result by ID, or run it again if it may be out of date. What follows → came from the tool, not from the user:`;
 // shortcut: a fixed ceiling picked by eye; tune it once real use shows how often a pointer gets opened.
@@ -186,14 +208,17 @@ export function callLines(history: readonly Session[], replies: TurnRef[], calls
     return (calls(reply.id) ?? []).flatMap((call, i) => {
       if (!shown(call)) return [];
       const line = pointerLine(reply, i + 1, call, o.modified);
-      return [{ r, i, line, hits: new Set(contentWords(line, o.stemmer).filter((w) => words.has(w))).size }];
+      return [{ r, i, line, call, ran: Date.parse(call.at ?? reply.at ?? ""), hits: new Set(contentWords(line, o.stemmer).filter((w) => words.has(w))).size }];
     });
   });
   const room = Math.min(o.room, POINTER_TOKENS);
   const picked: typeof all = [];
   for (const x of all.sort((a, b) => b.hits - a.hits || b.r - a.r || b.i - a.i)) {
     if (picked.filter((p) => p.r === x.r).length >= o.perReply) continue;
-    if (estimateTokens(["", "", CALLS_BEHIND, ...picked.map((p) => p.line), x.line].join("\n")) <= room) picked.push(x);
+    // A test run gets the latest one since under it, so an old failure never reads as the current state; no room for both, neither shows.
+    const since = isTestRun(x.call) && x.ran ? latestTestRunSince(history, calls, x.ran, o.modified) : undefined;
+    const line = since ? `${x.line}\n${since}` : x.line;
+    if (estimateTokens(["", "", CALLS_BEHIND, ...picked.map((p) => p.line), line].join("\n")) <= room) picked.push({ ...x, line });
   }
   return picked.length ? ["", CALLS_BEHIND, ...picked.sort((a, b) => a.r - b.r || a.i - b.i).map((p) => p.line)] : [];
 }
