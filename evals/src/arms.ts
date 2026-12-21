@@ -3,7 +3,7 @@
 // tools (core's lookups among them), so `compaction` stays the classic approach and `compaction-search` is the fair comparison.
 
 import type Anthropic from "@anthropic-ai/sdk";
-import { lookBackNotes, lookBackRequest, lookBackStretches, messagePrompt, NO_WEB_NOTE, SESSION_GAP, sessionsToLookBack, type Note, RECALL_HINT, runTurn, sessionTime, splitTopics, systemPrompt, topicSystem, turnLookups, estimateTokens, HISTORY_NOTICE, type Msg, type Profile, type Provider, type ReplyBlock, type Session, type ToolDef, type TurnLookups } from "@beep/core";
+import { liveLookBack, lookBackNotes, lookBackRequest, lookBackStretches, messagePrompt, NO_WEB_NOTE, SESSION_GAP, sessionsToLookBack, type Note, RECALL_HINT, runTurn, sessionTime, splitTopics, systemPrompt, topicSystem, turnLookups, estimateTokens, HISTORY_NOTICE, type Msg, type Profile, type Provider, type ReplyBlock, type Session, type Stretch, type ToolDef, type TurnLookups } from "@beep/core";
 import { embedderFor } from "./embedder.ts";
 import type { Question } from "./longmemeval.ts";
 import { BilledError, costOf, type ModelClient, type ModelRequest, type ModelResponse } from "./model.ts";
@@ -175,8 +175,9 @@ export async function runArm(arm: ArmName, q: Question, cfg: ArmConfig): Promise
 }
 
 /**
- * The look-back (core's lookback.ts) over the question's history, as the web chat runs it: one call per session that has
- * gone quiet by the time the question is asked, oldest first, each told the notes saved so far. Questions on the same
+ * The look-back (core's lookback.ts) over the question's history, as the web chat runs it: the live pass after each reply
+ * of a session with times, then the full pass once the session has gone quiet by the time the question is asked, oldest
+ * first, each told the notes saved so far. Questions on the same
  * history share it, like the compaction summaries; later copies count it as reused.
  */
 export function lookBack(q: Question, cfg: ArmConfig): Promise<{ notes: Note[]; calls: Call[] }> {
@@ -186,12 +187,24 @@ export function lookBack(q: Question, cfg: ArmConfig): Promise<{ notes: Note[]; 
   const own: Call[] = [];
   const made = (async () => {
     const notes: Note[] = [];
-    for (const s of sessionsToLookBack(q.sessions, () => false, askedAt(q) ?? new Date(), SESSION_GAP))
-      for (const r of lookBackStretches(s)) {
-        const body = lookBackRequest(s, notes, r);
-        const res = await call(cfg, own, { model: body.model, system: body.system, messages: body.messages, tools: body.tools as Anthropic.Tool[], maxTokens: body.max_tokens, purpose: "look-back" });
-        notes.push(...lookBackNotes(res.toolCalls.map((c) => ({ type: "tool_use", name: c.name, input: c.input })), s, notes, r));
+    const read = async (s: Session, r: Stretch, gist: boolean) => {
+      const body = lookBackRequest(s, notes, r, gist);
+      const res = await call(cfg, own, { model: body.model, system: body.system, messages: body.messages, tools: body.tools as Anthropic.Tool[], maxTokens: body.max_tokens, purpose: "look-back" });
+      notes.push(...lookBackNotes(res.toolCalls.map((c) => ({ type: "tool_use", name: c.name, input: c.input })), s, notes, r));
+    };
+    const quiet = new Set(sessionsToLookBack(q.sessions, () => false, askedAt(q) ?? new Date(), SESSION_GAP));
+    for (const s of q.sessions) {
+      // The live pass, as the web chat runs it after each reply while a session is going: replayed reply by reply, each
+      // as of that reply's time. Sessions without times (imported, benchmark) are never live, in the app or here.
+      let readTo = 0;
+      for (const [i, t] of s.turns.entries()) {
+        if (t.role !== "assistant" || !t.at) continue;
+        const live = liveLookBack([{ ...s, turns: s.turns.slice(0, i + 1) }], () => readTo, new Date(t.at), SESSION_GAP);
+        if (live) await read(s, live.stretch, false), (readTo = i + 1);
       }
+      // Then the full look-back, once the session has gone quiet by the time the question is asked.
+      if (quiet.has(s)) for (const r of lookBackStretches(s)) await read(s, r, true);
+    }
     return { notes, calls: own };
   })();
   cfg.lookBacks?.set(key, made);

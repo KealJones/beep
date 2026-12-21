@@ -131,6 +131,16 @@ test("look-backs from two devices merge: every session read and every note kept 
   assert.deepEqual(R.lookBackSaved(mine, { [saved[0]!.key]: { removed: true, at: 1 } }).map((n) => n.value), ["AI tools first"]);
 });
 
+test("the live pass's place merges forward: the furthest read of the same session wins, a bad one is ignored", () => {
+  const mine: R.LookBack = { done: [], notes: [], live: { session: "c", readTo: 2 } };
+  R.mergeLookBack(mine, { live: { session: "c", readTo: 6 } });
+  R.mergeLookBack(mine, { live: { session: "c", readTo: 4 } });
+  R.mergeLookBack(mine, { live: { session: "c", readTo: "8" } });
+  assert.deepEqual(mine.live, { session: "c", readTo: 6 });
+  const fresh: R.LookBack = { done: [], notes: [] };
+  assert.deepEqual(R.mergeLookBack(fresh, { live: { session: "d", readTo: 3 } }).live, { session: "d", readTo: 3 });
+});
+
 test("the look-back asks Haiku once, records the spend, and reads back what it saved; not on other providers or at the cap", async () => {
   const { lookBackSession } = await import("../src/chat.ts");
   const session = { id: "a", date: "2026/04/10", turns: [{ role: "user" as const, content: "can you always run `npm format` before you build?" }] };

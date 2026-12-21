@@ -99,8 +99,25 @@ export function sessionsToLookBack(history: readonly Session[], done: (s: Sessio
   });
 }
 
-/** The look-back's call for one session as a Messages API request body. */
-export function lookBackRequest(session: Session, known: readonly Note[], stretch: Stretch = { start: 0, end: session.turns.length - 1 }) {
+/**
+ * The live look-back: the session still going (not quiet yet), read after each reply instead of waiting for it to go
+ * quiet, so a preference or rule said just now is in the next turn's packet. It reads only the turns since `readTo`
+ * (the first unread turn), once a reply has come back. No gist: the full look-back still reads the session once it's
+ * quiet, writes its gist, and catches anything this pass missed.
+ */
+export function liveLookBack(history: readonly Session[], readTo: (s: Session) => number, now: Date, quietMs: number): { session: Session; stretch: Stretch } | undefined {
+  const s = history.at(-1);
+  const last = s?.turns.at(-1)?.at;
+  if (!s || s.sideThread || last === undefined || now.getTime() - Date.parse(last) >= quietMs) return undefined;
+  const stretch = { start: readTo(s), end: s.turns.length - 1 };
+  const fresh = s.turns.slice(stretch.start);
+  return fresh.at(-1)?.role === "assistant" && fresh.some((t) => t.role === "user") ? { session: s, stretch } : undefined;
+}
+
+const GIST_ASK = "Then call gist once for the stretch. ";
+
+/** The look-back's call for one session as a Messages API request body. `gist: false` (the live pass) leaves the gist tool out. */
+export function lookBackRequest(session: Session, known: readonly Note[], stretch: Stretch = { start: 0, end: session.turns.length - 1 }, gist = true) {
   const chat = session.turns
     .slice(stretch.start, stretch.end + 1)
     .map((t) => (t.role === "user" ? `user: ${t.content}` : `assistant: ${t.content.length > ASSISTANT_CHARS ? `${t.content.slice(0, ASSISTANT_CHARS)}…` : t.content}`))
@@ -110,8 +127,8 @@ export function lookBackRequest(session: Session, known: readonly Note[], stretc
   return {
     model: LOOK_BACK_MODEL,
     max_tokens: LOOK_BACK_TOKENS,
-    system: LOOK_BACK_SYSTEM,
-    tools: [REMEMBER_TOOL, STANDING_RULE_TOOL, GIST_TOOL],
+    system: gist ? LOOK_BACK_SYSTEM : LOOK_BACK_SYSTEM.replace(GIST_ASK, ""),
+    tools: gist ? [REMEMBER_TOOL, STANDING_RULE_TOOL, GIST_TOOL] : [REMEMBER_TOOL, STANDING_RULE_TOOL],
     messages: [{ role: "user" as const, content: `<saved_notes>\n${saved}\n</saved_notes>\n\n<chat date="${session.date ?? ""}">\n${chat}\n</chat>` }],
   };
 }
