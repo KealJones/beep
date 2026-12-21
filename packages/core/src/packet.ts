@@ -101,6 +101,12 @@ export const HISTORY_NOTICE = (since: string, canSearch = true, recallHint = fal
   `Earlier chat history${since ? ` (since ${since})` : ""} was left out to fit.${canSearch ? ` The search_history tool can reach all of it.${recallHint ? ` ${RECALL_HINT}` : ""}` : ""}`;
 /** When to call the recall tool, said in the history notice when the profile's recallHint is on. */
 export const RECALL_HINT = "If you need things from it that you don't have, call recall once with a list of everything you're missing, before you answer.";
+/**
+ * Said on counting and list questions when the reader can search. Opus 5.5 took a packet holding two of four siblings as
+ * the whole story and answered "two" without searching (LongMemEval_S dev, Dec 12 2026): a partial tally reads as complete.
+ */
+export const TALLY_NOTE =
+  "This asks for a count or a list. The packet holds only the chats the search picked, so some may be missing: search for the rest (recall, or search_history with other words) before you give a number.";
 export const TRUST_NOTE = (canSearch = true) =>
   `This packet is a best guess at what's relevant. Don't rely on anything in it that looks wrong${canSearch ? "; use the tools instead" : ""}.`;
 
@@ -215,6 +221,7 @@ export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(i
   const asked = recentTurns[0]?.role === "assistant" && recentStart > 0 ? current!.turns[recentStart - 1] : undefined;
   if (asked?.role === "user") head.push(ANSWERED(passageKey(current!.id, recentStart - 1, asked), asked.content));
   if (profile.trustNote) head.push(TRUST_NOTE(canSearch));
+  if (canSearch && profile.tallyPieces > 0 && hasOlder && isTallyQuestion(message)) head.push(TALLY_NOTE);
   if (profile.standingRules !== false && registers.rules.length) {
     head.push("", "Standing rules from the user, word for word:");
     for (const r of registers.rules) head.push(ruleLine(history, r));

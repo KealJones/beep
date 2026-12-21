@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { costOf, PROFILES } from "@beep/core";
-import { checkResult, ClaudeCliFatal, ClaudeCliModel, parseResult } from "../src/claude-cli.ts";
+import { checkResult, ClaudeCliFatal, ClaudeCliModel, jsonValues, parseResult } from "../src/claude-cli.ts";
 import { isOutage, type ModelRequest } from "../src/model.ts";
 import { renderMessages, renderSystem } from "../src/subagent.ts";
 import { runEval, summarize } from "../src/run.ts";
@@ -68,7 +68,7 @@ test("each call is one `claude -p` with no tools, no MCP, no saved session, the 
   assert.deepEqual(res.toolCalls.map((c) => [c.name, c.input]), [["search_history", { query: "sister" }]]);
   const [call] = log();
   assert.ok(call);
-  for (const a of ["-p", "--output-format", "json", "--model", "claude-haiku-5-5", "--strict-mcp-config", "--no-session-persistence"]) assert.ok(call.args.includes(a), a);
+  for (const a of ["-p", "--output-format", "stream-json", "--max-turns", "--model", "claude-haiku-5-5", "--strict-mcp-config", "--no-session-persistence"]) assert.ok(call.args.includes(a), a);
   assert.equal(call.args[call.args.indexOf("--tools") + 1], "");
   assert.ok(!call.args.includes("--bare"), "--bare never reads the plan's login");
   assert.equal(call.stdin, renderMessages(request));
@@ -245,4 +245,17 @@ test("a stream-json run counts the tool calls the model made (a search, then the
   assert.equal(r.toolUses, 1);
   assert.equal(r.text, "March 29.");
   assert.equal(parseResult(JSON.stringify(lines.at(-1))).toolUses, 0, "plain json output has no stream to count");
+});
+
+test("a tool the model calls natively is kept: --max-turns 1 stops there, and it comes back as a tool call", () => {
+  const lines = [
+    { type: "assistant", message: { content: [{ type: "tool_use", id: "t1", name: "recall", input: { gaps: '["siblings", "a brother"]' } }] } },
+    { type: "user", message: { content: [{ type: "tool_result", is_error: true, content: "No such tool available: recall" }] } },
+    { type: "result", subtype: "error_max_turns", is_error: true, num_turns: 2, session_id: "s", usage: {}, modelUsage: {} },
+  ];
+  const r = checkResult(parseResult(lines.map((l) => JSON.stringify(l)).join("\n")));
+  assert.deepEqual(r.nativeCalls, [{ name: "recall", input: { gaps: '["siblings", "a brother"]' } }]);
+  assert.deepEqual(jsonValues(r.nativeCalls[0]!.input), { gaps: ["siblings", "a brother"] });
+  const failed = { type: "result", subtype: "error_during_execution", is_error: true, session_id: "s", usage: {}, modelUsage: {} };
+  assert.throws(() => checkResult(parseResult(JSON.stringify(lines[0]) + "\n" + JSON.stringify(failed))), "only a max-turns stop is let through");
 });
