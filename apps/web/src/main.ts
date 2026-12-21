@@ -1352,8 +1352,14 @@ function pendingBubble(message: string, voice = false) {
   const bubble = el("div", "bubble last");
   if (message) bubble.append(richText(voice ? Voice.unmarkWords(message) : message));
   else bubble.textContent = "(attached)";
-  if (voice) bubble.prepend(waveform());
+  if (voice) markVoice(bubble);
   return bubble;
+}
+
+/** Puts the call mark at the start of the first line, inside the paragraph so it sits on the text's baseline. */
+function markVoice(bubble: HTMLElement) {
+  const first = bubble.firstElementChild;
+  (first?.tagName === "P" ? first : bubble).prepend(waveform());
 }
 
 /** The mark on a message said on a call. */
@@ -1389,7 +1395,7 @@ function addTurn(turn: LogTurn, animate: boolean) {
   row.dataset.key = turn.id;
   const bubble = el("div", `bubble last${animate ? "" : " still"}`);
   bubble.append(richText((said ? replyText(content, steps!) : voice ? Voice.unmarkWords(content) : content).replace(ATTACHED, "")));
-  if (voice) bubble.prepend(waveform());
+  if (voice) markVoice(bubble);
   row.append(bubble);
   if (ATTACHED.test(content)) showSavedFiles(row, Store.storeKeys(turn));
   if (packet && role === "user") {
