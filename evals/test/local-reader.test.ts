@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
 import { readFileSync } from "node:fs";
-import { budgetLine, CHECKPOINT_TOOL, ContextFullError, messagePrompt, NO_WEB_NOTE, PLAN_TOOL, PROFILES, replyTokens, sessionTime, toLFM3, upfrontNote, type Profile, type Session } from "@beep/core";
+import { forProfile, budgetLine, CHECKPOINT_TOOL, ContextFullError, messagePrompt, NO_WEB_NOTE, PLAN_TOOL, PROFILES, replyTokens, sessionTime, toLFM3, upfrontNote, type Profile, type Session } from "@beep/core";
 import type { Question } from "../src/longmemeval.ts";
 import { readerSystem, runArm } from "../src/arms.ts";
 import { READER_TOOLS } from "../src/tools.ts";
@@ -36,7 +36,7 @@ const question: Question = {
   evidence: { sessions: ["a"], turns: ["a#0"] },
 };
 // The reader's tools on a provider without server tools: the web chat's list (#47) less the web stand-ins (#27).
-const localTools = READER_TOOLS.filter((t) => t.name !== "web_search" && t.name !== "web_fetch");
+const localTools = forProfile(READER_TOOLS, PROFILES.smallLocal).filter((t) => t.name !== "web_search" && t.name !== "web_fetch");
 const CALL = "<tool_call>\n<function=search_history>\n<parameter=query>\nsister moving\n</parameter>\n</function>\n</tool_call>";
 
 /** A fake server. Its tokenizer is one token per 4 characters, so a count is the prompt's length / 4, rounded up. */

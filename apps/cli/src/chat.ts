@@ -22,7 +22,7 @@ import http from "isomorphic-git/http/node";
 import { compareCost, costOf, EMBED_FILES, SHELLESS_LOOKUP_TOOLS, estimateTokens, gistOf, isTurnId, MINUTE, type CostTurn, mergeTurns, migrateDays, orderLog, rebuildLedger, updateLedger, type Embed, type LogTurn, type Provider, type Session } from "@beep/core";
 import { MODELS, packetRecord, PROFILE, sendTurn, type AgentTurn, type Ask, type Step, type TurnResult } from "@beep/web/chat";
 import { DEFAULT_PERMISSIONS, PRESETS, remember, type Permissions, type Preset, type Spend } from "@beep/web/permissions";
-import { changedFiles, packetLabel, type Packets } from "@beep/web/github";
+import { changedFiles, packetLabel, turnPath, type Packets } from "@beep/web/github";
 import { isLedger, rekey } from "@beep/web/store";
 import { loadEmbedder } from "@beep/web/embedder";
 import type { Disk } from "@beep/web/workspace";
@@ -294,6 +294,11 @@ export async function chat(argv: string[], io: ChatIO = {}): Promise<number> {
         result = await sendTurn(log, message, {
           apiKey, provider, model, now: io.now?.(), fetch: doFetch, toolFetch, store, disk, embed, permissions: perms, approve, spend, mutedRules, offers, signal: running.signal,
           lastCalls: before?.log, lastTask: before?.task, agent,
+          savedCalls: (id) => packets[id]?.steps,
+          fullCalls: async (id) => {
+            const asked = log.find((t) => t.id === id);
+            return asked && readJson<{ steps?: Step[] }>(file(turnPath(asked)), {}).steps;
+          },
           // Each tool call shows once it's done, so long turns show their progress.
           onStep: (steps) => steps.filter((s) => !s.running && s.output !== undefined).forEach(show),
         });

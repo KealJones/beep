@@ -121,7 +121,7 @@ test("messagePrompt hands back this turn's lookups, and a rerun in the same turn
   assert.equal(runLookup("search_history", { query: "party" }, turn), turn.search("party"));
   assert.equal(runLookup("bash", { command: "ls" }, turn), undefined);
   assert.equal(runLookup("recall", { gaps: ["party"] }, turn), turn.recall(["party"]));
-  assert.deepEqual(LOOKUP_TOOLS.map((t) => t.name), ["search_history", "recall", "read_registers", "resolve_reference"]);
+  assert.deepEqual(LOOKUP_TOOLS.map((t) => t.name), ["search_history", "recall", "read_registers", "resolve_reference", "read_tool_result"]);
 });
 
 // Review of PR #24, finding 1: the registers must list as taken up by "go" exactly what the packet resolves it to.

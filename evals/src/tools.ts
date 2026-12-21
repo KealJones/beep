@@ -3,7 +3,7 @@
 // tools, which the API runs itself, so the harness can't answer them: they're stand-ins with the same names.
 
 import type Anthropic from "@anthropic-ai/sdk";
-import { runLookup, toolDefs, type Profile, type TurnLookups } from "@beep/core";
+import { LOOKUP_TOOLS, runLookup, toolDefs, type Profile, type TurnLookups } from "@beep/core";
 import type { Disk } from "@beep/web/workspace";
 import * as git from "isomorphic-git";
 import { InMemoryFs } from "just-bash/browser";
@@ -76,7 +76,7 @@ const offline = (async () => {
  */
 export async function runReaderTool(name: string, input: Record<string, unknown>, ctx: { lookups: () => Partial<TurnLookups>; disk: () => Disk; profile: Profile }): Promise<{ output: string; isError: boolean }> {
   // search_history, recall, read_registers and resolve_reference: core's dispatch over this question's lookups, as the web chat runs them.
-  if (["search_history", "recall", "read_registers", "resolve_reference"].includes(name)) {
+  if (LOOKUP_TOOLS.some((t) => t.name === name)) {
     const looked = runLookup(name, input, ctx.lookups());
     if (looked !== undefined) return { output: looked, isError: false };
   }

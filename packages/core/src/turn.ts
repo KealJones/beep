@@ -3,6 +3,7 @@
 // carries on in a fresh context that holds the message, a note of what was done so far and the round it was on.
 // Ported from Squiggle (github.com/KealJones/squiggle): carryOn, checkpoint, plan and step mode (docs/harness.md).
 
+import { callText, gistOf, GIST_CHARS, oneLine } from "./toolresults.ts";
 import { LAST_ROUND_NOTE, replyTokens, withNote } from "./prompt.ts";
 import type { Profile } from "./profiles.ts";
 import { ContextFullError, type ModelReply, type ReplyBlock } from "./providers.ts";
@@ -25,9 +26,6 @@ const CUT_CALL = (tokens: number) =>
 export const MAX_CHAINS = 4;
 const MAX_STEPS = 8;
 const MAX_REVISIONS = 3;
-/** Characters of one call's gist, and of the call itself. */
-const GIST_CHARS = 100;
-const CALL_CHARS = 120;
 
 type Block = ReplyBlock & { tool_use_id?: string; content?: unknown; is_error?: boolean };
 export interface Msg {
@@ -102,32 +100,7 @@ export const RECENT_CALLS_TOOL = {
 export const RECENT_CALLS_ID = "toolu_beep_prefetch_calls";
 const HARNESS = [CHECKPOINT_TOOL, PLAN_TOOL, DONE_TOOL, RECENT_CALLS_TOOL];
 
-// ── Gists ────────────────────────────────────────────────────────────────
-
-const oneLine = (s: string, max: number) => {
-  const t = s.replace(/\s+/g, " ").trim();
-  return t.length > max ? `${t.slice(0, max - 1)}…` : t;
-};
-
-/** A call as one line: `$ git show …` for bash, `name(“query”)` for the rest. */
-export function callText(name: string, input: Record<string, unknown> = {}): string {
-  if (name === "bash") return `$ ${oneLine(String(input.command ?? ""), CALL_CHARS)}`;
-  const args = Object.values(input).map((v) => (typeof v === "string" ? `“${oneLine(v, 80)}”` : oneLine(JSON.stringify(v), 80)));
-  return `${name}(${args.join(", ")})`;
-}
-
-/** What a call returned, in a line, with no model call: its first meaningful lines, the exit code, the size, where it was saved. */
-export function gistOf(output: string, o: { isError?: boolean; saved?: string } = {}): string {
-  const lines = output.replace(/\n$/, "").split("\n"); // a trailing newline isn't a line: "ls" output read as one line too many
-  const exit = /(?:^|\n)exit code (\d+)\s*$/.exec(output)?.[1];
-  const meaningful = lines.map((l) => l.replace(/\s+/g, " ").trim()).filter((l) => /[\p{L}\p{N}]/u.test(l) && !/^(?:exit code \d+|stderr:)$/.test(l));
-  const head = oneLine(meaningful.slice(0, 2).join(" | "), GIST_CHARS);
-  const parts = [o.isError ? `error: ${head || "(no message)"}` : head || "(no output)"];
-  if (exit) parts.push(`exit ${exit}`);
-  if (lines.length > 3 || output.length > 300) parts.push(`${lines.length.toLocaleString("en-US")} lines, ~${estimateTokens(output).toLocaleString("en-US")} tokens`);
-  if (o.saved) parts.push(`saved at ${o.saved}`);
-  return parts.join(" · ");
-}
+// ── Call logs ────────────────────────────────────────────────────────────
 
 /** A call log as lines, newest kept when it runs over `maxTokens`. */
 export function renderCalls(log: CallGist[], maxTokens = Infinity): string {
@@ -147,7 +120,7 @@ export function renderCalls(log: CallGist[], maxTokens = Infinity): string {
 
 /** The recent_calls tool's text for the previous reply's log. */
 export const recentCallsText = (log: CallGist[], profile: Profile) =>
-  `Your last reply's tool calls, oldest first, each with a gist of what it returned. They already ran; run one again only for something new.\n${renderCalls(log, Math.min(1500, profile.contextWindow * 0.15))}`;
+  `Your last reply's tool calls, oldest first, each with a gist of what it returned. They already ran; run one again only for something new.${profile.toolPointers ? " read_tool_result with no id lists them with their IDs, to open a whole result." : ""}\n${renderCalls(log, Math.min(1500, profile.contextWindow * 0.15))}`;
 
 // ── Small windows ────────────────────────────────────────────────────────
 

@@ -3,7 +3,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { Bm25, buildPacket, contentWords, estimateTokens, PROFILES, profileByName, recall, searchHistory, splitIntoSegments, type Profile, type Segment } from "@beep/core";
+import { forProfile, Bm25, buildPacket, contentWords, estimateTokens, PROFILES, profileByName, recall, searchHistory, splitIntoSegments, type Profile, type Segment } from "@beep/core";
 import { ARMS, askedAt, DEFAULT_ARMS, firstMessages, readerSystem, type ArmName } from "./arms.ts";
 import { READER_TOOLS } from "./tools.ts";
 import { recallChart, type Series } from "./chart.ts";
@@ -724,7 +724,7 @@ export function bm25Runs(questions: Question[], profile: Profile): RecallRun[] {
 function readerInput(q: Question, profile: Profile): { first: number; withSearch: number } {
   const { messages, lookups } = firstMessages("packet", q, profile);
   const text = messages.map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content))).join("\n");
-  const tools = profile.maxToolRounds > 0 ? READER_TOOLS : [];
+  const tools = profile.maxToolRounds > 0 ? forProfile(READER_TOOLS, profile) : [];
   const first = estimateTokens(readerSystem(q, tools, profile) + (tools.length ? JSON.stringify(tools) : "") + text);
   if (profile.maxToolRounds <= 0) return { first, withSearch: first };
   const find = lookups?.search ?? ((query: string, limit = profile.searchResults) => searchHistory(q.sessions, query, { ...profile, searchResults: limit }, embedderFor(profile)));

@@ -77,7 +77,7 @@ function forkContext(t: Thread, log: readonly LogTurn[]): string {
   return before.length ? `Just before it in the main chat:\n${before.map((x) => `${x.role}: ${clip(x.content.replace(/\s+/g, " "), 300)}`).join("\n")}\n` : "";
 }
 
-const threadSystem = (t: Thread, today: string, opts: Pick<TurnOptions, "model" | "provider">, log: readonly LogTurn[] = []) =>
+const threadSystem = (t: Thread, today: string, opts: Pick<TurnOptions, "model" | "provider" | "profile">, log: readonly LogTurn[] = []) =>
   systemPrompt({
     tools: turnTools(opts),
     today,
@@ -100,14 +100,14 @@ export async function sendThreadTurn(thread: Thread, log: readonly LogTurn[], ot
   const profile = turnProfile(opts, 0);
   const desk = opts.jobs?.at(thread.id);
   const topics = { marks: opts.topicMarks, settings: opts.topicSettings, now: sentAt.getTime() };
-  const { packet, sent, prompt, search, read, registers, resolve } = messagePrompt({ system: threadSystem(thread, today, opts, log), history: searchable, message, profile, embed: opts.embed, jobs: desk?.report().text, mutedRules: opts.mutedRules, offers: opts.offers, loops: { quiet: true }, notes: opts.notes, files: await fileIndex(opts.disk, opts.store), topics });
+  const { packet, sent, prompt, search, read, registers, resolve, result } = messagePrompt({ system: threadSystem(thread, today, opts, log), history: searchable, message, profile, embed: opts.embed, jobs: desk?.report().text, mutedRules: opts.mutedRules, offers: opts.offers, loops: { quiet: true }, notes: opts.notes, files: await fileIndex(opts.disk, opts.store), topics, calls: opts.savedCalls });
   // With no current session the packet sends no recent turns; the thread's own go in ahead of the message instead,
   // as role and content only (saved turns carry IDs, times and topics, which the API refuses).
   const own = thread.turns.map(({ role, content }) => ({ role, content }));
   const messages: unknown[] = [...prompt.messages.slice(0, -1), ...own, prompt.messages.at(-1)];
   withAttachments(messages, opts.attachments);
   messages.push(...prompt.prefetch);
-  const toolCtx: ToolContext = { history: searchable, profile, store: opts.store, disk: opts.disk, fetch: opts.fetch, embed: opts.embed, notes: opts.notes, search, read, registers, resolve, said: ruleSources(thread.turns, message), jobs: desk };
+  const toolCtx: ToolContext = { history: searchable, profile, store: opts.store, disk: opts.disk, fetch: opts.fetch, embed: opts.embed, notes: opts.notes, search, read, registers, resolve, result, calls: opts.savedCalls, fullCalls: opts.fullCalls, said: ruleSources(thread.turns, message), jobs: desk };
   const first = [...messages];
   const run = await reviewTurn(await runModel(prompt.system, messages, opts, toolCtx), { rules: packet.rules, message, system: prompt.system, messages: first, opts, toolCtx });
   const { steps } = run;

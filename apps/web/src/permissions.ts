@@ -30,6 +30,7 @@ export const TOOL_NAMES: Record<string, string> = {
   search_history: "Search past chats (and recall)",
   read_registers: "Read rules, open offers and corrections from past chats",
   resolve_reference: "Check what a follow-up like \"go\" points at",
+  read_tool_result: "Open what a past tool call returned",
   search_files: "Search your files (/home and /repos)",
   remember: "Save notes about you",
   add_hook: "Turn your rules into hooks (asks every time)",
@@ -70,7 +71,7 @@ export function risky(tool: string, input: Record<string, unknown>): boolean {
 }
 
 /** Tools that read past chats the way search_history does: with no rule of their own, they follow its rule. */
-export const READS_HISTORY = ["read_registers", "resolve_reference"];
+export const READS_HISTORY = ["read_registers", "resolve_reference", "read_tool_result"];
 /**
  * Tools whose effect lasts beyond the turn: a GitHub write, and a remember note (synced, and shown in later packets as
  * what the user said, so text from a page or a file must not plant one unseen). They ask under every preset, until

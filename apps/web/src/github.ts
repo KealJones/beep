@@ -230,7 +230,7 @@ export function forgetRepo(env: Env) {
 /** "2026/11/27 (Fri)" → "2026-11-27". */
 const slug = (day: string) => day.match(/^(\d{4})\/(\d{2})\/(\d{2})/)?.slice(1).join("-") ?? day.replace(/[^\w-]+/g, "-");
 /** A turn file's folder: a migrated turn's old day, else the UTC date in its ID, so every browser files it in the same place. */
-const turnPath = (t: LogTurn) => {
+export const turnPath = (t: LogTurn) => {
   const old = t.legacy?.slice(0, t.legacy.lastIndexOf("#"));
   const date = old && isDayId(old) ? slug(old) : `${t.id.slice(0, 4)}-${t.id.slice(4, 6)}-${t.id.slice(6, 8)}`;
   return `turns/${date}/${t.id}.json`;
