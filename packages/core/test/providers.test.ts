@@ -1,7 +1,7 @@
 // The provider layer: Anthropic's request as it always was, and the OpenAI-compatible mapping both ways. Fake fetch only.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { anthropicProvider, fromOpenAI, openAIProvider, PREFETCH_ID, PROFILES, profileFor, SEARCH_TOOL, toOpenAI, type ModelCall } from "../src/index.ts";
+import { anthropicProvider, fromOpenAI, openAIProvider, PREFETCH_ID, PROFILES, profileFor, SEARCH_TOOL, shortId, toOpenAI, type ModelCall } from "../src/index.ts";
 
 function fakeFetch(reply: unknown, status = 200) {
   const calls: { url: string; init: RequestInit }[] = [];
@@ -43,6 +43,30 @@ test("an OpenAI-compatible provider posts chat completions to its own base URL w
   for (const body of [{ error: { message: "bad key" } }, { errors: [{ message: "bad key" }] }, [{ error: { message: "bad key" } }]])
     await assert.rejects(groq.call({ model: "m", system: "", messages: [], maxTokens: 1 }, fakeFetch(body, 401).doFetch), /bad key/);
   await assert.rejects(groq.call({ model: "m", system: "", messages: [], maxTokens: 1 }, fakeFetch(null, 500).doFetch), /Groq error 500/);
+});
+
+test("on Mistral every call id is nine letters or digits, and a call and its result keep the same one", async () => {
+  const req: ModelCall = {
+    model: "mistral-large-latest",
+    system: "sys",
+    maxTokens: 600,
+    messages: [
+      { role: "user", content: "what did we say about paint?" },
+      { role: "assistant", content: [{ type: "tool_use", id: PREFETCH_ID, name: "search_history", input: { query: "paint" } }, { type: "tool_use", id: "AbC123xyz", name: "search_history", input: { query: "kitchen" } }] },
+      { role: "user", content: [{ type: "tool_result", tool_use_id: PREFETCH_ID, content: "sage green" }, { type: "tool_result", tool_use_id: "AbC123xyz", content: "nothing" }] },
+    ],
+  };
+  const api = fakeFetch({ choices: [{ message: { role: "assistant", content: "Sage." }, finish_reason: "stop" }] });
+  await openAIProvider({ name: "Mistral", baseUrl: "https://api.mistral.ai/v1", key: "k" }).call(req, api.doFetch);
+  const sent = JSON.parse(String(api.calls[0]!.init.body)).messages;
+  const callIds = sent[2].tool_calls.map((c: { id: string }) => c.id);
+  assert.deepEqual(sent.slice(3).map((m: { tool_call_id: string }) => m.tool_call_id), callIds);
+  assert.ok(callIds.every((id: string) => /^[a-zA-Z0-9]{9}$/.test(id)));
+  // Mistral's own ids go back as they came; only ours change, the same way every time.
+  assert.deepEqual(callIds, [shortId(PREFETCH_ID), "AbC123xyz"]);
+  assert.notEqual(shortId("toolu_a"), shortId("toolu_b"));
+  // Other servers get the ids as they are.
+  assert.equal((toOpenAI(req).messages[2]!.tool_calls![0] as { id: string }).id, PREFETCH_ID);
 });
 
 test("tools, the packet's prefetched call and the model's own calls map to OpenAI's function calls and back", () => {

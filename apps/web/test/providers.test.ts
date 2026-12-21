@@ -173,8 +173,8 @@ test("an on-device turn whose forced last round only calls a tool ends with a pl
   assert.equal(result.answer, NO_ANSWER("LFM3 1.7B"));
 });
 
-test("presets: only Claude and LFM3, Claude stays the default, and Auto picks the profile by model", () => {
-  assert.deepEqual(PRESETS.map((p) => p.id), ["anthropic", "local"]);
+test("presets: Claude, Mistral and LFM3, Claude stays the default, and Auto picks the profile by model", () => {
+  assert.deepEqual(PRESETS.map((p) => p.id), ["anthropic", "mistral", "local"]);
   assert.equal(presetById(null).id, "anthropic");
   assert.equal(presetById("nope").id, "anthropic");
   for (const p of PRESETS) assert.ok(!/web search/i.test(p.note), `${p.id} no longer says web search is Claude-only`);
@@ -289,4 +289,20 @@ test("on the device, LFM3's web_search and web_fetch run here through Squiggle's
   assert.doesNotMatch(last, /bad\.com\/x/);
   assert.match(last, /https:\/\/blocks-browsers\.com\/page\n\nPlain page text\./);
   assert.ok(relayed.includes(`https://squiggle-relay.kealjones.workers.dev/api/fetch?url=${encodeURIComponent("https://blocks-browsers.com/page")}`));
+});
+
+test("the Mistral preset calls Mistral's chat completions with its key", async () => {
+  const mistral = presetById("mistral");
+  assert.equal(mistral.kind, "openai");
+  const sent: { url: string; init: RequestInit }[] = [];
+  const fetch = (async (url: string, init: RequestInit) => {
+    sent.push({ url, init });
+    return new Response(JSON.stringify({ choices: [{ message: { content: "Bonjour." }, finish_reason: "stop" }] }));
+  }) as unknown as typeof globalThis.fetch;
+  const provider = providerOf(mistral, "mk", mistral.models[0]);
+  assert.equal(provider.name, "Mistral");
+  assert.equal(provider.metered, false);
+  await provider.call({ model: mistral.models[0]!, system: "sys", messages: [{ role: "user", content: "salut" }], maxTokens: 50 }, fetch);
+  assert.equal(sent[0]!.url, "https://api.mistral.ai/v1/chat/completions");
+  assert.equal((sent[0]!.init.headers as Record<string, string>).authorization, "Bearer mk");
 });

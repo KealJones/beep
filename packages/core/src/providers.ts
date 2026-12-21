@@ -107,7 +107,8 @@ export function openAIProvider({ name, baseUrl, key }: { name: string; baseUrl: 
         signal: req.signal,
         headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
         // OpenAI's own API refuses max_tokens on its reasoning models; other servers mostly only know max_tokens.
-        body: JSON.stringify(toOpenAI(req, { completionTokens: /^https:\/\/api\.openai\.com(\/|$)/.test(base) })),
+        // Mistral's refuses any call id that isn't nine letters or digits.
+        body: JSON.stringify(toOpenAI(req, { completionTokens: /^https:\/\/api\.openai\.com(\/|$)/.test(base), shortIds: /^https:\/\/api\.mistral\.ai(\/|$)/.test(base) })),
       });
       const body = await res.json().catch(() => null);
       if (!res.ok) throw new Error(errorOf(body) ?? `${name} error ${res.status}`);
@@ -125,8 +126,12 @@ function errorOf(body: unknown): string | undefined {
 type Block = ReplyBlock & { source?: { media_type?: string; data?: string }; title?: string; is_error?: boolean };
 type OpenAIMessage = { role: string; content?: unknown; tool_calls?: unknown[]; tool_call_id?: string };
 
-/** A Messages API request as a chat-completions body. `completionTokens` names the cap max_completion_tokens, as OpenAI's own API wants. */
-export function toOpenAI(req: ModelCall, { completionTokens = false } = {}) {
+/**
+ * A Messages API request as a chat-completions body. `completionTokens` names the cap max_completion_tokens, as OpenAI's
+ * own API wants; `shortIds` makes every call id nine letters or digits, as Mistral's wants (shortId).
+ */
+export function toOpenAI(req: ModelCall, { completionTokens = false, shortIds = false } = {}) {
+  const idOf = (id?: string) => (shortIds ? shortId(id ?? "") : id);
   const messages: OpenAIMessage[] = [{ role: "system", content: req.system }];
   const add = (m: OpenAIMessage) => {
     const last = messages.at(-1)!;
@@ -141,12 +146,12 @@ export function toOpenAI(req: ModelCall, { completionTokens = false } = {}) {
     }
     if (m.role === "assistant") {
       const text = m.content.filter((b) => b.type === "text").map((b) => b.text).join("");
-      const calls = m.content.filter((b) => b.type === "tool_use").map((b) => ({ id: b.id, type: "function", function: { name: b.name, arguments: JSON.stringify(b.input ?? {}) } }));
+      const calls = m.content.filter((b) => b.type === "tool_use").map((b) => ({ id: idOf(b.id), type: "function", function: { name: b.name, arguments: JSON.stringify(b.input ?? {}) } }));
       add(calls.length ? { role: "assistant", content: text || null, tool_calls: calls } : { role: "assistant", content: text });
       continue;
     }
     // A user message: tool results first, each its own "tool" message, then whatever the user sent with them.
-    for (const b of m.content.filter((b) => b.type === "tool_result")) messages.push({ role: "tool", tool_call_id: b.tool_use_id, content: `${b.is_error ? "Error: " : ""}${resultText(b.content)}` });
+    for (const b of m.content.filter((b) => b.type === "tool_result")) messages.push({ role: "tool", tool_call_id: idOf(b.tool_use_id), content: `${b.is_error ? "Error: " : ""}${resultText(b.content)}` });
     const parts = m.content.flatMap((b): unknown[] => {
       if (b.type === "text") return [{ type: "text", text: b.text }];
       if (b.type === "image") return [{ type: "image_url", image_url: { url: `data:${b.source?.media_type};base64,${b.source?.data}` } }];
@@ -163,6 +168,28 @@ export function toOpenAI(req: ModelCall, { completionTokens = false } = {}) {
     ...(tools?.length ? { tools } : {}),
     ...(tools?.length && req.toolChoice ? { tool_choice: req.toolChoice } : {}),
   };
+}
+
+/**
+ * A call id as nine letters or digits: kept when it already is one (Mistral's own), else a hash of it (cyrb53, base 62),
+ * so a call and its result, which carry the same id, still match.
+ */
+export function shortId(id: string): string {
+  if (/^[a-zA-Z0-9]{9}$/.test(id)) return id;
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let i = 0; i < id.length; i++) {
+    const c = id.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 2654435761);
+    h2 = Math.imul(h2 ^ c, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  let n = 4294967296 * (2097151 & h2) + (h1 >>> 0);
+  const digits = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+  let out = "";
+  for (let i = 0; i < 9; i++, n = Math.floor(n / 62)) out = digits[n % 62] + out;
+  return out;
 }
 
 const resultText = (content: unknown): string =>

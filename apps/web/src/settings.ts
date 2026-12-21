@@ -36,17 +36,18 @@ const fromPerms = (field: keyof P.Permissions) => ({ key: "beep:permissions", re
 const RULE_VALUES = ["allow", "ask", "deny"] as const;
 
 /** presets.ts's providers (it can't be imported here: it imports chat.ts, which imports this). settings.test.ts checks they match. */
-export const PROVIDERS: Record<string, string> = { anthropic: "Claude (Anthropic)", local: "On this device (LFM3)" };
+export const PROVIDERS: Record<string, string> = { anthropic: "Claude (Anthropic)", mistral: "Mistral", local: "On this device (LFM3)" };
 
 /** The setting that holds a provider's key or model. Claude's keep the names they had before providers. */
 export const providerSetting = (id: string, what: "key" | "model") => (id === "anthropic" ? (what === "key" ? "anthropic-key" : "model") : `${what}:${id}`);
 
 export const SETTINGS: Def[] = [
-  { name: "provider", kind: "choice", label: "Provider", description: "Who runs the model. Claude uses your key; LFM3 runs on this device.", default: "anthropic", choices: PROVIDERS, sync: true, legacy: { key: "beep:provider" } },
+  { name: "provider", kind: "choice", label: "Provider", description: "Who runs the model. Claude and Mistral use your key; LFM3 runs on this device.", default: "anthropic", choices: PROVIDERS, sync: true, legacy: { key: "beep:provider" } },
   { name: "anthropic-key", kind: "secret", label: "Anthropic API key", description: "Your Anthropic API key. Stays in this browser and goes only to api.anthropic.com.", default: "", sync: false, legacy: { key: "beep:key" } },
   { name: "model", kind: "choice", label: "Model", description: "The Claude model that answers.", default: MODELS[0]!, choices: Object.fromEntries(MODELS.map((m) => [m, m])), sync: true, legacy: { key: "beep:model" } },
   { name: "raw-turns", kind: "number", label: "Recent turns sent word for word", description: "How many of the chat's latest turns go word for word; the packet searches everything else, so 0 tests the packet alone.", default: PROFILES.claude.rawTurns, min: 0, max: PROFILES.claude.rawTurns, integer: true, sync: true, legacy: { key: "beep:raw-turns" } },
-  ...["local"].map((id): Def => ({ name: providerSetting(id, "model"), kind: "text", label: `${PROVIDERS[id]} model`, description: `The ${PROVIDERS[id]} model that answers. Empty: the provider's first suggestion.`, default: "", sync: true, legacy: { key: `beep:model:${id}` } })),
+  { name: providerSetting("mistral", "key"), kind: "secret", label: "Mistral API key", description: "Your Mistral API key. Stays in this browser and goes only to api.mistral.ai.", default: "", sync: false },
+  ...["mistral", "local"].map((id): Def => ({ name: providerSetting(id, "model"), kind: "text", label: `${PROVIDERS[id]} model`, description: `The ${PROVIDERS[id]} model that answers. Empty: the provider's first suggestion.`, default: "", sync: true, legacy: { key: `beep:model:${id}` } })),
   { name: "memory", kind: "boolean", label: "Memory", description: "Off: nothing new is saved, and saved notes and the chat timeline stay out of replies. Standing rules still apply.", default: true, sync: true },
   { name: "remember-personal", kind: "boolean", label: "Remember personal topics", description: "Let the look-back save health, religion, politics and similar details. Off: it saves them only when you ask.", default: false, sync: true },
   { name: "review", kind: "boolean", label: "Check replies before showing them", description: "A cheaper model checks each reply against your standing rules before it's shown. Costs extra calls.", default: false, sync: true, legacy: { key: "beep:review", read: (raw) => raw === "on" } },

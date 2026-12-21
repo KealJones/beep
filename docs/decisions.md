@@ -2,6 +2,10 @@
 
 Newest first. Each entry says what was decided and, where it matters, what it replaced.
 
+## 2026-12-21
+
+- **Mistral is back as a provider, on its own key.** It's OpenAI-compatible (core's `openAIProvider`), allows calls from web pages, and has a fixed URL, so it needs no base-URL setting or relay. Its one quirk: call ids must be nine letters or digits, so `toOpenAI` hashes Beep's own ids (`shortId`) and keeps Mistral's as they are. Like the other non-Claude providers it isn't metered and isn't covered by the write-ups.
+
 ## 2026-12-06
 
 - **The web app offers only Claude and LFM3 on the device.** The write-ups test Claude, and the other providers were never tested, so the Groq, Gemini, OpenRouter, Cloudflare Workers AI and custom OpenAI-compatible presets are gone, with their base-URL settings and the Workers AI relay. Replaces the 2026-11-30 "Any OpenAI-compatible provider" and "Workers AI goes through a relay" entries. Core's `openAIProvider` stays.
