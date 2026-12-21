@@ -333,6 +333,17 @@ test("embedding recall brings in a turn that means the same thing with none of t
   assert.doesNotMatch(buildPacket({ history, message: "write me a haiku about rain", profile: PROFILES.claude, embed }).text, /necklace/);
 });
 
+test("with embedRecall.alone, embedding recall runs when the words found nothing", () => {
+  const history = [...filler, chat({ id: "vet", date: "2026/03/01 (Sun) 18:00", turns: [{ role: "user", content: "took Biscuit to the vet, his ear is better" }, { role: "assistant", content: "Glad he's ok!" }] })];
+  const embed = (text: string) => (/pet|vet|biscuit/i.test(text) ? new Float32Array([1, 0.1]) : new Float32Array([0, 1]));
+  const message = "do I have a pet?";
+  const alone = { ...PROFILES.claude, embedRecall: { k: 5, floor: 0.4, alone: { k: 3, floor: 0.4 } } };
+  assert.doesNotMatch(buildPacket({ history, message, profile: { ...alone, embedRecall: { k: 5, floor: 0.4 } }, embed }).text, /Biscuit/);
+  assert.match(buildPacket({ history, message, profile: alone, embed }).text, /Biscuit/);
+  // A message naming a time gets that stretch's digest instead.
+  assert.doesNotMatch(buildPacket({ history, message: "what did I say about my pet yesterday?", profile: alone, embed, now: new Date("2026-03-02T12:00:00") }).text, /matched similar meaning/);
+});
+
 test("a saved note comes in by meaning when it shares too few of the message's words", () => {
   // The draft day comes first, so it isn't among the recent turns that go word for word (their notes stay out of the packet).
   const history = [
