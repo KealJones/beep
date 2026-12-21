@@ -2,6 +2,10 @@
 
 Each has a current lean. None is settled until it moves to [decisions.md](decisions.md).
 
+## Search cost as the history grows
+
+The keyword index is now kept between messages and saved next to the log ([history-index.md](research/history-index.md)), so the BM25 part of a message went from about 4 s to 48 ms at 11M tokens (2 cores). A message still costs about 0.11 s per million tokens of history, from work that still reads the whole history each message: the about-you lines (every user sentence re-split and looked up) and the turn view (registers). After that, embedding every user turn again on the first message after the app opens (about 6 s at 11M) is the biggest cold-start cost. Lean: cache the about-you lines per turn text the same way, then the registers; keep the embeddings with the history; no vector database until tens of millions of tokens.
+
 ## History storage and encryption
 
 Storage is either/or: GitHub sync (built in the web app) for people who want history in a repo they own, and a hosted service with accounts for everyone else. Leading option: its own backend on Cloudflare (Workers plus D1), where deleting history is a row delete rather than a git history rewrite. Lookups hit a local copy either way, so the backend is about sync, accounts and deletes, not speed.

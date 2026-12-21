@@ -3,10 +3,11 @@
 
 import type { Session, Turn, TurnRef } from "./chat.ts";
 import { currentSession, SESSION_GAP, type Current } from "./log.ts";
-import { Bm25, type Hit } from "./bm25.ts";
+import type { Hit } from "./bm25.ts";
+import { historyIndex } from "./history-index.ts";
 import { buildRegisters, isAck, isBundle, isSmallTalk, refKey, type Registers } from "./registers.ts";
 import { resolve, type Resolution } from "./resolver.ts";
-import { segmentKey, splitIntoSegments, type KeyDenoise, type Segment } from "./segments.ts";
+import { splitIntoSegments, type KeyDenoise, type Segment } from "./segments.ts";
 import { extractNotes, groupNotes, groupWords, renderGroup, type Note } from "./notes.ts";
 import type { PointerPick, Profile } from "./profiles.ts";
 import { isTallyQuestion, SEG_GATE, tallySearch } from "./tally.ts";
@@ -464,24 +465,11 @@ export function pickPointers(units: { rank: number; p: number; sim?: number }[],
  * the most any unit could score on the query: absolute, so a weak best match shows as weak. Features feed the unit gate (gate.ts).
  */
 export function searchUnits(history: Session[], query: string, segmentTokens: number, currentId?: string, recentStart = 0, stemmer: Stemmer = "suffix", gateKey: KeyDenoise = "") {
-  // Each unit is indexed two ways, all its words and the user's words alone, then the rankings are fused.
-  const all = new Bm25<Segment>();
-  const user = new Bm25<Segment>();
-  // P26 gate keys: with gateKey set, a third all-words index on the denoised text feeds the absolute score (the minScore
-  // bar and the gate's absolute features) while ranking stays on the full text.
-  const key = gateKey ? new Bm25<Segment>() : all;
-  const length = new Map<Segment, number>();
-  for (const session of history) {
-    // Turns already riding along raw don't need retrieving, but every turn before them does, so the cut comes before segmenting.
-    const searchable = session.id === currentId ? { ...session, turns: session.turns.slice(0, recentStart) } : session;
-    for (const seg of splitIntoSegments(searchable, segmentTokens)) {
-      const words = contentWords(seg.turns.map((t) => t.content).join("\n"), stemmer);
-      length.set(seg, words.length);
-      all.add(seg, words);
-      if (key !== all) key.add(seg, contentWords(segmentKey(session, seg, gateKey, (t) => contentWords(t, stemmer)), stemmer), gateKey.includes("fulllen") ? words.length : undefined);
-      user.add(seg, contentWords(seg.turns.filter((t) => t.role === "user").map((t) => t.content).join("\n"), stemmer));
-    }
-  }
+  // Each unit is indexed two ways, all its words and the user's words alone, then the rankings are fused. P26 gate keys:
+  // with gateKey set, a third all-words index on the denoised text feeds the absolute score (the minScore bar and the
+  // gate's absolute features) while ranking stays on the full text. Turns already riding along raw don't need
+  // retrieving, so the current session is cut before `recentStart`. The index is kept between messages (history-index.ts).
+  const { all, user, key, length } = historyIndex({ segmentTokens, stemmer, gateKey }).view(history, currentId, recentStart);
   const words = contentWords(query, stemmer);
   const terms = [...new Set(words)];
   const lists = [all.search(words), user.search(words)];
@@ -516,7 +504,7 @@ export function searchUnits(history: Session[], query: string, segmentTokens: nu
       agreement,
       gateMatched(hit).reduce((a, t) => a + all.idf(t), 0) / idfAll,
       gateMatched(hit).length / (terms.length || 1),
-      Math.log(1 + (length.get(hit.item) ?? 0)),
+      Math.log(1 + length(hit.item)),
       Math.log(1 + terms.length),
     ];
     return { hit, confidence: share.get(hit.item)!, score: absolute.get(hit.item)!, features };

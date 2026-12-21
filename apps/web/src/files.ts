@@ -73,6 +73,14 @@ export const logDb = { load: () => run<unknown>("readonly", (s) => s.get("log:al
 // The offers ledger (core's loops.ts), one value next to the log; store.ts opens it.
 export const offersDb = { load: () => run<unknown>("readonly", (s) => s.get("offers:all")), save: (ledger: object) => run("readwrite", (s) => s.put(ledger, "offers:all")) };
 
+// The search index over the log (core's history-index.ts), bytes kept next to the log. Derived: a missing or stale one
+// is rebuilt from the log by the next search, so a failed save loses nothing.
+export const indexDb = {
+  load: () => run<unknown>("readonly", (s) => s.get("search-index")),
+  save: (bytes: Uint8Array) => run("readwrite", (s) => s.put(bytes, "search-index")),
+  remove: () => run("readwrite", (s) => s.delete("search-index")),
+};
+
 // Background jobs' records, the whole list as one value, for the same reason.
 export const saveJobs = (jobs: object) => run("readwrite", (s) => s.put(jobs, "jobs:all"));
 export const loadJobs = <T>() => run<T | undefined>("readonly", (s) => s.get("jobs:all"));
