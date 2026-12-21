@@ -1,5 +1,6 @@
 // Per-model settings. Defaults are starting points; the evals sweep them per model.
 
+import type { ExpandOptions } from "./about.ts";
 import type { KeyDenoise } from "./segments.ts";
 import type { Stemmer } from "./text.ts";
 
@@ -84,6 +85,23 @@ export interface Profile {
   noteRecall?: { k: number; floor: number };
   /** About-you lines (about.ts): user sentences the intent classifier reads as facts, preferences, events, ongoing things or corrections, matched to the message (needs `embed`). Absent: off. */
   about?: { tokens: number; minP: number; minCover?: number; expand?: { floor: number; k: number } };
+  /**
+   * Evals only for now: chat search also scores the history's words that Potion puts closest to each of the message's
+   * words, each at its cosine as weight ("family" also matches "sister"), as about.ts does for about-you lines. Needs `embed`. Absent: off.
+   */
+  queryExpand?: ExpandOptions;
+  /**
+   * Evals only for now. prf: pseudo-relevance feedback, the rarest words of the top `docs` units from the plain search
+   * added at `weight` (`terms` of them). embedList: a third ranking for the fusion, units by their best user turn's
+   * cosine to the message (top `k`), next to the two BM25 rankings. Both need nothing but the history (embedList, `embed`).
+   */
+  /** Evals only for now: a unit must reach this share of the best candidate's unit-gate probability (0 or absent: off). */
+  relGate?: number;
+  /** Evals only for now: a unit must reach this share of the best candidate's cosine to the message (needs `embed`; 0 or absent: off). */
+  relSim?: number;
+  /** Evals only for now: cut the candidates at the first gate-probability drop to under this share of the one before (0 or absent: off). */
+  gapCut?: number;
+  searchExtras?: { prf?: { docs: number; terms: number; weight: number }; embedList?: { k: number } };
   /** Tokens for the timeline of the look-back's gists (one line per stretch of past chat), behind the same gate as the rest. Absent: off. */
   timeline?: number;
   /** How many of the model's own latest answers in this chat go in the registers. */
