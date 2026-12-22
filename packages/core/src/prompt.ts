@@ -11,6 +11,7 @@ import { fileSearch, FILES_TOOL, searchFiles, type FileIndex, type FileSearchInp
 import type { SymbolItem } from "./symbols.ts";
 import { estimateTokens } from "./text.ts";
 import { JOBS_PREFETCH_ID, JOBS_TOOL } from "./jobs.ts";
+import { PACKAGE_TOOL, PACKAGES_PREFETCH_ID, packagesToCheck, projectOf, startPackageInfo, type PackageLookup } from "./packages.ts";
 import { sessionTime, topicList, topicSystem, topicTree, welcomeBack, type TopicOptions, type Welcome, type WelcomeOptions } from "./topics.ts";
 import { RECENT_CALLS_ID, RECENT_CALLS_TOOL, recentCallsText, type CallGist } from "./turn.ts";
 
@@ -195,6 +196,7 @@ export function toolDefs(model: string) {
     },
     ...LOOKUP_TOOLS,
     FILES_TOOL,
+    PACKAGE_TOOL,
     REMEMBER_TOOL,
     HOOK_TOOL,
     JOBS_TOOL,
@@ -306,6 +308,14 @@ export function runLookup(name: string, input: Record<string, unknown>, lookups:
   return undefined;
 }
 
+/** One tool call made for the model before it saw the message: name, input and result, exactly as sent. */
+export interface PrefetchedCall {
+  id: string;
+  name: string;
+  input: Record<string, unknown>;
+  result: string;
+}
+
 export interface MessagePromptResult extends TurnLookups {
   packet: Packet;
   /** Everything the model was handed in place of the history, as text ("" for nothing), for showing and saving. */
@@ -315,7 +325,7 @@ export interface MessagePromptResult extends TurnLookups {
   /** The <packet> block's text alone ("" when none was sent); `sent` also has the prefetched calls flattened in. */
   block: string;
   /** The tool calls made for the model before it saw the message (packetAs "tools"), exactly as sent: name, input, result. */
-  prefetched: { id: string; name: string; input: Record<string, string>; result: string }[];
+  prefetched: PrefetchedCall[];
   prompt: AssembledPrompt;
   /** Definitions the model was handed, in the block or through search_files. */
   codeItems: SymbolItem[];
@@ -348,7 +358,7 @@ export function messagePrompt({ system: given, today, note: extra, topics, jobs,
   const lookups = turnLookups(input, view, index);
   const { search } = lookups;
   const message = input.message;
-  const calls: { id: string; name: string; input: Record<string, string>; result: string }[] = [];
+  const calls: PrefetchedCall[] = [];
   const jobsCall = jobs ? [{ id: JOBS_PREFETCH_ID, name: JOBS_TOOL.name, input: {}, result: jobs }] : [];
   const recentCall = lastCalls?.length ? [{ id: RECENT_CALLS_ID, name: RECENT_CALLS_TOOL.name, input: {}, result: recentCallsText(lastCalls, input.profile) }] : [];
 
@@ -378,6 +388,32 @@ export function messagePrompt({ system: given, today, note: extra, topics, jobs,
   return withCalls(packet, block, estimateTokens(block), [...calls, ...jobsCall], prompt, lookups, lookup?.items ?? [], welcome);
 }
 
+/**
+ * messagePrompt plus the lookups that wait on the network: today the package_info call, when the message asks about a
+ * new version of a dependency in the user's files (packages.ts). The lockfiles are read and the registry calls sent
+ * first, then the packet is built while they're out, then the call goes after the others (after job_status). With
+ * nothing to look up it's messagePrompt exactly. Never throws for the lookup: a failure is a line in its result.
+ */
+export async function messagePromptAsync(input: MessagePromptInput & { packages?: Omit<PackageLookup, "project" | "cutoff"> }): Promise<MessagePromptResult> {
+  const { packages, ...rest } = input;
+  const project = packages ? projectOf(input.files) : undefined;
+  const names = packagesToCheck(input.message, project, input.embed);
+  const pending = packages && names.length ? await startPackageInfo(names, { ...packages, project, cutoff: input.profile.knowledgeCutoff }) : undefined;
+  const built = messagePrompt(rest);
+  if (!pending) return built;
+  return withLateCalls(built, [{ id: PACKAGES_PREFETCH_ID, name: PACKAGE_TOOL.name, input: { names }, result: await pending() }]);
+}
+
+/** A result with calls added after its own, as messagePrompt would have placed them (behind job_status). */
+export function withLateCalls(r: MessagePromptResult, late: PrefetchedCall[]): MessagePromptResult {
+  if (!late.length) return r;
+  const { packet, block, prefetched, prompt, codeItems, welcome, sent: _sent, tokens, ...lookups } = r;
+  return withCalls(packet, block, tokens - flatTokens(prefetched), [...prefetched, ...late], { ...prompt, prefetch: [] }, lookups, codeItems, welcome);
+}
+
+const flatOf = (calls: PrefetchedCall[]) => calls.map((c) => `${c.name}${c.input.query === undefined ? "" : ` "${c.input.query}"`} returned:\n${c.result}`);
+const flatTokens = (calls: PrefetchedCall[]) => (calls.length ? estimateTokens(flatOf(calls).join("\n\n")) : 0);
+
 /** The result with `calls` as one round of tool calls after the message, and in `sent` as text. */
 function withCalls(
   packet: Packet, block: string, blockTokens: number, calls: MessagePromptResult["prefetched"], prompt: AssembledPrompt,
@@ -388,7 +424,7 @@ function withCalls(
       { role: "assistant", content: calls.map((c) => ({ type: "tool_use" as const, id: c.id, name: c.name, input: c.input })) },
       { role: "user", content: calls.map((c) => ({ type: "tool_result" as const, tool_use_id: c.id, content: c.result })) },
     ];
-  const flat = calls.map((c) => `${c.name}${c.input.query === undefined ? "" : ` "${c.input.query}"`} returned:\n${c.result}`);
+  const flat = flatOf(calls);
   const sent = [block, ...flat].filter(Boolean).join("\n\n");
-  return { ...lookups, packet, sent, tokens: blockTokens + (flat.length ? estimateTokens(flat.join("\n\n")) : 0), block, prefetched: calls, prompt, codeItems, welcome };
+  return { ...lookups, packet, sent, tokens: blockTokens + flatTokens(calls), block, prefetched: calls, prompt, codeItems, welcome };
 }

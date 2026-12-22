@@ -1,9 +1,9 @@
 // One chat turn: build the packet from history, send it to the model, and add both turns to history.
 // No DOM here, so the test can run it in Node with a fake fetch.
 
-import { anthropicProvider, dayLabel as coreDayLabel, estimateTokens, hooksIn, LOOK_BACK_MODEL, lookBackNotes, lookBackRequest, lookBackStretches, messagePrompt, newTurn, orderLog, parseHook, PROFILES, REMEMBER_TOOL, REVIEW_MODEL, reviewNote, reviewRequest, REVISE_NOTE, ruleSources, runTurn, sessionsOf, splitTopics, systemPrompt, type CallGist, type TurnLookups, type CostCall, type Embed, type Hook, type Jobs, type Ledger, type LogTurn, type Msg, type Note, type Profile, type Provider, type ReplyBlock, type Session, type Task, type TopicMark, type TopicSettings, type TurnError, type Welcome, type WelcomeOptions } from "@beep/core";
+import { anthropicProvider, dayLabel as coreDayLabel, estimateTokens, hooksIn, LOOK_BACK_MODEL, lookBackNotes, lookBackRequest, lookBackStretches, messagePromptAsync, newTurn, orderLog, parseHook, PROFILES, REMEMBER_TOOL, REVIEW_MODEL, reviewNote, reviewRequest, REVISE_NOTE, ruleSources, runTurn, sessionsOf, splitTopics, systemPrompt, type CallGist, type PrefetchedCall, type TurnLookups, type CostCall, type Embed, type Hook, type Jobs, type Ledger, type LogTurn, type Msg, type Note, type Profile, type Provider, type ReplyBlock, type Session, type Task, type TopicMark, type TopicSettings, type TurnError, type Welcome, type WelcomeOptions } from "@beep/core";
 import { bashRule, costOf, usageOf, decide, DEFAULT_PERMISSIONS, githubRule, offeredTools, siteOf, siteRule, spentLastHour, type Permissions, type Spend, type Usage } from "./permissions.ts";
-import { fileIndex, filesLabel, gapList, providerDefs, runTool, saveOutput, toolDefs, type ToolContext, type ToolRun } from "./tools.ts";
+import { fileIndex, filesLabel, gapList, packageSources, packagesLabel, providerDefs, runTool, saveOutput, toolDefs, type ToolContext, type ToolRun } from "./tools.ts";
 import * as Telemetry from "./telemetry.ts";
 
 // The "best guess" trust note is off here: the R&D loop's 50-question run found it about tripled searches and doubled tokens with no accuracy gain.
@@ -254,7 +254,8 @@ async function turnOnce(log: LogTurn[], message: string, opts: TurnOptions): Pro
   // packet that found nothing older isn't sent at all.
   const desk = opts.jobs?.at("main");
   const topics = { marks: opts.topicMarks, settings: opts.topicSettings, now: now.getTime(), welcome: opts.welcome };
-  const { packet, block, prefetched, tokens, prompt, search, read, registers, resolve, welcome } = messagePrompt({ system, history: searchable, message, profile, now, embed: opts.embed, note: opts.note, jobs: desk?.report().text, mutedRules: opts.mutedRules, offers: opts.offers, notes: opts.notes, files: await fileIndex(opts.disk, opts.store), topics, lastCalls: opts.lastCalls });
+  const packages = await turnPackages(opts);
+  const { packet, block, prefetched, tokens, prompt, search, read, registers, resolve, welcome } = await messagePromptAsync({ system, history: searchable, message, profile, now, embed: opts.embed, note: opts.note, jobs: desk?.report().text, mutedRules: opts.mutedRules, offers: opts.offers, notes: opts.notes, files: await fileIndex(opts.disk, opts.store), topics, lastCalls: opts.lastCalls, packages });
   const messages: unknown[] = [...prompt.messages];
   withAttachments(messages, opts.attachments);
   const toolCtx: ToolContext = { history: searchable, profile, store: opts.store, disk: opts.disk, fetch: opts.toolFetch ?? opts.fetch, embed: opts.embed, notes: opts.notes, search, read: shellRead(read, tools), registers, resolve, said: ruleSources(history.flatMap((s) => s.turns), message), jobs: desk };
@@ -279,6 +280,13 @@ async function turnOnce(log: LogTurn[], message: string, opts: TurnOptions): Pro
   return { answer, packet: block, prefetch: prefetchSteps(prefetched), packetTokens: tokens, rawTurns: packet.recentTurns.length, message: sent, reply, steps, calls, context, log: gists, ...(task ? { task } : {}), ...(welcome ? { welcome } : {}) };
 }
 
+/**
+ * What a message's package_info call reads and calls (core's messagePromptAsync), or none when the user's settings ask
+ * before that tool or block it: it reaches the npm registry, so it only runs on its own where it's allowed outright.
+ */
+export const turnPackages = async (opts: TurnOptions) =>
+  decide(permsOf(opts), "package_info") === "allow" ? await packageSources(opts.disk, opts.toolFetch ?? opts.fetch) : undefined;
+
 /** What a turn saves beside its two history turns (one entry of github.ts' Packets): its packet, model and tool calls, outputs trimmed. */
 export const packetRecord = (r: TurnResult, model: string) => ({
   text: r.packet, tokens: r.packetTokens, model, raw: r.rawTurns,
@@ -290,12 +298,12 @@ export const packetRecord = (r: TurnResult, model: string) => ({
 });
 
 /** The packet's prefetched calls as steps, labeled the way the same tools label the model's own calls. */
-export const prefetchSteps = (calls: { id: string; name: string; input: Record<string, string>; result: string }[]): Step[] =>
+export const prefetchSteps = (calls: PrefetchedCall[]): Step[] =>
   calls.map((c) => ({
     tool: c.name,
     id: c.id,
     input: c.input,
-    label: c.name === "search_history" ? `searched past chats for “${c.input.query}”` : c.name === "job_status" ? "checked background jobs" : c.name === "recent_calls" ? "looked at the last reply's tool calls" : filesLabel(c.input as { query: string }),
+    label: c.name === "search_history" ? `searched past chats for “${c.input.query}”` : c.name === "job_status" ? "checked background jobs" : c.name === "recent_calls" ? "looked at the last reply's tool calls" : c.name === "package_info" ? packagesLabel(c.input.names) : filesLabel(c.input as { query: string }),
     output: c.result,
   }));
 
