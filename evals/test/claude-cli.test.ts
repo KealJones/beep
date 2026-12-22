@@ -211,13 +211,11 @@ test("the full arm's transcript goes in once as a saved session turn; each quest
 
 test("a long full-arm transcript goes in over several turns of one saved session, the last asking for the question", async () => {
   const { transcriptTurns, TURN_CHARS, MORE_ASK, TRANSCRIPT_ASK } = await import("../src/claude-cli.ts");
-  assert.deepEqual(transcriptTurns("a\n\nbb\n\nccc", 6), ["a\n\nbb", "ccc"]);
-  assert.deepEqual(transcriptTurns("x".repeat(10), 4), ["x".repeat(10)], "a paragraph longer than a turn stays whole");
   const log = useFake();
-  const chat = (i: number) => `[2024/0${i}/01] user: ${"word ".repeat(TURN_CHARS / 10)}`;
+  const chat = (i: number) => `### Chat on 2024/0${i}/01 (Mon) 00:00\nuser: ${"word ".repeat(TURN_CHARS / 10)}`;
   const prefix = ["Past chats:", chat(1), chat(2), chat(3)].join("\n\n");
   const turns = transcriptTurns(prefix);
-  assert.ok(turns.length >= 2 && turns.every((t) => t.length <= TURN_CHARS));
+  assert.ok(turns.length >= 2 && turns.every((t) => t.length <= TURN_CHARS) && turns.join("") === prefix);
   const model = new ClaudeCliModel();
   await model.complete(req({ messages: [{ role: "user", content: `${prefix}\n\nWhen did I start?` }], cachePrefix: prefix }));
   const calls = log();
@@ -245,4 +243,33 @@ test("a stream-json run counts the tool calls the model made (a search, then the
   assert.equal(r.toolUses, 1);
   assert.equal(r.text, "March 29.");
   assert.equal(parseResult(JSON.stringify(lines.at(-1))).toolUses, 0, "plain json output has no stream to count");
+});
+
+test("the full arm's transcript is cut only where a chat or a message starts, and the turns are the transcript byte for byte", async () => {
+  const { transcriptTurns } = await import("../src/claude-cli.ts");
+  const reply = "assistant: Here's a plan:\n\n1. **First** step\n\n2. **Second** step\n";
+  const chat = (d: string, n: number) => `### Chat on ${d}\n${`user: question\n${reply}`.repeat(n)}\n`;
+  const text = `Past chats:\n\n${chat("2024/03/15", 3)}${chat("2024/04/01", 3)}${chat("2024/05/01", 12)}`;
+  const max = chat("2024/03/15", 3).length + 20;
+  const turns = transcriptTurns(text, max);
+  assert.equal(turns.join(""), text);
+  // Whole chats while they fit; the big one is cut between messages, never inside a reply's list.
+  assert.ok(turns[1]!.startsWith("### Chat on 2024/04/01"));
+  for (const t of turns.slice(1)) assert.match(t, /^(### Chat on |user: |assistant: )/);
+  assert.ok(turns.every((t) => !/^\d\. /.test(t)));
+  assert.ok(turns.length > 3 && turns.every((t) => t.length <= max));
+  // One message longer than a turn stays whole.
+  assert.deepEqual(transcriptTurns(`### Chat on x\nuser: ${"y".repeat(50)}`, 10), [`### Chat on x\nuser: ${"y".repeat(50)}`]);
+});
+
+test("a resumed call counts what it added, not Claude Code's running total (the 100K check's own numbers)", async () => {
+  const { since } = await import("../src/claude-cli.ts");
+  const at = (write: number, read: number, cost: number) => ({ usage: { input: 0, output: 50, cacheRead: read, cacheWrite: 0, cacheWrite1h: write }, cost, reportedCost: cost });
+  const turn3 = at(294_000, 340_000, 3);
+  const fork = at(294_000, 634_000, 3.1);
+  assert.deepEqual(since(fork, turn3).usage, { input: 0, output: 0, cacheRead: 294_000, cacheWrite: 0, cacheWrite1h: 0 });
+  assert.ok(Math.abs(since(fork, turn3).cost - 0.1) < 1e-9);
+  // A Claude Code that reports the call alone (smaller than before): kept as is.
+  assert.equal(since(at(1000, 0, 0.01), turn3).usage.cacheWrite1h, 1000);
+  assert.equal(since(fork).cost, 3.1);
 });
