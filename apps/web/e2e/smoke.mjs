@@ -170,6 +170,7 @@ const checks = {
     await send(page, "hello");
     await said(page, "Reply 1.");
     await until("the outbox is empty", () => page.evaluate(() => (localStorage["beep:outbox"] ?? "[]") === "[]"));
+    assert.doesNotMatch(await page.evaluate(() => JSON.stringify(localStorage)), /sk-test/, "the key is kept encrypted");
     await page.reload();
     await said(page, "Reply 1.");
     await send(page, "still signed in?");

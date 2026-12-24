@@ -24,6 +24,7 @@ import { FILE as SETTINGS_FILE, PERMISSION_SETTINGS, permissionsOf, providerSett
 import { renderMarkdown } from "./markdown.ts";
 import { embedModelOf, GIST_CUE, PROFILES, RULE_CUE, SESSION_GAP, sessionsToLookBack, type Embed } from "@beep/core";
 import * as Telemetry from "./telemetry.ts";
+import { openVault, secretKey } from "./vault.ts";
 
 // Anonymous crash and usage reports (Settings → Privacy): uncaught errors, and a tab that died mid-work last time.
 Telemetry.install();
@@ -71,7 +72,15 @@ for (const old of Object.keys(localStorage).filter((k) => k.startsWith("long-con
 }
 
 // Every setting, synced or this device only (settings.ts). Values older versions kept under their own keys move in once.
-const config = new Settings(localStorage);
+// The API key and GitHub sign-in are kept encrypted (vault.ts). A PR preview shares this storage with the live app, which
+// may not know the encryption yet, so a preview only opens what's already encrypted. A browser that hangs doesn't hold the page.
+const vault = await Promise.race([
+  openVault(localStorage, [GH.AUTH_KEY, ...SETTINGS.filter((d) => d.kind === "secret").map((d) => secretKey(d.name))], !location.pathname.includes("/pr-preview/")),
+  new Promise<undefined>((ok) => setTimeout(ok, 3000)),
+]);
+const store = vault ?? localStorage;
+addEventListener("storage", (e) => void vault?.reload(e.key));
+const config = new Settings(localStorage, undefined, vault);
 Sounds.setLevel(() => Number(config.get("sounds")));
 /** When topics go quiet and get archived (core's topicTree), from the settings. */
 const topicTimes = () => ({ quietDays: config.get<number>("topic-quiet"), archiveDays: config.get<number>("topic-archive") });
@@ -617,7 +626,7 @@ settings.addEventListener("close", () => {
 
 // ---------- Save to GitHub: the same steps as Squiggle's setup ----------
 
-const ghEnv: GH.Env = { store: localStorage };
+const ghEnv: GH.Env = { store };
 const ghBox = $("gh");
 let ghLogin = "";
 let ghSaved: Date | null = null;
@@ -2156,7 +2165,7 @@ async function reply(message: string, files: Attachment[], voice: boolean, conn:
     const lastAsked = chatLog.findLast((t) => t.role === "user");
     const before = lastAsked ? packets[lastAsked.id] : undefined;
     const result = await sendTurn(chatLog, message, {
-      ...conn, voice, rawTurns: Number(rawSelect.value), onStep, embed: await embedder(), review: reviewSelect.value === "on",
+      ...conn, store, voice, rawTurns: Number(rawSelect.value), onStep, embed: await embedder(), review: reviewSelect.value === "on",
       lastCalls: before?.log, lastTask: before?.task,
       permissions: perms, approve: approver(() => log, signal), spend,
       extraSessions: T.threadSessions(threads), note: T.threadsNote(threads, today),
@@ -2394,7 +2403,7 @@ async function threadReply(t: T.Thread, message: string, files: Attachment[], co
     await offersLoaded;
     const began = Date.now();
     const { steps, message: sent } = await T.sendThreadTurn(t, chatLog, threads, message, {
-      ...conn, permissions: perms, approve: approver(() => (shown() ? threadLog : log), undefined, "Side thread: "), spend, attachments: files, mutedRules, notes: packetNotes(), memory: memoryOn(), offers, embed: await embedder(), settings: config, review: reviewSelect.value === "on", hooks, saveHooks,
+      ...conn, store, permissions: perms, approve: approver(() => (shown() ? threadLog : log), undefined, "Side thread: "), spend, attachments: files, mutedRules, notes: packetNotes(), memory: memoryOn(), offers, embed: await embedder(), settings: config, review: reviewSelect.value === "on", hooks, saveHooks,
       topicMarks, topicSettings: topicTimes(),
       onStep: (steps) => live.update(steps), jobs, approveJob,
     });

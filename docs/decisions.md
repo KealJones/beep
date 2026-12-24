@@ -10,6 +10,7 @@ Newest first. Each entry says what was decided and, where it matters, what it re
 - **Everything a chat is made of is listed once** (`chatParts` in main.ts) for Export, Import and Delete everything. Attachments aren't in the export.
 - **The shell's git talks only to `https://github.com/<owner>/<name>`,** checked on each request, and `git config` writes a short list of keys. `gh` commands that post as the user ask first; `gh api graphql` always asks, since what it reads can't be checked.
 - **The demo worker reserves a call's worst-case cost before making it** and settles afterwards, so parallel requests can't pass the caps. It takes only the requests the app sends.
+- **The API key and GitHub sign-in are encrypted in localStorage** (vault.ts), with a key that can't be exported from the browser. That protects a copy of the storage, not against code running in the page. A PR preview shares the live app's storage, so it only opens what's already encrypted.
 
 ## 2026-12-06
 

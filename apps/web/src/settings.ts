@@ -5,6 +5,7 @@
 
 import { PROFILES, TOPIC_SETTINGS, WELCOME } from "@beep/core";
 import * as P from "./permissions.ts";
+import { secretKey } from "./vault.ts";
 import { VOICES } from "./voice.ts";
 
 export const MODELS = ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"];
@@ -174,9 +175,12 @@ export class Settings {
 
   private store: Store;
   private now: () => number;
+  private secrets?: Store;
 
-  constructor(store: Store, now = () => Date.now()) {
+  /** `secrets` keeps the secret settings apart from the rest (vault.ts); without it they're saved in the same record. */
+  constructor(store: Store, now = () => Date.now(), secrets?: Store) {
     this.store = store;
+    this.secrets = secrets;
     this.now = now;
     let saved: Partial<Saved> = {};
     try {
@@ -186,6 +190,15 @@ export class Settings {
     }
     this.saved = { values: saved.values ?? {}, changed: saved.changed ?? {}, device: saved.device ?? {}, remote: saved.remote, sent: saved.sent };
     this.migrate();
+    if (!secrets) return;
+    // Ones older versions left in the record move out, unless there's a newer one there already.
+    let moved = false;
+    for (const { name } of SETTINGS.filter((d) => d.kind === "secret")) {
+      const kept = secrets.getItem(secretKey(name));
+      if (Object.hasOwn(this.saved.values, name)) (moved = true), kept === null && secrets.setItem(secretKey(name), String(this.saved.values[name]));
+      if (kept !== null) this.saved.values[name] = kept;
+    }
+    if (moved) this.save();
   }
 
   /** Moves values an older version kept under their own keys into the record, once. A value that doesn't fit its type stays where it was. */
@@ -217,7 +230,8 @@ export class Settings {
   }
 
   private save() {
-    this.store.setItem(STORE_KEY, JSON.stringify(this.saved));
+    const values = this.secrets ? Object.fromEntries(Object.entries(this.saved.values).filter(([k]) => this.defs.get(k)?.kind !== "secret")) : this.saved.values;
+    this.store.setItem(STORE_KEY, JSON.stringify({ ...this.saved, values }));
   }
 
   private emit(name: string, origin: Origin) {
@@ -252,6 +266,7 @@ export class Settings {
     const v = check(def, value);
     if (this.isSet(name) && same(v, this.saved.values[name])) return false;
     this.saved.values[name] = v;
+    if (def.kind === "secret") this.secrets?.setItem(secretKey(name), String(v));
     this.saved.changed[name] = this.now();
     this.save();
     this.emit(name, "here");
@@ -263,6 +278,7 @@ export class Settings {
     this.def(name);
     if (!this.isSet(name)) return false;
     delete this.saved.values[name];
+    if (this.def(name).kind === "secret") this.secrets?.removeItem(secretKey(name));
     this.saved.changed[name] = this.now();
     this.save();
     this.emit(name, "here");
