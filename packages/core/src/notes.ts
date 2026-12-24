@@ -4,6 +4,7 @@
 // Only explicit wording counts (docs/research/people.md, takeaway 4); everything else stays findable in the log.
 
 import type { Session, TurnRef } from "./chat.ts";
+import type { Reaction } from "./habits.ts";
 import { contentWords, type Stemmer } from "./text.ts";
 
 export interface Note {
@@ -13,6 +14,8 @@ export interface Note {
   cue: string;
   date?: string;
   from: TurnRef;
+  /** On a REACTION_CUE note (habits.ts): how the user responded, and why. */
+  reaction?: Reaction;
 }
 
 /** A topic with its values, newest first. */

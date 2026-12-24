@@ -15,6 +15,7 @@ import { contentWords, estimateTokens, type Stemmer } from "./text.ts";
 import { lookupSymbols, type SymbolIndex, type SymbolItem } from "./symbols.ts";
 import { aboutLine, pickAbout, type AboutLine } from "./about.ts";
 import { cosine, type Embed } from "./embed.ts";
+import { habitLines, HABITS } from "./habits.ts";
 import { GIST_CUE, RULE_CUE } from "./lookback.ts";
 import { timeDigest, timeWindow } from "./when.ts";
 import { loopLines, maskTurns, rebuildLedger, turnLoops, updateLedger, type Ledger, type LoopsDue, type LoopState } from "./loops.ts";
@@ -219,6 +220,8 @@ export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(i
     head.push("", "Standing rules from the user, word for word:");
     for (const r of registers.rules) head.push(ruleLine(history, r));
   }
+  const habits = profile.habits ? habitLines(history, notes, profile.habits) : [];
+  if (habits.length) head.push("", HABITS, ...habits);
   const resolved = resolutionLine(resolution);
   if (resolved) head.push("", resolved);
   if (registers.recentAnswers.length) {
@@ -275,7 +278,7 @@ export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(i
     if (profile.noteCoverage > 0) {
       const words = [...new Set(contentWords(resolution.query, profile.stemmer))];
       const total = words.reduce((a, w) => a + idf(w), 0);
-      const all = groupNotes(extractNotes(history, isRecent, notes.filter((n) => n.cue !== RULE_CUE && n.cue !== GIST_CUE)));
+      const all = groupNotes(extractNotes(history, isRecent, notes.filter((n) => n.cue !== RULE_CUE && n.cue !== GIST_CUE && !n.reaction)));
       const byWords = (found ? all : [])
         .map((g) => ({ g, hit: words.filter((w) => groupWords(g, profile.stemmer).has(w)) }))
         // One shared word is chance ("good morning!" fully covered by "morning walks in the park"), so it takes two.

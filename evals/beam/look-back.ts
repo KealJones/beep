@@ -36,7 +36,7 @@ for (const c of pickConversations(loadBeamFile(`evals/data/beam/${values.split}.
   const gists = notes.filter((n) => n.cue === GIST_CUE).length;
   const rules = notes.filter((n) => n.cue === RULE_CUE).length;
   console.log(`\n== conversation ${c.conversation_id}: ${calls.length} look-back calls (one per stretch), ${gists} gists, ${notes.length - gists - rules} notes, ${rules} rules`);
-  for (const n of notes) console.log(`  ${n.cue === RULE_CUE ? "rule" : n.cue === GIST_CUE ? "gist" : "note"} [${n.date ?? "?"}] ${n.cue ? "" : `${n.topic}: `}${n.value}`);
+  for (const n of notes) console.log(`  ${n.cue === RULE_CUE ? "rule" : n.cue === GIST_CUE ? "gist" : n.reaction ? `reaction, ${n.topic}:` : "note"} [${n.date ?? "?"}] ${n.cue ? "" : `${n.topic}: `}${n.value}`);
   for (const q of qs) {
     const text = buildPacket({ history: q.sessions, message: q.question, profile, currentSessionId: q.current, now: askedAt(q), embed, notes }).text;
     // The packet's Notes and rules sections: from their heading to the next blank line.

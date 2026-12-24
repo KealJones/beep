@@ -28,7 +28,7 @@ test("the request carries the user's turns whole, the assistant's cut short, and
   assert.equal(body.tools[0]!.name, "remember");
   assert.match(text, /user: I prefer short editing bursts/);
   assert.match(text, /- coffee: oat flat white/);
-  assert.ok(text.length < 1000, "the long assistant turn is cut");
+  assert.ok(text.length < 1300, "the long assistant turn is cut");
 });
 
 test("the notes come from the reply's remember calls, tied to the session's last user turn, without repeats", () => {
@@ -52,7 +52,7 @@ test("the notes come from the reply's remember calls, tied to the session's last
 test("standing rules the word cues miss come back as rules, word for word, once", () => {
   const s = session("a", "2026-04-01T10:00:00Z", 'remember to always start every sentence with "righto". can you always run `npm format` before you build?');
   const body = lookBackRequest(s, []);
-  assert.deepEqual(body.tools.map((t) => t.name), ["remember", "standing_rule", "gist"]);
+  assert.deepEqual(body.tools.map((t) => t.name), ["remember", "standing_rule", "reaction", "gist"]);
   assert.match(body.system, /righto/);
   const rules = [
     { type: "tool_use", name: "standing_rule", input: { rule: 'remember to always start every sentence with "righto"' } },

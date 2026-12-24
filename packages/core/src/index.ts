@@ -23,6 +23,7 @@ export { timeWindow, timeDigest, DIGEST, type TimeWindow } from "./when.ts";
 export { isTallyQuestion, tallySearch, TALLY_FEATURES } from "./tally.ts";
 export { compareCost, costOf, priceOf, promptTokens, PRICES, MINUTE, type CostCall, type CostTurn, type CostTotals, type Usage } from "./cost.ts";
 export { REVIEW_MODEL, reviewRequest, reviewNote, REVISE_NOTE } from "./review.ts";
+export { habitsOf, habitText, habitLines, HABITS, REACTION_CUE, REACTION_TOOL, type Habit, type Reaction } from "./habits.ts";
 export { lookBackNotes, lookBackRequest, lookBackStretches, sessionsToLookBack, type Stretch, LOOK_BACK_MODEL, GIST_CUE, GIST_TOOL, RULE_CUE, STANDING_RULE_TOOL } from "./lookback.ts";
 export { addHook, canHook, commandDir, firingHooks, hookCommand, hooksIn, importHooks, isHook, matchesCommand, parseHook, removeHook, ruleSources, saidIn, RULE_LOOKBACK, HOOK_NOTE, HOOK_TOOL, type Hook } from "./hooks.ts";
 export { Jobs, jobHeadline, jobStarted, jobStatus, JOBS_TOOL, JOBS_PREFETCH_ID, type Job, type JobDesk, type JobRun, type JobStatus } from "./jobs.ts";
