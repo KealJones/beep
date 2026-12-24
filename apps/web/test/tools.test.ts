@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { Jobs, PROFILES, type Hook, type Job, type Session } from "@beep/core";
+import * as ops from "../src/gitops.ts";
 import { clearFiles, FILES_KEY, homeFiles, replaceHome, resetShell, runTool, seedRepo, type ToolContext } from "../src/tools.ts";
 import { tempDisk } from "./disk.ts";
 
@@ -376,4 +377,108 @@ test("download offers a file or folder under /home or /repos, and refuses /tmp a
   assert.deepEqual(downloadsIn((await run("cd /repos && download kiln-and-co/")).output), ["/repos/kiln-and-co"]);
   assert.deepEqual(downloadsIn((await run("download /repos/kiln-and-co/pieces.js")).output), ["/repos/kiln-and-co/pieces.js"]);
   for (const bad of ["download /tmp/x.zip", "download /repos/nope", "download"]) assert.match((await run(bad)).output, /download: nothing at|usage: download/, bad);
+});
+
+/** tempDisk with a rename that keeps both paths in its folder, and an http that records requests and refuses them. */
+function gitCtx(approve?: ToolContext["approve"]) {
+  resetShell();
+  const c = ctx(undefined, { approve });
+  const requests: { url: string; auth?: string }[] = [];
+  const promises = c.disk.fs.promises;
+  c.disk.fs.promises = new Proxy(promises, {
+    get: (t, k) => (k === "rename" ? (a: string, b: string) => fs.promises.rename(path.join(c.disk.root, a), path.join(c.disk.root, b)) : (t as never)[k]),
+  });
+  c.disk.http = { request: async (r: { url: string; headers?: Record<string, string> }) => { requests.push({ url: r.url, auth: r.headers?.Authorization }); throw new Error("offline"); } };
+  c.store.set("beep:github", JSON.stringify({ access_token: "t" }));
+  c.store.set("beep:github-repo", JSON.stringify({ owner: "k", name: "beep-chats", branch: "main" }));
+  const at = { fs: c.disk.fs, dir: "/repos/demo" };
+  const origin = (url: string) => c.disk.git.addRemote({ ...at, remote: "origin", url, force: true });
+  const start = async () => {
+    await c.run("git init /repos/demo && cd /repos/demo && echo a > a && git add a && git commit -m one");
+    await origin("https://github.com/k/demo.git");
+  };
+  /** As if `branch` were on GitHub at `ref`. */
+  const onGitHub = async (branch: string, ref: string) => c.disk.git.writeRef({ ...at, ref: `refs/remotes/origin/${branch}`, value: await c.disk.git.resolveRef({ ...at, ref }), force: true });
+  return { ...c, requests, at, origin, start, onGitHub };
+}
+
+test("mv of a clone keeps its .git, and refuses where it can't; other moves are as before", async () => {
+  const { run, start, disk } = gitCtx();
+  await start();
+  assert.match((await run("mv /repos/demo /repos/moved && cd /repos/moved && ls && git log --format=%s && git status -s; ls /repos")).output, /^a\none\nmoved\n$/);
+  const no = await run("mv /repos/moved /tmp/out");
+  assert.match(no.output, /cannot move '\/repos\/moved'.*git clone/);
+  assert.match((await run("cd /repos/moved && git log --format=%s")).output, /^one\n/);
+  // Into a folder that's there, over a folder with the same name in it (merged), and onto a file.
+  assert.match((await run("mkdir -p d/s e/s && echo 1 > d/s/x && echo 2 > e/s/y && mv d/s e && ls e/s d; find /home -name x; echo n > f1; echo m > f2; mv f1 f2; cat f2; ls")).output, /^d:\n\ne\/s:\nx\ny\n\/home\/e\/s\/x\nn\nd\ne\nf2\n$/);
+  assert.equal((await run("mv e g && cat g/s/x && mv g /tmp/g && cat /tmp/g/s/y && ls")).output, "1\n2\nd\nf2\n");
+  assert.match((await run("mv /repos/moved /repos/moved/in")).output, /into itself/);
+  assert.ok(fs.existsSync(path.join(disk.root, "repos/moved/.git")));
+});
+
+test("git only sends the token to https://github.com/owner/name, never the chats repo, whatever the config says", async () => {
+  const { run, start, origin, requests, disk, at } = gitCtx(async () => true);
+  await start();
+  await run("cd /repos/demo && git fetch");
+  assert.equal(requests.length, 1);
+  assert.match(requests[0]!.url, /\/api\/git\/github\.com\/k\/demo\.git\/info\/refs\?service=git-upload-pack$/);
+  assert.match(requests[0]!.auth!, /^Basic /);
+  for (const url of ["https://github.com/K/Beep-Chats.git", "https://github.com/k/beep-chats.git.git", "https://evil.example/github.com/x/y", "https://github.com/../evil.example", "https://github.com.evil.example/x/y", "https://github.com/x/y/z", "https://github.com/x/..", "https://https://evil.example/github.com/x/y"]) {
+    await origin(url);
+    const r = await run("cd /repos/demo && git fetch; git push; git pull");
+    assert.equal(requests.length, 1, `${url}: ${r.output}`);
+  }
+  await origin("https://github.com/k/demo.git");
+  await disk.git.setConfig({ ...at, path: "remote.origin.pushurl", value: "https://github.com/k/beep-chats.git" });
+  await run("cd /repos/demo && git push");
+  assert.match(requests[1]!.url, /github\.com\/k\/demo\.git\/info\/refs\?service=git-receive-pack$/, "pushurl isn't used");
+});
+
+test("githubRepo and parseRepo take a GitHub repo and nothing that only looks like one", () => {
+  assert.deepEqual(ops.githubRepo("https://github.com/k/.github.git"), { owner: "k", name: ".github" });
+  assert.deepEqual(ops.parseRepo("github.com/k/demo.js/"), { owner: "k", name: "demo.js" });
+  assert.deepEqual(ops.parseRepo("k/demo"), { owner: "k", name: "demo" });
+  for (const s of ["../evil.example", "k/..", "https://evil.example/github.com/x/y", "k"]) assert.throws(() => ops.parseRepo(s), /is not a GitHub repo/, s);
+});
+
+test("a push that changes workflows asks every time: on a long branch, after merging main, from a tag's name, or with no known base", async () => {
+  const asked: ops.Ask[] = [];
+  const { run, start, onGitHub, requests, disk, at } = gitCtx(async (a) => (asked.push(a), false));
+  await start();
+  await onGitHub("main", "main");
+  const commit = "git add -A && git commit -m c";
+  await run(`cd /repos/demo && git switch -c plain && echo b > b && ${commit} && git push`);
+  assert.equal(asked.length, 0, "an agent/ branch without workflow changes pushes freely");
+  assert.equal(requests.length, 1);
+
+  await run(`cd /repos/demo && git switch main && git switch -c wf && mkdir -p .github/workflows && echo x > .github/workflows/x.yml && ${commit}`);
+  const author = { name: "k", email: "k@x" };
+  for (let i = 0; i < 31; i++) await disk.git.commit({ ...at, message: `empty ${i}`, author });
+  await run("cd /repos/demo && git push");
+  assert.equal(asked.length, 1, "past 30 commits");
+  assert.equal(asked[0]!.fresh, true);
+  assert.match(asked[0]!.detail, /Changes GitHub Actions workflows: \.github\/workflows\/x\.yml$/);
+
+  // main moves on with a workflow of its own; merging it isn't a workflow change, but the branch's own still is.
+  await run(`cd /repos/demo && git switch main && mkdir -p .github/workflows && echo m > .github/workflows/m.yml && ${commit}`);
+  await onGitHub("main", "main");
+  await run("cd /repos/demo && git switch agent/wf && git merge main && git push");
+  assert.equal(asked.length, 2, "after a merge");
+  assert.match(asked[1]!.detail, /workflows: \.github\/workflows\/x\.yml$/);
+  await run("cd /repos/demo && git switch agent/plain && git merge main && git push");
+  assert.equal(asked.length, 2, "only main's workflows, already on GitHub");
+  assert.equal(requests.length, 2);
+
+  // A branch that's on GitHub is compared with what's there.
+  await onGitHub("agent/wf", "agent/wf");
+  await run(`cd /repos/demo && git switch agent/wf && rm .github/workflows/x.yml && ${commit} && git push`);
+  assert.match(asked[2]!.detail, /x\.yml/);
+
+  await run("cd /repos/demo && git tag agent/plain agent/wf && git push origin agent/plain");
+  assert.equal(asked.length, 3, "the branch is pushed, not the tag of the same name");
+  assert.equal(requests.length, 3);
+
+  for (const b of ["main", "agent/wf"]) await disk.git.deleteRef({ ...at, ref: `refs/remotes/origin/${b}` });
+  await run("cd /repos/demo && git push origin agent/plain");
+  assert.equal(asked.length, 4, "no known base");
 });

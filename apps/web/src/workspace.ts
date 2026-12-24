@@ -15,8 +15,9 @@ export interface Pfs {
   readdir(p: string): Promise<string[]>;
   mkdir(p: string): Promise<void>;
   rmdir(p: string): Promise<void>;
+  rename?(from: string, to: string): Promise<void>;
   stat(p: string): Promise<{ isDirectory(): boolean; size: number; mtimeMs: number; mode: number }>;
-  lstat(p: string): Promise<{ isDirectory(): boolean; size: number; mtimeMs: number; mode: number }>;
+  lstat(p: string): Promise<{ isDirectory(): boolean; isSymbolicLink(): boolean; size: number; mtimeMs: number; mode: number }>;
   flush?(): Promise<void>;
 }
 
@@ -280,8 +281,32 @@ export class WorkspaceFs {
     await this.writeFile(dest, await this.readFileBuffer(src));
   }
   async mv(src: string, dest: string) {
+    const from = this.at(src);
+    const to = this.at(dest);
+    if (from.p === "/home" || from.p === "/repos") throw err("EACCES", "rename", src);
+    if (from.p === to.p) return void (await this.stat(src));
+    if (to.p.startsWith(from.p + "/")) throw err("EINVAL", "rename", src);
+    if (from.kind === "disk" && (await this.isDir(from.p))) {
+      if (this.pfs.rename && to.kind === "disk" && !(await this.exists(dest))) {
+        const parent = to.p.slice(0, to.p.lastIndexOf("/"));
+        await this.mkdir(parent, { recursive: true });
+        if (!(await this.isDir(parent))) throw err("ENOENT", "rename", dest);
+        await this.pfs.rename(from.p, to.p);
+        const moved = (p: string) => (p === from.p || p.startsWith(from.p + "/") ? to.p + p.slice(from.p.length) : p);
+        this.index = this.index.map(moved);
+        this.note(to.p);
+        for (const p of [...written]) if (moved(p) !== p) written.delete(p), written.add(moved(p));
+        return;
+      }
+      // The copy below leaves .git out, so a clone would lose its commits.
+      if (await this.holdsGit(from.p)) throw new Error(`${from.p} has a git clone in it, which can only move to a new name under /repos or /home (its commits would be lost)`);
+    }
     await this.cp(src, dest, { recursive: true });
     await this.rm(src, { recursive: true });
+  }
+  async holdsGit(dir: string): Promise<boolean> {
+    for (const n of await this.pfs.readdir(dir)) if (n === ".git" || ((await this.isDir(`${dir}/${n}`)) && (await this.holdsGit(`${dir}/${n}`)))) return true;
+    return false;
   }
   async realpath(path: string) {
     const at = this.at(path);

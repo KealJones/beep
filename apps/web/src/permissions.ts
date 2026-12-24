@@ -36,7 +36,7 @@ export const TOOL_NAMES: Record<string, string> = {
   job_status: "Check background jobs",
   web_search: "Web search",
   web_fetch: "Read web pages",
-  github_write: "Push to GitHub (not agent/ branches), merge PRs, GitHub API writes",
+  github_write: "Push to GitHub (not agent/ branches), open or change PRs and issues, GitHub API writes",
 };
 
 /** "https://www.example.com/a" → "example.com". */

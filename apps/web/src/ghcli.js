@@ -8,8 +8,8 @@
 // env: { gh(path, opts), repo: { owner, name } | null (the cwd repo's origin), branch (current) | null,
 //        login(), approve(req) (the UI's card; absent when no one can answer), exec(cmd, { stdin }) (jq),
 //        git(argv) (gitcli, for pr checkout), call(tool, args), isStorage(owner, name), storageName }  (the storage repo is Beep's chats repo)
-// Writes that change a default branch or can't be undone (pr merge, deleting a branch, any `gh api` that isn't a
-// read) ask the user first; the answer only ever comes from the card. The storage repo is never reachable.
+// What posts as the user or changes a repo (pr and issue writes, deleting a branch, any `gh api` that isn't a read)
+// asks the user first; the answer only ever comes from the card. The storage repo is never reachable.
 import { parseArgs } from './gitcli.js';
 
 const ok = (stdout = '') => ({ stdout: stdout && !stdout.endsWith('\n') ? stdout + '\n' : stdout, stderr: '', exitCode: 0 });
@@ -124,6 +124,12 @@ async function ask(env, req) {
   const d = await env.approve({ kind: 'action', ...req });
   if (d !== 'once' && d !== 'always') throw new GhError(`The user did not allow this (${req.title}). Don't try again; ask them how they'd like to proceed.`);
 }
+// Something posted or changed as the user. The card shows what's sent, saying so when it's cut.
+const clip = (s) => (s.length > 2000 ? `${s.slice(0, 2000)}\n… (${s.length - 2000} more characters)` : s);
+const publish = (env, r, title, action, details = []) => ask(env, { title: `${title} in ${r.full}`, details: details.filter(Boolean).map(d => clip(String(d))), grant: `${action} ${r.full.toLowerCase()}` });
+const PEOPLE = ['label', 'l', 'assignee', 'a', 'reviewer', 'r', 'add-label', 'remove-label', 'add-assignee', 'remove-assignee', 'add-reviewer', 'remove-reviewer'];
+const LONG = { l: 'label', a: 'assignee', r: 'reviewer' };
+const peopleDetails = (o) => PEOPLE.filter(k => o.multi[k]).map(k => `${LONG[k] || k}: ${list(o.multi[k]).join(', ')}`);
 async function labelsAndPeople(env, r, number, o) {
   const add = list(o.multi['add-label'] || o.multi.label || o.multi.l), remove = list(o.multi['remove-label']);
   if (add.length) await env.gh(`${r.path}/issues/${number}/labels`, { method: 'POST', body: { labels: add } });
@@ -204,6 +210,7 @@ pr.create = async (env, o) => {
   if (!title) return fail('must provide `--title` and `--body` (or `--fill`) when not running interactively');
   const info = await env.gh(r.path);
   const base = o.B || o.base || info.default_branch;
+  await publish(env, r, `Open a ${o.d || o.draft ? 'draft ' : ''}pull request`, 'pr-create', [title, `${head} → ${base}`, ...peopleDetails(o), body]);
   const p = await env.gh(`${r.path}/pulls`, { method: 'POST', body: { title, body: `${body || ''}\n\n_Opened by Beep._`.trim(), head, base, draft: Boolean(o.d || o.draft) } });
   await labelsAndPeople(env, r, p.number, o);
   const reviewers = list(o.multi.r || o.multi.reviewer);
@@ -219,6 +226,7 @@ pr.edit = async (env, o) => {
   if (o.t || o.title) patch.title = o.t || o.title;
   if (body != null) patch.body = body;
   if (o.B || o.base) patch.base = o.B || o.base;
+  await publish(env, r, `Edit PR #${p.number}`, 'pr-edit', [p.title, patch.title && `title: ${patch.title}`, patch.base && `base: ${patch.base}`, ...peopleDetails(o), patch.body]);
   if (Object.keys(patch).length) await env.gh(`${r.path}/pulls/${p.number}`, { method: 'PATCH', body: patch });
   await labelsAndPeople(env, r, p.number, o);
   const addR = list(o.multi['add-reviewer']), removeR = list(o.multi['remove-reviewer']);
@@ -232,6 +240,7 @@ pr.comment = async (env, o) => {
   const p = await findPr(env, r, o._[0]);
   const body = await readBody(env, o);
   if (!body) return fail('--body or --body-file required when not running interactively');
+  await publish(env, r, `Comment on PR #${p.number}`, 'comment', [p.title, body]);
   const c = await env.gh(`${r.path}/issues/${p.number}/comments`, { method: 'POST', body: { body } });
   return ok(c.html_url);
 };
@@ -239,7 +248,8 @@ pr.comment = async (env, o) => {
 pr.close = async (env, o) => {
   const r = repoOf(env, o);
   const p = await findPr(env, r, o._[0]);
-  if (o['delete-branch'] || o.d) await ask(env, { title: `Delete branch ${p.head.ref} on GitHub (${r.full})`, details: [`Closing PR #${p.number}: ${p.title}`], grant: `delete-branch ${r.full.toLowerCase()}` });
+  const said = o.c || o.comment, del = o['delete-branch'] || o.d;
+  await publish(env, r, `Close PR #${p.number}${del ? ` and delete branch ${p.head.ref} on GitHub` : ''}`, `close${said ? '+comment' : ''}${del ? '+delete-branch' : ''}`, [p.title, said]);
   if (o.c || o.comment) await env.gh(`${r.path}/issues/${p.number}/comments`, { method: 'POST', body: { body: o.c || o.comment } });
   await env.gh(`${r.path}/pulls/${p.number}`, { method: 'PATCH', body: { state: 'closed' } });
   if (o['delete-branch'] || o.d) await env.gh(`${r.path}/git/refs/heads/${p.head.ref.split('/').map(enc).join('/')}`, { method: 'DELETE' });
@@ -249,6 +259,7 @@ pr.close = async (env, o) => {
 pr.reopen = async (env, o) => {
   const r = repoOf(env, o);
   const p = await findPr(env, r, o._[0]);
+  await publish(env, r, `Reopen PR #${p.number}`, 'reopen', [p.title]);
   await env.gh(`${r.path}/pulls/${p.number}`, { method: 'PATCH', body: { state: 'open' } });
   return ok(`✓ Reopened pull request ${r.full}#${p.number} (${p.title})`);
 };
@@ -327,6 +338,7 @@ pr.checkout = async (env, o) => {
 pr.ready = async (env, o) => {
   const r = repoOf(env, o);
   const p = await findPr(env, r, o._[0]);
+  await publish(env, r, o.undo ? `Turn PR #${p.number} back into a draft` : `Mark PR #${p.number} ready for review`, 'pr-ready', [p.title]);
   const mutation = o.undo ? 'convertPullRequestToDraft' : 'markPullRequestReadyForReview';
   await env.gh('/graphql', { method: 'POST', body: { query: `mutation($id: ID!) { ${mutation}(input: { pullRequestId: $id }) { clientMutationId } }`, variables: { id: p.node_id } } });
   return ok(o.undo ? `✓ Pull request ${r.full}#${p.number} is converted to "draft"` : `✓ Pull request ${r.full}#${p.number} is marked as "ready for review"`);
@@ -338,6 +350,7 @@ pr.review = async (env, o) => {
   const event = o.a || o.approve ? 'APPROVE' : o.r || o['request-changes'] ? 'REQUEST_CHANGES' : 'COMMENT';
   const body = await readBody(env, o);
   if (event !== 'APPROVE' && !body) return fail('a body is required for this review (--body)');
+  await publish(env, r, `${event === 'APPROVE' ? 'Approve' : event === 'REQUEST_CHANGES' ? 'Request changes to' : 'Review'} PR #${p.number}`, event === 'APPROVE' ? 'approve' : 'review', [p.title, body]);
   await env.gh(`${r.path}/pulls/${p.number}/reviews`, { method: 'POST', body: { event, ...(body ? { body } : {}) } });
   return ok(`✓ ${event === 'APPROVE' ? 'Approved' : event === 'REQUEST_CHANGES' ? 'Requested changes to' : 'Reviewed'} pull request ${r.full}#${p.number}`);
 };
@@ -397,6 +410,7 @@ issue.create = async (env, o) => {
   const title = o.t || o.title;
   const body = await readBody(env, o);
   if (!title) return fail('must provide `--title` and `--body` when not running interactively');
+  await publish(env, r, 'Open an issue', 'issue-create', [title, ...peopleDetails(o), body]);
   const i = await env.gh(`${r.path}/issues`, { method: 'POST', body: { title, body: body || '' } });
   await labelsAndPeople(env, r, i.number, o);
   return ok(i.html_url);
@@ -409,6 +423,7 @@ issue.edit = async (env, o) => {
   const patch = {};
   if (o.t || o.title) patch.title = o.t || o.title;
   if (body != null) patch.body = body;
+  await publish(env, r, `Edit issue #${i.number}`, 'issue-edit', [i.title, patch.title && `title: ${patch.title}`, ...peopleDetails(o), patch.body]);
   if (Object.keys(patch).length) await env.gh(`${r.path}/issues/${i.number}`, { method: 'PATCH', body: patch });
   await labelsAndPeople(env, r, i.number, o);
   return ok(i.html_url);
@@ -419,6 +434,7 @@ issue.comment = async (env, o) => {
   const i = await findIssue(env, r, o._[0]);
   const body = await readBody(env, o);
   if (!body) return fail('--body or --body-file required when not running interactively');
+  await publish(env, r, `Comment on issue #${i.number}`, 'comment', [i.title, body]);
   const c = await env.gh(`${r.path}/issues/${i.number}/comments`, { method: 'POST', body: { body } });
   return ok(c.html_url);
 };
@@ -426,6 +442,7 @@ issue.comment = async (env, o) => {
 issue.close = async (env, o) => {
   const r = repoOf(env, o);
   const i = await findIssue(env, r, o._[0]);
+  await publish(env, r, `Close issue #${i.number}`, `close${o.c || o.comment ? '+comment' : ''}`, [i.title, o.c || o.comment]);
   if (o.c || o.comment) await env.gh(`${r.path}/issues/${i.number}/comments`, { method: 'POST', body: { body: o.c || o.comment } });
   const reason = /not.?planned/i.test(String(o.r || o.reason || '')) ? 'not_planned' : 'completed';
   await env.gh(`${r.path}/issues/${i.number}`, { method: 'PATCH', body: { state: 'closed', state_reason: reason } });
@@ -435,6 +452,7 @@ issue.close = async (env, o) => {
 issue.reopen = async (env, o) => {
   const r = repoOf(env, o);
   const i = await findIssue(env, r, o._[0]);
+  await publish(env, r, `Reopen issue #${i.number}`, 'reopen', [i.title]);
   await env.gh(`${r.path}/issues/${i.number}`, { method: 'PATCH', body: { state: 'open' } });
   return ok(`✓ Reopened issue ${r.full}#${i.number} (${i.title})`);
 };
@@ -616,7 +634,7 @@ const searchKind = (kind) => async (env, o) => {
 };
 search.repos = searchKind('repos'); search.issues = searchKind('issues'); search.prs = searchKind('prs');
 
-// gh api: any REST path (or graphql). Reads run; anything else asks first. {owner}, {repo}, {branch} fill in.
+// gh api: any REST path (or graphql). REST reads run; anything else asks first. {owner}, {repo}, {branch} fill in.
 async function api(env, argv) {
   const o = parseArgs(argv, ['X', 'method', 'f', 'raw-field', 'F', 'field', 'H', 'header', 'q', 'jq', 'input', 'hostname', 't', 'template', 'cache']);
   let endpoint = o._[0];
@@ -639,16 +657,18 @@ async function api(env, argv) {
   }
   let body = Object.keys(fields).length ? fields : undefined;
   if (o.input) { const raw = o.input === '-' ? env.stdin || '' : env.readFile ? await env.readFile(o.input) : null; if (raw == null) return fail(`could not read ${o.input}`); body = JSON.parse(raw); }
-  const graphql = /^\/?graphql$/.test(endpoint);
   const method = String(o.X || o.method || (body ? 'POST' : 'GET')).toUpperCase();
-  let path = graphql ? '/graphql' : '/' + endpoint.replace(/^\/+/, '').replace(/^https:\/\/api\.github\.com\//, '');
+  // As fetch will send it, so "x/../graphql" or "%67raphql" can't pass for another path in the checks below.
+  const url = new URL('/' + endpoint.replace(/^https:\/\/api\.github\.com(?=\/)/, '').replace(/^\/+/, ''), 'https://api.github.com');
+  const graphql = /^\/+graphql\/*$/i.test(decodeURIComponent(url.pathname));
+  let path = graphql ? '/graphql' : url.pathname + url.search;
   // The storage repo is never reachable, by name or by numeric id.
   const said = decodeURIComponent(`${path} ${JSON.stringify(body || {})}`).toLowerCase();
-  if ((env.storageName && said.includes(env.storageName.toLowerCase())) || /^\/repositories\//.test(path)) return fail('gh: that would reach your Beep chats repo (or a repo by id), which isn\'t available to commands');
+  if ((env.storageName && said.includes(env.storageName.toLowerCase())) || /^\/+repositories\//.test(said)) return fail('gh: that would reach your Beep chats repo (or a repo by id), which isn\'t available to commands');
   if (method === 'GET' && body && !graphql) { path += (path.includes('?') ? '&' : '?') + new URLSearchParams(Object.entries(body).map(([k, v]) => [k, String(v)])); body = undefined; }
-  const read = method === 'GET' || (graphql && !/\bmutation\b/.test(String(body && body.query || '')));
-  // A remembered OK covers this method on this one REST path; a GraphQL mutation can be anything, so it always asks.
-  if (!read) await ask(env, { title: `${method} ${path} on GitHub`, details: body ? [JSON.stringify(body).slice(0, 300)] : [], ...(graphql ? {} : { grant: `api ${method} ${path.split('?')[0].toLowerCase()}` }) });
+  // A remembered OK covers this method on this one REST path; GraphQL can be anything, and its answer can hold the
+  // chats repo without the query naming it, so it always asks, reads too.
+  if (method !== 'GET' || graphql) await ask(env, { title: `${method} ${path} on GitHub`, details: [...(graphql ? ['GraphQL can read or change anything your GitHub sign-in reaches, your Beep chats repo too.'] : []), ...(body ? [clip(JSON.stringify(body))] : [])], ...(graphql ? {} : { grant: `api ${method} ${path.split('?')[0].toLowerCase()}` }) });
   let data;
   if (o.paginate && method === 'GET' && !graphql) {
     data = [];
