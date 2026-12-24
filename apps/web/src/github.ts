@@ -365,7 +365,8 @@ export async function sync(env: Env, log: readonly LogTurn[], packets: Packets, 
       if ((e as { status?: number }).status === 422 && attempt < 3) continue;
       throw e;
     }
-    write(env, PULLED_KEY, commit.sha);
+    // Only when nothing else was pushed since the last pull; else the next pull still has to fetch it.
+    if (read<string>(env, PULLED_KEY) === parent) write(env, PULLED_KEY, commit.sha);
     break;
   }
   write(env, SYNCED_KEY, [...synced, ...sent]);
@@ -378,7 +379,13 @@ export const SKIP_KEY = "beep:github-skip";
 const PULLED_KEY = "beep:github-pulled";
 /** Path → blob sha of each whole file (like settings.json) last read, so an unchanged one isn't fetched again. */
 const WHOLE_FILES_KEY = "beep:github-files";
-export const skipTurns = (env: Env, keys: string[]) => write(env, SKIP_KEY, [...new Set([...(read<string[]>(env, SKIP_KEY) ?? []), ...keys])]);
+export const skipped = (env: Pick<Env, "store">) => new Set(read<string[]>(env as Env, SKIP_KEY) ?? []);
+export const skipTurns = (env: Env, keys: string[]) => write(env, SKIP_KEY, [...new Set([...skipped(env), ...keys])]);
+/** Turns an import brought back aren't deleted any more, nor are their old days. */
+export const unskipTurns = (env: Env, keys: string[]) => {
+  const back = new Set(keys);
+  write(env, SKIP_KEY, [...skipped(env)].filter((k) => !back.has(k)));
+};
 
 /** What an exchange's file holds besides its turns. */
 interface Saved { model?: string; packet?: string; packetTokens?: number; rawTurns?: number; prefetch?: Step[]; steps?: Step[]; calls?: CostCall[]; context?: number; log?: CallGist[]; task?: Task }
@@ -410,15 +417,22 @@ export async function pull(env: Env, log: LogTurn[], packets: Packets, canMerge 
   }
   if (read<string>(env, PULLED_KEY) === head) return 0;
   const { tree } = await gh(env, `${base}/git/trees/${head}?recursive=1`);
-  const blobJson = async (sha: string) => JSON.parse(new TextDecoder().decode(Uint8Array.from(atob((await gh(env, `${base}/git/blobs/${sha}`)).content.replace(/\s/g, "")), (c) => c.charCodeAt(0))));
+  const blobText = async (sha: string) => new TextDecoder().decode(Uint8Array.from(atob((await gh(env, `${base}/git/blobs/${sha}`)).content.replace(/\s/g, "")), (c) => c.charCodeAt(0)));
+  const blobJson = async (sha: string) => JSON.parse(await blobText(sha));
   const seen = read<Record<string, string>>(env, WHOLE_FILES_KEY) ?? {};
   for (const f of tree as { path: string; sha: string; type: string }[]) {
     if (f.type !== "blob" || !Object.hasOwn(files, f.path) || seen[f.path] === f.sha) continue;
-    files[f.path]!(await blobJson(f.sha).catch(() => null));
+    // A failed request stops the pull (and the save after it, which would write over the file); only broken JSON is null.
+    const text = await blobText(f.sha);
+    let json: unknown = null;
+    try {
+      json = JSON.parse(text);
+    } catch {}
+    files[f.path]!(json);
     seen[f.path] = f.sha;
     write(env, WHOLE_FILES_KEY, seen);
   }
-  const skip = new Set(read<string[]>(env, SKIP_KEY) ?? []);
+  const skip = skipped(env);
   // A deleted day's old-format folder is never fetched.
   const skipFolders = new Set([...skip].filter(isDayId).map((d) => `turns/${slug(d)}/`));
   const synced = syncedIds(env, log);

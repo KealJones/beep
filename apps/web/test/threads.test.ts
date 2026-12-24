@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Jobs, JOBS_PREFETCH_ID, migrateDays, newTurn, STATUS_NOTE, TOPICS_NOTE, type LogTurn } from "@beep/core";
 import { sendTurn } from "../src/chat.ts";
-import { newThread, sendThreadTurn, threadSessions, threadsNote, turnText, wrapUp } from "../src/threads.ts";
+import { asThreads, mergeThreads, newThread, sendThreadTurn, threadSessions, threadsNote, turnText, wrapUp, type Thread } from "../src/threads.ts";
 import { PINNED_SYSTEM } from "./pinned.ts";
 
 function fakeApi(...answers: string[]) {
@@ -151,4 +151,22 @@ test("a thread stays on its topic: unanswered offers from the main chat aren't b
   const api = fakeApi("Olive.");
   await sendThreadTurn(t, history, [t], "which green paint brands hold up outdoors", { apiKey: "k", model: "m", now, fetch: api.fetch });
   assert.doesNotMatch(JSON.stringify(api.bodies[0].messages), /never answered|splits the files/);
+});
+
+test("threads another tab saved merge in: new threads, new turns, and a wrap-up nobody has talked past", () => {
+  const turns = (n: number) => Array.from({ length: n }, (_, i) => newTurn(i % 2 ? "assistant" : "user", `t${i}`, new Date(Date.UTC(2026, 11, 1, 9, i))));
+  const all = turns(4);
+  const base = { ...newThread("p", "user", "hi", new Date(Date.UTC(2026, 11, 1))), title: "x" };
+  const mine = { ...base, turns: all.slice(0, 2) };
+  const list = [mine];
+  assert.equal(mergeThreads(list, [{ ...base, turns: all }, { ...base, id: "other", turns: all.slice(0, 2) }]), true);
+  assert.deepEqual([list.length, mine.turns.length, list[0] === mine], [2, 4, true]);
+  assert.equal(mergeThreads(list, [{ ...base, turns: all, wrap: "Done." }]), true);
+  assert.equal(mine.wrap, "Done.");
+  // Talking on reopened it here; the older saved copy's record doesn't come back.
+  delete (mine as Thread).wrap;
+  mine.turns.push(...turns(6).slice(4));
+  assert.equal(mergeThreads(list, [{ ...base, turns: all, wrap: "Done." }]), false);
+  assert.equal(mine.wrap, undefined);
+  assert.deepEqual(asThreads([base, { id: "bad" }, null, { ...base, turns: [{ role: "x" }] }]), [base]);
 });

@@ -1,6 +1,8 @@
 // Attachments in the browser: shrink images before they're sent, and keep files in IndexedDB (too big for localStorage).
 
 import type { Attachment, Step } from "./chat.ts";
+import { mergeSavedLog, mergeSavedPackets } from "./store.ts";
+import type { LogTurn } from "@beep/core";
 
 /** The longest side the model gets; bigger images cost more and aren't seen better. */
 const MAX_SIDE = 1568;
@@ -46,14 +48,40 @@ const open = () =>
     req.onupgradeneeded = () => req.result.createObjectStore("attachments");
     req.onsuccess = () => ok(req.result);
     req.onerror = () => fail(req.error);
-  }));
+  }).then(
+    // A closed or failed connection isn't kept, so the next call opens a new one.
+    (d) => ((d as IDBDatabase).onclose = () => (db = null), d as IDBDatabase),
+    (e) => ((db = null), Promise.reject(e)),
+  ));
 
+/** Resolves once the transaction commits: a request can succeed and its write still be thrown away (a full disk). */
 const run = async <T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> => {
-  const store = (await open()).transaction("attachments", mode).objectStore("attachments");
+  const tx = (await open()).transaction("attachments", mode);
   return new Promise((ok, fail) => {
-    const req = fn(store);
-    req.onsuccess = () => ok(req.result);
-    req.onerror = () => fail(req.error);
+    const req = fn(tx.objectStore("attachments"));
+    tx.oncomplete = () => ok(req.result);
+    tx.onabort = () => fail(tx.error ?? req.error);
+  });
+};
+
+/** Changes one value in a single transaction, so another tab's save can't land between the read and the write. Returns the new value. */
+const change = async <T>(key: string, fn: (saved: unknown) => T): Promise<T> => {
+  const tx = (await open()).transaction("attachments", "readwrite");
+  const store = tx.objectStore("attachments");
+  return new Promise((ok, fail) => {
+    let next: T;
+    let why: unknown;
+    const req = store.get(key);
+    req.onsuccess = () => {
+      try {
+        store.put((next = fn(req.result)), key);
+      } catch (e) {
+        why = e;
+        tx.abort();
+      }
+    };
+    tx.oncomplete = () => ok(next);
+    tx.onabort = () => fail(why ?? tx.error);
   });
 };
 
@@ -64,11 +92,17 @@ export const clearFiles = () => run("readwrite", (s) => s.clear());
 export const forgetTurn = (id: string) => Promise.all([id, `steps:${id}`, `steps:${id}:prefetch`].map((k) => run("readwrite", (s) => s.delete(k))));
 
 // Every turn's packet and tool record, one value: too big for localStorage's ~5 MB once a chat runs long.
-export const savePackets = (packets: object) => run("readwrite", (s) => s.put(packets, "packets:all"));
+/** Saves these packets with any another tab saved since; `gone` are the deleted turns' IDs. Returns them all. */
+export const savePackets = <T extends object>(packets: T, gone: ReadonlySet<string>) => change("packets:all", (saved) => mergeSavedPackets(packets, saved, gone));
 export const loadPackets = <T>() => run<T | undefined>("readonly", (s) => s.get("packets:all"));
 
-// The turn log, one value (store.ts opens it and moves older copies in).
-export const logDb = { load: () => run<unknown>("readonly", (s) => s.get("log:all")), save: (log: object) => run("readwrite", (s) => s.put(log, "log:all")) };
+// The turn log, one value (store.ts opens it and moves older copies in). A save keeps turns another tab saved since.
+export const logDb = {
+  load: () => run<unknown>("readonly", (s) => s.get("log:all")),
+  save: (log: LogTurn[], gone: ReadonlySet<string> = new Set()) => change("log:all", (saved) => mergeSavedLog(log, saved, gone)),
+};
+/** The log and packets as given, whatever was saved before: an import, or deleting everything. */
+export const replaceChat = (log: LogTurn[], packets: object) => Promise.all([run("readwrite", (s) => s.put(log, "log:all")), run("readwrite", (s) => s.put(packets, "packets:all"))]);
 
 // The offers ledger (core's loops.ts), one value next to the log; store.ts opens it.
 export const offersDb = { load: () => run<unknown>("readonly", (s) => s.get("offers:all")), save: (ledger: object) => run("readwrite", (s) => s.put(ledger, "offers:all")) };

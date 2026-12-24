@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { migrateDays, newTurn, type LogTurn } from "@beep/core";
-import { asLog, migrateThreads, OLD_HISTORY_KEY, openLog, PREVIEW_LOG_KEY, rekey, storeKeys } from "../src/store.ts";
+import { asLog, mergeSavedLog, mergeSavedPackets, migrateThreads, OLD_HISTORY_KEY, openLog, PREVIEW_LOG_KEY, rekey, storeKeys } from "../src/store.ts";
 
 function memStore() {
   const m = new Map<string, string>();
@@ -181,4 +181,14 @@ test("a pulled ledger's taps merge in, replayed on this log; with nothing new, t
   assert.deepEqual(merged.offers[0]!.events.map((e) => e.status), ["open", "kept"]);
   assert.equal(mergeOffers(merged, theirs, log), merged);
   assert.equal(mergeOffers(merged, { not: "a ledger" }, log), merged);
+});
+
+test("a save keeps what another tab saved, drops deleted turns, and never writes over a log it can't read", () => {
+  const at = (m: number) => new Date(Date.UTC(2026, 11, 1, 9, m));
+  const [a, b, c] = [newTurn("user", "mine", at(0)), newTurn("user", "theirs", at(1)), newTurn("user", "deleted", at(2))];
+  assert.deepEqual(mergeSavedLog([a, c], [b, c], new Set([c.id])).map((t) => t.content), ["mine", "theirs"]);
+  assert.deepEqual(mergeSavedLog([a], undefined, new Set()), [a]);
+  assert.throws(() => mergeSavedLog([a], [{ id: "?" }], new Set()), /left as it was/);
+  const kept = mergeSavedPackets({ [a.id]: "new" }, { [a.id]: "old", [b.id]: "b", [c.id]: "c", "2026/11/27 (Fri)#0": "moved" }, new Set([c.id]));
+  assert.deepEqual(kept, { [a.id]: "new", [b.id]: "b" });
 });

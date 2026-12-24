@@ -1,6 +1,6 @@
 // The page: a texting-style chat, a settings dialog, and a sidebar for topics and your data.
 
-import { byDay, compareCost, dayOf, MINUTE, priceOf, searchResults, loopStates, rebuildLedger, sessionsOf, tapOffer, tapsOf, topicTree, turnKeys, updateLedger, WELCOME, type CostTurn, type Ledger, type LogTurn, type LoopState, type TopicArea, type TopicMark, type TopicThread, type TurnRef } from "@beep/core";
+import { byDay, compareCost, dayOf, mergeTurns, MINUTE, priceOf, searchResults, loopStates, rebuildLedger, sessionsOf, tapOffer, tapsOf, topicTree, turnKeys, updateLedger, WELCOME, type CostTurn, type Ledger, type LogTurn, type LoopState, type TopicArea, type TopicMark, type TopicThread, type TurnRef } from "@beep/core";
 import { ATTACHED, dayLabel, lookBackSession, MODELS, packetRecord, PROFILE, replyText, rounds, sendTurn, trimSteps, type Ask, type Attachment, type Step } from "./chat.ts";
 import { presetById, PRESETS, profileOf, providerOf } from "./presets.ts";
 import * as Demo from "./demo.ts";
@@ -12,6 +12,7 @@ import { extractRules, importHooks, isHook, jobHeadline, Jobs, removeHook, saidI
 import * as Voice from "./voice.ts";
 import * as GH from "./github.ts";
 import * as Store from "./store.ts";
+import * as Outbox from "./outbox.ts";
 import * as R from "./remembered.ts";
 import { clearFiles, downloadBlob, FILES_KEY, homeFiles, previewHtml, replaceHome, seedRepo, warmShell } from "./tools.ts";
 import { previewsIn, previewTarget } from "./preview.ts";
@@ -83,20 +84,53 @@ const load = <T>(key: string, fallback: T): T => {
     return fallback;
   }
 };
-const saveChat = () => {
+/** Changes when an import or Delete everything replaces the chat; a tab still holding the old one reloads instead of saving it back. */
+const REPLACED_KEY = "beep:chat-replaced";
+let chatVersion = localStorage.getItem(REPLACED_KEY);
+const reloadIfReplaced = () => localStorage.getItem(REPLACED_KEY) !== chatVersion && !replacing && (location.reload(), true);
+let replacing = false;
+addEventListener("storage", (e) => e.key === REPLACED_KEY && reloadIfReplaced());
+/** Saves the chat along with whatever another open tab saved since, which then shows here too. Resolves to whether it's all kept. */
+const saveChat = async (): Promise<boolean> => {
+  if (reloadIfReplaced()) return false;
+  const gone = GH.skipped({ store: localStorage });
+  const version = chatVersion;
+  let kept = logReady;
+  let news = false;
   try {
+    news = T.mergeThreads(threads, T.asThreads(load("beep:threads", [])));
     localStorage.setItem("beep:threads", JSON.stringify(threads));
   } catch {
+    kept = false;
     setStatus("Couldn't save to this browser's storage. Export your chat so nothing is lost.");
   }
-  // The log goes to IndexedDB once the saved one is open, so an early save can't write over it.
-  if (logReady) Files.logDb.save(chatLog).catch(() => setStatus("Couldn't save the chat to this browser's storage. Export your chat so nothing is lost."));
-  // Packets go to IndexedDB, and only once the saved ones are in, so an early save can't write over them.
-  if (packetsReady)
-    Files.savePackets(packets).then(
-      () => localStorage.removeItem("beep:packets"),
+  await Promise.all([
+    // The log goes to IndexedDB once the saved one is open, so an early save can't write over it.
+    logReady && Files.logDb.save(chatLog, gone).then((all) => {
+      // Never under a running reply; the save after it brings them in.
+      if (replying() || replacing || version !== chatVersion || (all.length === chatLog.length && all.every((t, i) => t.id === chatLog[i]!.id))) return;
+      const deleted = GH.skipped({ store: localStorage });
+      chatLog.splice(0, chatLog.length, ...chatLog.filter((t) => !deleted.has(t.id)));
+      mergeTurns(chatLog, all.filter((t) => !deleted.has(t.id)));
+      news = true;
+    }).catch(() => {
+      kept = false;
+      setStatus("Couldn't save the chat to this browser's storage. Export your chat so nothing is lost.");
+    }),
+    // Packets go to IndexedDB, and only once the saved ones are in, so an early save can't write over them.
+    packetsReady && Files.savePackets(packets, gone).then(
+      (all) => {
+        if (!replacing && version === chatVersion) for (const [k, p] of Object.entries(all)) packets[k] ??= p;
+        localStorage.removeItem("beep:packets");
+      },
       () => setStatus("Couldn't save packets to this browser's storage. Export your chat so nothing is lost."),
-    );
+    ),
+  ]);
+  if (news) {
+    renderLog();
+    if (app.classList.contains("side-open")) renderSidebar();
+  }
+  return kept;
 };
 let packetsReady = false;
 let logReady = false;
@@ -123,6 +157,7 @@ const threads: T.Thread[] = load("beep:threads", []);
 const logOpened = Store.openLog(Files.logDb, localStorage).then(({ log, ready, error }) => {
   chatLog.push(...log);
   logReady = ready;
+  if (!ready) return warnUnsaved(error ?? "");
   if (error) setStatus(error);
   // Side threads saved before the turn log point at old keys and have turns without IDs. Note taps move to IDs too.
   Store.migrateThreads(chatLog, threads);
@@ -131,7 +166,13 @@ const logOpened = Store.openLog(Files.logDb, localStorage).then(({ log, ready, e
   // Topic marks saved with a session and its length move to the turn they stood at.
   rekeyTopicMarks(sessionsOf(chatLog), topicMarks);
   localStorage.setItem("beep:topic-marks", JSON.stringify(topicMarks));
-}).catch((e) => setStatus(`Couldn't open the chat: ${e instanceof Error ? e.message : e}`));
+}).catch((e) => warnUnsaved(`Couldn't open the chat: ${e instanceof Error ? e.message : e}`));
+/** Stays up while the saved chat isn't open: nothing sent is kept, and the status line clears on the next send. */
+function warnUnsaved(why: string) {
+  $("unsaved-why").textContent = why;
+  $("unsaved").hidden = false;
+}
+$("unsaved-reload").addEventListener("click", () => location.reload());
 // Packets from before they moved to IndexedDB come from localStorage once; loadPackets merges them in and clears it.
 const packets: Packets = load("beep:packets", {});
 const packetsLoaded = logOpened
@@ -186,8 +227,13 @@ const saveMarks = () => localStorage.setItem("beep:note-marks", JSON.stringify(n
 /** What the look-back read and saved (core's lookback.ts); synced to GitHub beside the chat. */
 const lookBack: R.LookBack = R.mergeLookBack({ done: [], notes: [] }, load("beep:look-back", {}));
 const saveLookBack = () => localStorage.setItem("beep:look-back", JSON.stringify(lookBack));
+/** The look-back's notes, without those from a chat deleted here (a pull may bring them back with another device's). */
+const lookBackKept = () => {
+  const gone = GH.skipped({ store: localStorage });
+  return R.lookBackSaved(lookBack, noteMarks).filter((n) => !gone.has(n.from.sessionId));
+};
 /** The remembered notes the packet gets: the main chat's, the side threads' and the look-back's, minus the removed ones. */
-const keptNotes = () => [...R.rememberedNotes(chatLog, packets, threads, noteMarks), ...R.lookBackSaved(lookBack, noteMarks)];
+const keptNotes = () => [...R.rememberedNotes(chatLog, packets, threads, noteMarks), ...lookBackKept()];
 /** Settings → Memory. Off: nothing new is saved and the packet gets only the standing rules. */
 const memoryOn = () => config.get("memory") !== false;
 const packetNotes = () => (memoryOn() ? keptNotes() : keptNotes().filter((n) => n.cue === RULE_CUE));
@@ -205,7 +251,8 @@ async function lookBackNow() {
     // shortcut: two sessions per run; a backlog of hundreds takes that many replies or reloads to clear.
     for (const s of sessionsToLookBack(sessionsOf(chatLog), (s) => done.has(s.id), new Date(), SESSION_GAP).slice(0, 2)) {
       const saved = await lookBackSession(s, keptNotes(), { ...connection(), spend, permissions: perms, personal: config.get("remember-personal") === true });
-      if (!saved) break;
+      // Deleted while it was being read: nothing from it is kept.
+      if (!saved || !s.turns.every((t) => chatLog.some((x) => x.id === t.id))) break;
       lookBack.notes.push(...saved);
       lookBack.done.push(s.id);
       saveLookBack();
@@ -263,7 +310,13 @@ const savePerms = () => {
 const hooks: Hook[] = load<unknown[]>("beep:hooks", []).filter(isHook);
 const saveHooks = () => localStorage.setItem("beep:hooks", JSON.stringify(hooks));
 const spendLog: P.Spend[] = load<P.Spend[]>("beep:spend", []).filter((s) => Date.now() - s.at < 3_600_000);
-const spend = { log: spendLog, record: (s: P.Spend) => (spendLog.push(s), localStorage.setItem("beep:spend", JSON.stringify(spendLog)), renderSpent()) };
+// Full storage must not throw away the reply this call paid for; the cap still counts it in this tab.
+const saveSpend = () => {
+  try {
+    localStorage.setItem("beep:spend", JSON.stringify(spendLog));
+  } catch {}
+};
+const spend = { log: spendLog, record: (s: P.Spend) => (spendLog.push(s), saveSpend(), renderSpent()) };
 /** Attached files not in the GitHub repo yet, path → base64. shortcut: kept for this page only; a reload before a save leaves them out of the repo (they stay in this browser). */
 const unsavedFiles: Record<string, string> = {};
 /** The first of `keys` IndexedDB has something under: a turn's things sit under its ID, or its old key from before the turn log. */
@@ -509,27 +562,40 @@ const askButtons = (ask: Ask, choose: (ok: boolean, always?: boolean) => void) =
   action("Don't", () => choose(false)),
 ];
 
-/** Shows an ask as a card in a chat log and waits for a tap. "Always" saves the rule, so it's not asked again. A cancelled turn counts as "Don't". */
-const approver = (where: HTMLElement, signal?: AbortSignal) => (ask: Ask) =>
+/** Cards waiting for a tap, each with the log it belongs in now: a redraw or a closed side thread puts it back or moves it. */
+const asks = new Set<{ row: HTMLElement; home: () => HTMLElement }>();
+const placeAsks = () => {
+  for (const { row, home } of asks) {
+    if (row.parentElement === home()) continue;
+    home().append(row);
+    home().scrollTop = home().scrollHeight;
+  }
+};
+/**
+ * Shows an ask as a card in a chat log and waits for a tap. "Always" saves the rule, so it's not asked again. A cancelled
+ * turn counts as "Don't". It never takes the focus: someone still typing would answer it with their next space or Enter.
+ */
+const approver = (home: () => HTMLElement, signal?: AbortSignal, from = "") => (ask: Ask) =>
   new Promise<boolean>((resolve) => {
+    if (signal?.aborted) return resolve(false);
     const row = el("div", "row assistant");
     const card = el("div", "approval");
-    card.append(el("b", "", ask.label));
+    card.append(el("b", "", from + ask.label));
     if (ask.detail) card.append(el("pre", "", ask.detail));
     const acts = el("div", "acts");
+    const waiting = { row, home };
     const choose = (ok: boolean, always = false) => {
+      if (!asks.delete(waiting)) return;
       const what = always ? remember(ask) : "";
       acts.replaceWith(el("div", "done", ok ? (always ? `Allowed, and won't ask again for ${what}.` : "Allowed.") : "Not allowed."));
       resolve(ok);
     };
-    const [yes, ...rest] = askButtons(ask, choose);
-    acts.append(yes!, ...rest);
+    acts.append(...askButtons(ask, choose));
     card.append(acts);
     row.append(card);
-    where.append(row);
-    where.scrollTop = where.scrollHeight;
-    yes.focus();
-    signal?.addEventListener("abort", () => acts.isConnected && choose(false), { once: true });
+    asks.add(waiting);
+    placeAsks();
+    signal?.addEventListener("abort", () => choose(false), { once: true });
   });
 $("show-key").addEventListener("click", (e) => {
   const show = keyInput.type === "password";
@@ -731,6 +797,7 @@ async function connect(fullName: string) {
   try {
     await GH.useRepo(ghEnv, fullName);
     config.newRepo();
+    for (const what of ["threads", "hooks", "jobs", "note-marks", "look-back", "offers"]) localStorage.removeItem(`beep:${what}-saved`);
     ghStep = false;
     renderGitHub();
     saveToGitHub();
@@ -768,6 +835,8 @@ function saveToGitHub(loud = false) {
   if (demoOn() || !GH.signedIn(ghEnv) || !GH.savedRepo(ghEnv)) return;
   if (loud) renderGitHub("Saving…");
   ghQueue = ghQueue.then(async () => {
+    // Without the saved chat, a sync would file today with only the new turns and count the rest as pulled.
+    if (!logReady) return loud && renderGitHub("Not saved: this browser's saved chat isn't open.");
     try {
       const sending = { ...unsavedFiles };
       // Side threads go up whole as one file whenever they've changed since the last save.
@@ -809,7 +878,7 @@ function saveToGitHub(loud = false) {
       // leaves them for the next save.
       const marksOut = R.marksUpload(noteMarks, localStorage.getItem("beep:note-marks-saved"), pulling);
       if (marksOut) sending[R.MARKS_FILE] = Files.toBase64(new TextEncoder().encode(JSON.stringify(noteMarks, null, 2) + "\n"));
-      const settingsJson = config.outgoing();
+      const settingsJson = pulling ? config.outgoing() : undefined; // else it would write over another device's newer ones
       if (settingsJson) sending[SETTINGS_FILE] = Files.toBase64(new TextEncoder().encode(settingsJson));
       // The offers ledger goes up whole when it changed, after a pull merged in the repo's, like the note marks.
       refreshLoops();
@@ -896,7 +965,7 @@ function renderSidebar() {
     del.setAttribute("aria-label", `Delete ${dayName(day)}`);
     del.innerHTML = BIN;
     del.addEventListener("click", () => {
-      if (!confirm(`Delete everything from ${dayName(day)}? This can't be undone.`)) return;
+      if (busy() || !confirm(`Delete everything from ${dayName(day)}, and the notes Beep made from it? This can't be undone.`)) return;
       forget(turns);
       saveChat();
       renderLog();
@@ -949,6 +1018,18 @@ function noteRow(n: R.SavedNote, text: string) {
 /** Takes turns out of this browser's chat for good, and keeps a pull from bringing them back. */
 function forget(turns: LogTurn[]) {
   const gone = new Set(turns.map((t) => t.id));
+  // What the look-back wrote about a stretch with a deleted turn goes too, except rules still said in what's left. Marked
+  // as removed as well, so a pull doesn't bring it back.
+  for (const s of sessionsOf(chatLog).filter((s) => s.turns.some((t) => gone.has(t.id!)))) {
+    const left = s.turns.filter((t) => t.role === "user" && !gone.has(t.id!));
+    for (const n of R.lookBackSaved(lookBack)) {
+      if (n.from.sessionId !== s.id || (n.cue === RULE_CUE && left.some((t) => saidIn(n.value, t.content)))) continue;
+      noteMarks[n.key] = { removed: true, at: Date.now() };
+      lookBack.notes.splice(lookBack.notes.findIndex((x) => x.from.sessionId === s.id && x.topic === n.topic && x.value === n.value), 1);
+    }
+  }
+  saveMarks();
+  saveLookBack();
   // Old-format repo files are skipped by their day, as before the turn log.
   GH.skipTurns(ghEnv, [...gone, ...turns.filter((t) => t.legacy).map(dayOf)]);
   chatLog.splice(0, chatLog.length, ...chatLog.filter((t) => !gone.has(t.id)));
@@ -1265,21 +1346,104 @@ $("copy-chat").addEventListener("click", () => {
   );
 });
 
+/** Says so and returns true while a reply is on its way: it would write itself back into a chat being deleted or replaced. */
+const busy = () => {
+  if (!replying() && !threadLane.state.waiting) return false;
+  setStatus("Wait for the reply to finish, then try again.");
+  return true;
+};
+const refill = <X,>(list: X[], items: readonly X[]) => void list.splice(0, list.length, ...items);
+const entriesOf = (v: unknown) => (v && typeof v === "object" ? Object.entries(v) : []);
+/**
+ * Everything the chat is made of besides its log: what Export writes, Import replaces and Delete everything empties. `set`
+ * takes imported data (checked), or undefined to empty it; the new log is already in place. Something new that
+ * remembers the chat goes here.
+ */
+const chatParts: Record<string, { get: () => unknown; set: (v: unknown) => void }> = {
+  packets: {
+    get: () => packets,
+    set: (v) => {
+      for (const k of Object.keys(packets)) delete packets[k];
+      const list = (x: unknown) => x === undefined || Array.isArray(x);
+      for (const [k, p] of entriesOf(v)) if (typeof p?.text === "string" && list(p.steps) && list(p.prefetch) && list(p.calls) && list(p.log)) packets[k] = p;
+      Store.rekey(chatLog, packets);
+    },
+  },
+  noteMarks: {
+    get: () => noteMarks,
+    set: (v) => {
+      for (const k of Object.keys(noteMarks)) delete noteMarks[k];
+      R.mergeMarks(noteMarks, (v ?? {}) as R.NoteMarks);
+      R.rekeyMarks(chatLog, noteMarks);
+      saveMarks();
+    },
+  },
+  // Turned off, whatever the file says; the user turns each one on.
+  hooks: { get: () => hooks, set: (v) => (refill(hooks, importHooks(v, sessionsOf(chatLog))), saveHooks()) },
+  threads: {
+    get: () => threads,
+    set: (v) => {
+      closeThread();
+      refill(threads, T.asThreads(v));
+      Store.migrateThreads(chatLog, threads);
+      localStorage.setItem("beep:threads", JSON.stringify(threads));
+    },
+  },
+  lookBack: { get: () => lookBack, set: (v) => (refill(lookBack.done, []), refill(lookBack.notes, []), R.mergeLookBack(lookBack, v), saveLookBack()) },
+  topicMarks: {
+    get: () => topicMarks,
+    set: (v) => {
+      topicMarks = (Array.isArray(v) ? v : []).filter((m) => typeof m?.topic === "string" && typeof m.done === "boolean" && typeof m.at === "number");
+      localStorage.setItem("beep:topic-marks", JSON.stringify(topicMarks));
+    },
+  },
+  offers: { get: () => offers, set: (v) => ((offers = Store.mergeOffers(rebuildLedger(chatLog), v, chatLog)), (loopsFor = ""), saveOffers()) },
+  jobs: {
+    get: () => jobs.list,
+    set: (v) => {
+      jobs.clear();
+      jobs.adopt((Array.isArray(v) ? v : []).filter((j) => typeof j?.id === "string" && typeof j.command === "string" && typeof j.status === "string" && typeof j.started === "number"));
+      saveJobs();
+      renderJobs();
+    },
+  },
+};
+/** Puts a chat in place of this one, in every open tab. */
+async function replaceChat(turns: LogTurn[], data: Record<string, unknown>) {
+  replacing = true;
+  try {
+    const old = chatLog.map((t) => t.id);
+    refill(chatLog, turns);
+    for (const [name, part] of Object.entries(chatParts)) part.set(data[name]);
+    for (const k of Object.keys(unsavedFiles)) delete unsavedFiles[k];
+    // One transaction-safe write over whatever another tab saved; that tab reloads on the mark below.
+    await Files.replaceChat(chatLog, packets);
+    await Promise.all(old.filter((id) => !chatLog.some((t) => t.id === id)).map((id) => Files.forgetTurn(id).catch(() => {})));
+    localStorage.setItem(REPLACED_KEY, (chatVersion = crypto.randomUUID()));
+  } finally {
+    replacing = false;
+  }
+  renderLog();
+  renderSidebar();
+}
+
 $("export").addEventListener("click", async () => {
   const files = await homeFiles().catch(() => ({}));
-  const blob = new Blob([JSON.stringify({ log: chatLog, packets, files, noteMarks, hooks }, null, 2)], { type: "application/json" });
+  const parts = Object.fromEntries(Object.entries(chatParts).map(([name, part]) => [name, part.get()]));
+  const blob = new Blob([JSON.stringify({ log: chatLog, files, ...parts }, null, 2)], { type: "application/json" });
   const a = el("a") as HTMLAnchorElement;
   a.href = URL.createObjectURL(blob);
   a.download = `beep-${new Date().toISOString().slice(0, 10)}.json`;
   a.click();
-  URL.revokeObjectURL(a.href);
+  setTimeout(() => URL.revokeObjectURL(a.href), 60_000); // a big file may still be on its way to disk
 });
 
 $<HTMLInputElement>("import").addEventListener("change", async (e) => {
   const file = (e.target as HTMLInputElement).files?.[0];
   (e.target as HTMLInputElement).value = "";
   if (!file) return;
-  await logOpened;
+  await Promise.all([packetsLoaded, jobsLoaded, offersLoaded]);
+  if (busy()) return;
   try {
     const data = JSON.parse(await file.text());
     // Only the shapes the chat reads get in (a log, or an export from before it); anything else is refused.
@@ -1290,43 +1454,31 @@ $<HTMLInputElement>("import").addEventListener("change", async (e) => {
     // Its hooks come in turned off, and the prompt says how many, so none starts running unnoticed.
     const incoming = importHooks(data.hooks, sessionsOf(imported));
     const note = incoming.length ? ` It brings ${incoming.length} ${incoming.length === 1 ? "hook" : "hooks"} from your rules, turned off: turn each on under its message.` : "";
-    if ((chatLog.length || incoming.length) && !confirm(`${chatLog.length ? "Replace the chat in this browser with the imported one?" : "Import this chat?"}${note}`)) return;
-    chatLog.splice(0, chatLog.length, ...imported);
-    for (const k of Object.keys(packets)) delete packets[k];
-    Object.assign(packets, typeof data.packets === "object" && data.packets ? data.packets : {});
-    Store.rekey(chatLog, packets);
-    for (const k of Object.keys(noteMarks)) delete noteMarks[k];
-    R.mergeMarks(noteMarks, typeof data.noteMarks === "object" && data.noteMarks ? data.noteMarks : {});
-    R.rekeyMarks(chatLog, noteMarks);
-    saveMarks();
+    const any = chatLog.length || threads.length;
+    if ((any || incoming.length) && !confirm(`${any ? "Replace the chat in this browser, with its side threads and what Beep remembers, with the imported one?" : "Import this chat?"}${note}`)) return;
+    if (busy()) return;
     const files = data.files && typeof data.files === "object" ? Object.entries(data.files).filter(([p, c]) => p.startsWith("/home/") && typeof c === "string") : [];
+    // Turns in the file that were deleted here before are wanted again.
+    GH.unskipTurns(ghEnv, imported.flatMap((t) => (t.legacy ? [t.id, dayOf(t)] : [t.id])));
+    await replaceChat(imported, data);
     await replaceHome(Object.fromEntries(files) as Record<string, string>);
-    hooks.splice(0, hooks.length, ...incoming);
-    saveHooks();
-    saveChat();
+    logReady = true; // An import replaces a saved chat that couldn't be read, too.
+    $("unsaved").hidden = true;
     saveToGitHub();
-    renderLog();
-    renderSidebar();
   } catch (err) {
     alert(err instanceof Error ? err.message : String(err));
   }
 });
 
 $("clear").addEventListener("click", async () => {
-  if (!confirm("Delete the whole chat and its files (and the shell's git clones) from this browser? This can't be undone. Export first if you want a copy.")) return;
-  await logOpened;
+  if (busy() || !confirm("Delete the whole chat from this browser: messages, side threads, what Beep remembers, and its files (with the shell's git clones)? This can't be undone. Export first if you want a copy; attached photos and PDFs aren't in it.")) return;
+  await Promise.all([packetsLoaded, jobsLoaded, offersLoaded]);
+  if (busy()) return;
   forget([...chatLog]);
-  jobs.clear();
-  saveJobs();
-  renderJobs();
   localStorage.removeItem(FILES_KEY);
+  localStorage.removeItem(Outbox.OUTBOX_KEY);
   await clearFiles().catch((e) => alert(`The shell's files couldn't be deleted: ${e?.message ?? e}`));
-  for (const k of Object.keys(packets)) delete packets[k];
-  hooks.length = 0;
-  saveHooks();
-  saveChat();
-  renderLog();
-  renderSidebar();
+  await replaceChat([], {}).catch((e) => alert(`The chat couldn't be deleted: ${e?.message ?? e}`));
 });
 
 // ---------- Chat ----------
@@ -1643,6 +1795,7 @@ function liveTurn(anchor: HTMLElement) {
           row.append(...lead.parts);
           shown[i] = { row, update: lead.update };
         } else shown[i] = roundRow(g, true);
+        shown[i]!.row.classList.add("live");
         anchor.before(shown[i]!.row);
       }
       shown[i]!.update(g.steps);
@@ -1686,6 +1839,8 @@ function linkTurns(text: string): Node[] {
   return out;
 }
 function renderLog() {
+  // What a reply on its way has on screen (the message, live calls, typing dots) isn't in the log yet, so it moves over.
+  const live = [...log.children].filter((n) => n.matches(".pending, .typing-row, .live"));
   log.replaceChildren();
   lastDay = "";
   lastRow = null;
@@ -1703,6 +1858,8 @@ function renderLog() {
   for (const t of chatLog) addTurn(t, false);
   // Jobs that ended during the reply still on its way: at the bottom until that reply is saved.
   for (const j of jobs.list.filter((j) => j.status !== "running" && !j.after)) log.append(jobCard(j));
+  if (live.length) log.querySelector(".empty")?.remove(), log.append(...live);
+  placeAsks();
   log.scrollTop = log.scrollHeight;
 }
 
@@ -1873,6 +2030,41 @@ form.addEventListener("submit", (event) => {
   void ask(input.value.trim());
 });
 
+// A sent message waits in the outbox until its reply is saved, so closing the page mid-reply doesn't lose it.
+const TAB = crypto.randomUUID();
+/** Held while this tab is open, so the others can tell its waiting messages from a closed tab's. */
+void navigator.locks?.request(`beep-tab:${TAB}`, () => new Promise(() => {}));
+/** Messages back in a box, unanswered, by outbox ID → their thread's parent. Kept until the next send, so another reload can't lose them. */
+const inBox = new Map<string, string | undefined>();
+function keepUnsent(text: string, files: Attachment[], parent?: string): string {
+  // What was back in this box goes out in the new message (or was cleared on purpose).
+  for (const [old, of] of inBox) if (of === parent) inBox.delete(old), dropUnsent(old);
+  const id = crypto.randomUUID();
+  Outbox.add(localStorage, { id, text, tab: TAB, ...(parent && { parent }) });
+  if (files.length) void Files.saveFiles(Outbox.filesKey(id), files).catch(() => {});
+  return id;
+}
+function dropUnsent(id: string) {
+  Outbox.drop(localStorage, id);
+  void Files.forgetTurn(Outbox.filesKey(id)).catch(() => {});
+}
+/** Puts messages a closed page (or a failed side thread) never got an answer to back in their box. Never sends them. */
+async function giveBackUnsent(t?: T.Thread): Promise<boolean> {
+  const held = (await navigator.locks?.query())?.held ?? [];
+  if (t && openThread !== t) return false;
+  const back = Outbox.claim(localStorage, new Set([TAB, ...held.map((l) => l.name?.replace("beep-tab:", "") ?? "")]), TAB, t?.parent);
+  for (const w of back) {
+    const files = (await Files.loadFiles(Outbox.filesKey(w.id)).catch(() => undefined)) ?? [];
+    putBack(t ? threadInput : input, w.text);
+    const box = t ? threadFiles : mainFiles;
+    if (files.length) box.restore([...box.files, ...files]);
+    inBox.set(w.id, w.parent);
+  }
+  if (!back.length) return false;
+  t ? threadSync() : sync();
+  return true;
+}
+
 /** Sends one message and shows the reply. Returns the reply, or null when nothing was sent, it failed, or `signal` cancelled it. */
 async function ask(message: string, voice = false, signal?: AbortSignal): Promise<string | null> {
   const files = voice ? [] : mainFiles.files.slice();
@@ -1905,7 +2097,11 @@ async function ask(message: string, voice = false, signal?: AbortSignal): Promis
   log.scrollTop = log.scrollHeight;
   // A cancelled turn (a call heard more words before the reply came) leaves no bubble; the call sends it again whole.
   signal?.addEventListener("abort", () => pending.remove(), { once: true });
-  const replied = await awakeWhile(() => mainLane.run(() => reply(message, files, voice, conn, pending, signal)));
+  const unsent = keepUnsent(message, files);
+  const replied = await awakeWhile(() => mainLane.run(() => reply(message, files, voice, conn, pending, unsent, signal)));
+  // Once this reply is no longer on its way, so the save can pull first. A call saves once the reply has been spoken; a
+  // hung-up one never speaks it.
+  if (replied !== null && (!voice || !hangUp)) saveToGitHub();
   if (demoOn() && !Demo.demoLeft()) showDemoEnd();
   return replied;
 }
@@ -1929,13 +2125,14 @@ async function welcomeOptions() {
   return welcomeFor(gapHours, lastSentAt(localStorage, packets), localStorage.getItem("beep:welcome-wildcard"));
 }
 
-async function reply(message: string, files: Attachment[], voice: boolean, conn: ReturnType<typeof connection>, pending: HTMLElement, signal?: AbortSignal): Promise<string | null> {
+async function reply(message: string, files: Attachment[], voice: boolean, conn: ReturnType<typeof connection>, pending: HTMLElement, unsent: string, signal?: AbortSignal): Promise<string | null> {
   await logOpened;
-  if (signal?.aborted) return null;
+  if (signal?.aborted) return dropUnsent(unsent), null;
   if (mainLane.state.failed) {
     pending.remove();
     putBack(input, message);
     mainFiles.restore([...mainFiles.files, ...files]);
+    inBox.set(unsent, undefined);
     sync();
     return null;
   }
@@ -1961,7 +2158,7 @@ async function reply(message: string, files: Attachment[], voice: boolean, conn:
     const result = await sendTurn(chatLog, message, {
       ...conn, voice, rawTurns: Number(rawSelect.value), onStep, embed: await embedder(), review: reviewSelect.value === "on",
       lastCalls: before?.log, lastTask: before?.task,
-      permissions: perms, approve: approver(log, signal), spend,
+      permissions: perms, approve: approver(() => log, signal), spend,
       extraSessions: T.threadSessions(threads), note: T.threadsNote(threads, today),
       attachments: files, mutedRules, notes: packetNotes(), memory: memoryOn(), offers, signal, settings: config, hooks, saveHooks, jobs, approveJob,
       topicMarks, topicSettings: topicTimes(), welcome: await welcomeOptions(),
@@ -1976,9 +2173,8 @@ async function reply(message: string, files: Attachment[], voice: boolean, conn:
     if (result.steps.length) await Files.saveSteps(id, result.steps).catch(() => {});
     if (result.prefetch.length) await Files.saveSteps(`${id}:prefetch`, result.prefetch).catch(() => {});
     packets[id] = packetRecord(result, model);
-    saveChat();
+    void saveChat().then((kept) => kept && dropUnsent(unsent));
     saveOffers(); // Caught up to the message by the turn; the next refresh reads the message and reply.
-    if (!voice || !hangUp) saveToGitHub(); // A call saves once the reply has been spoken; a hung-up one never speaks it.
     void lookBackNow();
     pending.remove();
     live.remove();
@@ -1997,7 +2193,8 @@ async function reply(message: string, files: Attachment[], voice: boolean, conn:
     live.remove();
     showTyping(false);
     placeJobs();
-    if (signal?.aborted) return null;
+    if (signal?.aborted) return dropUnsent(unsent), null;
+    inBox.set(unsent, undefined); // Not dropped: a page being closed or reloaded lands here too, its request cut off.
     // Put the message and its files back so nothing is lost.
     mainLane.state.failed = true;
     putBack(input, message);
@@ -2123,6 +2320,8 @@ function showThread(t: T.Thread) {
   t.turns.forEach((turn, i) => (addThreadTurn(t, i, false), threadLog.append(...records(i + 1))));
   if (t.wrap) threadLog.append(recordCard(t, false));
   threadLog.scrollTop = threadLog.scrollHeight;
+  placeAsks();
+  void giveBackUnsent(t);
   threadSync();
   threadInput.focus();
 }
@@ -2146,6 +2345,7 @@ function addThreadTurn(t: T.Thread, i: number, animate: boolean) {
 function closeThread() {
   threadPanel.hidden = true;
   openThread = null;
+  placeAsks();
 }
 $("thread-close").addEventListener("click", closeThread);
 
@@ -2155,7 +2355,9 @@ threadForm.addEventListener("submit", async (event) => {
   const message = threadInput.value.trim();
   const files = threadFiles.files.slice();
   if (!t || (!message && !files.length)) return;
+  if (demoOn() && !Demo.demoLeft()) return showDemoEnd();
   if (missing()) return settings.showModal();
+  if (demoOn()) Demo.useDemoMessage(), renderDemo();
   const conn = connection();
   threadBusy = true;
   threadStatus.textContent = "";
@@ -2167,16 +2369,19 @@ threadForm.addEventListener("submit", async (event) => {
   if (files.length) pending.append(fileStrip(files));
   threadLog.append(pending);
   threadLog.scrollTop = threadLog.scrollHeight;
-  await awakeWhile(() => threadLane.run(() => threadReply(t, message, files, conn, pending)));
+  const unsent = keepUnsent(message, files, t.parent);
+  await awakeWhile(() => threadLane.run(() => threadReply(t, message, files, conn, pending, unsent)));
+  saveToGitHub();
 });
 
 const threadLane = lane();
-async function threadReply(t: T.Thread, message: string, files: Attachment[], conn: ReturnType<typeof connection>, pending: HTMLElement) {
+async function threadReply(t: T.Thread, message: string, files: Attachment[], conn: ReturnType<typeof connection>, pending: HTMLElement, unsent: string) {
   await logOpened;
   const shown = () => openThread === t;
   if (threadLane.state.failed) {
     pending.remove();
-    if (shown()) putBack(threadInput, message), threadFiles.restore([...threadFiles.files, ...files]);
+    Outbox.release(localStorage, unsent);
+    if (shown()) await giveBackUnsent(t);
     return;
   }
   // Tool calls show live under the message while Beep works, the same list and bubbles the finished reply keeps.
@@ -2189,7 +2394,7 @@ async function threadReply(t: T.Thread, message: string, files: Attachment[], co
     await offersLoaded;
     const began = Date.now();
     const { steps, message: sent } = await T.sendThreadTurn(t, chatLog, threads, message, {
-      ...conn, permissions: perms, approve: approver(threadLog), spend, attachments: files, mutedRules, notes: packetNotes(), memory: memoryOn(), offers, embed: await embedder(), settings: config, review: reviewSelect.value === "on", hooks, saveHooks,
+      ...conn, permissions: perms, approve: approver(() => (shown() ? threadLog : log), undefined, "Side thread: "), spend, attachments: files, mutedRules, notes: packetNotes(), memory: memoryOn(), offers, embed: await embedder(), settings: config, review: reviewSelect.value === "on", hooks, saveHooks,
       topicMarks, topicSettings: topicTimes(),
       onStep: (steps) => live.update(steps), jobs, approveJob,
     });
@@ -2203,7 +2408,7 @@ async function threadReply(t: T.Thread, message: string, files: Attachment[], co
       await Files.saveFiles(sent.id, files).catch(() => {});
       for (const f of files) unsavedFiles[`attachments/threads/${t.id}/${f.name.replace(/[^\w.-]+/g, "-")}`] = f.data;
     }
-    saveThreads();
+    void saveThreads().then((kept) => kept && dropUnsent(unsent));
     pending.remove();
     live.remove();
     liveRow.remove();
@@ -2221,9 +2426,11 @@ async function threadReply(t: T.Thread, message: string, files: Attachment[], co
     pending.remove();
     live.remove();
     liveRow.remove();
-    if (shown()) {
-      putBack(threadInput, message);
-      threadFiles.restore([...threadFiles.files, ...files]);
+    // Back in this thread's box now, or when it's opened again.
+    Outbox.release(localStorage, unsent);
+    if (!shown()) setStatus(`A side thread's message didn't go out: ${errText(err)} It's back in that thread's box.`);
+    else {
+      await giveBackUnsent(t);
       threadStatus.textContent = errText(err);
       threadPresence.textContent = t.title || "off one message";
     }
@@ -2388,7 +2595,7 @@ menu.addEventListener("click", (e) => {
   const turn = act === "delete" && chatLog.find((t) => t.id === menuRow?.dataset.key);
   if (turn) {
     const repo = GH.signedIn(ghEnv) && GH.savedRepo(ghEnv) ? " Your GitHub repo still has it." : "";
-    if (!confirm(`Delete this message from this browser? Beep won't see it again.${repo} This can't be undone.`)) return;
+    if (!confirm(`Delete this message from this browser? Beep won't see it again, and forgets the notes it made from that stretch of chat.${repo} This can't be undone.`)) return;
     forget([turn]);
     saveChat();
     renderLog();
@@ -2851,6 +3058,16 @@ $("version").textContent = typeof __BEEP_VERSION__ === "string" ? `v${__BEEP_VER
 renderRules();
 renderSpent();
 sync();
+void logOpened.then(async () => {
+  // The page a reload replaced can hold its lock a moment longer; another tab still waiting for a reply keeps it.
+  const gone = AbortSignal.timeout(2000);
+  await Promise.all(Outbox.tabs(localStorage).map((t) => navigator.locks?.request(`beep-tab:${t}`, { signal: gone }, () => {}).catch(() => {})));
+  return giveBackUnsent();
+}).then((back) => {
+  if (status.textContent) return;
+  if (back) setStatus("The page closed before Beep answered, so your message is back in the box.");
+  else if (Outbox.threadsWaiting(localStorage)) setStatus("The page closed before Beep answered in a side thread. Open that thread to get your message back.");
+});
 renderLog();
 renderDemo();
 renderGitHub();
