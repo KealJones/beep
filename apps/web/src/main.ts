@@ -1,6 +1,6 @@
 // The page: a texting-style chat, a settings dialog, and a sidebar for topics and your data.
 
-import { byDay, compareCost, dayOf, mergeTurns, MINUTE, priceOf, searchResults, loopStates, rebuildLedger, sessionsOf, tapOffer, tapsOf, topicTree, turnKeys, updateLedger, WELCOME, type CostTurn, type Ledger, type LogTurn, type LoopState, type TopicArea, type TopicMark, type TopicThread, type TurnRef } from "@beep/core";
+import { byDay, compareCost, dayOf, mergeTurns, MINUTE, priceOf, searchResults, loopStates, rebuildLedger, sessionsOf, tapOffer, tapsOf, topicTree, turnKeys, updateLedger, type CostTurn, type Ledger, type LogTurn, type LoopState, type TopicArea, type TopicMark, type TopicThread, type TurnRef } from "@beep/core";
 import { ATTACHED, dayLabel, lookBackSession, MODELS, packetRecord, PROFILE, replyText, rounds, sendTurn, trimSteps, type Ask, type Attachment, type Step } from "./chat.ts";
 import { presetById, PRESETS, profileOf, providerOf } from "./presets.ts";
 import * as Demo from "./demo.ts";
@@ -20,6 +20,7 @@ import { downloadsIn } from "./download.ts";
 import { badge, cleanTopics, dayName, digHits, lastSentAt, markThread, rekeyTopicMarks, rememberWildcard, threadPage, visibleTopics, welcomeFor } from "./topics.ts";
 import { loadEmbedder } from "./embedder.ts";
 import * as Sounds from "./sounds.ts";
+import { settingRow } from "./settings-ui.ts";
 import { FILE as SETTINGS_FILE, PERMISSION_SETTINGS, permissionsOf, providerSetting, Settings, SETTINGS } from "./settings.ts";
 import { renderMarkdown } from "./markdown.ts";
 import { embedModelOf, GIST_CUE, PROFILES, RULE_CUE, SESSION_GAP, sessionsToLookBack, type Embed } from "@beep/core";
@@ -341,8 +342,6 @@ async function loadFirst<T>(load: (key: string) => Promise<T | undefined>, keys:
 
 // Provider, key and model. Each provider keeps its own key and model (settings.ts providerSetting); Claude's keep their old names.
 const providerSelect = $<HTMLSelectElement>("provider");
-const modelName = $<HTMLInputElement>("model-name");
-const rawSelect = $<HTMLSelectElement>("raw-turns");
 for (const p of PRESETS) providerSelect.add(new Option(p.name, p.id));
 providerSelect.value = presetById(config.get<string>("provider")).id;
 const preset = () => presetById(providerSelect.value);
@@ -350,8 +349,10 @@ const slot = (what: "key" | "model") => providerSetting(preset().id, what);
 /** A provider setting's value, or null when it was never set (or the provider has no such setting). */
 const slotValue = (what: "key" | "model") => (config.defs.has(slot(what)) && config.isSet(slot(what)) ? String(config.get(slot(what))) : null);
 const setSlot = (what: "key" | "model", v: string) => void (config.defs.has(slot(what)) && config.set(slot(what), v));
-const modelValue = () => (preset().models.length ? modelSelect.value : modelName.value.trim());
+const modelValue = () => modelSelect.value;
 const currentProfile = () => profileOf(modelValue());
+/** Never more than the model's profile was tuned for. */
+const rawTurns = () => Math.min(config.isSet("raw-turns") ? config.get<number>("raw-turns") : Infinity, currentProfile().rawTurns);
 /** What the model call needs, as sendTurn takes it. */
 const demoOn = () => !!Demo.DEMO_URL && localStorage.getItem(Demo.DEMO_KEY) === "1";
 const connection = () =>
@@ -366,27 +367,22 @@ const missing = () =>
     ? Demo.demoLeft() > 0 ? "" : `That's the demo's ${Demo.DEMO_MESSAGES} messages. Add your own Claude key, or use the free on-device model, in Settings.`
     : preset().kind === "local"
     ? !hasWebGPU() ? NO_WEBGPU : localReady === false ? `Download ${localFile(modelValue()).name} in Settings first.` : ""
-    : !keyInput.value.trim() ? `Add your ${preset().keyLabel} in Settings first.` : !modelValue() ? "Add a model in Settings first." : "";
+    : !keyInput.value.trim() ? `Add your ${preset().keyLabel} in Settings first.` : "";
 
 function showProvider() {
   const p = preset();
   keyInput.value = slotValue("key") ?? "";
   keyInput.placeholder = p.keyPlaceholder;
   $("key-label").textContent = p.keyLabel;
-  $("key-field").hidden = $("key-hint").hidden = p.kind === "local";
+  $("key-field").hidden = p.kind === "local";
   $("local-row").hidden = p.kind !== "local";
   const note = $("provider-note");
   note.replaceChildren(p.note);
   const link = (href: string, text: string) => Object.assign(document.createElement("a"), { href, target: "_blank", rel: "noopener", textContent: text });
-  if (p.setupUrl) note.append(" ", link(p.setupUrl, "Set up the relay"), ".");
   if (p.keyUrl) note.append(" ", link(p.keyUrl, "Get a key"), ".");
   const saved = slotValue("model");
   modelSelect.replaceChildren(...p.models.map((m) => new Option(m, m)));
   modelSelect.value = saved && p.models.includes(saved) ? saved : (p.models[0] ?? "");
-  modelName.value = saved ?? "";
-  modelSelect.hidden = !p.models.length;
-  modelName.hidden = !!p.models.length;
-  showKeyHint();
   showProfile();
   if (p.kind === "local") void showLocal();
 }
@@ -430,15 +426,7 @@ localButton.addEventListener("click", async () => {
   localProgress.hidden = true;
   await showLocal();
 });
-const showKeyHint = () => {
-  $("key-hint").textContent = "Stays in this browser and goes only to api.anthropic.com.";
-};
-/** The raw-turn choices, up to the model's profile's default. */
 function showProfile() {
-  const top = currentProfile().rawTurns;
-  const saved = config.isSet("raw-turns") ? config.get<number>("raw-turns") : top;
-  rawSelect.replaceChildren(...Array.from({ length: top + 1 }, (_, n) => new Option(n === top ? `${n} (default)` : String(n), String(n))));
-  rawSelect.value = String(saved <= top ? saved : top);
   // Loading starts as soon as the profile is known (#27); the sidebar's topic merging (#28) uses it once it's here.
   embedder().then((e) => {
     embedLoaded = e;
@@ -448,43 +436,11 @@ function showProfile() {
 providerSelect.addEventListener("change", () => (config.set("provider", providerSelect.value), showProvider()));
 keyInput.addEventListener("input", () => setSlot("key", keyInput.value.trim()));
 modelSelect.addEventListener("change", () => (setSlot("model", modelSelect.value), showProfile()));
-modelName.addEventListener("change", () => (setSlot("model", modelName.value.trim()), showProfile()));
-rawSelect.addEventListener("change", () => config.set("raw-turns", Number(rawSelect.value)));
-// The reviewer gate: off unless turned on here, since it costs extra calls.
-const reviewSelect = $<HTMLSelectElement>("review");
-reviewSelect.append(new Option("Off", ""), new Option("On", "on"));
-reviewSelect.value = config.get("review") ? "on" : "";
-reviewSelect.addEventListener("change", () => config.set("review", reviewSelect.value === "on"));
 
-// Memory on/off and the look-back's personal topics: synced settings, shown as Off/On like the reviewer.
-for (const name of ["memory", "remember-personal"] as const) {
-  const sel = $<HTMLSelectElement>(name);
-  sel.append(new Option("Off", ""), new Option("On", "on"));
-  sel.value = config.get(name) ? "on" : "";
-  sel.addEventListener("change", () => (config.set(name, sel.value === "on"), renderSidebar()));
-}
+$("key-hint").textContent = `${vault ? "Encrypted" : "Kept"} in this browser. Goes only to api.anthropic.com.`;
 
-// When topics go quiet and get archived (core's topicTree), counted in days since a topic last came up.
-for (const [id, days] of [["topic-quiet", [3, 7, 14]], ["topic-archive", [14, 30, 60, 90]]] as const) {
-  const fallback = config.get<number>(id);
-  const sel = $<HTMLSelectElement>(id);
-  for (const n of new Set([...days, fallback])) sel.append(new Option(`${n} days`, String(n)));
-  sel.value = String(fallback);
-  sel.addEventListener("change", () => {
-    config.set(id, Number(sel.value));
-    if (app.classList.contains("side-open")) renderSidebar();
-  });
-}
-
-// The welcome back: hours since the last message before the next one gets a catch-up note (core's welcomeBack).
-{
-  const sel = $<HTMLSelectElement>("welcome-hours");
-  const saved = config.get<number>("welcome-hours");
-  for (const n of new Set([4, WELCOME.gapHours, 12, 24, saved])) if (n) sel.append(new Option(`${n} hours${n === WELCOME.gapHours ? " (default)" : ""}`, String(n)));
-  sel.append(new Option("Never", "0"));
-  sel.value = String(saved);
-  sel.addEventListener("change", () => config.set("welcome-hours", Number(sel.value)));
-}
+// The plain settings, each drawn from its entry in settings.ts into its section.
+for (const def of SETTINGS) if (def.section) document.querySelector(`[data-rows="${def.section}${def.advanced ? " advanced" : ""}"]`)!.append(settingRow(config, def));
 
 showProvider();
 
@@ -497,20 +453,8 @@ const ruleSelect = (value: string, withDefault: boolean, defaultLabel = "Like th
   sel.value = value;
   return sel;
 };
-const presetSelect = $<HTMLSelectElement>("preset");
-for (const [v, label] of Object.entries(P.PRESETS)) presetSelect.add(new Option(label, v));
-presetSelect.value = perms.preset;
-presetSelect.addEventListener("change", () => config.set("preset", presetSelect.value));
-const capInput = $<HTMLInputElement>("cap");
-capInput.value = String(perms.capPerHour);
-capInput.addEventListener("change", () => {
-  const v = Number(capInput.value);
-  if (capInput.value.trim() && Number.isFinite(v) && v >= 0) config.set("spend-cap", v);
-  capInput.value = String(perms.capPerHour);
-  renderSpent();
-});
 function renderSpent() {
-  $("spent").textContent = `Spent in the last hour: $${P.spentLastHour(spendLog).toFixed(2)} of $${perms.capPerHour}. Turns stop at the cap, whatever the preset.`;
+  $("spent").textContent = `Spent in the last hour: $${P.spentLastHour(spendLog).toFixed(2)} of $${perms.capPerHour}.`;
 }
 function renderRules() {
   $("tool-rules").replaceChildren(...Object.entries(P.TOOL_NAMES).map(([tool, name]) => {
@@ -618,7 +562,36 @@ $("privacy").hidden = !Telemetry.configured;
 telemetryBox.checked = localStorage.getItem(Telemetry.TELEMETRY_KEY) !== "off";
 telemetryBox.addEventListener("change", () => localStorage.setItem(Telemetry.TELEMETRY_KEY, telemetryBox.checked ? "on" : "off"));
 
-$("open-settings").addEventListener("click", () => settings.showModal());
+/** Opens Settings, at a section when one is named. A phone starts at the list of sections and shows one at a time. */
+function openSettings(section?: string) {
+  settings.classList.toggle("in-pane", !!section);
+  showPane(section ?? pane);
+  settings.showModal();
+  if (section === "model" && !narrow.matches && !keyInput.value) keyInput.focus();
+  else if (section && narrow.matches) focusPane();
+  else $("settings-nav").querySelector<HTMLElement>("[aria-current]")!.focus();
+}
+let pane = "model";
+function showPane(name: string) {
+  pane = name;
+  for (const s of document.querySelectorAll<HTMLElement>("#settings-panes > section")) s.hidden = s.id !== `pane-${name}`;
+  for (const b of document.querySelectorAll<HTMLElement>("#settings-nav button")) b.dataset.pane === name ? b.setAttribute("aria-current", "true") : b.removeAttribute("aria-current");
+  $("settings-panes").scrollTop = 0;
+}
+const focusPane = () => $(`pane-${pane}`).querySelector("h3")!.focus();
+$("settings-nav").addEventListener("click", (e) => {
+  const name = (e.target as HTMLElement).closest<HTMLElement>("[data-pane]")?.dataset.pane;
+  if (!name) return;
+  showPane(name);
+  settings.classList.add("in-pane");
+  if (narrow.matches) focusPane();
+});
+$("settings-back").addEventListener("click", () => {
+  settings.classList.remove("in-pane");
+  $("settings-nav").querySelector<HTMLElement>("[aria-current]")!.focus();
+});
+$("open-settings").addEventListener("click", () => openSettings());
+$("open-data").addEventListener("click", () => openSettings("data"));
 settings.addEventListener("close", () => {
   keyInput.type = "password";
   input.focus();
@@ -1348,6 +1321,7 @@ function chatForClaude(turns: readonly LogTurn[]): string {
 }
 $("copy-chat").addEventListener("click", () => {
   // No prompt first: Safari only lets a tap write the clipboard straight away.
+  settings.close(); // the line that says it worked is behind it
   const turns = chatLog.slice(-40);
   void navigator.clipboard.writeText(chatForClaude(turns)).then(
     () => setStatus(`Copied the last ${turns.length} messages. Paste them to Claude.`),
@@ -1358,6 +1332,7 @@ $("copy-chat").addEventListener("click", () => {
 /** Says so and returns true while a reply is on its way: it would write itself back into a chat being deleted or replaced. */
 const busy = () => {
   if (!replying() && !threadLane.state.waiting) return false;
+  settings.close(); // the line is behind it
   setStatus("Wait for the reply to finish, then try again.");
   return true;
 };
@@ -1432,6 +1407,7 @@ async function replaceChat(turns: LogTurn[], data: Record<string, unknown>) {
   } finally {
     replacing = false;
   }
+  settings.close();
   renderLog();
   renderSidebar();
 }
@@ -2084,7 +2060,7 @@ async function ask(message: string, voice = false, signal?: AbortSignal): Promis
   }
   if (missing()) {
     setStatus(missing());
-    settings.showModal();
+    openSettings("model");
     return null;
   }
   if (demoOn()) {
@@ -2165,7 +2141,7 @@ async function reply(message: string, files: Attachment[], voice: boolean, conn:
     const lastAsked = chatLog.findLast((t) => t.role === "user");
     const before = lastAsked ? packets[lastAsked.id] : undefined;
     const result = await sendTurn(chatLog, message, {
-      ...conn, store, voice, rawTurns: Number(rawSelect.value), onStep, embed: await embedder(), review: reviewSelect.value === "on",
+      ...conn, store, voice, rawTurns: rawTurns(), onStep, embed: await embedder(), review: config.get("review") === true,
       lastCalls: before?.log, lastTask: before?.task,
       permissions: perms, approve: approver(() => log, signal), spend,
       extraSessions: T.threadSessions(threads), note: T.threadsNote(threads, today),
@@ -2365,7 +2341,7 @@ threadForm.addEventListener("submit", async (event) => {
   const files = threadFiles.files.slice();
   if (!t || (!message && !files.length)) return;
   if (demoOn() && !Demo.demoLeft()) return showDemoEnd();
-  if (missing()) return settings.showModal();
+  if (missing()) return openSettings("model");
   if (demoOn()) Demo.useDemoMessage(), renderDemo();
   const conn = connection();
   threadBusy = true;
@@ -2403,7 +2379,7 @@ async function threadReply(t: T.Thread, message: string, files: Attachment[], co
     await offersLoaded;
     const began = Date.now();
     const { steps, message: sent } = await T.sendThreadTurn(t, chatLog, threads, message, {
-      ...conn, store, permissions: perms, approve: approver(() => (shown() ? threadLog : log), undefined, "Side thread: "), spend, attachments: files, mutedRules, notes: packetNotes(), memory: memoryOn(), offers, embed: await embedder(), settings: config, review: reviewSelect.value === "on", hooks, saveHooks,
+      ...conn, store, permissions: perms, approve: approver(() => (shown() ? threadLog : log), undefined, "Side thread: "), spend, attachments: files, mutedRules, notes: packetNotes(), memory: memoryOn(), offers, embed: await embedder(), settings: config, review: config.get("review") === true, hooks, saveHooks,
       topicMarks, topicSettings: topicTimes(),
       onStep: (steps) => live.update(steps), jobs, approveJob,
     });
@@ -2452,7 +2428,7 @@ async function threadReply(t: T.Thread, message: string, files: Attachment[], co
 threadWrap.addEventListener("click", async () => {
   const t = openThread;
   if (!t?.turns.length || threadBusy) return;
-  if (missing()) return settings.showModal();
+  if (missing()) return openSettings("model");
   threadBusy = true;
   threadSync();
   threadPresence.textContent = "wrapping up…";
@@ -2484,23 +2460,7 @@ function recordCard(t: T.Thread, opens = true) {
 // Voice calls: tap the mic to start, tap again to hang up. Talking over a reply stops it.
 const callButton = $<HTMLButtonElement>("call");
 /** A settings select for a choice setting; the element's id is the setting's name. */
-function choice(name: string) {
-  const sel = $<HTMLSelectElement>(name);
-  for (const [value, label] of Object.entries(config.def(name).choices!)) sel.append(new Option(label, value));
-  sel.value = config.get<string>(name);
-  sel.addEventListener("change", () => config.set(name, sel.value));
-  return sel;
-}
-const voiceSelect = choice("voice");
-const speedSelect = choice("speed");
-const finishSelect = choice("finish");
-const pauseSelect = choice("pause");
-const soundsSelect = choice("sounds");
-const vocabInput = $<HTMLTextAreaElement>("vocab");
-vocabInput.value = config.get<string>("vocab");
-vocabInput.addEventListener("input", () => config.set("vocab", vocabInput.value));
-/** A call's words with known mishearings fixed, the user's own list over the built-in one. */
-const heardVocab = () => ({ ...Voice.VOCAB, ...Voice.parseVocab(vocabInput.value) });
+const heardVocab = () => ({ ...Voice.VOCAB, ...Voice.parseVocab(config.get<string>("vocab")) });
 const fixHeard = (text: string) => Voice.fixWords(text, heardVocab());
 let hangUp: (() => void) | null = null;
 const CALL_STATES = { loading: "getting ready…", listening: "listening…", thinking: "thinking…", speaking: "speaking…" };
@@ -2612,13 +2572,13 @@ menu.addEventListener("click", (e) => {
   }
   if (act === "read") {
     if (hangUp) endCall();
-    reading = Voice.readAloud(menuText, voiceSelect.value, Number(speedSelect.value), finishSelect.value, (s) => {
+    reading = Voice.readAloud(menuText, config.get<string>("voice"), Number(config.get("speed")), config.get<string>("finish"), (s) => {
       reader.hidden = s === "done";
       readerState.textContent = s === "loading" ? "Loading the voice…" : s === "paused" ? "Paused" : "Reading aloud";
       reader.classList.toggle("paused", s === "paused");
       reader.classList.toggle("loading", s === "loading");
       readerPause.setAttribute("aria-label", s === "paused" ? "Resume" : "Pause");
-      if (s === "playing" && Voice.voiceError && voiceSelect.value !== "builtin") setStatus(`Using this device's voice; Kokoro didn't load: ${Voice.voiceError}`);
+      if (s === "playing" && Voice.voiceError && config.get<string>("voice") !== "builtin") setStatus(`Using this device's voice; Kokoro didn't load: ${Voice.voiceError}`);
     });
   }
 });
@@ -2630,17 +2590,17 @@ callButton.addEventListener("click", () => {
   if (hangUp) return endCall();
   if (missing()) {
     setStatus(missing());
-    return settings.showModal();
+    return openSettings("model");
   }
   // Pulses while getting ready; turns red once it's really listening.
   callButton.classList.add("pending");
   callButton.setAttribute("aria-label", "Hang up");
   let note = "";
   hangUp = Voice.startCall({
-    voice: () => voiceSelect.value,
-    speed: () => Number(speedSelect.value),
-    pause: () => Number(pauseSelect.value),
-    finish: () => finishSelect.value,
+    voice: () => config.get<string>("voice"),
+    speed: () => Number(config.get("speed")),
+    pause: () => Number(config.get("pause")),
+    finish: () => config.get<string>("finish"),
     ask: async (text, cancel) => {
       showHeard("");
       // A reply that was talked over stays whole; the note on this message says where they stopped hearing it.
@@ -2720,22 +2680,7 @@ config.onChange((name, origin) => {
     providerSelect.value = presetById(config.get<string>("provider")).id;
     showProvider();
   }
-  if (name === "raw-turns") rawSelect.value = String(Math.min(Number(v), currentProfile().rawTurns));
-  if (name === "review") reviewSelect.value = v ? "on" : "";
-  if (name === "memory" || name === "remember-personal") $<HTMLSelectElement>(name).value = v ? "on" : "";
-  if (name === "topic-quiet" || name === "topic-archive" || name === "welcome-hours") {
-    const sel = $<HTMLSelectElement>(name);
-    const unit = name === "welcome-hours" ? "hours" : "days";
-    if (![...sel.options].some((o) => o.value === String(v))) sel.append(new Option(`${v} ${unit}`, String(v)));
-    sel.value = String(v);
-    if (name !== "welcome-hours" && app.classList.contains("side-open")) renderSidebar();
-  }
-  if (name === "voice") voiceSelect.value = String(v);
-  if (name === "speed") speedSelect.value = String(v);
-  if (name === "finish") finishSelect.value = String(v);
-  if (name === "pause") pauseSelect.value = String(v);
-  if (name === "sounds") soundsSelect.value = String(v);
-  if (name === "vocab" && vocabInput.value !== v) vocabInput.value = String(v);
+  if (name === "memory" || name === "remember-personal" || name === "topic-quiet" || name === "topic-archive") app.classList.contains("side-open") && renderSidebar();
   if (name === "sidebar" && !narrow.matches && app.classList.contains("side-open") !== v) setSidebar(Boolean(v));
   if (name === "muted-rules") {
     mutedRules.splice(0, mutedRules.length, ...(v as string[]));
@@ -2743,8 +2688,6 @@ config.onChange((name, origin) => {
   }
   if (PERMISSION_SETTINGS[name]) {
     Object.assign(perms, permissionsOf(config));
-    presetSelect.value = perms.preset;
-    capInput.value = String(perms.capPerHour);
     // A rule picked in the list is already showing; redrawing would take the focus off it.
     const active = document.activeElement;
     if (!$("tool-rules").contains(active) && !$("site-rules").contains(active)) renderRules();
@@ -2825,7 +2768,7 @@ function setupStep(n: number) {
       providerSelect.value = id;
       providerSelect.dispatchEvent(new Event("change"));
       giveBack();
-      more.replaceChildren(...borrow(...(id === "local" ? [$("provider-note"), $("local-row")] : [$("provider-note"), $("key-field"), $("key-hint"), capInput.closest("label")!, $("spent")])));
+      more.replaceChildren(...borrow(...(id === "local" ? [$("provider-note"), $("local-row")] : [$("provider-note"), $("key-field"), $("spend-cap").closest(".set")!, $("spent")])));
     };
     const local = preset().kind === "local";
     setupBody.replaceChildren(
@@ -2868,7 +2811,7 @@ function setupStep(n: number) {
       ),
       el("p", "q", "What can it do without asking?"),
       choices(...(Object.entries(P.PRESETS) as [string, string][]).map(([id, label]) =>
-        option(label, id === "risky" ? "Asks before deleting or overwriting files, or installing packages." : id === "ask" ? "Asks before every tool call." : "Never asks.", config.get<string>("preset") === id, () => config.set("preset", id)))),
+        option(label, id === "risky" ? "Asks before deleting or overwriting files, or installing packages." : id === "ask" ? "Asks before every tool call." : "Still asks before posting to GitHub as you, or loosening a setting.", config.get<string>("preset") === id, () => config.set("preset", id)))),
     ];
     if (Telemetry.configured) {
       const box = Object.assign(el("input"), { type: "checkbox", checked: telemetryBox.checked }) as HTMLInputElement;
@@ -3087,5 +3030,5 @@ setSidebar(!narrow.matches && config.get<boolean>("sidebar"));
 // First visit: the setup steps; after that, Settings whenever something is still missing (a used-up demo only says so).
 if (missing() && !localStorage.getItem(SETUP_KEY)) openSetup();
 else if (demoOn() && !Demo.demoLeft()) showDemoEnd();
-else if (missing()) settings.showModal();
+else if (missing()) openSettings("model");
 else input.focus();

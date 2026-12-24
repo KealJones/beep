@@ -11,7 +11,7 @@ export interface Preset {
   short: string;
   /** The Messages API, or a model on this device (local.ts) with no key. */
   kind: "anthropic" | "local";
-  /** Suggested models, first is the default. Empty: type one in. */
+  /** The models it offers, first is the default. */
   models: string[];
   /** Where to get a key. */
   keyUrl: string;
@@ -19,12 +19,10 @@ export interface Preset {
   keyPlaceholder: string;
   /** One line under the picker: what's different here. */
   note: string;
-  /** Setup steps, linked after the note. */
-  setupUrl?: string;
 }
 
 export const PRESETS: Preset[] = [
-  { id: "anthropic", name: "Claude (Anthropic)", short: "Anthropic", keyLabel: "Anthropic API key", kind: "anthropic", models: MODELS, keyUrl: "https://console.anthropic.com/settings/keys", keyPlaceholder: "sk-ant-...", note: "Paid, on your own key. Set a spending cap below." },
+  { id: "anthropic", name: "Claude (Anthropic)", short: "Anthropic", keyLabel: "Anthropic API key", kind: "anthropic", models: MODELS, keyUrl: "https://console.anthropic.com/settings/keys", keyPlaceholder: "sk-ant-...", note: "Paid, on your own key. No key? Pick LFM3: it runs free on this device." },
   { id: "local", name: "On this device (LFM3)", short: "LFM3", keyLabel: "", kind: "local", models: LOCAL_MODELS.map((m) => m.id), keyUrl: "", keyPlaceholder: "", note: `Free and private: LFM3 runs on this device's GPU (WebGPU) with no key, so your messages go to no model server. It's a small model, and slow on phones.` },
 ];
 

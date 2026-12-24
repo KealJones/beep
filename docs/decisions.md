@@ -4,6 +4,7 @@ Newest first. Each entry says what was decided and, where it matters, what it re
 
 ## 2026-12-24
 
+- **Settings has six sections, and its plain rows are drawn from the registry.** Two panes on a wide screen; on a phone, a list of sections and one at a time. Each entry in settings.ts says which section it's in, its line of help and its picks, so a new plain setting is one entry. Replaces one 420-pixel column. Export, import and delete moved there from the sidebar.
 - **An approval card never takes the keyboard focus.** It used to, so someone still typing approved a command with their next space or Enter. A card also outlives a redraw, and a closed side thread's card moves to the main chat.
 - **A save merges with what other tabs saved, in one IndexedDB transaction.** The log and packets are kept by turn ID, minus the deleted ones. An import or Delete everything marks the chat as replaced, and other open tabs reload. Not merged between tabs yet: note marks, the look-back, hooks, topic marks, jobs and offer taps.
 - **A sent message waits in an outbox until its reply is saved,** and goes back in the box if the page closes first. It's never sent again on its own, since its tools may already have run.

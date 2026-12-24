@@ -77,14 +77,7 @@
           <div id="cost" class="cost"></div>
           <h2>Days</h2>
           <ol id="days" class="days"></ol>
-          <div class="data-actions">
-            <button id="export" type="button">Export</button>
-            <button id="copy-chat" type="button" hidden>Copy for Claude</button>
-            <label class="button">Import <input id="import" type="file" accept="application/json" hidden /></label>
-            <button id="clear" type="button" class="danger">Delete everything</button>
-          </div>
-          <p class="hint">All of this lives in this browser, plus your GitHub repo if you pick one in Settings.</p>
-          <p class="hint">Beep <span id="version"></span> · <a href="https://github.com/KealJones/beep/blob/main/CHANGELOG.md" target="_blank" rel="noopener">what's changed</a> · <a href="blog/intro/" target="_blank" rel="noopener">how it works</a> · <a href="blog/research/" target="_blank" rel="noopener">the research</a></p>
+          <p class="hint"><button type="button" id="open-data" class="link">Export, import or delete</button> in Settings.</p>
         </section>
       </aside>
       <div id="scrim" class="scrim" hidden></div>
@@ -171,76 +164,117 @@
     <dialog id="setup" aria-labelledby="setup-title"><div id="setup-body"></div></dialog>
     <dialog id="settings" aria-labelledby="settings-title">
       <form method="dialog">
-        <h2 id="settings-title">Settings</h2>
-        <p class="hint">No Claude key? Pick LFM3, which runs free on this device. <button type="button" id="rerun-setup" class="link">Run setup again</button></p>
-        <label>Provider <select id="provider"></select></label>
-        <p id="provider-note" class="hint"></p>
-        <div id="local-row" class="local-row" hidden>
-          <p id="local-status" class="hint" aria-live="polite"></p>
-          <progress id="local-progress" max="1" value="0" hidden></progress>
-          <button type="button" id="local-download" hidden>Download</button>
+        <header>
+          <button type="button" id="settings-back" class="icon" aria-label="All settings">
+            <svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6" /></svg>
+          </button>
+          <h2 id="settings-title">Settings</h2>
+          <button value="close" class="primary">Done</button>
+        </header>
+        <nav id="settings-nav" aria-label="Settings sections">
+          <button type="button" data-pane="model">Model</button>
+          <button type="button" data-pane="memory">Memory and topics</button>
+          <button type="button" data-pane="voice">Voice and sound</button>
+          <button type="button" data-pane="permissions">Permissions and spending</button>
+          <button type="button" data-pane="github">GitHub and sync</button>
+          <button type="button" data-pane="data">Data and privacy</button>
+        </nav>
+        <div id="settings-panes">
+          <section id="pane-model">
+            <h3 tabindex="-1">Model</h3>
+            <div class="set">
+              <div class="set-text"><label for="provider">Provider</label><p id="provider-note" class="hint"></p></div>
+              <select id="provider" aria-describedby="provider-note"></select>
+            </div>
+            <div id="local-row" class="local-row" hidden>
+              <p id="local-status" class="hint" aria-live="polite"></p>
+              <progress id="local-progress" max="1" value="0" hidden></progress>
+              <button type="button" id="local-download" hidden>Download</button>
+            </div>
+            <div id="key-field" class="set">
+              <div class="set-text"><label for="key" id="key-label">API key</label><p id="key-hint" class="hint"></p></div>
+              <span class="key-row">
+                <input id="key" type="password" autocomplete="off" spellcheck="false" aria-describedby="key-hint" />
+                <button type="button" id="show-key" aria-pressed="false">Show</button>
+              </span>
+            </div>
+            <div class="set">
+              <div class="set-text"><label for="model">Model</label></div>
+              <select id="model"></select>
+            </div>
+            <details class="rules">
+              <summary>Advanced</summary>
+              <div data-rows="model advanced"></div>
+              <p class="hint"><button type="button" id="rerun-setup" class="link">Run setup again</button></p>
+            </details>
+          </section>
+          <section id="pane-memory">
+            <h3 tabindex="-1">Memory and topics</h3>
+            <div data-rows="memory"></div>
+            <details class="rules">
+              <summary>Advanced</summary>
+              <div data-rows="memory advanced"></div>
+            </details>
+          </section>
+          <section id="pane-voice">
+            <h3 tabindex="-1">Voice and sound</h3>
+            <div data-rows="voice"></div>
+            <p class="hint">On a call or when you dictate, your browser turns speech into text, and may send the audio to its maker (Google in Chrome, Apple in Safari).</p>
+            <details class="rules">
+              <summary>Advanced</summary>
+              <div data-rows="voice advanced"></div>
+            </details>
+          </section>
+          <section id="pane-permissions">
+            <h3 tabindex="-1">Permissions and spending</h3>
+            <div data-rows="permissions"></div>
+            <p id="spent" class="hint"></p>
+            <details class="rules">
+              <summary>Per tool and per site</summary>
+              <div id="tool-rules"></div>
+              <p class="hint">Sites are for reading pages: a rule for example.com covers its subdomains too.</p>
+              <div id="site-rules"></div>
+              <div class="site-add">
+                <input id="site-host" placeholder="example.com" aria-label="Site" autocapitalize="off" spellcheck="false" />
+                <select id="site-rule" aria-label="Rule for the site"></select>
+                <button type="button" id="site-add">Add</button>
+              </div>
+            </details>
+          </section>
+          <section id="pane-github">
+            <h3 tabindex="-1">GitHub and sync</h3>
+            <div id="gh" aria-live="polite"></div>
+            <details class="rules">
+              <summary>Which settings sync</summary>
+              <p class="hint">Settings go to your chats repo as settings.json and come back on your other devices. Tick one to keep it on this device only. Keys never leave this browser.</p>
+              <div id="sync-rules"></div>
+            </details>
+          </section>
+          <section id="pane-data">
+            <h3 tabindex="-1">Data and privacy</h3>
+            <div class="set">
+              <div class="set-text"><b>Your chat</b><p class="hint">It lives in this browser, plus your GitHub repo if you connect one.</p></div>
+              <div class="data-actions">
+                <button id="export" type="button">Export</button>
+                <label class="button">Import <input id="import" type="file" accept="application/json" class="sr-only" /></label>
+                <button id="copy-chat" type="button" hidden>Copy for Claude</button>
+              </div>
+            </div>
+            <div id="privacy" class="set" hidden>
+              <div class="set-text">
+                <label for="telemetry">Send anonymous reports</label>
+                <p id="telemetry-help" class="hint">Crashes, usage and page views. Never your messages, replies or files.</p>
+                <details class="more"><summary>What's sent</summary><p class="hint">Which tools and commands ran and failed (program names, flags and npm package names, never paths or your files), error messages with your /home paths and keys masked, and whether the tab crashed mid-command. Nothing at all about a private repo. Page views count which page opened and the site you came from, with the rough place and network Cloudflare sees (no cookies, no IP kept). Off sends nothing.</p></details>
+              </div>
+              <input id="telemetry" type="checkbox" class="switch" role="switch" aria-describedby="telemetry-help" />
+            </div>
+            <div class="set">
+              <div class="set-text"><b>Delete everything</b><p class="hint">The whole chat, side threads, notes and files, from this browser.</p></div>
+              <div class="data-actions"><button id="clear" type="button" class="danger">Delete everything</button></div>
+            </div>
+            <p class="hint">Beep <span id="version"></span> · <a href="https://github.com/KealJones/beep/blob/main/CHANGELOG.md" target="_blank" rel="noopener">what's changed</a> · <a href="blog/intro/" target="_blank" rel="noopener">how it works</a> · <a href="blog/research/" target="_blank" rel="noopener">the research</a></p>
+          </section>
         </div>
-        <label id="key-field"><span id="key-label">API key</span>
-          <span class="key-row">
-            <input id="key" type="password" autocomplete="off" spellcheck="false" />
-            <button type="button" id="show-key" aria-pressed="false">Show</button>
-          </span>
-        </label>
-        <p id="key-hint" class="hint"></p>
-        <label>Model <select id="model"></select><input id="model-name" autocomplete="off" spellcheck="false" placeholder="Model ID" hidden /></label>
-        <label>Recent turns sent word for word <select id="raw-turns"></select></label>
-        <p class="hint">The packet searches everything else, so 0 tests the packet alone.</p>
-        <label>Memory <select id="memory"></select></label>
-        <p class="hint">Beep saves what you ask it to remember. It also reads each chat once it goes quiet (half an hour without a message, or when a new one starts) and saves your preferences, choices and standing rules, plus a one-line timeline of what each stretch was about. Nothing shows under a reply for those, so they're in the sidebar under What Beep remembers and Timeline, where you can edit or remove any of them. Off: nothing new is saved, and saved notes and the timeline stay out of replies. Standing rules still apply.</p>
-        <label>Remember personal topics <select id="remember-personal"></select></label>
-        <p class="hint">Health, religion, politics and the like. Off: the look-back skips them unless you ask it to remember one.</p>
-        <label>Check replies before showing them <select id="review"></select></label>
-        <p class="hint">Haiku reads each reply next to your message and standing rules. If it broke a rule or missed something you asked, the model gets one try to fix it. Costs an extra call or two a turn, inside the spending cap.</p>
-        <label>Topics go quiet after <select id="topic-quiet"></select></label>
-        <label>Topics are archived after <select id="topic-archive"></select></label>
-        <p class="hint">Counted from the last time a topic came up. Archived topics leave the sidebar and the topic list the model sees, and come back when they come up again. Nothing is deleted.</p>
-        <label>Welcome back after <select id="welcome-hours"></select></label>
-        <p class="hint">After this long without a message, your next one lets the reply open with a short catch-up on what's open.</p>
-        <label>Call voice <select id="voice"></select></label>
-        <p class="hint">Voices run in this browser and download once, about 90 MB. Talk over a reply to stop it.</p>
-        <label>Speaking speed <select id="speed"></select></label>
-        <label>Voice sound <select id="finish"></select></label>
-        <p class="hint">Warm adds a little EQ and compression, so the voice sounds closer and less dry. Raw plays it as it comes.</p>
-        <label>Pause before sending <select id="pause"></select></label>
-        <p class="hint">How long you can stop talking on a call before your turn goes. Keep talking before the reply starts and it waits for the rest.</p>
-        <label>Sounds <select id="sounds"></select></label>
-        <p class="hint">A chirp when a call is listening, a "doo doo" when it hangs up, and a beep on the first message after a quiet spell.</p>
-        <label>Words it mishears <textarea id="vocab" rows="3" spellcheck="false" autocapitalize="off" placeholder="get hub → GitHub"></textarea></label>
-        <p class="hint">One "heard → meant" per line, fixed in what a call sends. Adds to a built-in list (GitHub, Kokoro, Tilde, npm…).</p>
-        <section id="privacy" hidden>
-          <h3>Privacy</h3>
-          <label class="check"><input id="telemetry" type="checkbox" /> Send anonymous crash, usage and page-view reports</label>
-          <p class="hint">Helps fix what breaks: which tools and commands ran and failed (program names, flags and npm package names, never paths or your files), error messages with your /home paths and keys masked, and whether the tab crashed mid-command. Never your messages, replies or file contents, and nothing at all about a private repo. Page views count which page opened and the site you came from, with the rough place and network Cloudflare sees (no cookies, no IP kept). Off sends nothing.</p>
-        </section>
-        <h3>Permissions</h3>
-        <label>What it does without asking <select id="preset"></select></label>
-        <p class="hint">Risky means deleting or overwriting files, or installing packages. Asks show up in the chat as a card to tap.</p>
-        <label>Spending cap, dollars an hour <input id="cap" type="number" min="0" step="0.5" inputmode="decimal" /></label>
-        <p id="spent" class="hint"></p>
-        <details class="rules">
-          <summary>Per tool and per site</summary>
-          <div id="tool-rules"></div>
-          <p class="hint">Sites are for reading pages: a rule for example.com covers its subdomains too.</p>
-          <div id="site-rules"></div>
-          <div class="site-add">
-            <input id="site-host" placeholder="example.com" aria-label="Site" autocapitalize="off" spellcheck="false" />
-            <select id="site-rule" aria-label="Rule for the site"></select>
-            <button type="button" id="site-add">Add</button>
-          </div>
-        </details>
-        <h3>Save to GitHub</h3>
-        <div id="gh" aria-live="polite"></div>
-        <details class="rules">
-          <summary>Which settings sync</summary>
-          <p class="hint">Settings go to your chats repo as settings.json and come back on your other devices. Tick one to keep it on this device only. Keys never leave this browser.</p>
-          <div id="sync-rules"></div>
-        </details>
-        <div class="dialog-actions"><button value="close" class="primary">Done</button></div>
       </form>
     </dialog>
 

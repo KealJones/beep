@@ -229,6 +229,31 @@ const checks = {
     await other.reload();
     await said(other, "hello");
   },
+  async "settings: every section fits, a change sticks, and a missing key opens at Model"() {
+    for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+      const narrow = viewport.width < 761;
+      const { open } = await profile({ viewport });
+      const page = await open();
+      await page.click("#open-settings");
+      for (const pane of await page.$$eval("#settings-nav button", (all) => all.map((b) => b.dataset.pane))) {
+        await page.click(`[data-pane=${pane}]`);
+        const { over, wide } = await page.$eval("#settings-panes", (e) => ({ over: e.scrollHeight - e.clientHeight, wide: e.scrollWidth - e.clientWidth }));
+        assert.ok(over <= 0 && wide <= 0, `${pane} at ${viewport.width}: ${over}, ${wide}`);
+        if (narrow) await page.click("#settings-back");
+      }
+      await page.click("[data-pane=memory]");
+      await page.uncheck("#memory");
+      await page.selectOption("#welcome-hours", "0");
+      await page.reload();
+      await page.click("#open-settings");
+      await page.click("[data-pane=memory]");
+      assert.deepEqual([await page.isChecked("#memory"), await page.inputValue("#welcome-hours")], [false, "0"]);
+      assert.deepEqual(page.errors, []);
+    }
+    const { open } = await profile({ settings: { "anthropic-key": "" } });
+    const page = await open();
+    assert.equal(await page.locator("#pane-model").isVisible() && await page.evaluate(() => document.activeElement.id), "key");
+  },
   async "after a reply, GitHub is pulled before it's pushed"() {
     const { open, github } = await profile({ store: { "beep:github": JSON.stringify({ access_token: "x" }), "beep:github-repo": JSON.stringify({ owner: "o", name: "r", branch: "main" }) } });
     const page = await open();
