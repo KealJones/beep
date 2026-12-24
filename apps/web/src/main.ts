@@ -21,7 +21,7 @@ import { loadEmbedder } from "./embedder.ts";
 import * as Sounds from "./sounds.ts";
 import { FILE as SETTINGS_FILE, PERMISSION_SETTINGS, permissionsOf, providerSetting, Settings, SETTINGS } from "./settings.ts";
 import { renderMarkdown } from "./markdown.ts";
-import { embedModelOf, GIST_CUE, PROFILES, RULE_CUE, SESSION_GAP, sessionsToLookBack, type Embed } from "@beep/core";
+import { embedModelOf, GIST_CUE, habitsOf, habitText, PROFILES, RULE_CUE, SESSION_GAP, sessionsToLookBack, type Embed, type Habit } from "@beep/core";
 import * as Telemetry from "./telemetry.ts";
 
 // Anonymous crash and usage reports (Settings → Privacy): uncaught errors, and a tab that died mid-work last time.
@@ -874,9 +874,11 @@ function renderSidebar() {
   // Remembered notes, newest first, and the look-back's timeline: each opens where it came from, the pencil edits it
   // and the bin removes it.
   const all = keptNotes().reverse();
-  const notes = all.filter((n) => n.cue !== GIST_CUE);
+  const notes = all.filter((n) => n.cue !== GIST_CUE && !n.reaction);
   $("notes").replaceChildren(...notes.map((n) => noteRow(n, `${n.topic}: ${n.value}`)));
   $("timeline").replaceChildren(...all.filter((n) => n.cue === GIST_CUE).map((n) => noteRow(n, n.value)));
+  $("habits").replaceChildren(...habitsOf(keptNotes()).map(habitRow));
+  if (!$("habits").children.length) $("habits").append(el("li", "hint", "What you usually take up, turn down or ignore shows up here as chats go quiet."));
   if (!notes.length) $("notes").append(el("li", "hint", "When you ask Beep to remember something, it shows up here."));
   if (!$("timeline").children.length) $("timeline").append(el("li", "hint", "After a chat goes quiet, a line for each stretch of it shows up here."));
 
@@ -905,6 +907,25 @@ function renderSidebar() {
     li.append(go, del);
     return li;
   }));
+}
+
+/** One habit in the sidebar: opens the newest chat behind it, and the bin removes every reaction it was counted from. */
+function habitRow(h: Habit<R.SavedNote>) {
+  const li = el("li");
+  const go = btn("go", habitText(h));
+  go.append(el("small", "", ` · ${h.notes[0]!.date ?? ""}${h.usual ? "" : " · not used yet"}`));
+  go.addEventListener("click", () => jumpTo(h.notes[0]!.id));
+  const del = btn("icon");
+  del.setAttribute("aria-label", `Remove the habit ${h.kind}`);
+  del.innerHTML = BIN;
+  del.addEventListener("click", () => {
+    for (const n of h.notes) noteMarks[n.key] = { ...noteMarks[n.key], removed: true, at: Date.now() };
+    saveMarks();
+    renderSidebar();
+    saveToGitHub();
+  });
+  li.append(go, del);
+  return li;
 }
 
 /** One remembered note in the sidebar: opens where it came from, edits in place, and the bin removes it. */

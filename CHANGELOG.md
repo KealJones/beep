@@ -2,6 +2,10 @@
 
 Benchmarks are pinned to the version they measured. The BEAM-500K head-to-head ([results](evals/results/beam-500K.md)) measured 0.1.0; nothing after it is covered by those numbers.
 
+## Unreleased
+
+- **Habits:** the look-back notes what you take up, turn down or ignore, and why. Once three chats agree, the packet carries it as a habit, so Beep offers more of what you want. They're listed in the sidebar under Your habits, where you can remove them. The look-back also reads the end of long replies now, where offers sit.
+
 ## 0.2.0 (December 8, 2026)
 
 The launch. Changes since the benchmark, the ones that change what the model sees first:

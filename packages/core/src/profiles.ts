@@ -86,6 +86,8 @@ export interface Profile {
   about?: { tokens: number; minP: number; minCover?: number; expand?: { floor: number; k: number } };
   /** Tokens for the timeline of the look-back's gists (one line per stretch of past chat), behind the same gate as the rest. Absent: off. */
   timeline?: number;
+  /** Tokens for the user's habits: what they usually take up, turn down or ignore (habits.ts), in every packet. Absent: off. */
+  habits?: number;
   /** How many of the model's own latest answers in this chat go in the registers. */
   recentAnswers: number;
   /** Whether a per-turn gate can skip retrieval for messages that need none, like "thanks". */
@@ -185,6 +187,8 @@ export const PROFILES = {
     // percentile), so it's the top k over a low floor.
     noteRecall: { k: 20, floor: 0.2 },
     timeline: 1600,
+    // Not swept: about eight lines under the heading.
+    habits: 350,
     // evals/loop/about.ts on dev: about-you lines reached 38 of 47 questions' evidence (37 without), temporal 11 of 13
     // (10 without), for about 260 tokens.
     about: { tokens: 600, minP: 0.5, minCover: 0.08, expand: { floor: 0.6, k: 5 } },

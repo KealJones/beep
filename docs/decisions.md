@@ -2,6 +2,10 @@
 
 Newest first. Each entry says what was decided and, where it matters, what it replaced.
 
+## 2026-12-24
+
+- **Beep learns how you respond, by counting.** The look-back's `reaction` tool (core's `habits.ts`) notes one thing at a time: the kind of thing the assistant offered, suggested, asked or did, your answer (yes, no or ignored) and the reason. Plain code does the tally: a chat counts once per kind and answer, only the newest eight count, and it's a habit at three chats and three quarters agreeing. The look-back is shown the kinds already in use so the names stay the same. Ignored is its own answer and never a no. A reason you didn't give is marked as a guess, and one you did give wins over it. Habits sit in every packet under a 350-token cap (`profile.habits`; claude only), with a line saying a usual yes is never permission. The thresholds and the cap aren't swept.
+
 ## 2026-12-06
 
 - **The web app offers only Claude and LFM3 on the device.** The write-ups test Claude, and the other providers were never tested, so the Groq, Gemini, OpenRouter, Cloudflare Workers AI and custom OpenAI-compatible presets are gone, with their base-URL settings and the Workers AI relay. Replaces the 2026-11-30 "Any OpenAI-compatible provider" and "Workers AI goes through a relay" entries. Core's `openAIProvider` stays.
