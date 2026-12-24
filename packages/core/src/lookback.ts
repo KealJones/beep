@@ -4,6 +4,7 @@
 // Only the request and the reading of the reply live here; the web chat and the evals send it through their own clients.
 
 import type { Session } from "./chat.ts";
+import { saidIn } from "./hooks.ts";
 import { REMEMBER_TOOL, rememberNote, rememberResult, type Note } from "./notes.ts";
 import { REVIEW_MODEL } from "./review.ts";
 
@@ -16,10 +17,11 @@ export const STANDING_RULE_TOOL = {
   description:
     "Save a standing instruction the user gave for how you should act from now on, on every reply or every time a situation comes up, " +
     "like `remember to always start every sentence with \"righto\"` or `can you always run npm format before you build?`. " +
-    "Copy the user's sentence that sets it word for word. Not for one-time requests, and not for preferences about a topic (those are remember's).",
+    "Copy the user's one whole sentence that sets it, word for word, with its punctuation and any typos: a rule that isn't exactly a sentence the user wrote isn't saved. " +
+    "One call per sentence. Only the user's own messages set rules, never the assistant's. Not for one-time requests, and not for preferences about a topic (those are remember's).",
   input_schema: {
     type: "object" as const,
-    properties: { rule: { type: "string", description: "The user's sentence that sets the rule, word for word" } },
+    properties: { rule: { type: "string", description: "The user's one whole sentence that sets the rule, copied word for word" } },
     required: ["rule"],
   },
 };
@@ -82,7 +84,7 @@ export const LOOK_BACK_SYSTEM =
   "Save what the user said or showed about how they like things done: preferences, the tools, methods or approaches they chose or want avoided, decisions they made, and anything they asked to be remembered. " +
   "A preference counts even when it comes up in passing or inside a question (\"I prefer X, but is it the best approach?\"). " +
   "One remember call per thing, short, in the user's terms; a preference keeps its reason when they gave one. " +
-  "A standing instruction for how the assistant should always act (\"remember to always start every sentence with 'righto'\", \"can you always run npm format before you build?\") goes to standing_rule instead, word for word, however it's worded. " +
+  "A standing instruction for how the assistant should always act (\"remember to always start every sentence with 'righto'\", \"can you always run npm format before you build?\") goes to standing_rule instead, the user's whole sentence copied word for word, however it's worded. " +
   "Skip details of the task at hand that won't matter later, what the assistant suggested that the user didn't take up, and health, religion, politics or similar personal matters unless the user asked to have them remembered. " +
   "Notes and rules already saved are listed: don't save those again, but do save a change to one. " +
   "Then call gist once for the stretch. " +
@@ -103,7 +105,8 @@ export function sessionsToLookBack(history: readonly Session[], done: (s: Sessio
 export function lookBackRequest(session: Session, known: readonly Note[], stretch: Stretch = { start: 0, end: session.turns.length - 1 }) {
   const chat = session.turns
     .slice(stretch.start, stretch.end + 1)
-    .map((t) => (t.role === "user" ? `user: ${t.content}` : `assistant: ${t.content.length > ASSISTANT_CHARS ? `${t.content.slice(0, ASSISTANT_CHARS)}…` : t.content}`))
+    // The replace drops half an emoji at the cut, which the API refuses.
+    .map((t) => (t.role === "user" ? `user: ${t.content}` : `assistant: ${t.content.length > ASSISTANT_CHARS ? `${t.content.slice(0, ASSISTANT_CHARS).replace(/[\uD800-\uDBFF]$/, "")}…` : t.content}`))
     .join("\n\n");
   const notes = known.filter((n) => n.cue !== GIST_CUE);
   const saved = notes.length ? notes.map((n) => (n.cue === RULE_CUE ? `- rule: "${n.value}"` : `- ${n.topic}: ${n.value}`)).join("\n") : "(none)";
@@ -118,8 +121,9 @@ export function lookBackRequest(session: Session, known: readonly Note[], stretc
 
 /**
  * The notes a look-back's reply saved, tied to the session's last user turn: remember calls as notes, standing_rule
- * calls as notes with RULE_CUE, the gist call as a note with GIST_CUE. A call missing its fields, or one that repeats
- * what's saved, saves nothing.
+ * calls as notes with RULE_CUE, the gist call as a note with GIST_CUE. A rule has to be one whole sentence of a user
+ * turn in the stretch, and is tied to that turn, so text the assistant quoted or made up can't become one. A call
+ * missing its fields, or one that repeats what's saved, saves nothing.
  */
 export function lookBackNotes(
   content: readonly { type: string; name?: string; input?: unknown }[],
@@ -133,9 +137,12 @@ export function lookBackNotes(
     if (b.type !== "tool_use" || typeof b.input !== "object" || !b.input) continue;
     const input = b.input as Record<string, unknown>;
     if (b.name === STANDING_RULE_TOOL.name) {
-      const rule = typeof input.rule === "string" ? input.rule.replace(/\s+/g, " ").trim().slice(0, 300) : "";
-      if (rule && ![...known, ...out].some((n) => n.cue === RULE_CUE && n.value === rule))
-        out.push({ topic: "standing rule", value: rule, cue: RULE_CUE, date: session.date?.slice(0, 10), from: { sessionId: session.id, turn } });
+      const rule = typeof input.rule === "string" ? input.rule.replace(/\s+/g, " ").trim() : "";
+      // Models often leave off the sentence's end mark; that alone doesn't lose the rule.
+      const quotes = (text: string) => ["", ".", "!", "?"].some((end) => rule && saidIn(rule + end, text));
+      const said = session.turns.slice(0, stretch.end + 1).findLastIndex((t, i) => i >= stretch.start && t.role === "user" && quotes(t.content));
+      if (said >= 0 && ![...known, ...out].some((n) => n.cue === RULE_CUE && n.value === rule))
+        out.push({ topic: "standing rule", value: rule, cue: RULE_CUE, date: session.date?.slice(0, 10), from: { sessionId: session.id, turn: said } });
       continue;
     }
     if (b.name === GIST_TOOL.name) {
