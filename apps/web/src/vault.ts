@@ -50,6 +50,7 @@ export async function openVault(store: Store, secrets: readonly string[], make =
   try {
     const key = await getKey();
     const open = new Map<string, string>();
+    let ready = false;
     let writes: Promise<unknown> = Promise.resolve();
     let failed = false;
     /** One after another, so the last value set is the one kept. */
@@ -59,7 +60,7 @@ export async function openVault(store: Store, secrets: readonly string[], make =
         if (value === undefined) return;
         const iv = crypto.getRandomValues(new Uint8Array(12));
         const data = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(value)));
-        if (open.get(name) === value && !late?.aborted) store.setItem(name, `${SEALED}${base64(iv)}.${base64(data)}`);
+        if (open.get(name) === value && (ready || !late?.aborted)) store.setItem(name, `${SEALED}${base64(iv)}.${base64(data)}`);
       }).catch(() => void (failed = true)));
     const read = async (name: string) => {
       const raw = store.getItem(name);
@@ -72,6 +73,7 @@ export async function openVault(store: Store, secrets: readonly string[], make =
     };
     await Promise.all([...names].map(read));
     if (late?.aborted) return undefined;
+    ready = true; // from here the page uses it, however long after `late` was meant to fire
     return {
       getItem: (k) => (names.has(k) ? (open.get(k) ?? null) : store.getItem(k)),
       setItem: (k, v) => (names.has(k) ? (open.set(k, v), void seal(k)) : store.setItem(k, v)),

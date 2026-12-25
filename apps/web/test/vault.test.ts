@@ -70,3 +70,14 @@ test("a key that can't be sealed stays in the settings record", async () => {
   await settled();
   assert.match(store.getItem(STORE_KEY)!, /"sk"/);
 });
+
+test("once it's in use, the vault keeps saving after the page's give-up timer fires", async () => {
+  const key = await newKey();
+  const store = memStore();
+  const late = new AbortController();
+  const vault = (await openVault(store, NAMES, true, late.signal, async () => key))!;
+  late.abort();
+  vault.setItem(AUTH_KEY, "changed later");
+  assert.equal(await vault.sealed(), true);
+  assert.equal((await openVault(store, NAMES, true, undefined, async () => key))!.getItem(AUTH_KEY), "changed later");
+});

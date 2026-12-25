@@ -110,7 +110,10 @@ export async function previewPage(file: string, root: string, files: PreviewFile
   }
   const assets: Record<string, string> = {};
   let total = 0;
-  for (const p of await files.list(siteOf(root)).catch(() => [])) {
+  // The previewed folder's own first, since the rest of the project may not fit.
+  const listed = await files.list(siteOf(root)).catch(() => []);
+  const near = (p: string) => p.startsWith(`${root}/`);
+  for (const p of [...listed.filter(near), ...listed.filter((p) => !near(p))]) {
     if (hidden(p, root) || !MIME[p.split(".").pop()!.toLowerCase()] || total > ASSETS_BYTES) continue;
     const bytes = await files.bytes(p).catch(() => undefined);
     if (!bytes || bytes.length > ASSET_BYTES) continue;

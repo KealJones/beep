@@ -267,7 +267,11 @@ export class Settings {
     const v = check(def, value);
     if (this.isSet(name) && same(v, this.saved.values[name])) return false;
     this.saved.values[name] = v;
-    if (def.kind === "secret") this.secrets?.setItem(secretKey(name), String(v));
+    if (def.kind === "secret" && this.secrets) {
+      this.secrets.setItem(secretKey(name), String(v));
+      // Couldn't be sealed (storage is full): the record keeps it, as it would without a vault.
+      void this.secrets.sealed().then((ok) => ok || ((this.moving = true), this.save())).catch(() => {});
+    }
     this.saved.changed[name] = this.now();
     this.save();
     this.emit(name, "here");
