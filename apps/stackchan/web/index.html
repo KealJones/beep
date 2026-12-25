@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Little Beep</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/companion.js"></script>
+</head>
+<body>
+  <main>
+    <h1>Little Beep</h1>
+    <div class="stage" aria-hidden="true">
+      <div class="head" data-expression="neutral">
+        <div class="screen"><i class="eye"></i><i class="eye"></i><i class="mouth"></i></div>
+      </div>
+      <div class="feet"><i></i><i></i></div>
+    </div>
+    <p id="reply" aria-live="polite">Hey.</p>
+    <form>
+      <label for="message">Talk to Beep</label>
+      <div><input id="message" maxlength="1000" placeholder="Can you do a tiny nod?" required><button>Send</button></div>
+    </form>
+    <p id="status" role="status"></p>
+  </main>
+</body>
+</html>
