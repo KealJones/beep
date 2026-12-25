@@ -28,7 +28,7 @@ interface Env {
   DEMO_PASS?: string;
 }
 
-import { DEMO_TURNS, FEEDBACK_PER_DAY, MAX_BODY, MAX_INPUT, ORIGINS, bytesOf, costOf, demoRequest, feedbackRow, inputBound, isChat, messageKey, networkOf, worstCost, type DemoBody, type Usage } from "./demo-rules.ts";
+import { DEMO_TURNS, FEEDBACK_PER_DAY, MAX_BODY, MAX_FILES, MAX_INPUT, ORIGINS, bytesOf, costOf, demoRequest, feedbackRow, inputBound, isChat, messageKey, networkOf, worstCost, type DemoBody, type Usage, tooLong } from "./demo-rules.ts";
 
 const json = (status: number, body: unknown, origin: string) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...cors(origin) } });
@@ -67,7 +67,8 @@ export default {
     if (path === "/feedback") return postFeedback(request, env, origin);
 
     const text = await request.text();
-    if (bytesOf(text) > MAX_BODY) return tooBig(origin);
+    const bytes = bytesOf(text);
+    if (bytes > MAX_BODY + MAX_FILES) return tooBig(origin);
     let body: DemoBody | undefined;
     try {
       body = demoRequest(JSON.parse(text));
@@ -75,6 +76,7 @@ export default {
       body = undefined;
     }
     if (!body) return json(400, { type: "error", error: { type: "invalid_request_error", message: "Not a chat request." } }, origin);
+    if (tooLong(body, bytes)) return tooBig(origin);
 
     const work = relay(body, { env, origin, day, who, pass, named: request.headers.get("x-demo-turn") });
     ctx.waitUntil(work); // So a visitor who hangs up (a cancelled turn) still has the real cost settled.
@@ -84,13 +86,19 @@ export default {
 
 /** Sends one request to Claude, with its message counted and its worst cost set aside first. */
 async function relay(body: DemoBody, { env, origin, day, who, pass, named }: { env: Env; origin: string; day: string; who: string; pass: boolean; named: string | null }): Promise<Response> {
+  const daily = Number(env.DAILY_USD ?? 30);
+  const visitor = pass ? NO_LIMIT : Number(env.VISITOR_USD ?? 0.1);
   let tokens = inputBound(body);
   if (tokens > MAX_INPUT) {
+    // Someone already out of budget doesn't get to use the counting either; the real check is below.
+    const spent = await env.DB.prepare("SELECT MAX(who = '*' AND cost >= ?3) AS day, MAX(who = ?2 AND cost >= ?4) AS visitor FROM spend WHERE day = ?1 AND who IN ('*', ?2)").bind(day, who, daily, visitor).first<{ day: number | null; visitor: number | null }>();
+    if (spent?.day) return limit(OUT_TODAY, origin);
+    if (spent?.visitor) return limit(USED_UP, origin);
     // Too long to vouch for by its bytes, or a PDF: the API counts it, for free.
     const { max_tokens: _, ...prompt } = body;
     const res = await claude("messages/count_tokens", prompt, env);
     const reply = await res.text();
-    if (!res.ok) return new Response(reply, { status: res.status, headers: { "content-type": "application/json", ...cors(origin) } });
+    if (!res.ok) return new Response(reply, { status: passOn(res.status), headers: { "content-type": "application/json", ...cors(origin) } });
     tokens = Math.ceil((JSON.parse(reply) as { input_tokens: number }).input_tokens * 1.1); // Its count is an estimate.
     if (!(tokens <= MAX_INPUT)) return tooBig(origin);
   }
@@ -109,18 +117,17 @@ async function relay(body: DemoBody, { env, origin, day, who, pass, named }: { e
   const uncount = async () => void (counted && (await env.DB.prepare("DELETE FROM demo_messages WHERE day = ? AND who = ? AND id = ?").bind(day, who, id).run()));
 
   const held = worstCost(tokens, body);
-  const daily = Number(env.DAILY_USD ?? 30);
   const taken = await env.DB.prepare(
     "INSERT INTO spend (day, who, calls, cost) SELECT ?1, w, 1, ?3 FROM (SELECT '*' AS w UNION ALL SELECT ?2) " +
       "WHERE COALESCE((SELECT cost FROM spend WHERE day = ?1 AND who = '*'), 0) + ?3 <= ?4 AND COALESCE((SELECT cost FROM spend WHERE day = ?1 AND who = ?2), 0) + ?3 <= ?5 " +
       "ON CONFLICT (day, who) DO UPDATE SET calls = calls + 1, cost = cost + excluded.cost",
-  ).bind(day, who, held, daily, pass ? NO_LIMIT : Number(env.VISITOR_USD ?? 0.1)).run();
+  ).bind(day, who, held, daily, visitor).run();
   if (!taken.meta.changes) {
     await uncount();
     const total = (await env.DB.prepare("SELECT cost FROM spend WHERE day = ? AND who = '*'").bind(day).first<{ cost: number }>())?.cost ?? 0;
     return total + held > daily
-      ? limit("The demo is out of budget for today. It comes back at midnight UTC; or add your own Claude key, or use the free on-device model.", origin)
-      : limit("You've used today's demo. Add your own Claude key, or use the free on-device model, to keep going.", origin);
+      ? limit(OUT_TODAY, origin)
+      : limit(USED_UP, origin);
   }
 
   // Anything that throws from here keeps what was set aside: Claude may have run, so the caps count too much, never too little.
@@ -140,8 +147,12 @@ async function relay(body: DemoBody, { env, origin, day, who, pass, named }: { e
   } catch (err) {
     console.error("couldn't settle a request's cost", err); // The visitor still gets the reply.
   }
-  return new Response(reply, { status: res.status, headers: { "content-type": "application/json", ...cors(origin) } });
+  return new Response(reply, { status: passOn(res.status), headers: { "content-type": "application/json", ...cors(origin) } });
 }
+const OUT_TODAY = "The demo is out of budget for today. It comes back at midnight UTC; or add your own Claude key, or use the free on-device model.";
+const USED_UP = "You've used today's demo. Add your own Claude key, or use the free on-device model, to keep going.";
+/** Claude's own "too many requests" goes on as a 503: the app takes a 429 from here as the demo being used up. */
+const passOn = (status: number) => (status === 429 ? 503 : status);
 /** A cap no visitor reaches, for a tester's pass. */
 const NO_LIMIT = 1e9;
 

@@ -14,7 +14,7 @@ import { drive, WORKER_SRC, type Job, type OnFs } from "./runner.ts";
 import * as T from "./toolchain/commands.ts";
 import * as GH from "./github.ts";
 import { runGit } from "./gitcli.js";
-import { PREVIEW_MARK, previewPage } from "./preview.ts";
+import { PREVIEW_MARK, previewPage, siteOf } from "./preview.ts";
 import { DOWNLOAD_MARK, zip } from "./download.ts";
 import { runGh } from "./ghcli.js";
 import * as ops from "./gitops.ts";
@@ -506,7 +506,7 @@ export async function previewHtml(file: string, root: string, disk?: Disk): Prom
     ).flat();
   // A link in a cloned repo could point the page at files outside its folder.
   const real = async (p: string) => {
-    for (let at = p; at.length > root.length; at = at.slice(0, at.lastIndexOf("/"))) if ((await fsp.lstat(at)).isSymbolicLink()) throw new Error(`${at} is a link`);
+    for (let at = p; at.length > siteOf(root).length; at = at.slice(0, at.lastIndexOf("/"))) if ((await fsp.lstat(at)).isSymbolicLink()) throw new Error(`${at} is a link`);
     return p;
   };
   return previewPage(file, root, { text: async (p) => (await fsp.readFile(await real(p), "utf8")) as string, bytes: async (p) => new Uint8Array((await fsp.readFile(await real(p))) as unknown as ArrayBuffer), list });

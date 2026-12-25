@@ -54,26 +54,36 @@ const open = () =>
     (e) => ((db = null), Promise.reject(e)),
   ));
 
-/** Resolves once the transaction commits: a request can succeed and its write still be thrown away (a full disk). */
-const run = async <T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> => {
+/** Several requests in one transaction. Resolves once it commits: a request can succeed and its write still be thrown away (a full disk). */
+const all = async (mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest[]): Promise<unknown[]> => {
   const tx = (await open()).transaction("attachments", mode);
   return new Promise((ok, fail) => {
-    const req = fn(tx.objectStore("attachments"));
-    tx.oncomplete = () => ok(req.result);
-    tx.onabort = () => fail(tx.error ?? req.error);
+    const reqs = fn(tx.objectStore("attachments"));
+    tx.oncomplete = () => ok(reqs.map((r) => r.result));
+    tx.onabort = () => fail(tx.error);
   });
 };
+const run = async <T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> => (await all(mode, (s) => [fn(s)]))[0] as T;
 
-/** Changes one value in a single transaction, so another tab's save can't land between the read and the write. Returns the new value. */
+/** Which chat this page opened: a new mark each time an import or Delete everything replaces it. */
+const MARK = "chat:mark";
+let opened: unknown;
+
+/**
+ * Changes one value of the chat in a single transaction, so another tab's save can't land between the read and the write.
+ * Refuses once another tab has replaced the chat this page opened, however late that save was queued. Returns the new value.
+ */
 const change = async <T>(key: string, fn: (saved: unknown) => T): Promise<T> => {
   const tx = (await open()).transaction("attachments", "readwrite");
   const store = tx.objectStore("attachments");
   return new Promise((ok, fail) => {
     let next: T;
     let why: unknown;
+    const mark = store.get(MARK);
     const req = store.get(key);
     req.onsuccess = () => {
       try {
+        if (mark.result !== opened) throw new Error("the chat was replaced in another tab");
         store.put((next = fn(req.result)), key);
       } catch (e) {
         why = e;
@@ -88,8 +98,8 @@ const change = async <T>(key: string, fn: (saved: unknown) => T): Promise<T> => 
 export const saveFiles = (key: string, files: Attachment[]) => run("readwrite", (s) => s.put(files, key));
 export const loadFiles = (key: string) => run<Attachment[] | undefined>("readonly", (s) => s.get(key));
 export const clearFiles = () => run("readwrite", (s) => s.clear());
-/** A turn's attachments and whole tool records. */
-export const forgetTurn = (id: string) => Promise.all([id, `steps:${id}`, `steps:${id}:prefetch`].map((k) => run("readwrite", (s) => s.delete(k))));
+/** Turns' attachments and whole tool records. */
+export const forgetTurns = (ids: readonly string[]) => all("readwrite", (s) => ids.flatMap((id) => [id, `steps:${id}`, `steps:${id}:prefetch`].map((k) => s.delete(k))));
 
 // Every turn's packet and tool record, one value: too big for localStorage's ~5 MB once a chat runs long.
 /** Saves these packets with any another tab saved since; `gone` are the deleted turns' IDs. Returns them all. */
@@ -98,11 +108,19 @@ export const loadPackets = <T>() => run<T | undefined>("readonly", (s) => s.get(
 
 // The turn log, one value (store.ts opens it and moves older copies in). A save keeps turns another tab saved since.
 export const logDb = {
-  load: () => run<unknown>("readonly", (s) => s.get("log:all")),
+  load: async () => {
+    const [log, mark] = await all("readonly", (s) => [s.get("log:all"), s.get(MARK)]);
+    opened = mark;
+    return log as unknown;
+  },
   save: (log: LogTurn[], gone: ReadonlySet<string> = new Set()) => change("log:all", (saved) => mergeSavedLog(log, saved, gone)),
 };
 /** The log and packets as given, whatever was saved before: an import, or deleting everything. */
-export const replaceChat = (log: LogTurn[], packets: object) => Promise.all([run("readwrite", (s) => s.put(log, "log:all")), run("readwrite", (s) => s.put(packets, "packets:all"))]);
+export const replaceChat = async (log: LogTurn[], packets: object) => {
+  const mark = crypto.randomUUID();
+  await all("readwrite", (s) => [s.put(log, "log:all"), s.put(packets, "packets:all"), s.put(mark, MARK)]);
+  opened = mark;
+};
 
 // The offers ledger (core's loops.ts), one value next to the log; store.ts opens it.
 export const offersDb = { load: () => run<unknown>("readonly", (s) => s.get("offers:all")), save: (ledger: object) => run("readwrite", (s) => s.put(ledger, "offers:all")) };

@@ -87,6 +87,8 @@ function repoOf(env, o) {
     [owner, name] = [m[1], m[2]];
   } else if (env.repo) ({ owner, name } = env.repo);
   else throw new GhError('could not determine the repository: cd into /repos/<name> or pass -R owner/name');
+  // Encoded or odd names could reach another repo (or path) than the one checked here.
+  if (![owner, name].every(s => /^[\w.-]+$/.test(s) && !/^\.+$/.test(s))) throw new GhError(`not a repository name: ${owner}/${name}`);
   if (env.isStorage && env.isStorage(owner, name)) throw new GhError('that is your Beep chats repo; it isn\'t available to commands');
   return { owner, name, full: `${owner}/${name}`, path: `/repos/${owner}/${name}` };
 }
@@ -589,6 +591,7 @@ run.rerun = async (env, o) => {
   const r = repoOf(env, o);
   const id = o._[0];
   if (!id) return fail('give the run id (gh run list)');
+  await publish(env, r, `Re-run workflow run ${id}`, 'run rerun');
   await env.gh(`${r.path}/actions/runs/${id}/${o.failed ? 'rerun-failed-jobs' : 'rerun'}`, { method: 'POST' });
   return ok(`✓ Requested rerun of run ${id}`);
 };
@@ -663,7 +666,8 @@ async function api(env, argv) {
   const graphql = /^\/+graphql\/*$/i.test(decodeURIComponent(url.pathname));
   let path = graphql ? '/graphql' : url.pathname + url.search;
   // The storage repo is never reachable, by name or by numeric id.
-  const said = decodeURIComponent(`${path} ${JSON.stringify(body || {})}`).toLowerCase();
+  const decoded = (s) => { try { return decodeURIComponent(s); } catch { return s; } }; // a plain "50%" isn't an escape
+  const said = `${decoded(path)} ${decoded(JSON.stringify(body || {}))}`.toLowerCase();
   if ((env.storageName && said.includes(env.storageName.toLowerCase())) || /^\/+repositories\//.test(said)) return fail('gh: that would reach your Beep chats repo (or a repo by id), which isn\'t available to commands');
   if (method === 'GET' && body && !graphql) { path += (path.includes('?') ? '&' : '?') + new URLSearchParams(Object.entries(body).map(([k, v]) => [k, String(v)])); body = undefined; }
   // A remembered OK covers this method on this one REST path; GraphQL can be anything, and its answer can hold the

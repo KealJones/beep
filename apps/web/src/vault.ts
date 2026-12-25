@@ -30,12 +30,20 @@ async function browserKey(): Promise<CryptoKey> {
   });
 }
 
+export interface Vault extends Store {
+  /** Reads one again after another tab changed it (a storage event): a refreshed sign-in there has to be the one used here. */
+  reload(key: string | null): Promise<void>;
+  /** Once everything set so far is sealed and saved: whether it all was. */
+  sealed(): Promise<boolean>;
+}
+
 /**
  * localStorage with the secrets sealed: read once here, then kept in memory, so callers stay synchronous. Secrets still
  * in the clear are sealed on the way in. `secrets` are the storage keys to seal. Undefined when this browser can't (no
  * IndexedDB, say); secrets then stay as older versions kept them. `make` false only opens what's already sealed.
+ * Once `late` is aborted the page has gone on without it, so it changes nothing.
  */
-export async function openVault(store: Store, secrets: readonly string[], make = true, getKey: () => Promise<CryptoKey> = browserKey): Promise<(Store & { reload(key: string | null): Promise<void> }) | undefined> {
+export async function openVault(store: Store, secrets: readonly string[], make = true, late?: AbortSignal, getKey: () => Promise<CryptoKey> = browserKey): Promise<Vault | undefined> {
   const names = new Set(secrets);
   const isSealed = (v: string | null): v is string => !!v?.startsWith(SEALED);
   if (!make && ![...names].some((k) => isSealed(store.getItem(k)))) return undefined;
@@ -43,6 +51,7 @@ export async function openVault(store: Store, secrets: readonly string[], make =
     const key = await getKey();
     const open = new Map<string, string>();
     let writes: Promise<unknown> = Promise.resolve();
+    let failed = false;
     /** One after another, so the last value set is the one kept. */
     const seal = (name: string) =>
       (writes = writes.then(async () => {
@@ -50,8 +59,8 @@ export async function openVault(store: Store, secrets: readonly string[], make =
         if (value === undefined) return;
         const iv = crypto.getRandomValues(new Uint8Array(12));
         const data = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(value)));
-        if (open.get(name) === value) store.setItem(name, `${SEALED}${base64(iv)}.${base64(data)}`);
-      }).catch(() => {}));
+        if (open.get(name) === value && !late?.aborted) store.setItem(name, `${SEALED}${base64(iv)}.${base64(data)}`);
+      }).catch(() => void (failed = true)));
     const read = async (name: string) => {
       const raw = store.getItem(name);
       if (raw === null) return void open.delete(name);
@@ -62,12 +71,14 @@ export async function openVault(store: Store, secrets: readonly string[], make =
       text ? open.set(name, new TextDecoder().decode(text)) : open.delete(name);
     };
     await Promise.all([...names].map(read));
+    if (late?.aborted) return undefined;
     return {
       getItem: (k) => (names.has(k) ? (open.get(k) ?? null) : store.getItem(k)),
       setItem: (k, v) => (names.has(k) ? (open.set(k, v), void seal(k)) : store.setItem(k, v)),
       removeItem: (k) => (open.delete(k), store.removeItem(k)),
-      /** Another tab changed a key (a storage event): a refreshed sign-in there has to be the one used here. */
-      reload: async (k) => void (k && names.has(k) && (await read(k))),
+      // After this tab's own writes, so it never reads back something older than it just set.
+      reload: async (k) => void (k && names.has(k) && (await writes, await read(k))),
+      sealed: () => writes.then(() => !failed),
     };
   } catch {
     return undefined;

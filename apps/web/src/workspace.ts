@@ -287,7 +287,8 @@ export class WorkspaceFs {
     if (from.p === to.p) return void (await this.stat(src));
     if (to.p.startsWith(from.p + "/")) throw err("EINVAL", "rename", src);
     if (from.kind === "disk" && (await this.isDir(from.p))) {
-      if (this.pfs.rename && to.kind === "disk" && !(await this.exists(dest))) {
+      // A clone works only under /repos, so it isn't moved out from there.
+      if (this.pfs.rename && to.kind === "disk" && !(await this.exists(dest)) && (to.p.startsWith("/repos/") || !(await this.holdsGit(from.p)))) {
         const parent = to.p.slice(0, to.p.lastIndexOf("/"));
         await this.mkdir(parent, { recursive: true });
         if (!(await this.isDir(parent))) throw err("ENOENT", "rename", dest);
@@ -299,7 +300,7 @@ export class WorkspaceFs {
         return;
       }
       // The copy below leaves .git out, so a clone would lose its commits.
-      if (await this.holdsGit(from.p)) throw new Error(`${from.p} has a git clone in it, which can only move to a new name under /repos or /home (its commits would be lost)`);
+      if (await this.holdsGit(from.p)) throw new Error(`${from.p} has a git clone in it, which can only move to a new name under /repos (its commits would be lost)`);
     }
     await this.cp(src, dest, { recursive: true });
     await this.rm(src, { recursive: true });

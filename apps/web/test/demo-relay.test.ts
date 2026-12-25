@@ -242,3 +242,16 @@ test("a PDF or a prompt its bytes can't vouch for is counted first, and never re
   assert.equal((await d.send(chat("hi", { system: "Be a pirate." }))).status, 400);
   assert.equal(d.calls.length, 3);
 });
+
+test("a photo the app shrank gets through, a pile of them doesn't, and Claude being busy isn't the demo being used up", async () => {
+  const image = (n: number) => chat([...Array.from({ length: n }, () => ({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: "A".repeat(1_200_000) } })), { type: "text", text: "look" }]);
+  const ok = demo(() => new Response(JSON.stringify({ content: [], usage: { input_tokens: 1500, output_tokens: 10 } })));
+  assert.equal((await ok.send(image(1))).status, 200);
+  assert.equal((await ok.send(image(6))).status, 413);
+  assert.equal((await ok.send(chat("x".repeat(MAX_BODY)))).status, 413);
+  // Data hidden in a block that isn't a picture is priced by its bytes.
+  assert.ok(inputBound(demoRequest(chat([{ type: "text", text: "hi", source: { data: "x".repeat(50_000) } }]))!) > 50_000);
+  const busy = demo(() => new Response("{}", { status: 429 }));
+  assert.equal((await busy.send(chat())).status, 503);
+  assert.equal(busy.messages(), 0);
+});

@@ -8,7 +8,7 @@ import { downloadInWorker, hasWebGPU, localFile, localStatus, NO_WEBGPU, sizeOf 
 import * as Files from "./files.ts";
 import * as P from "./permissions.ts";
 import * as T from "./threads.ts";
-import { extractRules, importHooks, isHook, jobHeadline, Jobs, removeHook, saidIn, type Hook, type Job } from "@beep/core";
+import { extractRules, importHooks, isHook, isQuoted, jobHeadline, Jobs, removeHook, saidIn, type Hook, type Job } from "@beep/core";
 import * as Voice from "./voice.ts";
 import * as GH from "./github.ts";
 import * as Store from "./store.ts";
@@ -75,9 +75,10 @@ for (const old of Object.keys(localStorage).filter((k) => k.startsWith("long-con
 // Every setting, synced or this device only (settings.ts). Values older versions kept under their own keys move in once.
 // The API key and GitHub sign-in are kept encrypted (vault.ts). A PR preview shares this storage with the live app, which
 // may not know the encryption yet, so a preview only opens what's already encrypted. A browser that hangs doesn't hold the page.
+const late = new AbortController();
 const vault = await Promise.race([
-  openVault(localStorage, [GH.AUTH_KEY, ...SETTINGS.filter((d) => d.kind === "secret").map((d) => secretKey(d.name))], !location.pathname.includes("/pr-preview/")),
-  new Promise<undefined>((ok) => setTimeout(ok, 3000)),
+  openVault(localStorage, [GH.AUTH_KEY, ...SETTINGS.filter((d) => d.kind === "secret").map((d) => secretKey(d.name))], !location.pathname.includes("/pr-preview/"), late.signal),
+  new Promise<undefined>((ok) => setTimeout(() => (late.abort(), ok(undefined)), 3000)),
 ]);
 const store = vault ?? localStorage;
 addEventListener("storage", (e) => void vault?.reload(e.key));
@@ -1005,7 +1006,7 @@ function forget(turns: LogTurn[]) {
   for (const s of sessionsOf(chatLog).filter((s) => s.turns.some((t) => gone.has(t.id!)))) {
     const left = s.turns.filter((t) => t.role === "user" && !gone.has(t.id!));
     for (const n of R.lookBackSaved(lookBack)) {
-      if (n.from.sessionId !== s.id || (n.cue === RULE_CUE && left.some((t) => saidIn(n.value, t.content)))) continue;
+      if (n.from.sessionId !== s.id || (n.cue === RULE_CUE && left.some((t) => isQuoted(n.value, t.content)))) continue;
       noteMarks[n.key] = { removed: true, at: Date.now() };
       lookBack.notes.splice(lookBack.notes.findIndex((x) => x.from.sessionId === s.id && x.topic === n.topic && x.value === n.value), 1);
     }
@@ -1015,10 +1016,8 @@ function forget(turns: LogTurn[]) {
   // Old-format repo files are skipped by their day, as before the turn log.
   GH.skipTurns(ghEnv, [...gone, ...turns.filter((t) => t.legacy).map(dayOf)]);
   chatLog.splice(0, chatLog.length, ...chatLog.filter((t) => !gone.has(t.id)));
-  for (const t of turns) {
-    delete packets[t.id];
-    void Files.forgetTurn(t.id).catch(() => {});
-  }
+  for (const t of turns) delete packets[t.id];
+  void Files.forgetTurns([...gone]).catch(() => {});
   // Offers made in those turns go too; the user's taps on the rest are replayed.
   offers = rebuildLedger(chatLog, tapsOf(offers));
   saveOffers();
@@ -1400,10 +1399,11 @@ async function replaceChat(turns: LogTurn[], data: Record<string, unknown>) {
     refill(chatLog, turns);
     for (const [name, part] of Object.entries(chatParts)) part.set(data[name]);
     for (const k of Object.keys(unsavedFiles)) delete unsavedFiles[k];
-    // One transaction-safe write over whatever another tab saved; that tab reloads on the mark below.
+    // From here another tab's save is refused, and the mark below makes it reload.
     await Files.replaceChat(chatLog, packets);
-    await Promise.all(old.filter((id) => !chatLog.some((t) => t.id === id)).map((id) => Files.forgetTurn(id).catch(() => {})));
     localStorage.setItem(REPLACED_KEY, (chatVersion = crypto.randomUUID()));
+    const kept = new Set(chatLog.map((t) => t.id));
+    void Files.forgetTurns(old.filter((id) => !kept.has(id))).catch(() => {});
   } finally {
     replacing = false;
   }
@@ -1461,7 +1461,7 @@ $("clear").addEventListener("click", async () => {
   if (busy()) return;
   forget([...chatLog]);
   localStorage.removeItem(FILES_KEY);
-  localStorage.removeItem(Outbox.OUTBOX_KEY);
+  for (const w of Outbox.waiting(localStorage)) dropUnsent(w.id);
   await clearFiles().catch((e) => alert(`The shell's files couldn't be deleted: ${e?.message ?? e}`));
   await replaceChat([], {}).catch((e) => alert(`The chat couldn't be deleted: ${e?.message ?? e}`));
 });
@@ -2019,11 +2019,13 @@ form.addEventListener("submit", (event) => {
 const TAB = crypto.randomUUID();
 /** Held while this tab is open, so the others can tell its waiting messages from a closed tab's. */
 void navigator.locks?.request(`beep-tab:${TAB}`, () => new Promise(() => {}));
+/** What was back in a box is going out from it (or was cleared on purpose). */
+const boxSent = (parent?: string) => {
+  for (const [id, of] of inBox) if (of === parent) inBox.delete(id), dropUnsent(id);
+};
 /** Messages back in a box, unanswered, by outbox ID → their thread's parent. Kept until the next send, so another reload can't lose them. */
 const inBox = new Map<string, string | undefined>();
 function keepUnsent(text: string, files: Attachment[], parent?: string): string {
-  // What was back in this box goes out in the new message (or was cleared on purpose).
-  for (const [old, of] of inBox) if (of === parent) inBox.delete(old), dropUnsent(old);
   const id = crypto.randomUUID();
   Outbox.add(localStorage, { id, text, tab: TAB, ...(parent && { parent }) });
   if (files.length) void Files.saveFiles(Outbox.filesKey(id), files).catch(() => {});
@@ -2031,7 +2033,7 @@ function keepUnsent(text: string, files: Attachment[], parent?: string): string 
 }
 function dropUnsent(id: string) {
   Outbox.drop(localStorage, id);
-  void Files.forgetTurn(Outbox.filesKey(id)).catch(() => {});
+  void Files.forgetTurns([Outbox.filesKey(id)]).catch(() => {});
 }
 /** Puts messages a closed page (or a failed side thread) never got an answer to back in their box. Never sends them. */
 async function giveBackUnsent(t?: T.Thread): Promise<boolean> {
@@ -2082,6 +2084,7 @@ async function ask(message: string, voice = false, signal?: AbortSignal): Promis
   log.scrollTop = log.scrollHeight;
   // A cancelled turn (a call heard more words before the reply came) leaves no bubble; the call sends it again whole.
   signal?.addEventListener("abort", () => pending.remove(), { once: true });
+  if (!voice) boxSent(); // a call leaves the box alone
   const unsent = keepUnsent(message, files);
   const replied = await awakeWhile(() => mainLane.run(() => reply(message, files, voice, conn, pending, unsent, signal)));
   // Once this reply is no longer on its way, so the save can pull first. A call saves once the reply has been spoken; a
@@ -2354,6 +2357,7 @@ threadForm.addEventListener("submit", async (event) => {
   if (files.length) pending.append(fileStrip(files));
   threadLog.append(pending);
   threadLog.scrollTop = threadLog.scrollHeight;
+  boxSent(t.parent);
   const unsent = keepUnsent(message, files, t.parent);
   await awakeWhile(() => threadLane.run(() => threadReply(t, message, files, conn, pending, unsent)));
   saveToGitHub();

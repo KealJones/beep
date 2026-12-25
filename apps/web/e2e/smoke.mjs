@@ -254,6 +254,23 @@ const checks = {
     const page = await open();
     assert.equal(await page.locator("#pane-model").isVisible() && await page.evaluate(() => document.activeElement.id), "key");
   },
+  async "an import replaces the chat even while another tab is saving the old one"() {
+    const { open } = await profile();
+    const page = await open();
+    await send(page, "the old chat");
+    await until("saved", async () => (await stored(page)).length === 2);
+    const other = await open();
+    await said(other, "the old chat");
+    const log = [{ id: "20261224-100000000-zzzu", at: "2026-12-24T10:00:00.000Z", role: "user", content: "imported" }, { id: "20261224-100001000-zzzr", at: "2026-12-24T10:00:01.000Z", role: "assistant", content: "yes", re: "20261224-100000000-zzzu" }];
+    await other.fill("#input", "typed in the other tab");
+    await other.evaluate(() => document.getElementById("send").click());
+    await page.setInputFiles("#import", { name: "x.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify({ log })) });
+    await said(page, "imported");
+    await page.waitForTimeout(1500);
+    const kept = await stored(page);
+    assert.ok(kept.includes("imported") && !kept.includes("the old chat"), kept.join("|"));
+    await until("what was typed isn't lost", async () => (await other.inputValue("#input")) === "typed in the other tab" || (await stored(page)).includes("typed in the other tab"));
+  },
   async "after a reply, GitHub is pulled before it's pushed"() {
     const { open, github } = await profile({ store: { "beep:github": JSON.stringify({ access_token: "x" }), "beep:github-repo": JSON.stringify({ owner: "o", name: "r", branch: "main" }) } });
     const page = await open();

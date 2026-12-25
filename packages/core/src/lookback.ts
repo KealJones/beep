@@ -4,7 +4,6 @@
 // Only the request and the reading of the reply live here; the web chat and the evals send it through their own clients.
 
 import type { Session } from "./chat.ts";
-import { saidIn } from "./hooks.ts";
 import { REMEMBER_TOOL, rememberNote, rememberResult, type Note } from "./notes.ts";
 import { REVIEW_MODEL } from "./review.ts";
 
@@ -119,6 +118,22 @@ export function lookBackRequest(session: Session, known: readonly Note[], stretc
   };
 }
 
+const plain = (s: string) => s.toLowerCase().replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"').replace(/^\s*(?:[-*\u2022]|\d+[.)])\s+/gm, "\n");
+/**
+ * Whether a rule is the user's own words: a whole stretch of their message, from where a clause starts to where one ends,
+ * so "don't always use npm" never gives "always use npm". Looser than a hook's saidIn (hooks.ts): quote marks, a list's
+ * bullets, a leading "and" and the end mark may differ, and "e.g." doesn't end it.
+ */
+export function isQuoted(rule: string, text: string): boolean {
+  const flat = (s: string) => plain(s).replace(/\n+/g, " | ").replace(/[^\S|]+/g, " ").trim();
+  const want = flat(rule).replace(/^[| ]+/, "").replace(/[\s.!?|]+$/, "");
+  const said = flat(text);
+  if (want.split(" ").length < 2) return false;
+  for (let at = said.indexOf(want); at >= 0; at = said.indexOf(want, at + 1))
+    if (/(?:^|[.!?:;,|(\u2014-]|(?:^|[\s.!?:;,|])(?:and|but|so|also|please|ok|okay))\s*$/.test(said.slice(0, at)) && /^\s*(?:$|[.!?;|)])/.test(said.slice(at + want.length))) return true;
+  return false;
+}
+
 /**
  * The notes a look-back's reply saved, tied to the session's last user turn: remember calls as notes, standing_rule
  * calls as notes with RULE_CUE, the gist call as a note with GIST_CUE. A rule has to be one whole sentence of a user
@@ -138,9 +153,7 @@ export function lookBackNotes(
     const input = b.input as Record<string, unknown>;
     if (b.name === STANDING_RULE_TOOL.name) {
       const rule = typeof input.rule === "string" ? input.rule.replace(/\s+/g, " ").trim() : "";
-      // Models often leave off the sentence's end mark; that alone doesn't lose the rule.
-      const quotes = (text: string) => ["", ".", "!", "?"].some((end) => rule && saidIn(rule + end, text));
-      const said = session.turns.slice(0, stretch.end + 1).findLastIndex((t, i) => i >= stretch.start && t.role === "user" && quotes(t.content));
+      const said = session.turns.slice(0, stretch.end + 1).findLastIndex((t, i) => i >= stretch.start && t.role === "user" && isQuoted(rule, t.content));
       if (said >= 0 && ![...known, ...out].some((n) => n.cue === RULE_CUE && n.value === rule))
         out.push({ topic: "standing rule", value: rule, cue: RULE_CUE, date: session.date?.slice(0, 10), from: { sessionId: session.id, turn: said } });
       continue;

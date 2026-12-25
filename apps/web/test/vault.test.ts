@@ -16,7 +16,7 @@ test("a key and sign-in saved in the clear are sealed, still read back, and surv
   const key = await newKey();
   const store = memStore({ [STORE_KEY]: JSON.stringify({ values: { "anthropic-key": "sk-ant-secret", memory: false }, changed: {}, device: {} }), [AUTH_KEY]: '{"access_token":"ghu_secret"}' });
   const open = async () => {
-    const vault = (await openVault(store, NAMES, true, async () => key))!;
+    const vault = (await openVault(store, NAMES, true, undefined, async () => key))!;
     return { vault, config: new Settings(store, undefined, vault) };
   };
   const first = await open();
@@ -37,12 +37,36 @@ test("a key and sign-in saved in the clear are sealed, still read back, and surv
 
 test("a preview never seals, and a browser that lost its key asks for the secrets again instead of failing", async () => {
   const store = memStore({ [AUTH_KEY]: "plain" });
-  assert.equal(await openVault(store, NAMES, false, newKey), undefined);
+  assert.equal(await openVault(store, NAMES, false, undefined, newKey), undefined);
   assert.equal(store.getItem(AUTH_KEY), "plain");
-  const vault = (await openVault(store, NAMES, true, newKey))!;
+  const vault = (await openVault(store, NAMES, true, undefined, newKey))!;
   vault.setItem(secretKey("anthropic-key"), "sk");
   await settled();
-  const lost = (await openVault(store, NAMES, true, newKey))!;
+  const lost = (await openVault(store, NAMES, true, undefined, newKey))!;
   assert.equal(lost.getItem(secretKey("anthropic-key")), null);
-  assert.equal(await openVault(store, NAMES, true, () => Promise.reject(new Error("no IndexedDB"))), undefined);
+  assert.equal(await openVault(store, NAMES, true, undefined, () => Promise.reject(new Error("no IndexedDB"))), undefined);
+});
+
+test("a key pasted while the vault was closed wins over the older sealed one, and a vault that opens too late touches nothing", async () => {
+  const key = await newKey();
+  const store = memStore();
+  const open = async (late?: AbortSignal) => openVault(store, NAMES, true, late, async () => key);
+  new Settings(store, undefined, await open()).set("anthropic-key", "sk-old");
+  await settled();
+  new Settings(store).set("anthropic-key", "sk-new");
+  assert.equal(new Settings(store, undefined, await open()).get("anthropic-key"), "sk-new");
+  await settled();
+  assert.doesNotMatch(store.getItem(STORE_KEY)!, /sk-new/);
+  store.setItem(AUTH_KEY, "plain");
+  assert.equal(await open(AbortSignal.abort()), undefined);
+  assert.equal(store.getItem(AUTH_KEY), "plain");
+});
+
+test("a key that can't be sealed stays in the settings record", async () => {
+  const store = memStore({ [STORE_KEY]: JSON.stringify({ values: { "anthropic-key": "sk" }, changed: {}, device: {} }) });
+  const set = store.setItem;
+  store.setItem = (k, v) => { if (v.startsWith("sealed1:")) throw new Error("full"); set(k, v); };
+  new Settings(store, undefined, await openVault(store, NAMES, true, undefined, newKey));
+  await settled();
+  assert.match(store.getItem(STORE_KEY)!, /"sk"/);
 });
