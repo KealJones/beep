@@ -167,3 +167,16 @@ test("Claude and big models get the claude profile; models of 4B or fewer get sm
   assert.equal(profileFor("liquid/lfm-3-1.7b:free"), PROFILES.smallLocal);
   assert.equal(profileFor("@cf/meta/llama-3.2-3b-instruct"), PROFILES.smallLocal);
 });
+
+test("a cut that split an emoji never reaches the wire", async () => {
+  const half = "ends in 😀".slice(0, -1);
+  const req: ModelCall = { model: "m", system: half, messages: [{ role: "user", content: [{ type: "tool_result", tool_use_id: "t", content: half }, { type: "text", text: "whole 😀" }] }], maxTokens: 10 };
+  for (const provider of [anthropicProvider("k"), openAIProvider({ name: "x", baseUrl: "https://x.test/v1", key: "k" })]) {
+    const api = fakeFetch({ content: [], choices: [] });
+    await provider.call(req, api.doFetch);
+    const body = String(api.calls[0]!.init.body);
+    assert.doesNotMatch(body, /\\ud83d/);
+    assert.match(body, /ends in \ufffd/);
+    assert.match(body, /whole 😀/);
+  }
+});

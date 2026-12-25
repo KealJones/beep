@@ -183,7 +183,8 @@ export async function fitOutput(output: string, p: Profile, save?: (text: string
   if (tokens <= limit) return { text: output };
   const saved = save ? await save(output).catch(() => undefined) : undefined;
   const lines = output.replace(/\n$/, "").split("\n").length.toLocaleString("en-US");
-  const keep = Math.floor(limit * 3.5 * 0.8);
+  // In characters at this output's own rate, so text in a script that takes more tokens is cut shorter.
+  const keep = Math.floor((output.length / tokens) * limit * 0.8);
   const head = output.slice(0, Math.floor(keep * 0.65)).replace(/\n[^\n]*$/, "");
   const tail = output.slice(output.length - Math.floor(keep * 0.35)).replace(/^[^\n]*\n/, "");
   const note = saved

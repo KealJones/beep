@@ -5,7 +5,8 @@
 // typed prompt and the tool calls since), and puts Beep's turn in place of everything older: the system prompt and
 // packet from sendTurn, the same messagePrompt the web chat and the evals run, rendered the way `beep chat --code`
 // renders them for `claude -p`. A prompt's packet is built once and kept for every call of that turn, so the prompt
-// cache holds. Everything else (subagents, session titles, compaction, other endpoints) passes through as it is.
+// cache holds. Everything else (subagents, web searches, side questions, session titles, compaction, other endpoints)
+// passes through as it is.
 //
 // Claude Code's auto-compact goes by the input tokens the API reports, and those stay packet-sized, so it doesn't fire.
 
@@ -13,10 +14,10 @@ import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
-import { gistOf, SHELLESS_LOOKUP_TOOLS, type CallGist, type CostCall, type LogTurn } from "@beep/core";
+import { gistOf, SHELLESS_LOOKUP_TOOLS, splitTopics, type CallGist, type CostCall, type LogTurn } from "@beep/core";
 import { renderMessages } from "@beep/evals/subagent";
 import type { AgentRun, AgentTurn, Step } from "@beep/web/chat";
-import { liveFilter, PLAN_TOOLS, planGist, stepFor, textOf, updatePlan, type Plan } from "./claude-code.ts";
+import { liveFilter, PLAN_TOOLS, planGist, stepFor, textOf, updatePlan, writesOf, type Plan } from "./claude-code.ts";
 
 type Block = { type: string; text?: string; [k: string]: unknown };
 type Msg = { role: string; content: string | Block[] };
@@ -31,13 +32,28 @@ export type Agent = { tools: typeof SHELLESS_LOOKUP_TOOLS; run: (turn: AgentTurn
 const blocksOf = (c: Msg["content"] | undefined): Block[] => (typeof c === "string" ? [{ type: "text", text: c }] : (c ?? []));
 // Claude Code's own additions to a user message: context reminders, slash-command echoes, background-task notices.
 const ADDED = /^\s*<(system-reminder|local-command-|command-|task-notification)/;
-const typed = (b: Block) => b.type === "text" && typeof b.text === "string" && b.text.trim() !== "" && !ADDED.test(b.text);
-const COMPACTION = /^CRITICAL: Respond with TEXT ONLY/;
+// What it writes in the person's name when they press Esc.
+const INTERRUPTED = /^\s*\[Request interrupted by user[^\]]*\]\s*$/;
+const isInterrupt = (b: Block) => b.type === "text" && INTERRUPTED.test(b.text ?? "");
+const typed = (b: Block) => b.type === "text" && typeof b.text === "string" && b.text.trim() !== "" && !ADDED.test(b.text) && !isInterrupt(b);
+const FORKED = /^(CRITICAL: Respond with TEXT ONLY|\[SUGGESTION MODE:)/;
 
-/** Whether a Messages call is the main agent's: not a subagent's (they send their id), a session title's (no tools) or compaction's. */
+/**
+ * Whether a Messages call is the main agent's. Its newest message carries the prompt cache's mark; a side call forked
+ * from the conversation (a suggestion of what to type, /btw, the recap, compaction) leaves the mark on the message before
+ * its own. Subagents send their id, titles and prompt hooks have no tools, a web search has only the API's own, and an
+ * agent hook must answer through StructuredOutput and can't start agents.
+ */
 export function isMain(headers: http.IncomingHttpHeaders, body: { tools?: unknown; messages?: Msg[] }): boolean {
-  if (headers["x-claude-code-agent-id"] || !Array.isArray(body.tools) || !body.tools.length || !Array.isArray(body.messages)) return false;
-  return !blocksOf(body.messages.at(-1)?.content).some((b) => b.type === "text" && COMPACTION.test(b.text ?? ""));
+  if (headers["x-claude-code-agent-id"] || !Array.isArray(body.tools) || !Array.isArray(body.messages)) return false;
+  const tools = body.tools as { type?: string; name?: string }[];
+  if (!tools.some((t) => !t.type || t.type === "custom")) return false;
+  if (tools.some((t) => t.name === "StructuredOutput") && !tools.some((t) => t.name === "Agent")) return false;
+  const marked = (m: Msg) => blocksOf(m.content).some((b) => b.cache_control);
+  const newest = body.messages.findLast((m) => blocksOf(m.content).length);
+  if (!newest || (!marked(newest) && body.messages.some(marked))) return false;
+  // With prompt caching off nothing is marked, so the forks are told by their words.
+  return !blocksOf(newest.content).some((b) => b.type === "text" && FORKED.test(b.text ?? ""));
 }
 
 /** Beep's tool that shows a turn's packet on Claude Code's screen, collapsed under its call: the proxy makes the call itself. */
@@ -59,12 +75,16 @@ const hasResult = (m: Msg | undefined) => m?.role === "user" && blocksOf(m.conte
 /**
  * Where the current turn starts: the last user message with something the person typed (not only tool results or
  * notices). Text that rides with a tool result, or follows one, is Claude Code's (a skill's or a loaded tool's
- * instructions, sent untagged): the person can't type mid-call.
+ * instructions, sent untagged): the person can't type mid-call. After an Esc they can, so what follows its mark is theirs.
  */
 export function turnStart(messages: Msg[]): { index: number; prompt: string } | undefined {
   for (let i = messages.length - 1; i >= 0; i--) {
-    if (messages[i]!.role !== "user" || hasResult(messages[i]) || hasResult(messages[i - 1])) continue;
-    const own = blocksOf(messages[i]!.content).filter(typed);
+    if (messages[i]!.role !== "user") continue;
+    const blocks = blocksOf(messages[i]!.content);
+    const since = blocks.slice(blocks.findLastIndex(isInterrupt) + 1);
+    const stopped = since.length < blocks.length || blocksOf(messages[i - 1]?.content).some(isInterrupt);
+    if (!stopped && (hasResult(messages[i]) || hasResult(messages[i - 1]))) continue;
+    const own = since.some(typed) ? since.filter(typed) : hasResult(messages[i]) ? [] : blocks.filter(typed);
     if (own.length) return { index: i, prompt: own.map((b) => b.text).join("\n\n") };
   }
 }
@@ -79,7 +99,7 @@ export function rewrite<T extends { system?: unknown; messages: Msg[] }>(body: T
   const context = at > 0 ? blocksOf(messages[0]!.content).filter((b) => b.type === "text" && !typed(b) && /^\s*<system-reminder>/.test(b.text ?? "")) : [];
   const own = blocksOf(messages[at]!.content);
   const last = own.findLastIndex(typed);
-  const start = own.flatMap((b, i) => (i === last ? [{ ...b, text: frozen.user }] : typed(b) ? [] : [b]));
+  const start = own.flatMap((b, i) => (i === last ? [{ ...b, text: frozen.user }] : typed(b) || isInterrupt(b) || b.type === "tool_result" ? [] : [b]));
   const system = typeof body.system === "string" ? [{ type: "text", text: body.system }] : Array.isArray(body.system) ? body.system : [];
   return {
     ...body,
@@ -113,15 +133,16 @@ export class Answer {
   input = 0;
   output = 0;
   cacheRead = 0;
-  cacheWrite = 0;
+  private written: Record<string, any> = {};
   text = "";
   stop?: string;
-  private usage(u: Record<string, number> | undefined) {
+  private usage(u: Record<string, any> | undefined) {
     if (!u) return;
     if (u.input_tokens != null) this.input = u.input_tokens;
     if (u.output_tokens != null) this.output = u.output_tokens;
     if (u.cache_read_input_tokens != null) this.cacheRead = u.cache_read_input_tokens;
-    if (u.cache_creation_input_tokens != null) this.cacheWrite = u.cache_creation_input_tokens;
+    // The closing event can leave the split out, so it's kept from the first.
+    for (const k of ["cache_creation_input_tokens", "cache_creation"]) if (u[k] != null) this.written[k] = u[k];
   }
   /** One streamed event. */
   event(type: string, data: Record<string, any>) {
@@ -138,7 +159,7 @@ export class Answer {
     this.stop = m.stop_reason;
   }
   call(model?: string): CostCall {
-    return { at: Date.now(), input: this.input, output: this.output, cacheRead: this.cacheRead, cacheWrite: this.cacheWrite, ...(model ? { model } : {}) };
+    return { at: Date.now(), input: this.input, output: this.output, cacheRead: this.cacheRead, ...writesOf(this.written), ...(model ? { model } : {}) };
   }
 }
 
@@ -188,6 +209,10 @@ interface Open {
   tool?: AgentTurn["tool"];
   calls: CostCall[];
   answer: string;
+  /** The text of each of the turn's calls as it arrives, by how much of the turn it was sent with: a retry replaces its first try. */
+  said: string[];
+  /** Whether the last call ran into the output cap, so the next one carries on mid-sentence. */
+  cut?: boolean;
   chain: Msg[];
   done: boolean;
   /** Whether Claude Code has been given the packet call to show. */
@@ -220,7 +245,9 @@ export async function codeProxy(o: ProxyOptions) {
     turn.done = true;
     const { steps, log } = stepsOf(turn.chain, o.plan);
     const plan = planGist(o.plan);
-    const answer = turn.answer || `(Stopped before finishing.${steps.length ? ` Tools it ran: ${steps.map((s) => s.label).join("; ")}.` : ""})`;
+    const note = `(Stopped before finishing.${steps.length ? ` Tools it ran: ${steps.map((s) => s.label).join("; ")}.` : ""})`;
+    const said = turn.said.map((t) => splitTopics(t).reply).join("").trim();
+    const answer = turn.answer || [said, note].filter(Boolean).join("\n\n");
     turn.resolve({ answer, steps, calls: turn.calls, log: plan ? [...log, plan] : log });
   };
 
@@ -229,7 +256,7 @@ export async function codeProxy(o: ProxyOptions) {
     let fail!: (e: unknown) => void;
     let resolve!: (run: AgentRun) => void;
     const turn: Open = {
-      key, calls: [], answer: "", chain: [], done: false,
+      key, calls: [], answer: "", said: [], chain: [], done: false,
       frozen: new Promise<Frozen>((r, j) => ((ready = r), (fail = j))),
       result: new Promise<AgentRun>((r) => (resolve = r)),
       resolve: (run) => resolve(run),
@@ -313,11 +340,17 @@ export async function codeProxy(o: ProxyOptions) {
     up.headers.forEach((v, k) => void (HOP.has(k) || k === "content-encoding" || (out[k] = v)));
     res.writeHead(up.status, out);
     const answer = new Answer();
+    // Kept as it arrives, not when the call ends: an Esc or a closed terminal can cut it anywhere.
+    const at = turn?.chain.length ?? 0;
+    const gap = turn?.cut ? "" : "\n\n";
+    const keep = () => void (turn && answer.text && (turn.said[at] = gap + answer.text));
     const ended = () => {
       if (!messagesCall || !up.ok || !counted) return;
       counted.calls.push(answer.call(turn ? undefined : (answer.model ?? body?.model)));
+      if (turn) turn.cut = answer.stop === "max_tokens";
       if (turn && (answer.stop === "end_turn" || answer.stop === "stop_sequence") && !turn.done) {
-        turn.answer = answer.text;
+        // Everything since the last tool call: a reply cut at the output cap goes on in another call.
+        turn.answer = turn.said.slice(turn.chain.findLastIndex(hasResult) + 1).join("").trim();
         finish(turn);
       }
     };
@@ -334,7 +367,7 @@ export async function codeProxy(o: ProxyOptions) {
         } catch {
           // Passed on as it is.
         }
-        if (json && up.ok) answer.whole(json);
+        if (json && up.ok) answer.whole(json), keep();
         if (json && turn && Array.isArray(json.content)) json.content = json.content.map((b: Block) => (b.type === "text" ? { ...b, text: hideTopics(b.text ?? "") } : b));
         res.write(json && turn ? JSON.stringify(json) : text);
       } else {
@@ -343,6 +376,7 @@ export async function codeProxy(o: ProxyOptions) {
         let shown = "";
         const read = sseReader((type, data, raw) => {
           answer.event(type, data);
+          keep();
           if (!turn) return void res.write(raw);
           if (type === "content_block_start" && data.content_block?.type === "text") filters.set(data.index, liveFilter((s) => (shown += s)));
           const f = filters.get(data.index);
@@ -422,9 +456,9 @@ export function writeReplay(log: LogTurn[], cwd: string, configDir: string, mode
     return line;
   });
   const dir = path.join(configDir, "projects", slug);
-  fs.mkdirSync(dir, { recursive: true });
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const file = path.join(dir, `${id}.jsonl`);
-  fs.writeFileSync(`${file}.tmp`, lines.join("\n") + "\n");
+  fs.writeFileSync(`${file}.tmp`, lines.join("\n") + "\n", { mode: 0o600 });
   fs.renameSync(`${file}.tmp`, file);
   return id;
 }

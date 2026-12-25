@@ -303,6 +303,47 @@ test("redirects are checked hop by hop", async () => {
   }
 });
 
+test("a redirect to another host drops the credentials; one on the same host keeps them", async () => {
+  const seen: http.IncomingHttpHeaders[] = [];
+  const target = http.createServer((req, res) => (seen.push(req.headers), res.end("ok"))).listen(0, "127.0.0.1");
+  await once(target, "listening");
+  const front = http.createServer((req, res) => (seen.push(req.headers), res.writeHead(302, { location: req.url === "/" ? "/again" : `http://127.0.0.1:${(target.address() as AddressInfo).port}/` }).end())).listen(0, "127.0.0.1");
+  await once(front, "listening");
+  try {
+    const res = await guardedFetch(async () => true)(`http://127.0.0.1:${(front.address() as AddressInfo).port}/`, { headers: { Authorization: "Bearer T", Cookie: "c=1", "X-Kept": "yes" } });
+    assert.equal(await res.text(), "ok");
+    assert.deepEqual(seen.map((h) => [h.authorization, h.cookie, h["x-kept"]]), [["Bearer T", "c=1", "yes"], ["Bearer T", "c=1", "yes"], [undefined, undefined, "yes"]]);
+  } finally {
+    front.close();
+    target.close();
+  }
+});
+
+test("an abort signal cancels a request that's waiting, and a body that's still arriving", { timeout: 5000 }, async (t) => {
+  const server = http.createServer((req, res) => void (req.url === "/body" && (res.writeHead(200), res.write("some")))).listen(0, "127.0.0.1");
+  t.after(() => (server.closeAllConnections(), server.close()));
+  await once(server, "listening");
+  const f = guardedFetch(async () => true);
+  const at = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  await assert.rejects(f(at, { signal: AbortSignal.timeout(50) }), { name: "TimeoutError" });
+  const stop = new AbortController();
+  const res = await f(`${at}/body`, { signal: stop.signal });
+  setTimeout(() => stop.abort(), 20);
+  await assert.rejects(res.text());
+});
+
+test("the folder and what's in it are for its owner only, one from before too", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "beep-cli-"));
+  fs.chmodSync(dir, 0o755);
+  fs.writeFileSync(path.join(dir, "store.json"), "{}", { mode: 0o644 });
+  fs.mkdirSync(path.join(dir, "turns"), { mode: 0o755 });
+  assert.equal(await run(["--once", "hi"], { dir, fetch: fakeApi(say("Hello.")).fetch }).done, 0);
+  const mode = (name: string) => (fs.statSync(path.join(dir, name)).mode & 0o777).toString(8);
+  const [asked] = read(dir, "log.json") as LogTurn[];
+  assert.deepEqual(["", "turns", path.dirname(turnFile(asked!.id)), "days"].map(mode), ["700", "700", "700", "700"]);
+  assert.deepEqual(["log.json", "packets.json", "store.json", turnFile(asked!.id)].map(mode), ["600", "600", "600", "600"]);
+});
+
 test("localAddress covers loopback, private, link-local, metadata, mapped and NAT64 forms, and lets public ones through", () => {
   for (const ip of ["127.0.0.1", "10.1.2.3", "172.16.0.1", "192.168.1.1", "169.254.169.254", "100.100.100.200", "0.0.0.0", "::1", "::", "fe80::1", "fd00:ec2::254", "::ffff:127.0.0.1", "::ffff:7f00:1", "64:ff9b::a9fe:a9fe"])
     assert.equal(localAddress(ip), true, ip);

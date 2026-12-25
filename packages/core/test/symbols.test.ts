@@ -229,3 +229,14 @@ test("a block over the cap becomes a pointer; the packet ceiling is never passed
   assert.match(tight.text, /src\/packet\.ts:5/);
   assert.equal(lookupSymbols("where is buildPacket defined?", index, { blockTokens: 1500, packetTokens: 5 }).text, "");
 });
+
+test("a one-line Python definition is its own line, and can't run past the file", () => {
+  const defs = (text: string) => indexSource("a.py", text).map((d) => [d.name, d.line, d.endLine]);
+  assert.deepEqual(defs("def load_config(): return os.environ"), [["load_config", 1, 1]]);
+  assert.deepEqual(defs("class FooBar: pass"), [["FooBar", 1, 1]]);
+  assert.deepEqual(defs("def f(x: int = 1) -> int: return x  # one line\n\ndef g():\n    return 2\n"), [["f", 1, 1], ["g", 3, 4]]);
+  assert.deepEqual(defs("def rows(): return [\n    1,\n]\nx = 1"), [["rows", 1, 3]]);
+  assert.deepEqual(defs("def broken(a,\n"), [["broken", 1, 1]]);
+  const index = new SymbolIndex([{ path: "/repos/a.py", text: "def load_config(): return os.environ" }]);
+  assert.match(lookupSymbols("why does load_config fail?", index, { blockTokens: 0, packetTokens: 500, shape: "signature" }).text, /def load_config\(\): return os\.environ/);
+});

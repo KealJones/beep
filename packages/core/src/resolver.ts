@@ -17,7 +17,9 @@ export interface OfferInView {
   unheard?: boolean;
 }
 
-const ARITHMETIC = /\b(multipl\w*|times|divide\w*|add|plus|subtract\w*|minus|double|triple|halve|square|percent|%|\*|x\s*\d)/i;
+// An operator with its operand: "add that to my list", "how many times did that happen" and "double check it" aren't sums.
+const ARITHMETIC =
+  /\b(?:(?:double|triple|halve|square) (?:it|that|this|the)\b|(?:multipl(?:y|ied|ying)|divid(?:e|ed|ing))\b.*\bby\b|(?:times|plus|minus|x)\s*[$€£]?(?:\d|(?:two|three|four|five|six|seven|eight|nine|ten|twelve|a hundred|a thousand)\b)|(?:add|subtract)\s+(?:another\s+)?(?:[$€£]\d|\d[\d.,]*\s?(?:%|percent\b|k\b|(?:to|from|and|on)\b|$)|(?:it|that|this) (?:to|from) [$€£]?\d)|\d[\d.,]*\s?(?:%|percent\b|k?\s+(?:times|plus|minus)\b))|\w\s?\*\s?\d|\b(?:it|that|this) squared\b|\btimes (?:it|that|this) by (?:[$€£]?\d|two|three|four|five|six|seven|eight|nine|ten|twelve|a hundred|a thousand)|\badd (?:ten|twenty|fifty|a hundred|(?:the )?(?:sales )?tax|(?:a |the )?tip) (?:to|on) (?:it|that|this)(?: total| amount| number)?(?=\s*(?:$|[?.!,]|(?:and|then|please|for me)\b))|\bdivide (?:it|that|this) (?:in half|between)\b|\badd [$€£]?\d[\d.,]*\s(?:more|dollars|bucks|euros|pounds)\b/i;
 const PRONOUN = /\b(it|that|this|the (?:result|answer|number|total)|that (?:number|result|total))\b/i;
 const ORDINALS = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"];
 const ORDINAL_REF = new RegExp(`\\b(${ORDINALS.join("|")}|last|other) (?:one|option|item|choice|idea)\\b`, "i");

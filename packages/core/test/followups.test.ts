@@ -207,3 +207,50 @@ test("the topic window carries earlier same-topic turns raw, and stops where the
   assert.equal(wide.recentTurns.length, 8, "all four sourdough exchanges ride along");
   assert.equal(ask(turns, "should I feed the sourdough starter again").recentTurns.length, profile.rawTurns);
 });
+
+test("a polite 'no' doesn't reject the answer before it; a real one does", () => {
+  const answer = "Hold the reset button for 12 seconds.";
+  const rejected = (said: string, reply = answer) => buildRegisters([today([u("how do I reset the router"), a(reply), u(said)])], 2).rejected.size > 0;
+  for (const said of ["No problem, thanks!", "No worries, that worked", "no worries", "no more questions, great answer", "No, go ahead", "Nah I'm good, thank you so much", "nah i’m good", "no thanks", "No need, got it", "no, that's all", "no cream?", "no idea, let me check", "no hay problema", "no thanks, not right now", "no thanks, I'm still not sure", "no thanks, nothing wrong with it", "No thanks, I can't do dairy", "no thanks, I'm broke", "No worries, my laptop crashed earlier so I'm behind", "No matter, thanks anyway", "No one else, thanks", "No thanks, that fixed it, the tests don't fail anymore", "no that's great, nothing broke", "no thanks, it was broken before but your fix worked", "No problem, you missed nothing"])
+    assert.equal(rejected(said), false, said);
+  for (const said of ["no", "Nope.", "no, that's wrong", "no it's 30 seconds", "No that didn't work", "nah the other one", "no, not that one", "not quite", "wrong", "you forgot the power light", "No that's all wrong", "no thanks, that's wrong", "No doubt that's wrong", "No that's all broken", "no that's it, it's broken now", "no thanks that broke it", "No, that's okay but it doesn't compile", "No, that's fine but you missed the second one", "no that worked before, now it fails", "no one asked for that", "no thanks, that's garbage", "no thanks, that was wrong", "no thanks, the answer is wrong", "No thanks, it's not working", "no I'm good, but you deleted my file", "No that's okay but it's the wrong file", "no matter what I try it crashes", "no problem is that it still crashes", "no, more like 30", "eso no"])
+    assert.equal(rejected(said), true, said);
+  // A bare "no" answers the question a reply ends in; anything more is still about the answer.
+  assert.equal(rejected("no", `${answer} Want me to write that down?`), false);
+  assert.equal(rejected("no, that's wrong", `${answer} Want me to write that down?`), true);
+  const packet = buildPacket({ history: [...filler, { id: "router", date: "2026/03/20 (Fri) 10:00", turns: [u("how do I reset the router"), a(answer), u("No problem, thanks!")] }], message: "how do I reset the router", profile });
+  assert.match(packet.text, /12 seconds/);
+});
+
+test("ordinary requests aren't read as follow-ups, and follow-ups still are", () => {
+  const offered = [u("my landlord still hasn't fixed the heater"), a("Your rent is $1,740 a month. Want me to draft a letter to your landlord?")];
+  const reads = (said: string) => ask(offered, said).text.match(/Reference (?:resolved|unclear)[^\n]*/)?.[0];
+  for (const said of ["Run the tests and make sure everything passes", "make a packing list for both kids", "send the report to both managers", "add that to my grocery list", "how many times did that happen?", "add tests for it", "double check that", "add tax to this invoice template", "add ten to this list of names", "are there multiple versions of it?"])
+    assert.equal(reads(said), undefined, said);
+  for (const said of ["now do all that", "go do all that", "ok do both", "yes, do everything you suggested", "sounds good, do all of that please", "do both, and keep it short", "haz todo eso"]) assert.match(reads(said) ?? "", /covers every open offer/, said);
+  for (const said of ["multiply it by 32", "divide that by two", "and double that", "add 8% tax to it", "add that to 500", "what's 20% of that", "what's 12 times that", "that plus $50", "subtract 40 from it", "what is that squared", "divide that in half", "add 5 more to that", "times that by 3", "add ten to it", "add tax to that and round up", "add tax to that"])
+    assert.match(reads(said) ?? "", /'it' read as \$1,740/, said);
+  // A short question that opens like small talk is looked up.
+  for (const said of ["word count?", "nice places?", "perfect gift?"]) assert.equal(ask(offered, said).retrieved, true, said);
+  for (const said of ["thanks so much!", "nice one", "word", "great thanks"]) assert.equal(ask(offered, said).retrieved, false, said);
+});
+
+test("a 'yes' to a reply that asked something of its own doesn't take up an older offer; 'go' still does", () => {
+  const turns = [u("my landlord still hasn't fixed the heater"), a("Want me to draft a letter to your landlord?"), u("what food should I get my dog"), a("Depends on size. Is your dog a large breed?")];
+  assert.doesNotMatch(ask(turns, "yes").text, /takes up your offer/);
+  assert.match(ask(turns, "go").text, /takes up your offer/);
+  assert.ok(!rebuildLedger([today([...turns, u("yes")])]).offers[0]!.events.some((e) => e.status === "taken"));
+});
+
+test("only a correction changes an earlier fact it shares no word with", () => {
+  const dentist = "My dentist appointment with Dr Voss is on March 3rd at 2pm";
+  const changed = (said: string) => buildRegisters([today([u(dentist), a("Noted."), u(said)])], 2).updates.size > 0;
+  for (const said of ["Can you update my standup reminder to 9am?", "actually, what time is it in Tokyo when it's 9am here?", "I'd rather have dinner at 7pm instead", "can you update my dentist reminder to 9am"]) assert.equal(changed(said), false, said);
+  for (const said of ["actually it's the 24th", "oh wait, it's actually at 4pm", "correction: 4pm", "update: 4pm", "actually 4pm", "They moved it to 4pm", "FYI they moved it to 10am", "Heads up, they moved it to 10am", "They just moved it to 10am", "My boss moved it to 10am", "it's been moved to 10am", "moved it to 10am", "the meeting's moved to 10am", "They moved it to 10am, can you fix the calendar?", "it's at 4pm instead", "Actually let's do 4pm instead", "Turns out it's actually at 4pm", "the dentist moved it to the 24th"]) assert.equal(changed(said), true, said);
+});
+
+test("a pasted line of numbers doesn't slow every message after it", () => {
+  const start = performance.now();
+  buildRegisters([today([u("1234567,".repeat(15_000)), a("ok")])], 2);
+  assert.ok(performance.now() - start < 500, `${Math.round(performance.now() - start)} ms`);
+});

@@ -149,7 +149,8 @@ export function rememberNote(input: Record<string, unknown>, from: TurnRef, date
   return topic && value ? { topic, value, cue: REMEMBERED, date: date?.slice(0, 10), from } : undefined;
 }
 
-/** What the remember tool returns to the model. */
+const same = (a: string, b: string) => a.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim() === b.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+
 /**
  * The remember tool's answer. A note whose topic already holds that value as its newest isn't saved twice: the call
  * comes back flagged so nothing is stored, and says why. Going back to an older value, or the same value under another
@@ -158,7 +159,6 @@ export function rememberNote(input: Record<string, unknown>, from: TurnRef, date
 export function rememberResult(input: Record<string, unknown>, known: readonly Note[] = []): { output: string; isError: boolean } {
   const note = rememberNote(input, { sessionId: "", turn: 0 });
   if (!note) return { output: "Not saved: give both a topic and a value.", isError: true };
-  const same = (a: string, b: string) => a.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim() === b.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
   const group = groupNotes([...known, note]).find((g) => g.notes.includes(note));
   const newestBefore = group?.notes.find((n) => n !== note);
   if (newestBefore && same(newestBefore.value, note.value))
@@ -168,13 +168,14 @@ export function rememberResult(input: Record<string, unknown>, known: readonly N
 
 /**
  * Notes grouped by topic, newest value first. A later note joins an earlier topic when it names every word of that
- * topic ("my favorite BBQ sauce, Sweet Baby Ray's", then "obsessed with Kansas City Masterpiece BBQ sauce").
+ * topic ("my favorite BBQ sauce, Sweet Baby Ray's", then "obsessed with Kansas City Masterpiece BBQ sauce"). A topic
+ * with no content words ("me") takes only notes under the same topic.
  */
 export function groupNotes(notes: Note[]): NoteGroup[] {
   const groups: { words: string[]; group: NoteGroup }[] = [];
   for (const note of notes) {
     const said = new Set(contentWords(`${note.topic} ${note.value}`));
-    const home = groups.findLast((g) => g.words.every((w) => said.has(w)));
+    const home = groups.findLast((g) => (g.words.length ? g.words.every((w) => said.has(w)) : same(g.group.topic, note.topic)));
     if (home) home.group.notes.unshift(note);
     else groups.push({ words: contentWords(note.topic), group: { topic: note.topic, notes: [note] } });
   }
