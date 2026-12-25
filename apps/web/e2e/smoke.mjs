@@ -312,9 +312,13 @@ for (const look of LOOKS)
 
 const wanted = process.argv.slice(2);
 const names = Object.keys(checks).filter((n) => !wanted.length || wanted.some((w) => n.includes(w)));
-const failed = (await Promise.all(names.map(async (name) => {
-  const why = await Promise.race([checks[name]().then(() => "", (e) => e.stack ?? String(e)), new Promise((r) => setTimeout(r, 90_000, "timed out"))]);
-  console.log(`${why ? "not ok" : "ok"} - ${name}${why ? `\n${why}` : ""}`);
-  return why;
-}))).filter(Boolean);
+const failed = [];
+// Four at a time: with every check's pages open at once, the browser crashes on a small machine.
+await Promise.all(Array.from({ length: 4 }, async () => {
+  for (let name; (name = names.shift()); ) {
+    const why = await Promise.race([checks[name]().then(() => "", (e) => e.stack ?? String(e)), new Promise((r) => setTimeout(r, 90_000, "timed out"))]);
+    console.log(`${why ? "not ok" : "ok"} - ${name}${why ? `\n${why}` : ""}`);
+    if (why) failed.push(name);
+  }
+}));
 await finish(failed.length);
