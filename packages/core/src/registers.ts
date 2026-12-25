@@ -108,8 +108,9 @@ export const isBundle = (message: string) => ownWords(message).length <= BUNDLE_
 export const isSmallTalk = (message: string) => SMALL_TALK.test(ownWords(message)) && !isBundle(message);
 const isNo = (message: string) => NEGATIVE.test(message) && (!NOT_A_NO.test(message) || FAULT.test(message));
 const isRejection = (message: string) => isNo(message) && (!NO_THANKS.test(message) || FAULT.test(message));
-/** Several quoted parts are answered one by one, so a "no" to the first isn't about the whole reply. */
-export const isNegative = (message: string) => isRejection(ownWords(message)) && (message.match(/(?:^ {0,3}>.*\n?)+/gm)?.length ?? 0) < 2;
+/** Several quoted parts are answered one by one, so a "no" to the first isn't about the whole reply, or an offer further down. */
+const inParts = (message: string) => (message.match(/(?:^ {0,3}>.*\n?)+/gm)?.length ?? 0) > 1;
+export const isNegative = (message: string) => isRejection(ownWords(message)) && !inParts(message);
 /** Whether a reply's last sentence is a question. */
 export const endsAsking = (reply: string) => /[?？][^\p{L}\p{N}?？]*$/u.test(reply);
 /** Whether a message shoots down the reply before it. A bare "no" to a reply that ends in a question answers the question. */
@@ -136,7 +137,7 @@ export function pointsAt(message: string, offer: string): boolean {
  */
 export function declines(message: string, offer: string): boolean {
   const said = spoken(message);
-  if (!isNo(ownWords(said))) return false;
+  if (!isNo(ownWords(said)) || inParts(said)) return false;
   const words = new Set(contentWords(said));
   return words.size <= 1 || offerWords(offer).some((w) => words.has(w));
 }

@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildPacket, passageKey, PROFILES, rebuildLedger, TAKING_UP, type Session, type Turn } from "../src/index.ts";
 import { extractNotes } from "../src/notes.ts";
-import { buildRegisters, extractRules } from "../src/registers.ts";
+import { buildRegisters, declines, extractRules } from "../src/registers.ts";
 import { filler } from "./fixtures.ts";
 
 const profile = PROFILES.claude;
@@ -226,6 +226,8 @@ test("a rule in a quoted passage isn't the user's; one in their own words beside
   const regs = (...turns: Session["turns"]) => buildRegisters([today(turns)], 2);
   assert.equal(regs(u("2+2?"), a("It is 5."), u("> It is 5.\n\nno, that's wrong")).rejected.size, 1);
   assert.equal(regs(u("a plan?"), a("Do A. Then do B."), u("> Do A.\n\nno, skip it\n\n> Then do B.\n\nyes")).rejected.size, 0, "a no to one part isn't one to all of it");
+  assert.equal(declines("> It has 7 days.\n\nno, it's 14\n\n> Want me to draft an email?\n\nyes", "draft an email"), false);
+  assert.equal(declines("> Want me to draft an email?\n\nno", "draft an email"), true);
   assert.equal(regs(u("the meeting is on March 3"), a("Actually it could move to March 9 if they ask."), u("> Actually it could move to March 9 if they ask.\n\nwhy would it move?")).updates.size, 0);
   assert.deepEqual(extractNotes([today([u("hi"), a("I prefer tabs for this repo."), u("> I prefer tabs for this repo.\n\nwhy?")])]), []);
 });

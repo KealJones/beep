@@ -75,14 +75,15 @@ export function quoter(log: HTMLElement, box: HTMLTextAreaElement, tray: HTMLEle
   }
   function reply(range = picked()) {
     if (!range) return;
-    const home = (range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement)!.closest(".bubble")!;
+    const home = (range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement)!.closest(".bubble");
+    pill.hidden = true;
+    if (!home) return; // the chat was redrawn under it
     const own = range.cloneRange();
     if (!home.contains(own.endContainer)) own.setEnd(home, home.childNodes.length);
     getSelection()!.removeAllRanges();
     getSelection()!.addRange(own);
     const quote = tidy(getSelection()!.toString());
     getSelection()!.removeAllRanges();
-    pill.hidden = true;
     home.classList.remove("picking");
     if (quote) add({ quote, note: "" }, own).note.focus();
   }
