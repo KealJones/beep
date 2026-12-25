@@ -6,6 +6,8 @@ Written 2026-11-26. **Nothing here has been measured yet**: every hypothesis is 
 
 ## Rules for the loop
 
+These add to the rules for every experiment in [CONTRIBUTING.md](../../CONTRIBUTING.md). New ideas start as `investigation` issues.
+
 - **Dev only.** Tune and compare on the dev slices. Never inspect or tune on held-out; held-out is scored at milestones only.
 - **Both profiles.** Every run reports `claude` and `small-local`.
 - **Free evals only.** Recall and the new no-model sets. Paid reader runs only at milestones, on the user's go-ahead.
