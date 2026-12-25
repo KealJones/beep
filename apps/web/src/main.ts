@@ -501,7 +501,6 @@ $("site-add").addEventListener("click", () => {
   renderRules();
 });
 
-/** "Always allow": saves the rule, so it's not asked again. A GitHub write remembers only its own grant (one repo + branch or action). */
 /** "Always allow": saves the rule (core's shared remember, #19) and says what it now allows. */
 function remember(ask: Ask): string {
   const what = P.remember(perms, ask);
@@ -2552,7 +2551,6 @@ function recordCard(t: T.Thread, opens = true) {
 
 // Voice calls: tap the mic to start, tap again to hang up. Talking over a reply stops it.
 const callButton = $<HTMLButtonElement>("call");
-/** A settings select for a choice setting; the element's id is the setting's name. */
 const heardVocab = () => ({ ...Voice.VOCAB, ...Voice.parseVocab(config.get<string>("vocab")) });
 const fixHeard = (text: string) => Voice.fixWords(text, heardVocab());
 let hangUp: (() => void) | null = null;
