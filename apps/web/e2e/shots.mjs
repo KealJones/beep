@@ -15,8 +15,8 @@ await rm(out, { recursive: true, force: true });
 await mkdir(`${out}/before`, { recursive: true });
 const old = async (file) => {
   if (!/^https?:/.test(before)) return readFile(`${before}/${file}`).catch(() => null);
-  const res = await fetch(`${before}/${file}`);
-  return res.ok ? Buffer.from(await res.arrayBuffer()) : null;
+  const res = await fetch(`${before}/${file}`).catch(() => null);
+  return res?.ok ? Buffer.from(await res.arrayBuffer()) : null;
 };
 /** How many pixels look different. The same page drawn twice can differ by a few dozen, on curved edges. */
 const canvas = await browser.newPage();
@@ -35,7 +35,10 @@ const difference = (a, b) => canvas.evaluate(async (pictures) => {
 }, [a, b].map((p) => p.toString("base64")));
 const changed = [];
 await Promise.all(LOOKS.map((look) => tour(look, async (name, page) => {
-  await page.evaluate(() => document.fonts.ready);
+  await page.evaluate(() => {
+    document.getElementById("version").textContent = ""; // the live site's differs from every preview's
+    return document.fonts.ready;
+  });
   const file = `${look.name}-${name}.png`;
   const now = await page.screenshot({ path: `${out}/${file}`, caret: "hide", animations: "disabled" });
   const was = before && (await old(file));

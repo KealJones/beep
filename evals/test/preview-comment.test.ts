@@ -10,5 +10,8 @@ test("the preview comment shows what looks different, before and after, and link
   assert.match(text, /\| chat<br>phone-light \| <img [^>]*pr-7\/shots\/before\/phone-light-chat\.png\?abc"> \| <img [^>]*shots\/phone-light-chat\.png/);
   assert.match(text, /jobs<br>desktop-light \| \(new\)/);
   assert.match(text, /Also different: \[chat, phone-dark\]/);
+  assert.match(previewComment(undefined, "7"), /couldn't be taken/);
+  assert.match(previewComment([c("chat", "phone-light", true)], "7"), /no pictures to compare with yet/);
+  assert.doesNotMatch(previewComment([c("x](http://evil)", "phone-light")], "7"), /evil/);
   assert.match(previewComment([], "7"), /No screen looks different/);
 });

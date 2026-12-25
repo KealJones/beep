@@ -37,14 +37,19 @@ jobs:
           VITE_TELEMETRY_URL: https://beep-telemetry.kealjones.workers.dev/e
           VITE_DEMO_URL: https://beep-demo.kealjones.workers.dev/v1/messages
       - name: Cache the search model
+        continue-on-error: true
         uses: actions/cache@v6
         with:
           path: evals/data/models/potion-base-8M
           key: potion-base-8M-${{ hashFiles('evals/scripts/embedders.sha256') }}
-      - run: evals/scripts/fetch-embedders.sh potion-base-8M--
-      - run: npx playwright install --with-deps --only-shell chromium
       # Every main screen, on a computer and a phone, light and dark, next to the live site's where it looks different.
-      - run: npm run shots -- "$PWD/apps/web/dist/shots" https://kealjones.com/beep/shots
+      # Pictures are a nicety: without them, the site still goes out.
+      - name: Take the pictures
+        continue-on-error: true
+        run: |
+          evals/scripts/fetch-embedders.sh potion-base-8M--
+          npx playwright install --with-deps --only-shell chromium
+          npm run shots -- "$PWD/apps/web/dist/shots" https://kealjones.com/beep/shots
       - uses: actions/upload-artifact@v7
         with:
           name: site

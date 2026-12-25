@@ -380,7 +380,7 @@ button.link { border: 0; background: none; padding: 0; color: var(--accent); tex
 /* Attachments */
 .pill .attach { width: 32px; height: 32px; flex: none; display: grid; place-items: center; border-radius: 50%; color: var(--accent); cursor: pointer; margin-left: -9px; }
 .pill .attach:hover { background: var(--bg); }
-.pill .attach:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.pill .attach:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
 .tray { display: flex; gap: 6px; flex-wrap: wrap; margin: 0 auto 6px; }
 .tray[hidden] { display: none; }
 .tray .file { position: relative; }
