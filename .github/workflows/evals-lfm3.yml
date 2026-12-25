@@ -51,8 +51,8 @@ jobs:
     # would be about 6.5 hours at that pace, past the limit: run held-out one arm at a time (about 3.3 hours each).
     timeout-minutes: 340
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -60,7 +60,7 @@ jobs:
 
       - name: Cache llama.cpp
         id: llama
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: llama.cpp/build/bin
           key: llama-cpp-${{ env.LLAMA_CPP_TAG }}-${{ runner.os }}-${{ runner.arch }}-avx2
@@ -74,7 +74,7 @@ jobs:
           cmake --build llama.cpp/build --target llama-server -j "$(nproc)"
 
       - name: Cache LongMemEval_S, embedders and LFM3
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             evals/data/longmemeval
@@ -118,7 +118,7 @@ jobs:
           cp llama-server.log evals/runs/actions/ 2>/dev/null || true
       - name: Upload results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: evals-lfm3-${{ inputs.split }}-${{ github.run_number }}
           path: evals/runs/actions
