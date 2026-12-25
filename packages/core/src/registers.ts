@@ -127,9 +127,12 @@ export const sentencesOf = (text: string) =>
     .map((s) => s.trim())
     .filter(Boolean);
 
+/** The message without the passages it quotes (> lines): those are someone else's words, usually Beep's. */
+export const ownWords = (text: string) => text.replace(/^ {0,3}>.*$/gm, "");
+
 /** Standing rules in one user message, each as its whole sentence so the scope ("for the tilde repo") comes with it. */
 export function extractRules(text: string): string[] {
-  return sentencesOf(text).filter((s) => RULE_ANYWHERE.test(s) || RULE_START.test(s));
+  return sentencesOf(ownWords(text)).filter((s) => RULE_ANYWHERE.test(s) || RULE_START.test(s));
 }
 
 /** Numbers outside list items, each with its sentence, and the headline when the turn makes it plain. */

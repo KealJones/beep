@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { finish, LOOKS, profile, said, send, stored, tour, until } from "./page.mjs";
+import { finish, LOOKS, profile, said, select, send, stored, tour, until } from "./page.mjs";
 
 const bash = (command, id = "t1") => [{ type: "tool_use", id, name: "bash", input: { command } }];
 /** Answers the first call whose messages mention `text` with this tool call. */
@@ -279,9 +279,46 @@ const checks = {
     await page.locator("#log .more-button").first().focus();
     await page.keyboard.press("Enter");
     await page.keyboard.press("ArrowDown");
-    assert.equal(await page.evaluate(() => document.activeElement.dataset.act), "branch");
+    assert.equal(await page.evaluate(() => document.activeElement.dataset.act), "read");
     await page.keyboard.press("Escape");
     assert.equal(await page.evaluate(() => document.activeElement.className), "more-button");
+  },
+  async "replying to parts: two quotes go in one message, and come back as quotes if it's stopped"() {
+    const { open, api } = await profile();
+    const page = await open();
+    api.reply = () => [{ type: "text", text: "First point.\n\nAlways use tabs.\n\nThird point." }];
+    await send(page, "thoughts?");
+    await said(page, "Third point.");
+    const pick = async (nth, note) => {
+      await select(page, "#log .row.assistant .bubble p", nth);
+      await page.locator("#log ~ form .reply-pill").waitFor();
+      assert.ok((await page.locator("#log ~ form .reply-pill").boundingBox()).width < 100, "a small button by the selection");
+      await page.click("#log ~ form .reply-pill");
+      await page.keyboard.type(note);
+    };
+    await pick(0, "agreed");
+    await pick(1, "no, spaces");
+    assert.equal(await page.locator("#quotes .quote-card").count(), 2);
+    await page.fill("#input", "and thanks");
+    api.reply = () => new Promise(() => {});
+    await page.locator("#quotes textarea").last().press("Enter");
+    await until("sent", () => api.calls.length === 2);
+    assert.equal(await page.locator("#quotes .quote-card").count(), 0);
+    await page.click("#stop");
+    await until("back as cards", async () => (await page.locator("#quotes .quote-card").count()) === 2);
+    assert.equal(await page.locator("#quotes textarea").first().inputValue(), "agreed");
+    api.reply = () => null;
+    await page.click("#send");
+    await said(page, "Reply 3.");
+    const sent = (await stored(page)).at(-2);
+    assert.equal(sent, "> First point.\n\nagreed\n\n> Always use tabs.\n\nno, spaces\n\nand thanks");
+    assert.equal(await page.locator("#log .rule-chip").count(), 0, "a rule Beep wrote isn't pinned as the user's");
+    assert.equal(await page.locator("#log .row.user .bubble blockquote").count(), 2);
+    // From the keyboard: the menu's Reply quotes the whole message.
+    await page.locator("#log .row.assistant .more-button").first().focus();
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Enter");
+    assert.match(await page.locator("#quotes blockquote").textContent(), /First point[^]*Third point/);
   },
   async "after a reply, GitHub is pulled before it's pushed"() {
     const { open, github } = await profile({ store: { "beep:github": JSON.stringify({ access_token: "x" }), "beep:github-repo": JSON.stringify({ owner: "o", name: "r", branch: "main" }) } });

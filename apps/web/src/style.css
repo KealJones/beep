@@ -561,3 +561,18 @@ label.rule-row { font-weight: 400; margin-top: 8px; }
   :is(.icon, .pill .attach, .pill button, .more-button, .tabs button)::after { content: ""; position: absolute; inset: 50% auto auto 50%; width: max(100%, 44px); height: max(100%, 44px); transform: translate(-50%, -50%); }
   .approval button { min-height: 44px; }
 }
+
+/* Replying to parts of a message: the Reply button by a selection, and the quotes waiting in the composer. */
+form > .reply-pill { width: auto; margin: 0; } /* not the full width the rest of the composer takes */
+.reply-pill { position: absolute; z-index: 20; right: 12px; top: -26px; border: 0; border-radius: 999px; padding: 7px 16px; background: var(--fg); color: var(--bg); font-size: 0.88rem; font-weight: 600; box-shadow: var(--shadow); animation: pop 0.12s ease-out; }
+.reply-pill[hidden], .quotes[hidden] { display: none; }
+.quotes { display: grid; gap: 6px; margin-bottom: 6px; max-height: 38vh; overflow-y: auto; overscroll-behavior: contain; }
+.quote-card { position: relative; padding: 9px 40px 8px 13px; border: 1px solid var(--line); border-radius: 16px; background: var(--panel); box-shadow: var(--shadow); }
+.quote-card blockquote { margin: 0 0 4px; padding-left: 9px; border-left: 3px solid var(--accent); color: var(--muted); font-size: 0.85rem; line-height: 1.35; white-space: pre-line; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.quote-card textarea { display: block; width: 100%; max-height: 30vh; padding: 2px 0; border: 0; outline: 0; background: none; resize: none; line-height: 1.35; }
+.quote-card:focus-within { border-color: var(--accent); }
+.quote-card .icon { position: absolute; top: 4px; right: 4px; color: var(--muted); }
+.quote-card .icon svg { width: 16px; height: 16px; }
+.bubble.picking { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
+::highlight(replying-log), ::highlight(replying-thread-log) { background-color: color-mix(in srgb, var(--accent) 28%, transparent); }
+@media (pointer: coarse) { .reply-pill { top: -34px; padding: 11px 20px; } }

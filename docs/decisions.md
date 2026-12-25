@@ -4,6 +4,7 @@ Newest first. Each entry says what was decided and, where it matters, what it re
 
 ## 2026-12-25
 
+- **Replying to a part makes a card in the composer, not a popup over the chat.** Each picked passage gets its own small box, so several can be answered in one message with the chat still in view. It's sent as plain markdown (a > quote, then the note), so search, export and older versions need nothing new. Quoted lines never count as the user's own words: a rule Beep wrote can't be pinned by quoting it.
 - **Sensitive code gets a Fable review every time, by rule.** `.claude/rules/` holds what this project has learned about keys and chats, trust, and screens; each file loads when matching code is touched. `.claude/agents/fable-review.md` is the reviewer.
 - **Every pull request shows its screens, before and after.** The preview takes pictures of each main screen (`tour()` in `apps/web/e2e/page.mjs`) and compares them with the live site's, and the browser checks scan the same screens for WCAG 2.2 AA.
 

@@ -20,6 +20,7 @@ import { downloadsIn } from "./download.ts";
 import { badge, cleanTopics, dayName, digHits, lastSentAt, markThread, rekeyTopicMarks, rememberWildcard, threadPage, visibleTopics, welcomeFor } from "./topics.ts";
 import { loadEmbedder } from "./embedder.ts";
 import * as Sounds from "./sounds.ts";
+import { quoter } from "./quote-ui.ts";
 import { settingRow } from "./settings-ui.ts";
 import { FILE as SETTINGS_FILE, PERMISSION_SETTINGS, permissionsOf, providerSetting, Settings, SETTINGS } from "./settings.ts";
 import { renderMarkdown } from "./markdown.ts";
@@ -1930,7 +1931,7 @@ function showTyping(on: boolean) {
 }
 
 const sync = () => {
-  const typed = !!input.value.trim() || mainFiles.files.length > 0;
+  const typed = !!input.value.trim() || mainFiles.files.length > 0 || mainQuotes.size > 0;
   // An empty box offers a call; the first character swaps in send. A call in progress keeps its hang-up button.
   // While a reply is on its way, an empty box offers to stop it; typing brings send back, to queue the next message.
   stopButton.hidden = !stopReply || typed || !!hangUp;
@@ -2070,7 +2071,10 @@ stopButton.addEventListener("click", () => stopReply?.());
 /** A reply is on its way or queued, so a pull must not change the chat under it. */
 const replying = () => mainLane.state.waiting > 0;
 /** Puts a message that didn't go out back in a box, after anything already there. */
-const putBack = (box: HTMLTextAreaElement, message: string) => (box.value = box.value.trim() ? `${box.value}\n\n${message}` : message);
+const putBack = (box: HTMLTextAreaElement, message: string) => {
+  const text = (box === input ? mainQuotes : threadQuotes).restore(message);
+  if (text) box.value = box.value.trim() ? `${box.value}\n\n${text}` : text;
+};
 input.addEventListener("input", sync);
 input.addEventListener("keydown", (event) => {
   // Enter sends on a keyboard; on phones the return key adds a line and the button sends.
@@ -2084,7 +2088,7 @@ form.addEventListener("submit", (event) => {
   event.preventDefault();
   void mainFiles.ready().then(() => {
     stopDictating?.();
-    return ask(input.value.trim());
+    return ask(mainQuotes.message(input.value));
   });
 });
 
@@ -2145,7 +2149,7 @@ async function ask(message: string, voice = false, signal?: AbortSignal): Promis
   Sounds.beepIfNew(() => JSON.stringify([chatLog, message]));
   const conn = connection();
   setStatus("");
-  if (!voice) input.value = "";
+  if (!voice) (input.value = ""), mainQuotes.clear();
   sync();
   // The message shows right away like a sent text; it's only saved once the reply is back.
   if (!voice) mainFiles.clear();
@@ -2338,6 +2342,7 @@ function attacher(text: HTMLTextAreaElement, picker: HTMLInputElement, tray: HTM
     restore: (back: Attachment[]) => (files.splice(0, files.length, ...back), render()),
   };
 }
+const mainQuotes = quoter(log, input, $("quotes"), () => sync());
 const mainFiles = attacher(input, $<HTMLInputElement>("files"), $("tray"), () => sync(), setStatus);
 
 /** Fills in a saved message's files once they're read back from IndexedDB, from the first of `keys` that has them. */
@@ -2359,11 +2364,12 @@ let openThread: T.Thread | null = null;
 let threadBusy = false;
 let stopThread: (() => void) | undefined;
 $("thread-stop").addEventListener("click", () => stopThread?.());
+const threadQuotes = quoter(threadLog, threadInput, $("thread-quotes"), () => threadSync());
 const threadFiles = attacher(threadInput, $<HTMLInputElement>("thread-files"), $("thread-tray"), () => threadSync(), (m) => notify(threadStatus, m));
 const threadSync = () => {
   threadInput.style.height = "auto";
   threadInput.style.height = `${threadInput.scrollHeight}px`;
-  threadSend.disabled = !threadInput.value.trim() && !threadFiles.files.length;
+  threadSend.disabled = !threadInput.value.trim() && !threadFiles.files.length && !threadQuotes.size;
   $("thread-stop").hidden = !stopThread || !threadSend.disabled;
   threadSend.hidden = !$("thread-stop").hidden;
   threadWrap.disabled = threadBusy || !openThread?.turns.length;
@@ -2426,7 +2432,7 @@ threadForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   await threadFiles.ready();
   const t = openThread;
-  const message = threadInput.value.trim();
+  const message = threadQuotes.message(threadInput.value);
   const files = threadFiles.files.slice();
   if (!t || (!message && !files.length)) return;
   if (demoOn() && !Demo.demoLeft()) return showDemoEnd();
@@ -2436,6 +2442,7 @@ threadForm.addEventListener("submit", async (event) => {
   threadBusy = true;
   threadStatus.textContent = "";
   threadInput.value = "";
+  threadQuotes.clear();
   threadFiles.clear();
   threadSync();
   const pending = el("div", "row user pending");
@@ -2609,6 +2616,7 @@ const reader = $("reader");
 const readerState = $("reader-state");
 const readerPause = $<HTMLButtonElement>("reader-pause");
 let menuText = "";
+let menuBubble: HTMLElement | null = null;
 let menuSource = "";
 let menuRow: HTMLElement | null = null;
 let reading: Voice.Reader | null = null;
@@ -2616,6 +2624,7 @@ let menuFrom: HTMLElement | undefined;
 function openMenu(bubble: HTMLElement, x: number, y: number, from?: HTMLElement) {
   menuFrom = from;
   // Read-aloud takes the rendered text; Copy and "Branch from here" take the markdown source, so links and code survive.
+  menuBubble = bubble;
   menuText = bubble.innerText;
   menuRow = bubble.closest<HTMLElement>(".row");
   menuSource = (menuRow?.dataset.key && T.turnText(chatLog, menuRow.dataset.key)) ?? menuText;
@@ -2632,7 +2641,7 @@ const closeMenu = () => (menu.hidden = true);
 let press: { timer: ReturnType<typeof setTimeout>; x: number; y: number } | undefined;
 log.addEventListener("pointerdown", (e) => {
   const bubble = (e.target as HTMLElement).closest<HTMLElement>(".row:not(.typing-row) .bubble");
-  if (!bubble || e.pointerType === "mouse") return;
+  if (!bubble || e.pointerType === "mouse" || bubble.classList.contains("picking")) return;
   press = { x: e.clientX, y: e.clientY, timer: setTimeout(() => openMenu(bubble, e.clientX, e.clientY), 500) };
 });
 const cancelPress = () => press && clearTimeout(press.timer);
@@ -2664,6 +2673,7 @@ menu.addEventListener("click", (e) => {
     // Opens an existing open branch off this message, or starts a new one (kept once its first reply is back).
     showThread(threads.find((t) => t.parent === key && !t.wrap) ?? T.newThread(key, menuRow.classList.contains("user") ? "user" : "assistant", menuSource));
   }
+  if (act === "reply") mainQuotes.replyTo(menuBubble!);
   if (act === "copy") void navigator.clipboard.writeText(menuSource);
   const turn = act === "delete" && chatLog.find((t) => t.id === menuRow?.dataset.key);
   if (turn) {

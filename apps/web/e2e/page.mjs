@@ -85,6 +85,9 @@ export async function finish(failed) {
   process.exit(failed ? 1 : 0);
 }
 
+/** Selects one element's text, as a drag across it would. */
+export const select = (page, selector, nth = 0) => page.locator(selector).nth(nth).evaluate((node) => getSelection().selectAllChildren(node));
+
 /** The sizes and themes every screen has to work in. */
 export const LOOKS = [["desktop", 1440, 900], ["phone", 390, 844]].flatMap(([device, width, height]) =>
   ["light", "dark"].map((colorScheme) => ({ name: `${device}-${colorScheme}`, options: { viewport: { width, height }, colorScheme, reducedMotion: "reduce", ...(device === "phone" ? { hasTouch: true, isMobile: true } : {}) } })));
@@ -109,6 +112,18 @@ export async function tour({ options }, visit) {
     await until("a reply", async () => (await page.locator("#log .row.assistant[data-key]").count()) > n);
   }
   await visit("chat", page);
+  // A touch screen gets there from the message's menu, which selects all of it to narrow down.
+  if (narrow) {
+    await page.locator("#log .row.assistant .more-button").first().click();
+    await page.click('#menu [data-act="reply"]');
+  }
+  await select(page, "#log .row.assistant .bubble li", 1);
+  await page.locator("#log ~ form .reply-pill").waitFor();
+  await visit("reply", page);
+  await page.click("#log ~ form .reply-pill");
+  await page.keyboard.type("Which part of it?");
+  await visit("quotes", page);
+  await page.click("#quotes .icon");
   await page.locator("#log .more-button").last().click({ force: true });
   await visit("menu", page);
   await page.click('#menu [data-act="branch"]');

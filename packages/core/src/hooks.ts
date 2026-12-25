@@ -3,7 +3,7 @@
 // app's bash tool); this file is what decides which hooks fire for a command, and in what order.
 
 import type { Session, Turn } from "./chat.ts";
-import { sentencesOf } from "./registers.ts";
+import { ownWords, sentencesOf } from "./registers.ts";
 
 export interface Hook {
   /** Stable, from the hook's content, so adding the same hook twice finds the first. */
@@ -46,7 +46,7 @@ export const HOOK_NOTE =
 const words = (s: string) => s.trim().split(/\s+/).filter(Boolean);
 const norm = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
 /** Whether a rule is one whole sentence of a message, exactly, apart from case and spacing. */
-export const saidIn = (rule: string, text: string) => Boolean(norm(rule)) && sentencesOf(text).some((s) => norm(s) === norm(rule));
+export const saidIn = (rule: string, text: string) => Boolean(norm(rule)) && sentencesOf(ownWords(text)).some((s) => norm(s) === norm(rule));
 /** How many user messages before the current one a rule may come from. */
 export const RULE_LOOKBACK = 3;
 /** The user messages an add_hook rule may come from: the current one and the few before it. */

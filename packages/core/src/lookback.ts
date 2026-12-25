@@ -5,6 +5,7 @@
 
 import type { Session } from "./chat.ts";
 import { REMEMBER_TOOL, rememberNote, rememberResult, type Note } from "./notes.ts";
+import { ownWords } from "./registers.ts";
 import { REVIEW_MODEL } from "./review.ts";
 
 /** A note's cue when the look-back saved it as a standing rule: it goes in the packet's rules, pinned every turn. */
@@ -127,7 +128,7 @@ const plain = (s: string) => s.toLowerCase().replace(/[\u2018\u2019]/g, "'").rep
 export function isQuoted(rule: string, text: string): boolean {
   const flat = (s: string) => plain(s).replace(/\n+/g, " | ").replace(/[^\S|]+/g, " ").trim();
   const want = flat(rule).replace(/^[| ]+/, "").replace(/[\s.!?|]+$/, "");
-  const said = flat(text);
+  const said = flat(ownWords(text));
   if (want.split(" ").length < 2) return false;
   for (let at = said.indexOf(want); at >= 0; at = said.indexOf(want, at + 1)) {
     const before = said.slice(0, at);

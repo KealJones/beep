@@ -207,3 +207,9 @@ test("the topic window carries earlier same-topic turns raw, and stops where the
   assert.equal(wide.recentTurns.length, 8, "all four sourdough exchanges ride along");
   assert.equal(ask(turns, "should I feed the sourdough starter again").recentTurns.length, profile.rawTurns);
 });
+
+test("a rule in a quoted passage isn't the user's; one in their own words beside it is", () => {
+  const rules = (text: string) => buildRegisters([today([u("hi"), a("Always use tabs."), u(text)])], 2).rules.map((r) => r.text);
+  assert.deepEqual(rules("> Always use tabs.\n\nnot sure about that"), []);
+  assert.deepEqual(rules("> Always use tabs.\n\nNever use tabs."), ["Never use tabs."]);
+});
