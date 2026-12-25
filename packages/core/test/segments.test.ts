@@ -86,6 +86,8 @@ test("a search after a chat grows, is edited or loses something finds what a fir
     { why: "a chat deleted", history: [cat] },
     { why: "the end riding along raw", history: [trip, cat], current: ["cat", 2] },
     { why: "all of it again", history: [trip, cat] },
+    { why: "two the same", history: [cat, trip, structuredClone(trip)] },
+    { why: "two the same, again", history: [cat, trip, structuredClone(trip)] },
   ];
   for (const gateKey of ["", "boilerplate+fulllen"]) {
     const run = (s: (typeof steps)[number]) => searchUnits(s.history, "lisbon tiles", 400, s.current?.[0], s.current?.[1] ?? 0, "suffix", gateKey);

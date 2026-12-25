@@ -532,7 +532,8 @@ export function searchUnits(history: Session[], query: string, segmentTokens: nu
     // Turns already riding along raw don't need retrieving, but every turn before them does, so the cut comes before segmenting.
     const searchable = session.id === currentId ? { ...session, turns: session.turns.slice(0, recentStart) } : session;
     let entry = counted.sessions.get(session.id);
-    if (!entry || !sameText(entry.session, searchable)) entry = { session: textOf(searchable), units: countUnits(searchable, segmentTokens, stemmer, gateKey) };
+    // Two side threads can share a title, and so an ID. Each needs units of its own: the ranking goes by unit.
+    if (!entry || seen.has(session.id) || !sameText(entry.session, searchable)) entry = { session: textOf(searchable), units: countUnits(searchable, segmentTokens, stemmer, gateKey) };
     seen.set(session.id, entry);
     for (const u of entry.units) {
       length.set(u.seg, u.all.length);
