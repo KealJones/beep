@@ -255,7 +255,7 @@ test("a pattern with quantifiers in a row can't hold the page, on one line or ma
     const start = performance.now();
     return { text: searchFiles(new FileIndex([{ path: "/home/a.txt", text: `${lines.join("\n")}\n` }]), { query }, claude), ms: performance.now() - start };
   };
-  const slow = [["/\\w+\\w+\\w+\\w+\\w+!/", "a1".repeat(100)], ["/a*a*a*a*b/", "a".repeat(500)], ["/(.*a)(.*a)(.*a)(.*a)(.*a)(.*a)x/", "a".repeat(100)], ["/a*a*b/", "a".repeat(2000)]] as const;
+  const slow = [["/\\w+\\w+\\w+\\w+\\w+!/", "a1".repeat(100)], ["/a*a*a*a*b/", "a".repeat(500)], ["/(.*a)(.*a)(.*a)(.*a)(.*a)(.*a)x/", "a".repeat(100)], ["/a*a*b/", "a".repeat(2000)], [`/${"(a|a)".repeat(18)}\\d/`, "a".repeat(2000)]] as const;
   for (const [query, line] of slow) assert.match(search(query, line).text, /1 long line not tested/, query);
   // Many lines, each not slow enough to skip alone: the clock stops it.
   for (const [query, line] of [["/a*a*a*a*a*a*a*a*a*a*b/", "a".repeat(20)], ["/a*a*a*b/", "a".repeat(190)]] as const) {
@@ -265,7 +265,7 @@ test("a pattern with quantifiers in a row can't hold the page, on one line or ma
   }
   // Ordinary lines, long ones too, are always searched.
   const many = Array.from({ length: 3000 }, (_, i) => `    const result${i} = await compute(value) + the quick brown fox jumps over. // and so on`);
-  for (const query of ["/\\s*\\w+\\s*\\(\\s*\\w+\\s*\\)/", "/\\w+\\s+\\w+\\s+\\w+\\s+\\w+\\s+\\w+\\s+\\w+\\./"]) {
+  for (const query of ["/\\s*\\w+\\s*\\(\\s*\\w+\\s*\\)/", "/\\w+\\s+\\w+\\s+\\w+\\s+\\w+\\s+\\w+\\s+\\w+\\./", "/^\\s*(export\\s+)?(const|let)\\s+\\w+\\s*(:\\s*\\w+)?\\s*=\\s*(await\\s+)?\\w+\\s*\\(.*\\)/"]) {
     const { text } = search(query, ...many);
     assert.match(text, /^3000 matching lines/, query);
     assert.doesNotMatch(text, /too slow|not tested/, query);

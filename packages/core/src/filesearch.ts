@@ -100,14 +100,16 @@ function quick(re: RegExp, line: string, k: number, safe: number): boolean {
     const time = () => {
       const from = performance.now();
       re.test(start);
-      return Math.max(performance.now() - from, 1); // Safari's clock ticks once a millisecond
+      return performance.now() - from;
     };
-    // Time grows at most with length to the power k + 1: how many times longer a line fits in LINE_MS.
-    const reach = () => (LINE_MS / time()) ** (1 / (k + 1));
-    let next = reach();
-    if (next < 1.5) next = Math.max(next, reach());
-    if (next < 1.5 && n * next < line.length) return false;
-    n = Math.ceil(n * next);
+    // Time grows at most with length to the power k + 1: how many times longer a line still fits in LINE_MS. A reading
+    // counts as at least 1 ms, since Safari's clock ticks that often.
+    const reach = (ms: number) => (LINE_MS / Math.max(ms, 1)) ** (1 / (k + 1));
+    const slow = (ms: number) => ms > 4 && reach(ms) < 1.5;
+    let ms = time();
+    if (slow(ms)) ms = Math.min(ms, time());
+    if (slow(ms)) return false;
+    n = Math.max(n + 1, Math.floor(n * reach(ms)));
   }
   return true;
 }

@@ -71,7 +71,8 @@ const FAULT = new RegExp(
     /\b(?:it|that|this)(?:['’]s| is)(?: (?:just|still|also|all|now))* (?:wrong|the wrong|incorrect|broken|outdated|useless|bad|garbage|nonsense|made up|messed up|not (?:right(?! now)|true|helpful|what i (?:asked|meant|wanted)))\b/,
     /\b(?:it|that|this|you)(?: (?:just|still|also))* (?:broke|break|breaks|crash(?:es|ed)?|fail(?:s|ed)|errors|missed|forgot|skipped|ignored|deleted|hallucinated)\b(?! nothing)/,
     /\b(?:it|that|this)(?: (?:just|still|also))* (?:does|did|is|wo|ca)(?:n['’]?t| not) (?:work|run|load|open|help|compile|build|fix|match|answer)\b(?! before)/,
-    /^\s*no one (?:asked|said)\b/,
+    /\b(?:it|that|this|the answer)(?: was|['’]s all| is all| is) (?:wrong|incorrect)\b|\bthey['’]?re (?:all )?wrong\b|\bwrong answer\b|\bit['’]?s not working\b/,
+    /^\s*no one asked\b/,
   ]
     .map((r) => r.source)
     .join("|"),
