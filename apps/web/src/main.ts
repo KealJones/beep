@@ -1079,7 +1079,7 @@ function renderLoops() {
   const open = loopState.filter((l) => l.status === "open").reverse();
   const archived = loopState.filter((l) => l.status !== "open").reverse();
   $("loops").replaceChildren(...open.map(row));
-  if (!open.length) $("loops").append(el("p", "hint", "Offers you haven't answered yet show up here."));
+  if (!open.length) $("loops").append(el("li", "hint", "Offers you haven't answered yet show up here."));
   $("archived-count").textContent = String(archived.length);
   $("archived").hidden = !$<HTMLInputElement>("show-archived-loops").checked;
   $("archived").replaceChildren(...archived.map(row));
@@ -1920,6 +1920,7 @@ function showTyping(on: boolean) {
   if (!on) return;
   const row = el("div", "row assistant typing-row");
   const bubble = el("div", "bubble last");
+  bubble.setAttribute("role", "img");
   bubble.setAttribute("aria-label", "Beep is typing");
   bubble.append(el("span", "typing-dots"));
   bubble.firstElementChild!.append(el("i"), el("i"), el("i"));

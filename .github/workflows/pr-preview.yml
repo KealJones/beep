@@ -36,6 +36,20 @@ jobs:
           # Previews report too, marked preview: true, so a PR can be QA'd (apps/web/relay/telemetry.ts).
           VITE_TELEMETRY_URL: https://beep-telemetry.kealjones.workers.dev/e
           VITE_DEMO_URL: https://beep-demo.kealjones.workers.dev/v1/messages
+      - name: Cache the search model
+        continue-on-error: true
+        uses: actions/cache@v6
+        with:
+          path: evals/data/models/potion-base-8M
+          key: potion-base-8M-${{ hashFiles('evals/scripts/embedders.sha256') }}
+      # Every main screen, on a computer and a phone, light and dark, next to the live site's where it looks different.
+      # Pictures are a nicety: without them, the site still goes out.
+      - name: Take the pictures
+        continue-on-error: true
+        run: |
+          evals/scripts/fetch-embedders.sh potion-base-8M--
+          npx playwright install --with-deps --only-shell chromium
+          npm run shots -- "$PWD/apps/web/dist/shots" https://kealjones.com/beep/shots
       - uses: actions/upload-artifact@v7
         with:
           name: site
@@ -57,13 +71,19 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
       - uses: actions/download-artifact@v8
         if: github.event.action != 'closed'
         with:
           name: site
           path: site
       - run: scripts/publish-pages.sh "${{ github.event.action != 'closed' && 'site' || '' }}" "pr-preview/pr-$NUMBER"
-      - name: Link it on the pull request, once
-        if: github.event.action == 'opened' || github.event.action == 'reopened'
+      - name: Show what changed in one comment, kept up to date
+        if: github.event.action != 'closed'
         run: |
-          gh api "repos/$GITHUB_REPOSITORY/issues/$NUMBER/comments" -f body="Preview, live a minute or two after each push: https://kealjones.com/beep/pr-preview/pr-$NUMBER/"
+          node --experimental-strip-types --no-warnings scripts/preview-comment.ts site/shots/changed.json "$NUMBER" > comment.md
+          id="$(gh api "repos/$GITHUB_REPOSITORY/issues/$NUMBER/comments?per_page=100" --jq 'map(select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- beep-preview -->")))) | first | .id // empty')"
+          if [ -n "$id" ]; then gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -F body=@comment.md > /dev/null
+          else gh api "repos/$GITHUB_REPOSITORY/issues/$NUMBER/comments" -F body=@comment.md > /dev/null; fi
