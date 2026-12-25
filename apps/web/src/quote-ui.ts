@@ -10,6 +10,8 @@ const make = <K extends keyof HTMLElementTagNameMap>(tag: K, props: object = {},
 };
 const CLOSE = `<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>`;
 const touch = matchMedia("(hover: none)");
+/** Where Enter adds a line instead of sending, as in main.ts's message boxes. */
+const narrow = matchMedia("(max-width: 760px)");
 
 /** One composer's cards, over its text box. `onChange` runs when any come, go or change. */
 export function quoter(log: HTMLElement, box: HTMLTextAreaElement, tray: HTMLElement, onChange: () => void) {
@@ -50,7 +52,7 @@ export function quoter(log: HTMLElement, box: HTMLTextAreaElement, tray: HTMLEle
     });
     // The same keys as the message box under it.
     note.addEventListener("keydown", (e) => {
-      if (e.key !== "Enter" || e.shiftKey || e.isComposing || touch.matches) return;
+      if (e.key !== "Enter" || e.shiftKey || e.isComposing || narrow.matches) return;
       e.preventDefault();
       box.form!.requestSubmit();
     });
@@ -84,10 +86,19 @@ export function quoter(log: HTMLElement, box: HTMLTextAreaElement, tray: HTMLEle
     home.classList.remove("picking");
     if (quote) add({ quote, note: "" }, own).note.focus();
   }
-  pill.addEventListener("pointerdown", (e) => e.preventDefault()); // keeps the selection
-  pill.addEventListener("click", () => reply());
+  // The passage is held from before the tap: a phone may clear the selection when something outside it is tapped.
+  let held: Range | undefined;
+  let pressing = false;
+  for (const type of ["pointerdown", "mousedown"]) pill.addEventListener(type, (e) => ((pressing = true), e.preventDefault()));
+  document.addEventListener("pointercancel", () => (pressing = false));
+  document.addEventListener("click", (e) => e.target !== pill && (pressing = false));
+  pill.addEventListener("click", () => {
+    pressing = false;
+    reply(held);
+  });
   let settle: ReturnType<typeof setTimeout> | undefined;
   document.addEventListener("selectionchange", () => {
+    if (pressing) return;
     clearTimeout(settle);
     if (!picked()) {
       log.querySelector(".picking")?.classList.remove("picking");
@@ -96,6 +107,7 @@ export function quoter(log: HTMLElement, box: HTMLTextAreaElement, tray: HTMLEle
     settle = setTimeout(() => {
       const range = picked();
       if (!range) return void (pill.hidden = true);
+      held = range.cloneRange();
       pill.hidden = false;
       // On a touch screen it stays over the composer, clear of the phone's own menu; else it's under the selection.
       if (touch.matches) return void pill.removeAttribute("style");

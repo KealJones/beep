@@ -32,5 +32,7 @@ export function takeApart(message: string): { parts: Part[]; rest: string } {
     } else parts.at(-1)!.note += `${line}\n`;
     quoting = quoted !== undefined;
   }
-  return { parts: parts.map((p) => ({ quote: p.quote, note: p.note.trim() })), rest: "" };
+  const trimmed = parts.map((p) => ({ quote: p.quote, note: p.note.trim() }));
+  // Only one compose made: a typed message can start with ">" too (">5 of these is too many").
+  return compose(trimmed, "") === message ? { parts: trimmed, rest: "" } : { parts: [], rest: message };
 }

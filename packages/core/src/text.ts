@@ -27,18 +27,57 @@ function suffix(word: string): string {
 export type Stemmer = "suffix" | "porter";
 const STEM: Record<Stemmer, (word: string) => string> = { suffix, porter };
 
+// Scripts written without spaces between words: Chinese, Japanese, Thai, Lao, Khmer, Burmese.
+const UNSPACED = /[\p{scx=Han}\p{scx=Hira}\p{scx=Kana}\p{sc=Thai}\p{sc=Lao}\p{sc=Khmr}\p{sc=Mymr}]/u;
+let segmenter: Intl.Segmenter | undefined;
+
+/**
+ * A text's lowercased words, in any script: the one splitter search, notes and offers share. Accents are dropped
+ * ("München" and "Munchen" are one word). Unspaced scripts are cut by the platform's dictionary (Intl.Segmenter), not
+ * into character pairs, since a one-character word like 猫 (cat) would then never match itself between other neighbours.
+ */
+export function wordsOf(text: string): string[] {
+  // Nearly all text, and several times faster on it: this runs over the whole history on every message. Curly quotes,
+  // dashes and the like only separate words, so text with those (every message typed on an iPhone) goes this way too.
+  if (!/[^\x00-\x7f\u00a0-\u00a9\u00ab-\u00b4\u00b6-\u00b9\u00bb-\u00bf\u2000-\u206f]/.test(text)) return text.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  const plain = text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").normalize("NFC").toLowerCase();
+  const words = plain.split(/[^\p{L}\p{M}\p{Nd}]+/u).filter(Boolean);
+  if (!UNSPACED.test(plain)) return words;
+  const { segment } = (segmenter ??= new Intl.Segmenter(undefined, { granularity: "word" }));
+  return words.flatMap((w) => (UNSPACED.test(w) ? [...segment.call(segmenter, w)].map((s) => s.segment) : w));
+}
+
 /** Lowercased, stemmed content words. Numbers are kept, since "4096" is often the thing being asked about. */
 export function contentWords(text: string, stemmer: Stemmer = "suffix"): string[] {
   const out: string[] = [];
-  for (const raw of text.toLowerCase().split(/[^a-z0-9]+/)) {
-    if (!raw || STOPWORDS.has(raw)) continue;
+  for (const raw of wordsOf(text)) {
+    if (STOPWORDS.has(raw)) continue;
     out.push(STEM[stemmer](raw));
   }
   return out;
 }
 
+// Letters of other scripts take more tokens: about one each in Chinese, Japanese, Korean and the unspaced scripts, about
+// two characters a token in the rest (Greek, Cyrillic, Hebrew, Arabic, Indic...). Curly quotes, dashes and emoji aren't in here.
+const DENSE = /[\u0e00-\u0eff\u1000-\u109f\u1100-\u11ff\u1780-\u17ff\u2e80-\ud7ff\uf900-\ufaff\uff00-\uffef]/g;
+const HALF_DENSE = /[\u0370-\u0dff\u0f00-\u0fff\u10a0-\u10ff\u1200-\u177f\u1800-\u1dff\u1f00-\u1fff]/g;
+const count = (text: string, re: RegExp) => text.match(re)?.length ?? 0;
+
 // shortcut: ~3.5 characters per token over-counts slightly for English, which is the safe side for budgets and cost.
 // Swap for the provider's token counter once a key is wired in.
 export function estimateTokens(text: string): number {
-  return Math.ceil(text.length / 3.5);
+  const dense = count(text, DENSE);
+  const half = count(text, HALF_DENSE);
+  return Math.ceil((text.length - dense - half) / 3.5 + dense + half / 2);
 }
+
+/** The start of a text that fits in `tokens`, never ending inside an emoji. */
+export function clipTokens(text: string, tokens: number): string {
+  if (tokens <= 0) return "";
+  let cut = text.slice(0, Math.max(0, Math.floor(tokens * 3.5)));
+  for (let n = estimateTokens(cut); n > tokens; n = estimateTokens(cut)) cut = cut.slice(0, Math.floor((cut.length * tokens) / n));
+  return cut.replace(/[\ud800-\udbff]$/, "");
+}
+
+/** Text with any half of a cut-in-two emoji replaced (String.toWellFormed, which TypeScript's ES2023 library lacks): an API can refuse a request holding one. */
+export const wellFormed = (text: string) => text.replace(/\p{Surrogate}/gu, "\ufffd");

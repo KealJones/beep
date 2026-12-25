@@ -363,3 +363,50 @@ test("every packet line quoted from a message carries that turn's ID", async () 
   assert.match(p.text, /\n- \[ab12\] "From now on, always give prices in USD\."/);
   assert.equal(aboutLine({ text: "I run a pottery shop", label: "fact" as never, p: 1, date: "2026/11/08", from: { sessionId: "s1", turn: 0 }, key: "20261108-131000000-ab12" }), "- [20261108-131000000-ab12] 2026/11/08: I run a pottery shop");
 });
+
+test("rules past their share of the packet give way to history, the oldest first, and the packet says so", () => {
+  const rule = (i: number) => `Always follow house rule number ${i} about ${"the very particular way things are done here ".repeat(2)}ok.`;
+  const rules: Session = { id: "rules", date: "2026/01/01 (Thu) 10:00", turns: Array.from({ length: 300 }, (_, i) => [{ role: "user" as const, content: rule(i) }, { role: "assistant" as const, content: "Got it." }]).flat() };
+  const priya: Session = { id: "family", date: "2026/03/06 (Fri) 21:15", turns: [{ role: "user", content: "my sister priya just told me shes moving to denver in april" }, { role: "assistant", content: "That's a big change." }] };
+  for (const p of [PROFILES.claude, PROFILES.smallLocal]) {
+    const packet = buildPacket({ history: [rules, ...filler, priya], message: "when is my sister priya moving to denver", profile: p });
+    assert.ok(packet.tokens <= p.packetTokens, `${p.name}: ${packet.tokens}`);
+    assert.match(packet.text, /moving to denver in april/, p.name);
+    assert.match(packet.text, /house rule number 299 /);
+    assert.doesNotMatch(packet.text, /house rule number 0 /);
+    assert.match(packet.text, new RegExp(`\\(${300 - packet.rules.length} more rules left out to fit, the oldest or longest; read_registers lists them\\.\\)`));
+  }
+  const few = buildPacket({ history: [{ ...rules, turns: rules.turns.slice(0, 6) }], message: "hello there friend", profile });
+  assert.equal(few.rules.length, 3);
+  assert.doesNotMatch(few.text, /rules? left out/);
+});
+
+test("one huge unspaced message can't fill the packet after it", () => {
+  for (const text of ["x9".repeat(30_000), "猫".repeat(60_000)]) {
+    const history: Session[] = [{ id: "now", date: "2026/04/02 (Thu) 09:00", turns: [{ role: "user", content: text }, { role: "assistant", content: "That's a lot of data." }] }];
+    const packet = buildPacket({ history, message: "what was that data I sent you", profile: PROFILES.smallLocal, currentSessionId: "now" });
+    assert.ok(packet.tokens <= PROFILES.smallLocal.packetTokens, `${packet.tokens}`);
+  }
+});
+
+test("history in other languages is searched", () => {
+  for (const [said, asked, found] of [
+    ["私の猫の名前はミケです", "私の猫の名前は何ですか", /ミケ/],
+    ["Мою кошку зовут Мурка", "Как зовут мою кошку?", /Мурка/],
+    ["我的猫的名字是咪咪", "我的猫的名字是什么", /咪咪/],
+    ["แมวของฉันชื่อมะลิ", "แมวของฉันชื่ออะไร", /มะลิ/],
+    ["Wir ziehen im März nach München um", "wann ziehen wir nach munchen", /März/],
+  ] as const) {
+    const packet = packetFor([{ id: "x", date: "2026/03/01", turns: [{ role: "user", content: said }, { role: "assistant", content: "OK" }] }, ...filler], asked);
+    assert.equal(packet.retrieved, true, asked);
+    assert.match(packet.text, found, asked);
+  }
+});
+
+test("a line cut inside an emoji leaves no half of it in the packet", () => {
+  const reply = `${"a".repeat(236)}😀 and the rest of a long first line that goes on for a while`;
+  const turns = [["one", reply], ["two", "Fine."], ["three", "Fine too."]].flatMap(([q, r]) => [{ role: "user" as const, content: q! }, { role: "assistant" as const, content: r! }]);
+  const packet = buildPacket({ history: [{ id: "now", turns }], message: "and four", profile: { ...profile, recentAnswers: 3 }, currentSessionId: "now" });
+  assert.match(packet.text, /a{236}/);
+  assert.doesNotMatch(packet.text, /\p{Surrogate}/u);
+});

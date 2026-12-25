@@ -3,7 +3,7 @@
 // the candidates instead of guessing.
 
 import type { Turn } from "./chat.ts";
-import { isAck, isBundle, isSmallTalk, type Registers } from "./registers.ts";
+import { isAck, isBundle, isSmallTalk, ownWords, pointsAt, type Registers } from "./registers.ts";
 import { contentWords } from "./text.ts";
 
 export type Resolution =
@@ -17,7 +17,9 @@ export interface OfferInView {
   unheard?: boolean;
 }
 
-const ARITHMETIC = /\b(multipl\w*|times|divide\w*|add|plus|subtract\w*|minus|double|triple|halve|square|percent|%|\*|x\s*\d)/i;
+// An operator with its operand: "add that to my list", "how many times did that happen" and "double check it" aren't sums.
+const ARITHMETIC =
+  /\b(?:(?:double|triple|halve|square) (?:it|that|this|the)\b|(?:multipl(?:y|ied|ying)|divid(?:e|ed|ing))\b.*\bby\b|(?:times|plus|minus|x)\s*[$€£]?(?:\d|(?:two|three|four|five|six|seven|eight|nine|ten|twelve|a hundred|a thousand)\b)|(?:add|subtract)\s+(?:another\s+)?(?:[$€£]\d|\d[\d.,]*\s?(?:%|percent\b|k\b|(?:to|from|and|on)\b|$)|(?:it|that|this) (?:to|from) [$€£]?\d)|\d[\d.,]*\s?(?:%|percent\b|k?\s+(?:times|plus|minus)\b))|\w\s?\*\s?\d|\b(?:it|that|this) squared\b|\btimes (?:it|that|this) by (?:[$€£]?\d|two|three|four|five|six|seven|eight|nine|ten|twelve|a hundred|a thousand)|\badd (?:ten|twenty|fifty|a hundred|(?:the )?(?:sales )?tax|(?:a |the )?tip) (?:to|on) (?:it|that|this)(?: total| amount| number)?(?=\s*(?:$|[?.!,]|(?:and|then|please|for me)\b))|\bdivide (?:it|that|this) (?:in half|between)\b|\badd [$€£]?\d[\d.,]*\s(?:more|dollars|bucks|euros|pounds)\b/i;
 const PRONOUN = /\b(it|that|this|the (?:result|answer|number|total)|that (?:number|result|total))\b/i;
 const ORDINALS = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"];
 const ORDINAL_REF = new RegExp(`\\b(${ORDINALS.join("|")}|last|other) (?:one|option|item|choice|idea)\\b`, "i");
@@ -27,25 +29,30 @@ const VAGUE = /^\s*(?:and |but |so |ok,? |okay,? )?(?:what about |how about )?(?
  * @param recent the turns riding along raw
  * @param session the whole current session before this message, for lists that scrolled out of the raw window
  */
-export function resolve(message: string, recent: Turn[], registers: Registers, offers: OfferInView[] = [], session: Turn[] = recent): Resolution {
+export function resolve(message: string, recent: Turn[], registers: Registers, open: OfferInView[] = [], session: Turn[] = recent): Resolution {
+  const own = ownWords(message).trim();
+  const offers = open.filter((l) => pointsAt(message, l.text));
   if (isBundle(message)) {
     if (!offers.length) return { status: "unsure", query: withRecentWords(message, recent), reason: "'all that' with no open offer to point at" };
     const list = offers.map((l, i) => `${i + 1}) "${l.text}"${l.unheard ? " (talked over, never heard)" : ""}`).join(" ");
-    return { status: "resolved", query: `${message} ${offers.map((l) => l.text).join(" ")}`, referent: list, reason: `'${message.trim()}' covers every open offer of your latest reply that made any: ${list}` };
+    return { status: "resolved", query: `${message} ${offers.map((l) => l.text).join(" ")}`, referent: list, reason: `'${own}' covers every open offer of your latest reply that made any: ${list}` };
   }
 
   if (isAck(message)) {
     if (offers.length === 1) {
       const offer = offers[0]!;
-      return { status: "resolved", query: `${message} ${offer.text}`, referent: offer.text, reason: `'${message.trim()}' takes up your offer: "${offer.text}"` };
+      return { status: "resolved", query: `${message} ${offer.text}`, referent: offer.text, reason: `'${own}' takes up your offer: "${offer.text}"` };
     }
     if (offers.length > 1) {
       const list = offers.map((l, i) => `${i + 1}) "${l.text}"`).join(" or ");
-      return { status: "unsure", query: withRecentWords(message, recent), reason: `'${message.trim()}' could take up ${list}; ask which, or do all if that's clearly meant` };
+      return { status: "unsure", query: withRecentWords(message, recent), reason: `'${own}' could take up ${list}; ask which, or do all if that's clearly meant` };
     }
     // A yes with nothing on offer leans on the recent turns, which ride along raw anyway.
     return { status: "none", query: message };
   }
+
+  // Someone who quotes a passage has said what "it" is.
+  if (own !== message.trim()) return { status: "none", query: message };
 
   if (ARITHMETIC.test(message) && PRONOUN.test(message)) {
     const last = registers.results[registers.results.length - 1];

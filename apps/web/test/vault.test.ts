@@ -10,7 +10,8 @@ function memStore(first: Record<string, string> = {}) {
 }
 const newKey = () => crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]) as Promise<CryptoKey>;
 const NAMES = [AUTH_KEY, secretKey("anthropic-key")];
-const settled = () => new Promise((r) => setTimeout(r, 20));
+/** Once everything set is sealed, and what waited for that has run. */
+const settled = async (vault: { sealed(): Promise<boolean> }) => (await vault.sealed(), new Promise((r) => setTimeout(r)));
 
 test("a key and sign-in saved in the clear are sealed, still read back, and survive a reload", async () => {
   const key = await newKey();
@@ -21,13 +22,13 @@ test("a key and sign-in saved in the clear are sealed, still read back, and surv
   };
   const first = await open();
   assert.equal(first.config.get("anthropic-key"), "sk-ant-secret");
-  await settled();
+  await settled(first.vault);
   assert.doesNotMatch(JSON.stringify([...store.all]), /secret"|sk-ant|ghu_/);
   const again = await open();
   assert.deepEqual([again.config.get("anthropic-key"), again.config.get("memory"), again.vault.getItem(AUTH_KEY)], ["sk-ant-secret", false, '{"access_token":"ghu_secret"}']);
   again.config.set("anthropic-key", "sk-new");
   again.vault.setItem(AUTH_KEY, "refreshed");
-  await settled();
+  await settled(again.vault);
   await first.vault.reload(AUTH_KEY);
   assert.equal(first.vault.getItem(AUTH_KEY), "refreshed", "another tab's refreshed sign-in is the one used");
   assert.equal((await open()).config.get("anthropic-key"), "sk-new");
@@ -41,7 +42,7 @@ test("a preview never seals, and a browser that lost its key asks for the secret
   assert.equal(store.getItem(AUTH_KEY), "plain");
   const vault = (await openVault(store, NAMES, true, undefined, newKey))!;
   vault.setItem(secretKey("anthropic-key"), "sk");
-  await settled();
+  await settled(vault);
   const lost = (await openVault(store, NAMES, true, undefined, newKey))!;
   assert.equal(lost.getItem(secretKey("anthropic-key")), null);
   assert.equal(await openVault(store, NAMES, true, undefined, () => Promise.reject(new Error("no IndexedDB"))), undefined);
@@ -51,11 +52,13 @@ test("a key pasted while the vault was closed wins over the older sealed one, an
   const key = await newKey();
   const store = memStore();
   const open = async (late?: AbortSignal) => openVault(store, NAMES, true, late, async () => key);
-  new Settings(store, undefined, await open()).set("anthropic-key", "sk-old");
-  await settled();
+  const before = (await open())!;
+  new Settings(store, undefined, before).set("anthropic-key", "sk-old");
+  await settled(before);
   new Settings(store).set("anthropic-key", "sk-new");
-  assert.equal(new Settings(store, undefined, await open()).get("anthropic-key"), "sk-new");
-  await settled();
+  const after = (await open())!;
+  assert.equal(new Settings(store, undefined, after).get("anthropic-key"), "sk-new");
+  await settled(after);
   assert.doesNotMatch(store.getItem(STORE_KEY)!, /sk-new/);
   store.setItem(AUTH_KEY, "plain");
   assert.equal(await open(AbortSignal.abort()), undefined);
@@ -66,8 +69,9 @@ test("a key that can't be sealed stays in the settings record", async () => {
   const store = memStore({ [STORE_KEY]: JSON.stringify({ values: { "anthropic-key": "sk" }, changed: {}, device: {} }) });
   const set = store.setItem;
   store.setItem = (k, v) => { if (v.startsWith("sealed1:")) throw new Error("full"); set(k, v); };
-  new Settings(store, undefined, await openVault(store, NAMES, true, undefined, newKey));
-  await settled();
+  const sealer = (await openVault(store, NAMES, true, undefined, newKey))!;
+  new Settings(store, undefined, sealer);
+  await settled(sealer);
   assert.match(store.getItem(STORE_KEY)!, /"sk"/);
 });
 

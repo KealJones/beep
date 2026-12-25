@@ -13,7 +13,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
-import { callText, gistOf, type CallGist, type CostCall } from "@beep/core";
+import { callText, gistOf, splitTopics, type CallGist, type CostCall } from "@beep/core";
 import { mcpReply, type McpMessage, type McpTool } from "@beep/evals/mcp";
 import { renderMessages } from "@beep/evals/subagent";
 import type { AgentRun, AgentTurn, Step } from "@beep/web/chat";
@@ -210,6 +210,8 @@ export async function runCode(turn: AgentTurn, o: CodeOptions): Promise<AgentRun
   const log: CallGist[] = [];
   const byMessage = new Map<string, CostCall>();
   const live = liveFilter(o.write);
+  // The reply's text since its last tool call: one cut at the output cap goes on in another message, and `result` holds only the last.
+  let said = "";
   let result: Record<string, unknown> | undefined;
 
   try {
@@ -232,9 +234,12 @@ export async function runCode(turn: AgentTurn, o: CodeOptions): Promise<AgentRun
           const m = ev.message ?? {};
           // One API call can arrive as several events (one per block), each with its usage: the last one counts.
           if (m.id && m.usage)
-            byMessage.set(m.id, { at: Date.now(), input: m.usage.input_tokens ?? 0, output: m.usage.output_tokens ?? 0, cacheRead: m.usage.cache_read_input_tokens ?? 0, cacheWrite: m.usage.cache_creation_input_tokens ?? 0, ...(top ? {} : { model: m.model ?? "subagent" }) });
+            byMessage.set(m.id, { at: Date.now(), input: m.usage.input_tokens ?? 0, output: m.usage.output_tokens ?? 0, cacheRead: m.usage.cache_read_input_tokens ?? 0, ...writesOf(m.usage), ...(top ? {} : { model: m.model ?? "subagent" }) });
           for (const b of m.content ?? []) {
+            // Claude Code's own error messages aren't the reply.
+            if (b.type === "text" && top && m.model !== "<synthetic>") said += b.text ?? "";
             if (b.type !== "tool_use" || !top) continue;
+            said = "";
             const step: Step = { ...stepFor(b.name, b.id, b.input ?? {}), running: true };
             steps.push(step);
             o.onStep(step);
@@ -290,12 +295,19 @@ export async function runCode(turn: AgentTurn, o: CodeOptions): Promise<AgentRun
     const why = String(result?.result ?? (stderr.trim() || `claude exited without a result`)).slice(0, 500);
     if (!steps.length) throw new Error(why);
     // Tools ran, so the turn is kept with where it stopped, as the web chat keeps one.
-    return { answer: `(Stopped before finishing: ${why}. Tools it ran: ${steps.map((s) => s.label).join("; ")}.)`, steps, calls, log };
+    return { answer: [splitTopics(said).reply.trim(), `(Stopped before finishing: ${why}. Tools it ran: ${steps.map((s) => s.label).join("; ")}.)`].filter(Boolean).join("\n\n"), steps, calls, log };
   }
   const plan = planGist(o.plan);
-  return { answer: String(result.result ?? ""), steps, calls, log: plan ? [...log, plan] : log };
+  return { answer: said.trim() || String(result.result ?? ""), steps, calls, log: plan ? [...log, plan] : log };
+}
+
+/** A call's cache writes: `cacheWrite1h` is there, even at 0, only when the API said how the writes split by TTL. */
+export function writesOf(u: { cache_creation_input_tokens?: number; cache_creation?: { ephemeral_1h_input_tokens?: number } }): Pick<CostCall, "cacheWrite" | "cacheWrite1h"> {
+  const all = u.cache_creation_input_tokens ?? 0;
+  const hour = u.cache_creation?.ephemeral_1h_input_tokens;
+  return hour === undefined ? { cacheWrite: all } : { cacheWrite: all - hour, cacheWrite1h: hour };
 }
 
 /** A turn's tokens, summed over its calls. */
 export const tokensOf = (calls: CostCall[]) =>
-  calls.reduce((t, c) => ({ input: t.input + c.input, cacheRead: t.cacheRead + (c.cacheRead ?? 0), cacheWrite: t.cacheWrite + (c.cacheWrite ?? 0), output: t.output + c.output }), { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 });
+  calls.reduce((t, c) => ({ input: t.input + c.input, cacheRead: t.cacheRead + (c.cacheRead ?? 0), cacheWrite: t.cacheWrite + (c.cacheWrite ?? 0) + (c.cacheWrite1h ?? 0), output: t.output + c.output }), { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 });

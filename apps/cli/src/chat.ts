@@ -29,7 +29,7 @@ import type { Disk } from "@beep/web/workspace";
 import { guardedFetch } from "./fetch.ts";
 import { claudeProvider } from "./claude.ts";
 import { lookupServer, mcpConfig, runCode, tokensOf, type CodeAnswer, type CodeAsk, type Plan } from "./claude-code.ts";
-import { codeProxy, PACKET_TOOL, writeReplay, type Agent } from "./proxy.ts";
+import { codeProxy, PACKET_TOOL, projectSlug, writeReplay, type Agent } from "./proxy.ts";
 import { spawn } from "node:child_process";
 
 export const USAGE = `Usage: beep chat [options]
@@ -143,12 +143,13 @@ export async function chat(argv: string[], io: ChatIO = {}): Promise<number> {
   const apiKey = provider || code ? "" : key!;
 
   const dir = path.resolve(args.dir ?? path.join(os.homedir(), ".beep"));
-  fs.mkdirSync(dir, { recursive: true });
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  tighten(dir);
   const unlock = lock(dir);
   if (typeof unlock === "string") return say(unlock), 1;
   // Claude Code has the terminal: what Beep would print goes to a log in the folder.
   const terminal = out;
-  if (args.tui) out = fs.createWriteStream(path.join(dir, "code.log"), { flags: "a" });
+  if (args.tui) out = fs.createWriteStream(path.join(dir, "code.log"), { flags: "a", mode: 0o600 });
   try {
     return await run(dir, apiKey, provider, args);
   } catch (e) {
@@ -315,8 +316,8 @@ export async function chat(argv: string[], io: ChatIO = {}): Promise<number> {
       writeJson(file("packets.json"), packets);
       writeJson(file("offers.json"), updateLedger(offers, log));
       for (const [name, text] of Object.entries(changedFiles(log, packets, synced, { [key]: result.steps, [`${key}:prefetch`]: result.prefetch }))) {
-        fs.mkdirSync(path.dirname(file(name)), { recursive: true });
-        fs.writeFileSync(file(name), text);
+        fs.mkdirSync(path.dirname(file(name)), { recursive: true, mode: 0o700 });
+        fs.writeFileSync(file(name), text, { mode: 0o600 });
       }
       for (const t of log) if (t.role === "user") synced.add(t.id);
       writeJson(file("synced.json"), [...synced]);
@@ -347,7 +348,9 @@ export async function chat(argv: string[], io: ChatIO = {}): Promise<number> {
       const lookups = await lookupServer([...SHELLESS_LOOKUP_TOOLS, PACKET_TOOL], proxy.tool);
       // Claude Code restores the session's model from its last reply, so the replay carries the one the chat last ran on.
       const lastModel = args.model ?? [...log].reverse().map((t) => packets[t.id]?.model).find(Boolean);
-      const resume = writeReplay(log, cwd.dir, env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), `.${path.basename(bin)}`), lastModel);
+      const config = env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), `.${path.basename(bin)}`);
+      const folder = cwd.dir;
+      const resume = writeReplay(log, folder, config, lastModel);
       const argv = [
         ...(resume ? ["--resume", resume] : []),
         "--mcp-config", mcpConfig(lookups.url), "--allowedTools", "mcp__beep",
@@ -359,7 +362,7 @@ export async function chat(argv: string[], io: ChatIO = {}): Promise<number> {
       process.on("SIGINT", ignore);
       try {
         return await new Promise<number>((resolve, reject) => {
-          const child = spawn(bin, argv, { cwd: cwd.dir, stdio: "inherit", env: { ...env, ANTHROPIC_BASE_URL: proxy.url } });
+          const child = spawn(bin, argv, { cwd: cwd.dir, stdio: "inherit", env: { ...SIDE_CALLS_OFF, ...env, ANTHROPIC_BASE_URL: proxy.url } });
           child.on("error", (e) => reject((e as NodeJS.ErrnoException).code === "ENOENT" ? new Error(`No \`${bin}\` on PATH. Install Claude Code and log in with your Claude plan, then try again.`) : e));
           child.on("close", (c) => resolve(c ?? 1));
         });
@@ -367,6 +370,8 @@ export async function chat(argv: string[], io: ChatIO = {}): Promise<number> {
         process.off("SIGINT", ignore);
         await proxy.close();
         await lookups.close();
+        // A copy of the whole chat, written again from Beep's log on the next launch, so it needn't stay behind.
+        if (resume) fs.rmSync(path.join(config, "projects", projectSlug(folder)!, `${resume}.jsonl`), { force: true });
       }
     }
 
@@ -384,6 +389,24 @@ export async function chat(argv: string[], io: ChatIO = {}): Promise<number> {
       rl?.close();
     }
   }
+}
+
+/**
+ * Calls Claude Code makes on its own after a reply: a suggestion of what to type, and a recap when you've been away. Each
+ * resends its whole transcript, here the whole chat. Off unless set in the environment.
+ */
+const SIDE_CALLS_OFF = { CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "false", CLAUDE_CODE_ENABLE_AWAY_SUMMARY: "false" };
+
+/** Makes Beep's folder readable by its owner only, and what's in it from before that was so. */
+function tighten(dir: string) {
+  const own = ["log", "packets", "offers", "synced", "plan", "permissions", "spend", "muted-rules", "store", "history"].map((n) => `${n}.json`);
+  for (const name of ["", ...own, "history.json.migrated", "code.log", "days", "turns", "home", "repos"])
+    try {
+      const at = path.join(dir, name);
+      fs.chmodSync(at, fs.statSync(at).isDirectory() ? 0o700 : 0o600);
+    } catch {
+      // Not there, or not ours to change.
+    }
 }
 
 /** What a Claude Code ask is about: its own words, the command, the file, or the input as it is. */
@@ -408,8 +431,10 @@ export function costLines(result: TurnResult, model: string, history: number, lo
     const p = packets[u.id];
     return [{ model: p?.model, message: u.content, answer: log[i + 1]?.re === u.id ? log[i + 1]!.content : undefined, context: p?.context, calls: p?.calls }];
   });
-  // A Claude plan's own turns get the 1-hour cache, so the long session is priced with it.
-  const all = compareCost(turns, { ttl: 60 * MINUTE });
+  // The long session is priced with the cache the chat's own calls got, by the API's count; with none, a Claude plan's 1-hour one.
+  const split = turns.flatMap((t) => t.calls ?? []).filter((c) => !c.model && c.cacheWrite1h !== undefined);
+  const wrote = (key: "cacheWrite" | "cacheWrite1h") => split.reduce((n, c) => n + (c[key] ?? 0), 0);
+  const all = compareCost(turns, { ttl: (wrote("cacheWrite") > wrote("cacheWrite1h") ? 5 : 60) * MINUTE });
   return [
     `${result.calls.length} ${result.calls.length === 1 ? "call" : "calls"} · ${k(t.input + t.cacheRead + t.cacheWrite)} in (${k(t.cacheRead)} cached) · ${k(t.output)} out · ${usd(spent)} · sent ${k(result.context)} tokens in place of ${k(history)} of history`,
     `${all.turns} ${all.turns === 1 ? "turn" : "turns"} so far: ${usd(all.beep)} here, about ${usd(all.classic)} as one long session · list prices, your plan doesn't bill per token`,
@@ -480,7 +505,7 @@ export function readJson<T>(file: string, fallback: T): T {
 }
 function writeJson(file: string, value: unknown) {
   // Written whole, then moved into place, so a crash mid-write can't leave half a file.
-  fs.writeFileSync(`${file}.tmp`, JSON.stringify(value, null, 2) + "\n");
+  fs.writeFileSync(`${file}.tmp`, JSON.stringify(value, null, 2) + "\n", { mode: 0o600 });
   fs.renameSync(`${file}.tmp`, file);
 }
 
@@ -492,7 +517,7 @@ export function lock(dir: string): (() => void) | string {
   const file = path.join(dir, "lock");
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      fs.writeFileSync(file, String(process.pid), { flag: "wx" });
+      fs.writeFileSync(file, String(process.pid), { flag: "wx", mode: 0o600 });
       const release = () => {
         process.off("exit", release);
         try {

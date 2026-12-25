@@ -8,6 +8,7 @@ test("quotes and notes make one message, and come apart again", () => {
   assert.equal(message, "> First line\n>\n> second\n\nwhy?\n\n> - a list item\n\n> last\n\ntwo\n\nparagraphs");
   assert.deepEqual(takeApart(message), { parts, rest: "" });
   assert.equal(compose([], " just text "), "just text");
+  for (const typed of [">5 of these is too many", "> $ ls\n```\n> more\n```\n\n\nwhy?"]) assert.deepEqual(takeApart(typed), { parts: [], rest: typed });
   assert.deepEqual(takeApart("text first\n> my own quote"), { parts: [], rest: "text first\n> my own quote" });
 });
 

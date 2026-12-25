@@ -11,7 +11,7 @@ import { extractNotes, groupNotes, groupWords, renderGroup, type Note } from "./
 import type { PointerPick, Profile } from "./profiles.ts";
 import { isTallyQuestion, SEG_GATE, tallySearch } from "./tally.ts";
 import { unitProbability } from "./gate.ts";
-import { contentWords, estimateTokens, type Stemmer } from "./text.ts";
+import { clipTokens, contentWords, estimateTokens, wellFormed, wordsOf, type Stemmer } from "./text.ts";
 import { lookupSymbols, type SymbolIndex, type SymbolItem } from "./symbols.ts";
 import { aboutLine, pickAbout, type AboutLine } from "./about.ts";
 import { cosine, type Embed } from "./embed.ts";
@@ -182,7 +182,7 @@ function takingUpLines(view: TurnView, message: string, room: number, isRecent: 
     });
   const cost = () => estimateTokens(["", TAKING_UP, ...lines].join("\n"));
   while (lines.length > 1 && cost() > room) lines.splice(1, 1);
-  if (lines.length && cost() > room) lines[0] = lines[0]!.slice(0, Math.max(0, Math.floor((room - estimateTokens(`\n${TAKING_UP}\n…`)) * 3.5))) + "…";
+  if (lines.length && cost() > room) lines[0] = `${clipTokens(lines[0]!, room - estimateTokens(`\n${TAKING_UP}\n…`))}…`;
   return lines.length && cost() <= room ? ["", TAKING_UP, ...lines] : [];
 }
 
@@ -195,6 +195,9 @@ export function resolutionLine(resolution: Resolution): string | undefined {
 
 /** A turn's ID as the packet shows it: every line from a message carries one, so the reader can read around it. */
 export const keyOf = (history: readonly Session[], r: TurnRef) => passageKey(r.sessionId, r.turn, history.find((s) => s.id === r.sessionId)?.turns[r.turn]);
+
+/** The most of a packet its standing rules can take. */
+const RULES_SHARE = 1 / 3;
 
 /** A standing rule as the packet lists it. */
 export const ruleLine = (history: Session[], r: { text: string; from: TurnRef }) => `- [${keyOf(history, r.from)}] "${r.text}" (${label(history, r.from)})`;
@@ -215,9 +218,20 @@ export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(i
   const asked = recentTurns[0]?.role === "assistant" && recentStart > 0 ? current!.turns[recentStart - 1] : undefined;
   if (asked?.role === "user") head.push(ANSWERED(passageKey(current!.id, recentStart - 1, asked), asked.content));
   if (profile.trustNote) head.push(TRUST_NOTE(canSearch));
+  // Rules never fade, but a chat only gathers more of them: past a share of the packet the newest stay, so there's room for history.
+  const rules: Registers["rules"] = [];
   if (profile.standingRules !== false && registers.rules.length) {
-    head.push("", "Standing rules from the user, word for word:");
-    for (const r of registers.rules) head.push(ruleLine(history, r));
+    let room = profile.packetTokens * RULES_SHARE;
+    for (const r of registers.rules.toReversed()) {
+      const cost = estimateTokens(`\n${ruleLine(history, r)}`);
+      if (cost > room) continue;
+      room -= cost;
+      rules.unshift(r);
+    }
+    const left = registers.rules.length - rules.length;
+    head.push("", rules.length ? "Standing rules from the user, word for word:" : "Standing rules from the user:");
+    for (const r of rules) head.push(ruleLine(history, r));
+    if (left) head.push(`(${left} ${rules.length ? "more " : ""}${left === 1 ? "rule" : "rules"} left out to fit, the oldest or longest${canSearch ? "; read_registers lists them" : ""}.)`);
   }
   const resolved = resolutionLine(resolution);
   if (resolved) head.push("", resolved);
@@ -408,12 +422,12 @@ export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(i
   pointed.sort((a, b) => order(history, a.segment).localeCompare(order(history, b.segment)));
   const body = chosen.map((c) => renderSegment(c.segment, registers, c.confidence, c.hit.matched, history));
   const headLines = [...head, ...codeLines, ...(noteLines.length ? ["", NOTES, ...noteLines] : []), ...(about.length ? ["", ABOUT, ...about.map(aboutLine)] : []), ...(timeline.length ? ["", TIMELINE, ...timeline] : []), ...digest];
-  const text = [
+  const text = wellFormed([
     ...headLines,
     ...(body.length ? ["", RETRIEVED, ...body] : []),
     ...(pointed.length ? ["", POINTERS, ...pointed.map((p) => p.line)] : []),
     ...(gateOpen && profile.notFound && hasOlder && !body.length && !pointed.length && !noteLines.length && !codeLines.length && !about.length && !timeline.length && !digest.length ? notFoundLine(message) : []),
-  ].join("\n");
+  ].join("\n"));
   const shown = ({ segment, hit, confidence }: Pick<(typeof chosen)[number], "segment" | "hit" | "confidence">): PacketSegment => ({
     sessionId: segment.sessionId,
     date: segment.date,
@@ -425,7 +439,7 @@ export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(i
 
   return {
     text,
-    head: headLines.join("\n"),
+    head: wellFormed(headLines.join("\n")),
     tokens: estimateTokens(text),
     recentTurns,
     resolution,
@@ -435,7 +449,7 @@ export function buildPacket(input: BuildPacketInput, view: TurnView = turnView(i
     notes: shownNotes,
     about,
     code: symbols?.items ?? [],
-    rules: profile.standingRules !== false ? registers.rules.map((r) => r.text) : [],
+    rules: rules.map((r) => r.text),
     loops: due,
   };
 }
@@ -696,7 +710,7 @@ export function readTurns(history: Session[], range: TurnRange, budget: number, 
     else hi--;
   }
   let text = render(lo, hi);
-  if (estimateTokens(text) > budget) text = text.slice(0, Math.max(0, Math.floor(budget * 3.5) - 1)) + "…";
+  if (estimateTokens(text) > budget) text = `${clipTokens(text, budget - 1)}…`;
   const more = range.around ? (cut ? "\n(Cut to fit; read on with around or from.)" : "") : hi + 1 < all.length && (cut || !range.to || hi < at(range.to)) ? `\n(More after this: read on with from "${all[hi + 1]!.key}"${shell ? ", or run search_history in bash to put it all in a file and grep it" : ""}.)` : "";
   return text + more;
 }
@@ -774,11 +788,13 @@ export const POINTERS = "Maybe related, not shown (search_history around its ID,
 // shortcut: fixed sizes picked by eye, not swept; tune once a reader run shows whether pointers get opened.
 const POINTER_WORDS = 4;
 const SNIPPET_WORDS = 8;
+/** The same cap for text with no spaces to count words by. */
+const SNIPPET_TOKENS = 60;
 
 /** The unit's rarest user words (all its words when it has no user turn), so a search for them brings the unit back. */
 function pointerQuery(seg: Segment, idf: (w: string) => number, stemmer: Stemmer): string {
   const own = seg.turns.filter((t) => t.role === "user");
-  const raw = (own.length ? own : seg.turns).map((t) => t.content).join(" ").toLowerCase().split(/[^a-z0-9]+/);
+  const raw = wordsOf((own.length ? own : seg.turns).map((t) => t.content).join(" "));
   const byStem = new Map<string, string>();
   for (const w of raw) {
     const stem = contentWords(w, stemmer)[0];
@@ -794,7 +810,9 @@ function pointerQuery(seg: Segment, idf: (w: string) => number, stemmer: Stemmer
 function renderPointer(seg: Segment, query: string): string {
   const i = Math.max(0, seg.turns.findIndex((t) => t.role === "user"));
   const first = seg.turns[i]?.content.split(/\s+/).filter(Boolean) ?? [];
-  const snippet = first.slice(0, SNIPPET_WORDS).join(" ") + (first.length > SNIPPET_WORDS ? "…" : "");
+  const words = first.slice(0, SNIPPET_WORDS).join(" ");
+  const shown = clipTokens(words, SNIPPET_TOKENS);
+  const snippet = shown + (first.length > SNIPPET_WORDS || shown !== words ? "…" : "");
   return `- [${passageKey(seg.sessionId, seg.start + i, seg.turns[i])}] ${seg.date ?? "undated"}: "${snippet}" · "${query}"`;
 }
 
@@ -824,7 +842,7 @@ const ASKS_PAST =
 /** P19: say the search came back empty, so the model says "I don't see that" instead of guessing. */
 function notFoundLine(message: string): string[] {
   if (!ASKS_PAST.test(message)) return [];
-  const words = message.toLowerCase().split(/[^a-z0-9]+/).filter((w) => contentWords(w).length).slice(0, 6);
+  const words = wordsOf(message).filter((w) => contentWords(w).length).slice(0, 6);
   return words.length ? ["", `Searched past chats for "${words.join(" ")}": nothing relevant found.`] : [];
 }
 
@@ -859,13 +877,17 @@ export function currentOf(history: Session[], id?: string, now?: Date): Current 
 /** Turns that ride along raw after a break of 30 minutes or more: the last one, as on every profile; never more than the profile's rawTurns. */
 // shortcut: fixed, not per profile; make it a profile setting if the evals ever get timed chats to sweep it on.
 export const AFTER_BREAK_TURNS = 1;
-/** Said when the turns riding along raw are from before a break, so the model knows they're old. */
 const ANSWERED_WORDS = 80;
+/** The same cap for a message with no spaces to count words by (Japanese, base64, minified code). */
+const ANSWERED_TOKENS = 250;
 export const ANSWERED = (key: string, text: string) => {
   const words = text.trim().split(/\s+/);
-  return `Your last reply, after this packet, answered this message from the user [${key}]: "${words.length > ANSWERED_WORDS ? `${words.slice(0, ANSWERED_WORDS).join(" ")}…` : text.trim()}"`;
+  const cut = words.length > ANSWERED_WORDS ? words.slice(0, ANSWERED_WORDS).join(" ") : text.trim();
+  const shown = clipTokens(cut, ANSWERED_TOKENS);
+  return `Your last reply, after this packet, answered this message from the user [${key}]: "${shown}${words.length > ANSWERED_WORDS || shown !== cut ? "…" : ""}"`;
 };
 
+/** Said when the turns riding along raw are from before a break, so the model knows they're old. */
 export const AFTER_BREAK = (ms: number) => {
   const minutes = Math.round(ms / 60_000);
   const hours = Math.round(minutes / 60);

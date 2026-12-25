@@ -50,12 +50,69 @@ const LINE_CHARS = 160;
 const MATCH_LINE_CHARS = 2000;
 /**
  * A regex search stops after this long and says how far it got, so a slow pattern can't hold the page. The clock is
- * read between lines, so one line can still run long: that's why nested quantifiers, the usual way a pattern backtracks
- * forever, are refused up front, and lines are capped at MATCH_LINE_CHARS.
+ * read between lines, so one line can still run long: that's why patterns that double with every character are refused up
+ * front (canBlowUp), and long lines aren't tested.
  */
-const REGEX_MS = 300;
-/** A group with a quantifier inside, quantified again: (a+)+, (\w*)*, (x+){2,}. */
-const NESTED_QUANTIFIER = /\((?:[^()\\]|\\.)*[+*}](?:[^()\\]|\\.)*\)[+*{]/;
+const REGEX_MS = 1000;
+const MAX_QUANTIFIERS = 20;
+/** A line expected to take a pattern longer than this is passed over. */
+const LINE_MS = 200;
+/**
+ * Whether a failing match can double with every character: a repeated group that can match one text in two ways, which
+ * takes a quantifier or a choice somewhere inside it, at any depth ((a+)+, ((a+))+, (a|a)+), or a long run of quantifiers.
+ * What's left grows with a power of the line's length, which quick (below) keeps in hand.
+ */
+function canBlowUp(bare: string): boolean {
+  const varies: boolean[] = [];
+  for (let i = 0; i < bare.length; i++) {
+    if (bare[i] === "(") varies.push(false);
+    else if (bare[i] === ")") {
+      const inside = varies.pop();
+      if (inside && /[+*{]/.test(bare[i + 1] ?? "")) return true;
+      if (inside && varies.length) varies[varies.length - 1] = true;
+    } else if (/[|+*?{]/.test(bare[i]!) && varies.length) varies[varies.length - 1] = true;
+  }
+  return false;
+}
+/** A pattern with each escape and character class as one plain character, and every group opening as a bare "(". */
+const bareOf = (source: string) => source.replace(/\\.|\[(?:\\.|[^\]\\])*\]/g, "x").replace(/\(\?(?:[:=!]|<[=!]|<\w+>)/g, "(");
+/** The places a pattern can match in more than one way: its quantifiers, and its groups with a choice in them. */
+const quantifiers = (bare: string) => bare.match(/[+*?{]|\([^()]*\|/g)?.length ?? 0;
+/**
+ * How long a line can be and still be tested without a second thought. A pattern with k quantifiers can try up to
+ * C(n+k, k+1) ways through n characters (/a*a*a*b/ on 500 a's took 26 seconds); this is where that passes about 0.1 s.
+ */
+function safeLength(k: number): number {
+  for (let n = 1; ; n++) {
+    let ways = 1;
+    for (let i = 1; i <= k + 1; i++) ways *= (n + k + 1 - i) / i;
+    if (ways > 3_000_000 || n >= MATCH_LINE_CHARS) return n;
+  }
+}
+/**
+ * Whether a longer line is quick enough. Nothing can stop a match once it's running, so longer and longer starts of the
+ * line are timed first. Each says how far the next can safely go, so an ordinary line takes one or two. A slow reading is
+ * taken twice, since a busy computer can cause one.
+ */
+function quick(re: RegExp, line: string, k: number, safe: number): boolean {
+  for (let n = safe; n < line.length; ) {
+    const start = line.slice(0, n);
+    const time = () => {
+      const from = performance.now();
+      re.test(start);
+      return performance.now() - from;
+    };
+    // Time grows at most with length to the power k + 1: how many times longer a line still fits in LINE_MS. A reading
+    // counts as at least 1 ms, since Safari's clock ticks that often.
+    const reach = (ms: number) => (LINE_MS / Math.max(ms, 1)) ** (1 / (k + 1));
+    const slow = (ms: number) => ms > 4 && reach(ms) < 1.5;
+    let ms = time();
+    if (slow(ms)) ms = Math.min(ms, time());
+    if (slow(ms)) return false;
+    n = Math.max(n + 1, Math.floor(n * reach(ms)));
+  }
+  return true;
+}
 
 // ---------- words ----------
 
@@ -75,8 +132,13 @@ const IDENT_PART = /[_$]+|(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])|(?<=[A
  */
 export function codeWords(text: string): string[] {
   const out: string[] = [];
-  for (const m of text.matchAll(/[A-Za-z_$][\w$]*|\d+/g)) {
+  for (const m of text.matchAll(/[\p{L}_$][\p{L}\p{M}\p{Nd}_$]*|\d+/gu)) {
     const raw = m[0];
+    // Words in other scripts and accented ones (comments, docs) split the way the history search's do.
+    if (/[^\x00-\x7f]/.test(raw)) {
+      out.push(...contentWords(raw));
+      continue;
+    }
     const parts = raw.split(IDENT_PART).filter(Boolean);
     const whole = raw.replace(/^[_$]+|[_$]+$/g, "").toLowerCase();
     if (parts.length > 1 && whole.length >= 3) out.push(whole);
@@ -211,7 +273,7 @@ export interface FileSearch {
   items: SymbolItem[];
 }
 
-type Mode = { kind: "ranked" } | { kind: "lines"; test: (line: string) => boolean; what: string; regex?: boolean } | { kind: "error"; text: string };
+type Mode = { kind: "ranked" } | { kind: "lines"; test: (line: string) => boolean; what: string; regex?: boolean; skipped?: { lines: number } } | { kind: "error"; text: string };
 
 /** Three or more plain words in a row read as a sentence, not code or a pattern. */
 const PROSE = /\b[A-Za-z]{2,}\s+[A-Za-z]{2,}\s+[A-Za-z]{2,}\b/;
@@ -239,11 +301,17 @@ export function queryMode(query: string): Mode {
 const caseless = (s: string) => !/[A-Z]/.test(s.replace(/\\./g, ""));
 
 function regexMode(source: string, flags: string, what: string): Mode {
-  if (NESTED_QUANTIFIER.test(source))
-    return { kind: "error", text: "That regex has a quantified group inside another quantifier, like (a+)+, which can take forever. Rewrite it without the nesting." };
+  const bare = bareOf(source);
+  if (quantifiers(bare) > MAX_QUANTIFIERS) return { kind: "error", text: `That regex has more than ${MAX_QUANTIFIERS} quantifiers and choices, which can take forever. Search for a shorter part of it.` };
+  if (canBlowUp(bare))
+    return { kind: "error", text: "That regex has a quantified group inside another quantifier, or a choice inside one, like (a+)+ or (a|b)+, which can take forever. Rewrite it without the nesting." };
+  const k = quantifiers(bare);
+  const safe = safeLength(k);
   try {
     const re = new RegExp(source, flags.includes("i") || caseless(source) ? flags.replace("i", "") + "i" : flags);
-    return { kind: "lines", test: (line) => line.length <= MATCH_LINE_CHARS && re.test(line), what, regex: true };
+    const skipped = { lines: 0 };
+    const test = (line: string) => line.length <= MATCH_LINE_CHARS && (line.length <= safe || quick(re, line, k, safe) ? re.test(line) : (skipped.lines++, false));
+    return { kind: "lines", test, what, regex: true, skipped };
   } catch (e) {
     return { kind: "error", text: `That regex doesn't parse: ${(e as Error).message}` };
   }
@@ -296,7 +364,6 @@ function matchLines(index: FileIndex, scope: string[], mode: Extract<Mode, { kin
   const start = now();
   let searched = 0;
   let slow = false;
-  // A regex checks the clock before each file and every 256 lines.
   const late = () => mode.regex && now() - start > REGEX_MS;
   files: for (const path of scope) {
     if (late()) {
@@ -305,7 +372,7 @@ function matchLines(index: FileIndex, scope: string[], mode: Extract<Mode, { kin
     }
     const lines = index.fileLines(path);
     for (let i = 0; i < lines.length; i++) {
-      if (i && i % 256 === 0 && late()) {
+      if (i && late()) {
         slow = true;
         break files;
       }
@@ -315,7 +382,8 @@ function matchLines(index: FileIndex, scope: string[], mode: Extract<Mode, { kin
     }
     searched++;
   }
-  const stopped = slow ? `regex too slow: stopped after ${searched} of ${scope.length} files` : "";
+  const passed = mode.skipped?.lines ?? 0;
+  const stopped = [slow && `regex too slow: stopped after ${searched} of ${scope.length} files`, passed && `${passed} long line${passed === 1 ? "" : "s"} not tested, too slow for this regex`].filter(Boolean).join("; ");
   if (!hits.length) return stopped ? `No line matches ${mode.what} so far (${stopped}). Narrow it with path or glob, or simplify it.` : "";
   const head = `${hits.length} matching line${hits.length === 1 ? "" : "s"} for ${mode.what} in ${files.size} file${files.size === 1 ? "" : "s"}${stopped ? ` (${stopped})` : ""}:`;
   const shown: string[] = [];

@@ -3,6 +3,8 @@
 // miss something the user asked for? On a yes, the main model gets one revision pass with the reviewer's note.
 // Only the request and the reading of the verdict live here; each front end sends it through its own client.
 
+import { wellFormed } from "./text.ts";
+
 export const REVIEW_MODEL = "claude-haiku-5-5";
 /** Output cap for the verdict: "OK", or "FIX:" and a sentence or two. */
 export const REVIEW_TOKENS = 400;
@@ -27,7 +29,7 @@ export function reviewRequest({ rules, message, draft }: ReviewInput) {
     model: REVIEW_MODEL,
     max_tokens: REVIEW_TOKENS,
     system: REVIEW_SYSTEM,
-    messages: [{ role: "user" as const, content: `<rules>\n${listed}\n</rules>\n\n<message>\n${message}\n</message>\n\n<draft>\n${draft}\n</draft>` }],
+    messages: [{ role: "user" as const, content: wellFormed(`<rules>\n${listed}\n</rules>\n\n<message>\n${message}\n</message>\n\n<draft>\n${draft}\n</draft>`) }],
   };
 }
 

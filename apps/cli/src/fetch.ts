@@ -40,34 +40,37 @@ export function guardedFetch(ask: AskLocal): typeof fetch {
     let method = (init.method ?? "GET").toUpperCase();
     let body = init.body as string | Uint8Array | undefined;
     // Some sites (Wikipedia) refuse a request with no user agent; Node's own fetch sends one too.
-    const headers = { "user-agent": "beep-chat", ...Object.fromEntries(new Headers(init.headers)) };
+    const headers: Record<string, string> = { "user-agent": "beep-chat", ...Object.fromEntries(new Headers(init.headers)) };
     for (let hop = 0; hop < 10; hop++) {
-      const res = await checked(url, method, headers, body, ask);
+      const res = await checked(url, method, headers, body, ask, init.signal);
       const next = res.status >= 300 && res.status < 400 ? res.headers.get("location") : null;
       if (!next || init.redirect === "manual") return res;
       await res.body?.cancel();
+      const from = url.origin;
       url = new URL(next, url);
+      // What was sent for one site isn't for the one it points to, as in any browser.
+      if (url.origin !== from) for (const h of ["authorization", "cookie", "proxy-authorization"]) delete headers[h];
       if (res.status === 303 || ((res.status === 301 || res.status === 302) && method === "POST")) [method, body] = ["GET", undefined];
     }
     throw new TypeError("fetch failed: too many redirects");
   }) as typeof fetch;
 }
 
-async function checked(url: URL, method: string, headers: Record<string, string>, body: string | Uint8Array | undefined, ask: AskLocal): Promise<Response> {
+async function checked(url: URL, method: string, headers: Record<string, string>, body: string | Uint8Array | undefined, ask: AskLocal, signal?: AbortSignal | null): Promise<Response> {
   if (url.protocol !== "http:" && url.protocol !== "https:") throw new TypeError(`fetch failed: ${url.protocol} isn't supported`);
   try {
-    return await request(url, method, headers, body, false);
+    return await request(url, method, headers, body, false, signal);
   } catch (e) {
     const err = e as Error & { code?: string; address?: string };
     if (err.code !== "LOCAL_ADDRESS" || !(await ask(url.href, err.address!))) throw err;
-    return request(url, method, headers, body, true);
+    return request(url, method, headers, body, true, signal);
   }
 }
 
 const refusal = (url: URL, address: string) =>
   Object.assign(new Error(`${url.host} is a local or private network address (${address}), and the user didn't allow this call.`), { code: "LOCAL_ADDRESS", address });
 
-function request(url: URL, method: string, headers: Record<string, string>, body: string | Uint8Array | undefined, allowLocal: boolean): Promise<Response> {
+function request(url: URL, method: string, headers: Record<string, string>, body: string | Uint8Array | undefined, allowLocal: boolean, signal?: AbortSignal | null): Promise<Response> {
   return new Promise((resolve, reject) => {
     const host = url.hostname.replace(/^\[|\]$/g, "");
     // An address typed as a number isn't looked up, so it's checked here.
@@ -80,7 +83,7 @@ function request(url: URL, method: string, headers: Record<string, string>, body
         if (bad) cb(refusal(url, bad.address));
         else cb(null, address, family);
       })) as unknown as typeof dns.lookup;
-    const req = (url.protocol === "https:" ? https : http).request(url, { method, headers, lookup }, (res) => {
+    const req = (url.protocol === "https:" ? https : http).request(url, { method, headers, lookup, signal: signal ?? undefined }, (res) => {
       const h = new Headers();
       for (const [k, v] of Object.entries(res.headers)) for (const x of [v ?? []].flat()) h.append(k, x);
       const status = res.statusCode ?? 502;
@@ -88,7 +91,7 @@ function request(url: URL, method: string, headers: Record<string, string>, body
       if (empty) res.resume();
       resolve(new Response(empty ? null : (Readable.toWeb(res) as ReadableStream), { status, statusText: res.statusMessage, headers: h }));
     });
-    req.on("error", reject);
+    req.on("error", (e) => reject(signal?.aborted ? signal.reason : e));
     req.end(body);
   });
 }
