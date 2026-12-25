@@ -1,7 +1,7 @@
 // The page: a texting-style chat, a settings dialog, and a sidebar for topics and your data.
 
 import { byDay, compareCost, dayOf, mergeTurns, MINUTE, priceOf, searchResults, loopStates, rebuildLedger, sessionsOf, tapOffer, tapsOf, topicTree, turnKeys, updateLedger, type CostTurn, type Ledger, type LogTurn, type LoopState, type TopicArea, type TopicMark, type TopicThread, type TurnRef } from "@beep/core";
-import { ATTACHED, dayLabel, lookBackSession, MODELS, packetRecord, PROFILE, replyText, rounds, sendTurn, trimSteps, type Ask, type Attachment, type Step } from "./chat.ts";
+import { ATTACHED, dayLabel, lookBackSession, packetRecord, PROFILE, replyText, rounds, sendTurn, type Ask, type Attachment, type Step } from "./chat.ts";
 import { presetById, PRESETS, profileOf, providerOf } from "./presets.ts";
 import * as Demo from "./demo.ts";
 import { downloadInWorker, hasWebGPU, localFile, localStatus, NO_WEBGPU, sizeOf } from "./local.ts";
@@ -743,8 +743,8 @@ async function pickRepo() {
     // Enter takes the highlighted repo, else the only match, else whatever was typed.
     const go = () => {
       const typed = input.value.trim();
-      if (shown[active]) return connect(shown[active]);
-      if (shown.length === 1 && shown[0].toLowerCase() !== typed.toLowerCase()) return connect(shown[0]);
+      const pick = shown[active] ?? (shown.length === 1 && shown[0]!.toLowerCase() !== typed.toLowerCase() ? shown[0] : undefined);
+      if (pick) return connect(pick);
       if (typed) connect(typed);
     };
     input.addEventListener("input", filter);

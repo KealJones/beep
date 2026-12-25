@@ -128,11 +128,11 @@ export function staticEmbedder(tokenizer: TokenizerJson, safetensors: Uint8Array
   return (text) => {
     const out = new Float32Array(dim);
     const ids = tokenize(text).filter((id) => id !== unk && id < rows).slice(0, MAX_TOKENS);
-    for (const id of ids) for (let j = 0, o = id * dim; j < dim; j++) out[j] += data[o + j]!;
+    for (const id of ids) for (let j = 0, o = id * dim; j < dim; j++) out[j]! += data[o + j]!;
     let norm = 0;
     for (let j = 0; j < dim; j++) norm += out[j]! * out[j]!;
     norm = Math.sqrt(norm);
-    if (norm > 0) for (let j = 0; j < dim; j++) out[j] /= norm;
+    if (norm > 0) for (let j = 0; j < dim; j++) out[j]! /= norm;
     return out;
   };
 }

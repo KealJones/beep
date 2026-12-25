@@ -13,6 +13,7 @@
   "scripts": {
     "cli": "node --experimental-strip-types apps/cli/src/main.ts",
     "typecheck": "tsc",
+    "e2e": "node apps/web/e2e/smoke.mjs",
     "test": "node --experimental-strip-types --no-warnings --test packages/*/test/*.test.ts apps/*/test/*.test.ts evals/test/*.test.ts"
   },
   "devDependencies": {

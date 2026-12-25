@@ -692,10 +692,10 @@ const fail = (stderr: string): Result => ({ stdout: "", stderr: stderr.endsWith(
 export function flags(argv: string[], withValue: string[] = []) {
   const out: { _: string[]; [k: string]: string | boolean | string[] } = { _: [] };
   for (let i = 0; i < argv.length; i++) {
-    const f = /^--?([\w-]+)$/.exec(argv[i]);
-    if (f && withValue.includes(f[1]) && i + 1 < argv.length) out[f[1]] = argv[++i];
-    else if (f) out[f[1]] = true;
-    else out._.push(argv[i]);
+    const f = /^--?([\w-]+)$/.exec(argv[i]!)?.[1];
+    if (f && withValue.includes(f) && i + 1 < argv.length) out[f] = argv[++i]!;
+    else if (f) out[f] = true;
+    else out._.push(argv[i]!);
   }
   return out;
 }
@@ -903,7 +903,7 @@ function commands(defineCommand: JustBash["defineCommand"], ctx: ToolContext, di
   const man = defineCommand("man", async (argv: string[]) => {
     const page = argv.filter((a) => !a.startsWith("-"))[0];
     if (page && !HELP[page]) return { stdout: "", stderr: `No manual entry for ${page}. Ordinary commands: try ${page} --help. Custom ones: man (no argument).\n`, exitCode: 16 };
-    return say(HELP[page ?? "all"].trim());
+    return say(HELP[page ?? "all"]!.trim());
   });
 
   const beep = cmd("beep", async (argv) => {

@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { migrateDays, newTurn, PROFILES, searchResults, sessionsOf, topicTree, TOPIC_SETTINGS, welcomeBack, type Session } from "@beep/core";
 import { badge, cleanTopics, dayName, digHits, lastMessageAt, lastSentAt, markThread, rekeyTopicMarks, rememberWildcard, threadPage, topicSettings, visibleTopics, welcomeFor, welcomeHours } from "../src/topics.ts";
-import { dayLabel } from "../src/chat.ts";
 
 const DAY = 86_400_000;
 const day = (d: number, topics: string[]) => {

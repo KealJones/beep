@@ -9,7 +9,7 @@ const have = existsSync(new URL("model.safetensors", dir));
 const serve = (tamper = false) =>
   (async (url: string) => {
     const bytes = readFileSync(new URL(String(url).split("/").at(-1)!, dir));
-    if (tamper) bytes[0] ^= 1;
+    if (tamper) bytes[0]! ^= 1;
     return new Response(bytes);
   }) as unknown as typeof fetch;
 
