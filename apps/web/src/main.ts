@@ -1032,6 +1032,7 @@ function forget(turns: LogTurn[]) {
 }
 
 const MORE = `<svg viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg>`;
+const CLOSE = `<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>`;
 const BIN = `<svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>`;
 const PENCIL = `<svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16v4zM14 6l4 4"/></svg>`;
 
@@ -1334,7 +1335,7 @@ $("copy-chat").addEventListener("click", () => {
   settings.close(); // the line that says it worked is behind it
   const turns = chatLog.slice(-40);
   void navigator.clipboard.writeText(chatForClaude(turns)).then(
-    () => setStatus(`Copied the last ${turns.length} messages. Paste them to Claude.`),
+    () => setStatus(`Copied the last ${turns.length} messages. Paste them to Claude.`, true),
     () => setStatus("Couldn't copy: this browser blocked the clipboard."),
   );
 });
@@ -1343,7 +1344,7 @@ $("copy-chat").addEventListener("click", () => {
 const busy = () => {
   if (!replying() && !threadLane.state.waiting) return false;
   settings.close(); // the line is behind it
-  setStatus("Wait for the reply to finish, then try again.");
+  setStatus("Wait for the reply to finish, then try again.", true);
   return true;
 };
 const refill = <X,>(list: X[], items: readonly X[]) => void list.splice(0, list.length, ...items);
@@ -1895,9 +1896,24 @@ function renderLog() {
   log.scrollTop = log.scrollHeight;
 }
 
-function setStatus(text: string) {
-  status.textContent = text;
+/** A small card over a composer. News fades by itself; a problem stays until it's closed or the next message goes. */
+function notify(box: HTMLElement, text: string, news = false) {
+  box.replaceChildren();
+  box.classList.toggle("news", news);
+  if (!text) return;
+  const words = el("span", "", text);
+  const close = btn("icon");
+  close.setAttribute("aria-label", "Dismiss");
+  close.innerHTML = CLOSE;
+  close.addEventListener("click", () => box.replaceChildren());
+  box.append(words, close);
+  if (news) setTimeout(() => words.isConnected && box.replaceChildren(), 6000);
 }
+function setStatus(text: string, news = false) {
+  notify(status, text, news);
+}
+/** What went wrong with a send, in words: a browser says only "Failed to fetch" or "Load failed" when it can't connect. */
+const sendError = (err: unknown) => (err instanceof TypeError && /fetch|load failed|network/i.test(err.message) ? "Couldn't connect. Check your internet, then send again." : errText(err));
 
 function showTyping(on: boolean) {
   log.querySelector(".typing-row")?.remove();
@@ -2247,7 +2263,7 @@ async function reply(message: string, files: Attachment[], voice: boolean, conn:
     mainLane.state.failed = true;
     putBack(input, message);
     mainFiles.restore([...mainFiles.files, ...files]);
-    setStatus(stop.signal.aborted ? "Stopped. Your message is back in the box." : errText(err));
+    if (!stop.signal.aborted) setStatus(sendError(err)); // stopped: the message back in the box says it
     return null;
   } finally {
     stopReply = undefined;
@@ -2342,7 +2358,7 @@ let openThread: T.Thread | null = null;
 let threadBusy = false;
 let stopThread: (() => void) | undefined;
 $("thread-stop").addEventListener("click", () => stopThread?.());
-const threadFiles = attacher(threadInput, $<HTMLInputElement>("thread-files"), $("thread-tray"), () => threadSync(), (m) => (threadStatus.textContent = m));
+const threadFiles = attacher(threadInput, $<HTMLInputElement>("thread-files"), $("thread-tray"), () => threadSync(), (m) => notify(threadStatus, m));
 const threadSync = () => {
   threadInput.style.height = "auto";
   threadInput.style.height = `${threadInput.scrollHeight}px`;
@@ -2489,10 +2505,10 @@ async function threadReply(t: T.Thread, message: string, files: Attachment[], co
     liveRow.remove();
     // Back in this thread's box now, or when it's opened again.
     Outbox.release(localStorage, unsent);
-    if (!shown()) setStatus(`A side thread's message didn't go out: ${errText(err)} It's back in that thread's box.`);
+    if (!shown()) setStatus(stop.signal.aborted ? "Stopped. The message is back in its side thread's box." : `A side thread's message didn't go out: ${sendError(err)} It's back in that thread's box.`, stop.signal.aborted);
     else {
       await giveBackUnsent(t);
-      threadStatus.textContent = stop.signal.aborted ? "Stopped. Your message is back in the box." : errText(err);
+      if (!stop.signal.aborted) notify(threadStatus, sendError(err));
       threadPresence.textContent = t.title || "off one message";
     }
   } finally {
@@ -2517,7 +2533,7 @@ threadWrap.addEventListener("click", async () => {
     showThread(t);
     saveToGitHub();
   } catch (err) {
-    threadStatus.textContent = errText(err);
+    notify(threadStatus, sendError(err));
     threadPresence.textContent = t.title;
   } finally {
     threadBusy = false;
@@ -3104,8 +3120,8 @@ void logOpened.then(async () => {
   return giveBackUnsent();
 }).then((back) => {
   if (status.textContent) return;
-  if (back) setStatus("The page closed before Beep answered, so your message is back in the box.");
-  else if (Outbox.threadsWaiting(localStorage)) setStatus("The page closed before Beep answered in a side thread. Open that thread to get your message back.");
+  if (back) setStatus("Beep hadn't answered when the page closed, so here's your message again.", true);
+  else if (Outbox.threadsWaiting(localStorage)) setStatus("A side thread's message wasn't answered. Open that thread to get it back.");
 });
 renderLog();
 renderDemo();

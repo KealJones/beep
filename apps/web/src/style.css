@@ -78,7 +78,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .topics-head .icon svg { width: 16px; height: 16px; }
 #dig-box input { width: 100%; }
 .results li button.weak { opacity: 0.6; }
-.topic-tree .status { display: block; color: var(--muted); font-size: 0.75rem; }
+.topic-tree .status { display: block; width: auto; margin: 0; padding: 0; border: 0; background: none; box-shadow: none; animation: none; line-height: inherit; color: var(--muted); font-size: 0.75rem; }
 .topic-tree .area-head button { border: 0; background: none; padding: 0; font: inherit; }
 .topic-page h3 { font-size: 0.95rem; margin: 6px 0 2px; overflow-wrap: anywhere; }
 .topic-page h4 { font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin: 14px 0 4px; }
@@ -189,6 +189,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .empty h1 { font-size: clamp(1.8rem, 5vw, 2.6rem); line-height: 1; font-weight: 800; color: var(--fg); margin: 0 0 10px; }
 .empty p { margin: 0; font-size: 0.9rem; }
 .empty .links { margin-top: 14px; }
+.empty a { color: var(--accent); }
 
 /* Composer */
 .composer {
@@ -205,8 +206,17 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 }
 .to-bottom[hidden] { display: none; }
 .composer > * { max-width: 720px; margin-inline: auto; }
-.status { margin: 0 auto 6px; min-height: 0; font-size: 0.82rem; color: var(--danger); text-align: center; }
-.status:empty { display: none; }
+.status {
+  display: flex; align-items: center; gap: 8px; width: fit-content; max-width: min(100%, 480px); margin: 0 auto 8px; padding: 8px 8px 8px 14px;
+  border: 1px solid var(--line); border-radius: 14px; background: var(--panel); box-shadow: var(--shadow); font-size: 0.88rem; line-height: 1.35; animation: pop 0.18s ease-out;
+}
+/* A problem has a red edge; news has none. */
+.status:not(.news) { border-color: color-mix(in srgb, var(--danger) 60%, var(--line)); }
+.status:empty, .status[hidden] { display: none; }
+.status .icon { flex: none; padding: 5px; color: var(--muted); }
+.status .icon svg { width: 14px; height: 14px; }
+#unsaved { display: block; padding-right: 14px; }
+#unsaved[hidden] { display: none; }
 .call-state { margin: 0 auto 6px; font-size: 0.82rem; color: var(--accent); text-align: center; }
 .pill {
   display: flex; align-items: center; gap: 6px; padding: 6px 6px 6px 14px;

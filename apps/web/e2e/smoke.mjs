@@ -294,6 +294,7 @@ const checks = {
     await page.click("#stop");
     await until("back in the box", async () => (await page.inputValue("#input")) === "a slow one");
     assert.equal(await page.locator("#stop").isVisible(), false);
+    assert.equal(await page.locator("#status").textContent(), "", "nothing needs saying");
     let calls = 0;
     api.reply = () => (calls++ ? new Promise(() => {}) : bash("echo ran > /home/a.txt"));
     await page.click("#send");
