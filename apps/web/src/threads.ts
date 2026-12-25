@@ -5,7 +5,7 @@
 // "Wrap up" writes a short record of what was decided and done, which shows in the main chat and joins its packets.
 // Threads never wrapped up are listed in every main-chat packet as loose ends.
 
-import { isTurnId, legacyDay, mergeTurns, messagePrompt, newTurn, ruleSources, sessionsOf, splitTopics, systemPrompt, type LogTurn, type Session } from "@beep/core";
+import { isTurnId, legacyDay, ownWords, mergeTurns, messagePrompt, newTurn, ruleSources, sessionsOf, splitTopics, systemPrompt, type LogTurn, type Session } from "@beep/core";
 import { ATTACHED, attachedNote, dayLabel, ownWeb, PROFILE, reviewTurn, runModel, trimSteps, turnProfile, turnTools, withAttachments, type TurnOptions, type Step } from "./chat.ts";
 import { fileIndex, type ToolContext } from "./tools.ts";
 
@@ -143,7 +143,7 @@ export async function sendThreadTurn(thread: Thread, log: readonly LogTurn[], ot
   const run = await reviewTurn(await runModel(prompt.system, messages, opts, toolCtx), { rules: packet.rules, message, system: prompt.system, messages: first, opts, toolCtx });
   const { steps } = run;
   const { reply: answer, topics: named } = splitTopics(run.answer);
-  if (!thread.title) thread.title = clip(message.replace(/\s+/g, " "), 60);
+  if (!thread.title) thread.title = clip((ownWords(message).trim() || message).replace(/\s+/g, " "), 60);
   // Talking again in a wrapped thread reopens it; the next wrap-up writes a new record.
   delete thread.wrap;
   delete thread.after;

@@ -3,7 +3,7 @@
 // big splits between turns, and a single turn that is too big splits at paragraph breaks.
 
 import type { Session, Turn } from "./chat.ts";
-import { estimateTokens } from "./text.ts";
+import { clipTokens, estimateTokens } from "./text.ts";
 
 export interface Segment {
   sessionId: string;
@@ -40,7 +40,10 @@ export function splitIntoSegments(session: Session, maxTokens: number): Segment[
   for (const piece of pieces) {
     const tokens = estimateTokens(piece.turn.content);
     if (current.length && size + tokens > maxTokens) flush();
-    current.push(piece);
+    // Pieces of one turn in a row stay one entry, so entry i is always turn start + i: IDs and marks are looked up that way.
+    const last = current.at(-1);
+    if (last?.index === piece.index) current[current.length - 1] = { ...last, turn: { ...last.turn, content: `${last.turn.content}\n${piece.turn.content}` } };
+    else current.push(piece);
     size += tokens;
   }
   flush();
@@ -90,7 +93,7 @@ export function segmentKey(session: Session, seg: Segment, mode: KeyDenoise, wor
 /** One turn as pieces under the cap, cut at blank lines, then lines, then sentences, then anywhere. */
 export function splitTurn(text: string, maxTokens: number): string[] {
   if (estimateTokens(text) <= maxTokens) return [text];
-  for (const sep of ["\n\n", "\n", ". "]) {
+  for (const sep of ["\n\n", "\n", ". ", "。"]) {
     const parts = text.split(sep);
     if (parts.length < 2) continue;
     const out: string[] = [];
@@ -105,6 +108,7 @@ export function splitTurn(text: string, maxTokens: number): string[] {
     if (buf) out.push(buf);
     return out.flatMap((p) => splitTurn(p, maxTokens));
   }
-  const chars = Math.floor(maxTokens * 3.5);
-  return Array.from({ length: Math.ceil(text.length / chars) }, (_, i) => text.slice(i * chars, (i + 1) * chars));
+  const out: string[] = [];
+  for (let rest = text; rest; rest = rest.slice(out.at(-1)!.length)) out.push(clipTokens(rest, maxTokens) || rest);
+  return out;
 }

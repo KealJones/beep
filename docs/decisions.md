@@ -4,8 +4,15 @@ Newest first. Each entry says what was decided and, where it matters, what it re
 
 ## 2026-12-25
 
+- **Replying to a part makes a card in the composer, not a popup over the chat.** Each picked passage gets its own small box, so several can be answered in one message with the chat still in view. It's sent as plain markdown (a > quote, then the note), so search, export and older versions need nothing new. Quoted lines never count as the user's own words, for rules, notes, hooks, corrections, yes or no. A yes or no is about the offer it quotes, and a no to one of several quoted parts doesn't reject the whole answer.
 - **Sensitive code gets a Fable review every time, by rule.** `.claude/rules/` holds what this project has learned about keys and chats, trust, and screens; each file loads when matching code is touched. `.claude/agents/fable-review.md` is the reviewer.
 - **Every pull request shows its screens, before and after.** The preview takes pictures of each main screen (`tour()` in `apps/web/e2e/page.mjs`) and compares them with the live site's, and the browser checks scan the same screens for WCAG 2.2 AA.
+- **Standing rules get at most a third of the packet, newest first.** They used to go in whole however many there were, and a few hundred pushed out all the history. When some don't fit, the packet says how many and that `read_registers` lists them.
+- **A polite "no" isn't a rejection.** "No problem, thanks!" used to hide the answer before it for good. Rejections are read off the log, so answers hidden that way come back. A bare "no" to a reply that ends in a question answers the question.
+- **Words are split the same way everywhere, in any script** (`wordsOf` in core's text.ts). Accents fold. Chinese, Japanese, Thai and the like are cut by the platform's `Intl.Segmenter`, not into character pairs, which miss one-character words. The embedding model and the cues for rules, offers and corrections are still English, some also Spanish.
+- **`search_files` times a regex on longer and longer starts of a long line, and passes over a line that would take too long,** saying so. It also refuses any repeated group with a choice or a quantifier inside it, which refuses a few harmless ones like `(foo|bar)+`. Widens the 2026-12-06 refusal.
+- **`beep` tells Claude Code's main call by its cache mark,** which the main agent puts on its newest message and side calls (prompt suggestions, `/btw`, the recap, compaction) leave on an earlier one. Side calls pass through untouched. Prompt suggestions and the away recap are off by default, since each would resend the whole replayed chat; `CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=true` and `CLAUDE_CODE_ENABLE_AWAY_SUMMARY=true` turn them on.
+- **`~/.beep` is readable only by its owner, and the replayed session file is deleted when `beep` exits.** Every launch writes it again from Beep's log.
 
 ## 2026-12-24
 

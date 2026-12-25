@@ -9,7 +9,7 @@ export { Bm25, type Hit } from "./bm25.ts";
 export { splitIntoSegments, splitTurn, type Segment } from "./segments.ts";
 export { contentWords, estimateTokens } from "./text.ts";
 export type { Resolution } from "./resolver.ts";
-export { buildRegisters, extractRules, isUpdate, refKey, type Registers } from "./registers.ts";
+export { buildRegisters, extractRules, isUpdate, ownWords, refKey, type Registers } from "./registers.ts";
 export { INTENTS, readIntent, readWith, features as intentFeatures, cues as intentCues, sentencesFor, softmax, type Intent, type IntentModel, type IntentRead } from "./intent.ts";
 export { INTENT_WEIGHTS } from "./intent-weights.ts";
 export { REGISTERS_TOOL, RESOLVE_TOOL, REGISTER_KINDS, readRegisters, resolveReference, type RegisterKind } from "./lookups.ts";

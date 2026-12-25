@@ -5,7 +5,9 @@
 
 import type { Session } from "./chat.ts";
 import { REMEMBER_TOOL, rememberNote, rememberResult, type Note } from "./notes.ts";
+import { ownWords } from "./registers.ts";
 import { REVIEW_MODEL } from "./review.ts";
+import { wellFormed } from "./text.ts";
 
 /** A note's cue when the look-back saved it as a standing rule: it goes in the packet's rules, pinned every turn. */
 export const RULE_CUE = "standing rule";
@@ -114,7 +116,7 @@ export function lookBackRequest(session: Session, known: readonly Note[], stretc
     max_tokens: LOOK_BACK_TOKENS,
     system: LOOK_BACK_SYSTEM,
     tools: [REMEMBER_TOOL, STANDING_RULE_TOOL, GIST_TOOL],
-    messages: [{ role: "user" as const, content: `<saved_notes>\n${saved}\n</saved_notes>\n\n<chat date="${session.date ?? ""}">\n${chat}\n</chat>` }],
+    messages: [{ role: "user" as const, content: wellFormed(`<saved_notes>\n${saved}\n</saved_notes>\n\n<chat date="${session.date ?? ""}">\n${chat}\n</chat>`) }],
   };
 }
 
@@ -127,7 +129,7 @@ const plain = (s: string) => s.toLowerCase().replace(/[\u2018\u2019]/g, "'").rep
 export function isQuoted(rule: string, text: string): boolean {
   const flat = (s: string) => plain(s).replace(/\n+/g, " | ").replace(/[^\S|]+/g, " ").trim();
   const want = flat(rule).replace(/^[| ]+/, "").replace(/[\s.!?|]+$/, "");
-  const said = flat(text);
+  const said = flat(ownWords(text));
   if (want.split(" ").length < 2) return false;
   for (let at = said.indexOf(want); at >= 0; at = said.indexOf(want, at + 1)) {
     const before = said.slice(0, at);

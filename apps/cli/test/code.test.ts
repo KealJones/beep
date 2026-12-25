@@ -5,8 +5,8 @@ import path from "node:path";
 import { PassThrough } from "node:stream";
 import { test } from "node:test";
 import { LOOKUP_TOOLS, SEARCH_TOOL, SHELLESS_LOOKUP_TOOLS, type LogTurn } from "@beep/core";
-import { chat, type ChatIO } from "../src/chat.ts";
-import { liveFilter, lookupServer, planGist, updatePlan, type Plan } from "../src/claude-code.ts";
+import { chat, costLines, type ChatIO } from "../src/chat.ts";
+import { liveFilter, lookupServer, planGist, runCode, tokensOf, updatePlan, writesOf, type Plan } from "../src/claude-code.ts";
 import { useFake } from "../../../evals/test/fake-claude.ts";
 
 const now = new Date(2026, 11, 5, 12);
@@ -238,4 +238,29 @@ test("the lookup server only answers at its own address, and only for the tools 
   } finally {
     await server.close();
   }
+});
+
+test("a reply cut at the output cap keeps every piece, not only the last one Claude Code reports", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "beep-cap-"));
+  const bin = path.join(dir, "claude");
+  const said = (id: string, text: string) => ({ type: "assistant", parent_tool_use_id: null, message: { id, content: [{ type: "text", text }] } });
+  const events = [said("m1", "Half a thou"), said("m2", "ght."), { type: "result", subtype: "success", is_error: false, result: "ght." }];
+  fs.writeFileSync(bin, `#!/bin/sh\ncat <<'EOF'\n${events.map((e) => JSON.stringify(e)).join("\n")}\nEOF\ncat > /dev/null\n`, { mode: 0o755 });
+  const r = await runCode({ system: "S", messages: [{ role: "user", content: "hi" }], message: "hi", tool: async () => ({ output: "", isError: false, label: "" }) }, { bin, cwd: { dir }, write: () => {}, onStep: () => {}, approve: async () => "no", plan: { items: [] } });
+  assert.equal(r.answer, "Half a thought.");
+});
+
+test("the cost line prices both sides with the cache the API says the calls wrote", () => {
+  const usage = (h: number, m: number) => writesOf({ cache_creation_input_tokens: h + m, cache_creation: { ephemeral_1h_input_tokens: h } });
+  assert.deepEqual(usage(700, 200), { cacheWrite: 200, cacheWrite1h: 700 });
+  assert.deepEqual(writesOf({ cache_creation_input_tokens: 900 }), { cacheWrite: 900 }, "no split given");
+  const log = [{ id: "1", role: "user", content: "hi", at: "" }, { id: "2", re: "1", role: "assistant", content: "hello", at: "" }] as LogTurn[];
+  const priced = (h: number, m: number) => {
+    const calls = [{ at: 0, input: 0, output: 0, ...usage(h, m) }, { at: 1, input: 0, output: 0, cacheWrite: 90_000, cacheWrite1h: 0, model: "claude-opus-5-5" }];
+    assert.equal(tokensOf(calls).cacheWrite, h + m + 90_000);
+    return costLines({ calls, context: 0 } as unknown as Parameters<typeof costLines>[0], "claude-opus-5-5", 0, log, { 1: { model: "claude-opus-5-5", context: 0, calls } } as unknown as Parameters<typeof costLines>[4])[1]!;
+  };
+  // 100K tokens written plus a subagent's 90K for 5 minutes ($0.45): $0.80 for an hour, $0.50 for 5 minutes, on both sides.
+  assert.match(priced(100_000, 0), /: \$1\.25 here, about \$1\.25 as/);
+  assert.match(priced(0, 100_000), /: \$0\.950 here, about \$0\.950 as/);
 });

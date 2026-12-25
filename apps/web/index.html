@@ -114,6 +114,7 @@
           <p id="unsaved" class="status" role="alert" hidden><span id="unsaved-why"></span> New messages won't be kept. <button type="button" id="unsaved-reload" class="link">Reload to try again</button></p>
           <p id="status" class="status" role="status"></p>
           <div id="tray" class="tray" hidden></div>
+          <div id="quotes" class="quotes" hidden></div>
           <div class="pill">
             <label class="attach"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg><input id="files" type="file" accept="image/*,application/pdf" multiple class="sr-only" aria-label="Attach photos or PDFs" /></label>
             <textarea id="input" rows="1" placeholder="Text Beep" aria-label="Message"></textarea>
@@ -146,6 +147,7 @@
           <div id="thread-jobs" class="jobs" aria-label="Background jobs" hidden></div>
           <p id="thread-status" class="status" role="status"></p>
           <div id="thread-tray" class="tray" hidden></div>
+          <div id="thread-quotes" class="quotes" hidden></div>
           <div class="pill">
             <label class="attach"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg><input id="thread-files" type="file" accept="image/*,application/pdf" multiple class="sr-only" aria-label="Attach photos or PDFs" /></label>
             <textarea id="thread-input" rows="1" placeholder="Reply in this thread" aria-label="Thread message"></textarea>
@@ -161,6 +163,7 @@
     </div>
 
     <div id="menu" class="menu" role="menu" hidden>
+      <button type="button" role="menuitem" data-act="reply">Reply</button>
       <button type="button" role="menuitem" data-act="read">Read aloud</button>
       <button type="button" role="menuitem" data-act="branch">Branch from here</button>
       <button type="button" role="menuitem" data-act="copy">Copy</button>
