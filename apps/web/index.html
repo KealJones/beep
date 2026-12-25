@@ -93,7 +93,7 @@
           </button>
         </header>
 
-        <main id="log" class="log" aria-live="polite"></main>
+        <main id="log" class="log" role="log"></main>
 
         <form id="form" class="composer">
           <div id="reader" class="reader" hidden>
@@ -123,6 +123,9 @@
             <button type="button" id="call" class="round" aria-label="Start a voice call" aria-pressed="false" hidden>
               <svg viewBox="0 0 24 24"><path d="M4 11v2M8 8v8M12 5v14M16 8v8M20 11v2" /></svg>
             </button>
+            <button type="button" id="stop" class="round" aria-label="Stop this reply" hidden>
+              <svg viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor" /></svg>
+            </button>
             <button id="send" class="round" type="submit" aria-label="Send" disabled>
               <svg viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7" /></svg>
             </button>
@@ -138,7 +141,7 @@
           <div class="who"><div><div class="name">Side thread</div><div id="thread-presence" class="presence">off one message</div></div></div>
           <button type="button" id="thread-wrap" class="wrap-button">Wrap up</button>
         </header>
-        <main id="thread-log" class="log" aria-live="polite"></main>
+        <div id="thread-log" class="log" role="log"></div>
         <form id="thread-form" class="composer">
           <div id="thread-jobs" class="jobs" aria-label="Background jobs" hidden></div>
           <p id="thread-status" class="status" role="status"></p>
@@ -146,6 +149,9 @@
           <div class="pill">
             <label class="attach" aria-label="Attach photos or PDFs"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg><input id="thread-files" type="file" accept="image/*,application/pdf" multiple hidden /></label>
             <textarea id="thread-input" rows="1" placeholder="Reply in this thread" aria-label="Thread message"></textarea>
+            <button type="button" id="thread-stop" class="round" aria-label="Stop this reply" hidden>
+              <svg viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor" /></svg>
+            </button>
             <button id="thread-send" type="submit" aria-label="Send" disabled>
               <svg viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7" /></svg>
             </button>

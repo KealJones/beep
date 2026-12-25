@@ -1,7 +1,7 @@
 // The page: a texting-style chat, a settings dialog, and a sidebar for topics and your data.
 
 import { byDay, compareCost, dayOf, mergeTurns, MINUTE, priceOf, searchResults, loopStates, rebuildLedger, sessionsOf, tapOffer, tapsOf, topicTree, turnKeys, updateLedger, type CostTurn, type Ledger, type LogTurn, type LoopState, type TopicArea, type TopicMark, type TopicThread, type TurnRef } from "@beep/core";
-import { ATTACHED, dayLabel, lookBackSession, packetRecord, PROFILE, replyText, rounds, sendTurn, type Ask, type Attachment, type Step } from "./chat.ts";
+import { ATTACHED, dayLabel, lookBackSession, packetRecord, PROFILE, replyText, rounds, sendTurn, STOPPED, type Ask, type Attachment, type Step } from "./chat.ts";
 import { presetById, PRESETS, profileOf, providerOf } from "./presets.ts";
 import * as Demo from "./demo.ts";
 import { downloadInWorker, hasWebGPU, localFile, localStatus, NO_WEBGPU, sizeOf } from "./local.ts";
@@ -910,6 +910,14 @@ $("close-side").addEventListener("click", () => setSidebar(false));
 scrim.addEventListener("click", () => setSidebar(false));
 
 for (const tab of ["topics", "loops", "data"]) {
+  $(`tab-${tab}`).addEventListener("keydown", (e) => {
+    const step = { ArrowRight: 1, ArrowLeft: 2 }[e.key];
+    if (!step) return;
+    const all = ["topics", "loops", "data"];
+    const to = $(`tab-${all[(all.indexOf(tab) + step) % 3]}`);
+    to.focus();
+    to.click();
+  });
   $(`tab-${tab}`).addEventListener("click", () => {
     for (const t of ["topics", "loops", "data"]) {
       $(`tab-${t}`).setAttribute("aria-selected", String(t === tab));
@@ -1023,6 +1031,7 @@ function forget(turns: LogTurn[]) {
   saveOffers();
 }
 
+const MORE = `<svg viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg>`;
 const BIN = `<svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>`;
 const PENCIL = `<svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16v4zM14 6l4 4"/></svg>`;
 
@@ -1284,6 +1293,8 @@ function jumpAny(key: string) {
 }
 
 function jumpTo(key: string) {
+  const back = chatLog.length - chatLog.findIndex((t) => t.id === key);
+  if (back <= chatLog.length && back > shownTurns) showEarlier(back + 20);
   const row = log.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`);
   if (!row) return;
   if (narrow.matches) setSidebar(false);
@@ -1571,6 +1582,15 @@ function addTurn(turn: LogTurn, animate: boolean) {
     chip.addEventListener("click", () => showThread(t));
     row.append(chip);
   }
+  const more = btn("more-button");
+  more.setAttribute("aria-label", "Message options");
+  more.setAttribute("aria-haspopup", "menu");
+  more.innerHTML = MORE;
+  more.addEventListener("click", () => {
+    const at = more.getBoundingClientRect();
+    openMenu(bubble, at.left, at.bottom + 4, more);
+  });
+  bubble.after(more);
   log.append(row);
   lastRow = row;
   for (const t of threads.filter((t) => t.wrap && t.after === row.dataset.key)) {
@@ -1807,11 +1827,23 @@ function peek(icon: string, label: string, text: string) {
 
 /** A turn the packet names, by its whole ID or by the tag that ends it ("assistant [rje3]: …"), made a link to that message. */
 const TURN_REF = /\b\d{8}-\d{9}-[a-z0-9]{4}\b|(?<=\[)[a-z0-9]{4}(?=\])/g;
+/** Turn IDs by their last four characters, rebuilt when the chat changed. */
+let tails = new Map<string, string[]>();
+let tailsFor = "";
+function byTail() {
+  const key = `${chatLog.length}|${chatLog.at(-1)?.id}`;
+  if (key !== tailsFor) {
+    tailsFor = key;
+    tails = new Map();
+    for (const { id } of chatLog) tails.set(id.slice(-4), [...(tails.get(id.slice(-4)) ?? []), id]);
+  }
+  return tails;
+}
 function linkTurns(text: string): Node[] {
   const out: Node[] = [];
   let at = 0;
   for (const m of text.matchAll(TURN_REF)) {
-    const full = m[0].length > 4 ? m[0] : chatLog.filter((t) => t.id.endsWith(`-${m[0]}`)).map((t) => t.id);
+    const full = m[0].length > 4 ? m[0] : (byTail().get(m[0]) ?? []);
     if (Array.isArray(full) && full.length !== 1) continue;
     out.push(document.createTextNode(text.slice(at, m.index)));
     const link = btn("turn-link", m[0]);
@@ -1823,6 +1855,19 @@ function linkTurns(text: string): Node[] {
   out.push(document.createTextNode(text.slice(at)));
   return out;
 }
+/** How many of the newest turns are on screen: a chat of thousands would take the page seconds to draw. Grows by scrolling up. */
+const PAGE = 200;
+let shownTurns = PAGE;
+/** Draws more, with what's on screen staying where it is. */
+function showEarlier(turns = shownTurns + PAGE) {
+  const fromEnd = log.scrollHeight - log.scrollTop;
+  shownTurns = turns;
+  renderLog();
+  log.scrollTop = log.scrollHeight - fromEnd;
+}
+const earlier = btn("earlier", "Show earlier messages");
+earlier.addEventListener("click", () => showEarlier());
+new IntersectionObserver((seen) => seen.at(-1)!.isIntersecting && showEarlier(), { root: log, rootMargin: "600px 0px 0px" }).observe(earlier);
 function renderLog() {
   // What a reply on its way has on screen (the message, live calls, typing dots) isn't in the log yet, so it moves over.
   const live = [...log.children].filter((n) => n.matches(".pending, .typing-row, .live"));
@@ -1840,7 +1885,8 @@ function renderLog() {
     log.append(empty);
   }
   refreshLoops();
-  for (const t of chatLog) addTurn(t, false);
+  if (chatLog.length > shownTurns) log.append(earlier);
+  for (const t of chatLog.slice(-shownTurns)) addTurn(t, false);
   // Jobs that ended during the reply still on its way: at the bottom until that reply is saved.
   for (const j of jobs.list.filter((j) => j.status !== "running" && !j.after)) log.append(jobCard(j));
   if (live.length) log.querySelector(".empty")?.remove(), log.append(...live);
@@ -1868,8 +1914,10 @@ function showTyping(on: boolean) {
 const sync = () => {
   const typed = !!input.value.trim() || mainFiles.files.length > 0;
   // An empty box offers a call; the first character swaps in send. A call in progress keeps its hang-up button.
-  callButton.hidden = !Voice.canCall || (typed && !hangUp);
-  send.hidden = !callButton.hidden;
+  // While a reply is on its way, an empty box offers to stop it; typing brings send back, to queue the next message.
+  stopButton.hidden = !stopReply || typed || !!hangUp;
+  callButton.hidden = !stopButton.hidden || !Voice.canCall || (typed && !hangUp);
+  send.hidden = !callButton.hidden || !stopButton.hidden;
   input.closest(".pill")!.classList.toggle("typed", typed && !hangUp);
   send.disabled = !typed;
   // Measure after the class flips: .typed adds padding, and a height taken before clearing it leaves the empty box too tall.
@@ -1997,6 +2045,10 @@ function lane() {
   return { run, state };
 }
 const mainLane = lane();
+const stopButton = $("stop");
+/** Stops the reply on its way in the main chat; undefined when there's none to stop. */
+let stopReply: (() => void) | undefined;
+stopButton.addEventListener("click", () => stopReply?.());
 /** A reply is on its way or queued, so a pull must not change the chat under it. */
 const replying = () => mainLane.state.waiting > 0;
 /** Puts a message that didn't go out back in a box, after anything already there. */
@@ -2012,7 +2064,10 @@ input.addEventListener("keydown", (event) => {
 
 form.addEventListener("submit", (event) => {
   event.preventDefault();
-  void ask(input.value.trim());
+  void mainFiles.ready().then(() => {
+    stopDictating?.();
+    return ask(input.value.trim());
+  });
 });
 
 // A sent message waits in the outbox until its reply is saved, so closing the page mid-reply doesn't lose it.
@@ -2127,6 +2182,10 @@ async function reply(message: string, files: Attachment[], voice: boolean, conn:
   // A reply that just landed goes above this message, which waited below it.
   log.append(pending);
   showTyping(true);
+  // A call has its own way to cancel: talking.
+  const stop = new AbortController();
+  if (!signal) stopReply = () => stop.abort(STOPPED);
+  sync();
   // Tool calls show live under the typing bubble, counting up as each starts, and what it says between them shows
   // above as bubbles; the header just says typing.
   const live = liveTurn(log.querySelector<HTMLElement>(".typing-row")!);
@@ -2146,9 +2205,9 @@ async function reply(message: string, files: Attachment[], voice: boolean, conn:
     const result = await sendTurn(chatLog, message, {
       ...conn, store, voice, rawTurns: rawTurns(), onStep, embed: await embedder(), review: config.get("review") === true,
       lastCalls: before?.log, lastTask: before?.task,
-      permissions: perms, approve: approver(() => log, signal), spend,
+      permissions: perms, approve: approver(() => log, signal ?? stop.signal), spend,
       extraSessions: T.threadSessions(threads), note: T.threadsNote(threads, today),
-      attachments: files, mutedRules, notes: packetNotes(), memory: memoryOn(), offers, signal, settings: config, hooks, saveHooks, jobs, approveJob,
+      attachments: files, mutedRules, notes: packetNotes(), memory: memoryOn(), offers, signal: signal ?? stop.signal, settings: config, hooks, saveHooks, jobs, approveJob,
       topicMarks, topicSettings: topicTimes(), welcome: await welcomeOptions(),
     });
     saveJobs(); // The results it carried are marked seen now.
@@ -2187,9 +2246,10 @@ async function reply(message: string, files: Attachment[], voice: boolean, conn:
     mainLane.state.failed = true;
     putBack(input, message);
     mainFiles.restore([...mainFiles.files, ...files]);
-    setStatus(err instanceof Error ? err.message : String(err));
+    setStatus(stop.signal.aborted ? "Stopped. Your message is back in the box." : errText(err));
     return null;
   } finally {
+    stopReply = undefined;
     sync();
   }
 }
@@ -2231,7 +2291,8 @@ function attacher(text: HTMLTextAreaElement, picker: HTMLInputElement, tray: HTM
     }));
     onChange();
   };
-  const add = async (list: Iterable<File>) => {
+  let adding: Promise<unknown> = Promise.resolve();
+  const add = (list: Iterable<File>) => (adding = adding.then(async () => {
     for (const file of list) {
       try {
         files.push(await Files.prepare(file));
@@ -2240,7 +2301,7 @@ function attacher(text: HTMLTextAreaElement, picker: HTMLInputElement, tray: HTM
       }
     }
     render();
-  };
+  }));
   picker.addEventListener("change", () => {
     void add([...(picker.files ?? [])]);
     picker.value = "";
@@ -2253,6 +2314,8 @@ function attacher(text: HTMLTextAreaElement, picker: HTMLInputElement, tray: HTM
   });
   return {
     files,
+    /** Once every picked or pasted file is in, so a quick Enter doesn't send without them. */
+    ready: () => adding,
     clear: () => (files.splice(0), render()),
     restore: (back: Attachment[]) => (files.splice(0, files.length, ...back), render()),
   };
@@ -2276,11 +2339,15 @@ const threadStatus = $("thread-status");
 const threadPresence = $("thread-presence");
 let openThread: T.Thread | null = null;
 let threadBusy = false;
+let stopThread: (() => void) | undefined;
+$("thread-stop").addEventListener("click", () => stopThread?.());
 const threadFiles = attacher(threadInput, $<HTMLInputElement>("thread-files"), $("thread-tray"), () => threadSync(), (m) => (threadStatus.textContent = m));
 const threadSync = () => {
   threadInput.style.height = "auto";
   threadInput.style.height = `${threadInput.scrollHeight}px`;
   threadSend.disabled = !threadInput.value.trim() && !threadFiles.files.length;
+  $("thread-stop").hidden = !stopThread || !threadSend.disabled;
+  threadSend.hidden = !$("thread-stop").hidden;
   threadWrap.disabled = threadBusy || !openThread?.turns.length;
 };
 threadInput.addEventListener("input", threadSync);
@@ -2335,10 +2402,11 @@ function closeThread() {
   openThread = null;
   placeAsks();
 }
-$("thread-close").addEventListener("click", closeThread);
+$("thread-close").addEventListener("click", () => (closeThread(), narrow.matches || input.focus()));
 
 threadForm.addEventListener("submit", async (event) => {
   event.preventDefault();
+  await threadFiles.ready();
   const t = openThread;
   const message = threadInput.value.trim();
   const files = threadFiles.files.slice();
@@ -2377,15 +2445,18 @@ async function threadReply(t: T.Thread, message: string, files: Attachment[], co
   const liveRow = el("div", "row assistant");
   const live = liveTurn(liveRow);
   if (shown()) threadLog.append(pending, liveRow), (threadPresence.textContent = "typing…");
+  const stop = new AbortController();
+  stopThread = () => stop.abort(STOPPED);
+  threadSync();
   try {
     const wasWrapped = !!t.wrap;
     await jobsLoaded;
     await offersLoaded;
     const began = Date.now();
     const { steps, message: sent } = await T.sendThreadTurn(t, chatLog, threads, message, {
-      ...conn, store, permissions: perms, approve: approver(() => (shown() ? threadLog : log), undefined, "Side thread: "), spend, attachments: files, mutedRules, notes: packetNotes(), memory: memoryOn(), offers, embed: await embedder(), settings: config, review: config.get("review") === true, hooks, saveHooks,
+      ...conn, store, permissions: perms, approve: approver(() => (shown() ? threadLog : log), stop.signal, "Side thread: "), spend, attachments: files, mutedRules, notes: packetNotes(), memory: memoryOn(), offers, embed: await embedder(), settings: config, review: config.get("review") === true, hooks, saveHooks,
       topicMarks, topicSettings: topicTimes(),
-      onStep: (steps) => live.update(steps), jobs, approveJob,
+      onStep: (steps) => live.update(steps), jobs, approveJob, signal: stop.signal,
     });
     localStorage.setItem("beep:last-sent", String(Date.now())); // a side thread counts as talking, for the welcome back
     // Jobs that ended while this reply was on its way show after it.
@@ -2420,10 +2491,11 @@ async function threadReply(t: T.Thread, message: string, files: Attachment[], co
     if (!shown()) setStatus(`A side thread's message didn't go out: ${errText(err)} It's back in that thread's box.`);
     else {
       await giveBackUnsent(t);
-      threadStatus.textContent = errText(err);
+      threadStatus.textContent = stop.signal.aborted ? "Stopped. Your message is back in the box." : errText(err);
       threadPresence.textContent = t.title || "off one message";
     }
   } finally {
+    stopThread = undefined;
     threadBusy = threadLane.state.waiting > 1;
     threadSync();
   }
@@ -2513,7 +2585,7 @@ dictateButton.addEventListener("click", () => {
     },
   );
 });
-// Long-press a message (right-click on a computer) for its menu. A "Branch from here" item can join it later.
+// A message's menu: its "…" button, a long press, or a right-click on a computer.
 const menu = $("menu");
 const reader = $("reader");
 const readerState = $("reader-state");
@@ -2522,7 +2594,9 @@ let menuText = "";
 let menuSource = "";
 let menuRow: HTMLElement | null = null;
 let reading: Voice.Reader | null = null;
-function openMenu(bubble: HTMLElement, x: number, y: number) {
+let menuFrom: HTMLElement | undefined;
+function openMenu(bubble: HTMLElement, x: number, y: number, from?: HTMLElement) {
+  menuFrom = from;
   // Read-aloud takes the rendered text; Copy and "Branch from here" take the markdown source, so links and code survive.
   menuText = bubble.innerText;
   menuRow = bubble.closest<HTMLElement>(".row");
@@ -2554,7 +2628,15 @@ log.addEventListener("contextmenu", (e) => {
   openMenu(bubble, e.clientX, e.clientY);
 });
 document.addEventListener("pointerdown", (e) => !menu.contains(e.target as Node) && closeMenu());
-document.addEventListener("keydown", (e) => e.key === "Escape" && closeMenu());
+document.addEventListener("keydown", (e) => {
+  if (menu.hidden) return e.key === "Escape" && narrow.matches && sidebar.classList.contains("open") ? (setSidebar(false), $("open-side").focus()) : undefined;
+  if (e.key === "Escape") return closeMenu(), menuFrom?.focus();
+  const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+  if (!step) return;
+  e.preventDefault();
+  const items = [...menu.querySelectorAll<HTMLElement>("button:not([hidden])")];
+  items.at((items.indexOf(document.activeElement as HTMLElement) + step) % items.length)!.focus();
+});
 log.addEventListener("scroll", closeMenu);
 menu.addEventListener("click", (e) => {
   const act = (e.target as HTMLElement).closest<HTMLElement>("[data-act]")?.dataset.act;
