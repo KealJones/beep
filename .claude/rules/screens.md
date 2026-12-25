@@ -4,7 +4,6 @@ paths:
   - "apps/web/src/*.css"
   - "apps/web/src/main.ts"
   - "apps/web/src/settings*.ts"
-  - "apps/web/src/ui/**"
 ---
 
 # What people see

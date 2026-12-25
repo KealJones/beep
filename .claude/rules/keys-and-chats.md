@@ -1,7 +1,7 @@
 ---
 paths:
   - "apps/web/src/{vault,settings,github,store,files,outbox,threads,remembered}.ts"
-  - "apps/web/src/{main,state,sync}.ts"
+  - "apps/web/src/{main,chat,demo,telemetry}.ts"
   - "packages/core/src/{log,loops}.ts"
   - "apps/cli/src/{chat,proxy,fetch}.ts"
 ---
