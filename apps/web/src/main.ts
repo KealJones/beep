@@ -13,7 +13,7 @@ import * as GH from "./github.ts";
 import * as Store from "./store.ts";
 import * as Outbox from "./outbox.ts";
 import * as R from "./remembered.ts";
-import { clearFiles, downloadBlob, FILES_KEY, homeFiles, previewHtml, replaceHome, seedRepo, warmShell } from "./tools.ts";
+import { clearFiles, downloadBlob, FILES_KEY, homeFiles, previewHtml, replaceHome, warmShell } from "./tools.ts";
 import { previewsIn, previewTarget } from "./preview.ts";
 import { downloadsIn } from "./download.ts";
 import { badge, cleanTopics, dayName, digHits, lastSentAt, markThread, rekeyTopicMarks, rememberWildcard, threadPage, visibleTopics, welcomeFor } from "./topics.ts";
@@ -23,7 +23,12 @@ import { settingRow } from "./settings-ui.ts";
 import { FILE as SETTINGS_FILE, PERMISSION_SETTINGS, permissionsOf, providerSetting, Settings, SETTINGS } from "./settings.ts";
 import * as Telemetry from "./telemetry.ts";
 import { openVault, secretKey } from "./vault.ts";
-import { $, action, actions, app, away, BIN, btn, callState, el, errText, form, hint, input, keyInput, log, modelSelect, MORE, narrow, notify, PENCIL, richText, scrim, search, send, sendError, setStatus, settings, sidebar, status, TOOLS_ICON } from "./ui/dom.ts";
+import { $, action, app, BIN, btn, el, errText, form, input, keyInput, log, modelSelect, MORE, narrow, notify, PENCIL, richText, scrim, search, send, sendError, setStatus, settings, sidebar, status, TOOLS_ICON } from "./ui/dom.ts";
+import { renderGitHub, setUpRepo } from "./ui/github.ts";
+import { openSetup, SETUP_KEY } from "./ui/setup.ts";
+import { renderDemo, showDemoEnd } from "./ui/demo.ts";
+import { callButton, hangUp, stopDictating } from "./ui/voice.ts";
+import { openMenu } from "./ui/menu.ts";
 
 // Anonymous crash and usage reports (Settings → Privacy): uncaught errors, and a tab that died mid-work last time.
 Telemetry.install();
@@ -80,7 +85,7 @@ const vault = await Promise.race([
 ]);
 const store = vault ?? localStorage;
 addEventListener("storage", (e) => void vault?.reload(e.key));
-const config = new Settings(localStorage, undefined, vault);
+export const config = new Settings(localStorage, undefined, vault);
 Sounds.setLevel(() => Number(config.get("sounds")));
 /** When topics go quiet and get archived (core's topicTree), from the settings. */
 const topicTimes = () => ({ quietDays: config.get<number>("topic-quiet"), archiveDays: config.get<number>("topic-archive") });
@@ -100,7 +105,7 @@ const reloadIfReplaced = () => localStorage.getItem(REPLACED_KEY) !== chatVersio
 let replacing = false;
 addEventListener("storage", (e) => e.key === REPLACED_KEY && reloadIfReplaced());
 /** Saves the chat along with whatever another open tab saved since, which then shows here too. Resolves to whether it's all kept. */
-const saveChat = async (): Promise<boolean> => {
+export const saveChat = async (): Promise<boolean> => {
   if (reloadIfReplaced()) return false;
   const gone = GH.skipped({ store: localStorage });
   const version = chatVersion;
@@ -145,10 +150,10 @@ let packetsReady = false;
 let logReady = false;
 
 /** Every turn of the main chat, oldest first (docs/architecture.md, "The turn log format"). Filled once IndexedDB answers. */
-const chatLog: LogTurn[] = [];
-const threads: T.Thread[] = load("beep:threads", []);
+export const chatLog: LogTurn[] = [];
+export const threads: T.Thread[] = load("beep:threads", []);
 /** Opens the log, moving older history into it (old per-day history, even one an old tab wrote after the move). Sends wait for it. */
-const logOpened = Store.openLog(Files.logDb, localStorage).then(({ log, ready, error }) => {
+export const logOpened = Store.openLog(Files.logDb, localStorage).then(({ log, ready, error }) => {
   chatLog.push(...log);
   logReady = ready;
   if (!ready) return warnUnsaved(error ?? "");
@@ -219,8 +224,8 @@ const saveMuted = () => config.set("muted-rules", [...mutedRules]);
 const noteMarks: R.NoteMarks = load("beep:note-marks", {});
 const saveMarks = () => localStorage.setItem("beep:note-marks", JSON.stringify(noteMarks));
 /** What the look-back read and saved (core's lookback.ts); synced to GitHub beside the chat. */
-const lookBack: R.LookBack = R.mergeLookBack({ done: [], notes: [] }, load("beep:look-back", {}));
-const saveLookBack = () => localStorage.setItem("beep:look-back", JSON.stringify(lookBack));
+export const lookBack: R.LookBack = R.mergeLookBack({ done: [], notes: [] }, load("beep:look-back", {}));
+export const saveLookBack = () => localStorage.setItem("beep:look-back", JSON.stringify(lookBack));
 /** The look-back's notes, without those from a chat deleted here (a pull may bring them back with another device's). */
 const lookBackKept = () => {
   const gone = GH.skipped({ store: localStorage });
@@ -264,6 +269,7 @@ void packetsLoaded.then(() => lookBackNow());
  * and in the GitHub repo as offers.json. Read from the log until the saved one is in; a failed load never saves over it.
  */
 let offers: Ledger = rebuildLedger([]);
+export const setOffers = (to: Ledger) => void (offers = to);
 let offersReady = false;
 const offersLoaded = logOpened
   .then(() => Store.openOffers(Files.offersDb, chatLog, localStorage))
@@ -273,7 +279,7 @@ const offersLoaded = logOpened
     if (error) setStatus(error);
   })
   .finally(() => renderLog());
-const saveOffers = () => {
+export const saveOffers = () => {
   if (offersReady) Files.offersDb.save(offers).catch(() => setStatus("Couldn't save your offers to this browser's storage."));
 };
 /** Every offer's state (side threads aren't part of it), for the sidebar and the chips under replies. */
@@ -325,10 +331,10 @@ async function loadFirst<T>(load: (key: string) => Promise<T | undefined>, keys:
 // ---------- Settings ----------
 
 // Provider, key and model. Each provider keeps its own key and model (settings.ts providerSetting); Claude's keep their old names.
-const providerSelect = $<HTMLSelectElement>("provider");
+export const providerSelect = $<HTMLSelectElement>("provider");
 for (const p of PRESETS) providerSelect.add(new Option(p.name, p.id));
 providerSelect.value = presetById(config.get<string>("provider")).id;
-const preset = () => presetById(providerSelect.value);
+export const preset = () => presetById(providerSelect.value);
 const slot = (what: "key" | "model") => providerSetting(preset().id, what);
 /** A provider setting's value, or null when it was never set (or the provider has no such setting). */
 const slotValue = (what: "key" | "model") => (config.defs.has(slot(what)) && config.isSet(slot(what)) ? String(config.get(slot(what))) : null);
@@ -338,7 +344,7 @@ const currentProfile = () => profileOf(modelValue());
 /** Never more than the model's profile was tuned for. */
 const rawTurns = () => Math.min(config.isSet("raw-turns") ? config.get<number>("raw-turns") : Infinity, currentProfile().rawTurns);
 /** What the model call needs, as sendTurn takes it. */
-const demoOn = () => !!Demo.DEMO_URL && localStorage.getItem(Demo.DEMO_KEY) === "1";
+export const demoOn = () => !!Demo.DEMO_URL && localStorage.getItem(Demo.DEMO_KEY) === "1";
 const connection = () =>
   demoOn()
     ? { apiKey: "demo", model: Demo.DEMO_MODEL, provider: providerOf(presetById("anthropic"), "demo", Demo.DEMO_MODEL, PROFILES.claude.name), profile: PROFILES.claude, fetch: Demo.demoFetch, systemNote: Demo.DEMO_NOTE }
@@ -346,7 +352,7 @@ const connection = () =>
 /** Whether the on-device model's file is all in this browser; undefined until checked (a send then says if it isn't). */
 let localReady: boolean | undefined;
 /** What's still missing before a message can go, or "" when nothing is. */
-const missing = () =>
+export const missing = () =>
   demoOn()
     ? Demo.demoLeft() > 0 ? "" : `That's the demo's ${Demo.DEMO_MESSAGES} messages. Add your own Claude key, or use the free on-device model, in Settings.`
     : preset().kind === "local"
@@ -540,13 +546,13 @@ $("show-key").addEventListener("click", (e) => {
   (e.currentTarget as HTMLElement).setAttribute("aria-pressed", String(show));
 });
 // Privacy: anonymous reports, on unless turned off; the section stays hidden in a build with nowhere to send them.
-const telemetryBox = $<HTMLInputElement>("telemetry");
+export const telemetryBox = $<HTMLInputElement>("telemetry");
 $("privacy").hidden = !Telemetry.configured;
 telemetryBox.checked = localStorage.getItem(Telemetry.TELEMETRY_KEY) !== "off";
 telemetryBox.addEventListener("change", () => localStorage.setItem(Telemetry.TELEMETRY_KEY, telemetryBox.checked ? "on" : "off"));
 
 /** Opens Settings, at a section when one is named. A phone starts at the list of sections and shows one at a time. */
-function openSettings(section?: string) {
+export function openSettings(section?: string) {
   settings.classList.toggle("in-pane", !!section);
   showPane(section ?? pane);
   settings.showModal();
@@ -582,187 +588,8 @@ settings.addEventListener("close", () => {
 
 // ---------- Save to GitHub: the same steps as Squiggle's setup ----------
 
-const ghEnv: GH.Env = { store };
-const ghBox = $("gh");
-let ghLogin = "";
-let ghSaved: Date | null = null;
-/** A setup step is on screen, so the usual view stays out of its way. */
-let ghStep = false;
-const show = (...nodes: Node[]) => {
-  ghStep = true;
-  ghBox.replaceChildren(...nodes);
-};
-
-/** The usual view: signed out, or saving to a repo. */
-function renderGitHub(note = "") {
-  if (ghStep) return;
-  if (!GH.signedIn(ghEnv)) return ghBox.replaceChildren(hint(note || "Keep a copy of every message, packet and tool call in a private repo of yours. GitHub will call the app “squiggle-github”: Beep shares its GitHub app with Squiggle, the project it grew out of."), actions(action("Sign in with GitHub", signIn, true)));
-  if (!ghLogin) GH.login(ghEnv).then((l) => ((ghLogin = l), renderGitHub()), () => {});
-  const repo = GH.savedRepo(ghEnv);
-  if (!repo) return ghBox.replaceChildren(hint(note || "Signed in, but no repo yet."), actions(action("Find my repo", setUpRepo, true), action("Sign out", signOut)));
-  const when = ghSaved ? `, last at ${ghSaved.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : "";
-  ghBox.replaceChildren(
-    hint(note || `${ghLogin ? `Signed in as ${ghLogin}. ` : ""}Each message saves to ${repo.owner}/${repo.name}${when}. Deleting here doesn't delete it there.`),
-    actions(action("Save now", () => saveToGitHub(true)), action("Change repo", pickRepo), action("Sign out", signOut)),
-  );
-}
-
-function fail(err: unknown) {
-  ghStep = false;
-  renderGitHub(errText(err));
-}
-
-async function signIn() {
-  show(hint("Asking GitHub for a code…"));
-  try {
-    const flow = await GH.startSignIn(ghEnv);
-    // One tap copies the code and opens GitHub's page, so it's just a paste there.
-    const go = action("Copy code and open GitHub", () => {
-      navigator.clipboard?.writeText(flow.user_code).catch(() => {});
-      window.open("https://github.com/login/device", "_blank", "noopener");
-      go.textContent = "Copied. Paste it on GitHub";
-    }, true);
-    show(hint("Enter this code on GitHub:"), el("div", "gh-code", flow.user_code), actions(go), hint("Waiting for you to approve… this continues on its own."));
-    go.focus();
-    await GH.finishSignIn(ghEnv, flow);
-    await setUpRepo();
-  } catch (err) {
-    fail(err);
-  }
-}
-
-/** After sign-in: make sure the app can see repos, then use the chats repo if there is one. */
-async function setUpRepo() {
-  show(hint("Signed in. Looking for your chats repo…"));
-  try {
-    if (!(await GH.installed(ghEnv))) {
-      show(hint("Give the squiggle-github app access to your repos. This continues on its own when you come back."), actions(away("Give access on GitHub", GH.INSTALL_URL, true), action("I did it", setUpRepo)));
-      addEventListener("focus", setUpRepo, { once: true });
-      return;
-    }
-    const found = await GH.findRepo(ghEnv);
-    if (found) return await connect(found);
-    show(hint(`No chats repo yet. Beep saves to a private repo of yours named ${GH.REPO_NAME}.`), actions(action(`Create ${GH.REPO_NAME}`, createRepo, true), action("Use another repo", pickRepo)));
-  } catch (err) {
-    fail(err);
-  }
-}
-
-async function createRepo() {
-  show(hint("Creating it…"));
-  try {
-    await connect(await GH.createRepo(ghEnv));
-  } catch (err) {
-    if ((err as { code?: string }).code !== "cannot-create") return fail(err);
-    // Squiggle's fallback: a pre-filled github.com/new, then give the app access, then find it.
-    show(
-      hint("GitHub didn't let Beep make it, so it's two quick steps on GitHub:"),
-      actions(away("1. Create the repo", GH.NEW_REPO_URL, true), away("2. Give the app access", GH.INSTALL_URL)),
-      actions(action("Done, continue", setUpRepo)),
-    );
-  }
-}
-
-async function pickRepo() {
-  show(hint("Loading your repos…"));
-  try {
-    const repos = (await GH.accessibleRepos(ghEnv)).filter((r) => r.private).map((r) => r.full_name);
-    // Type to filter what the app can see, or type any owner/name: useRepo checks it either way,
-    // so a repo missing from the list (just renamed, not shared with the app yet) can still be tried.
-    // An ARIA combobox (WAI-ARIA APG "list autocomplete"): focus stays in the field, arrows move through the list.
-    const label = Object.assign(hint(repos.length ? "Type a private repo (owner/name), or pick one:" : "The GitHub app can't see any private repos yet. You can still type one (owner/name)."), { id: "gh-repo-label" });
-    const input = Object.assign(el("input") as HTMLInputElement, { type: "text", placeholder: "owner/repo", autocomplete: "off", autocapitalize: "off", spellcheck: false });
-    const list = Object.assign(el("div", "gh-repos"), { id: "gh-repo-list" });
-    // The match count is spoken once per change here, not the whole list (the box itself is a live region).
-    const status = el("span", "sr-only");
-    for (const [k, v] of Object.entries({ role: "combobox", "aria-autocomplete": "list", "aria-controls": list.id, "aria-labelledby": label.id, "aria-expanded": "false" })) input.setAttribute(k, v);
-    for (const [k, v] of Object.entries({ role: "listbox", "aria-labelledby": label.id, "aria-live": "off" })) list.setAttribute(k, v);
-    status.setAttribute("role", "status");
-    let shown: string[] = [];
-    let active = -1;
-    const matches = () => {
-      const q = input.value.trim().toLowerCase();
-      return repos.filter((r) => r.toLowerCase().includes(q));
-    };
-    const mark = (i: number) => {
-      active = i;
-      [...list.children].forEach((o, j) => o.setAttribute("aria-selected", String(j === i)));
-      const opt = list.children[i];
-      if (opt) {
-        input.setAttribute("aria-activedescendant", opt.id);
-        opt.scrollIntoView({ block: "nearest" });
-      } else input.removeAttribute("aria-activedescendant");
-    };
-    const filter = () => {
-      shown = matches();
-      list.replaceChildren(
-        ...shown.map((r, i) => {
-          const o = Object.assign(el("div", "gh-option", r), { id: `gh-repo-${i}` });
-          o.setAttribute("role", "option");
-          o.addEventListener("mousedown", (e) => e.preventDefault()); // Keep focus in the field.
-          o.addEventListener("click", () => connect(r));
-          return o;
-        }),
-      );
-      mark(-1);
-      input.setAttribute("aria-expanded", String(shown.length > 0));
-      status.textContent = repos.length ? `${shown.length} ${shown.length === 1 ? "repo matches" : "repos match"}` : "";
-    };
-    // Enter takes the highlighted repo, else the only match, else whatever was typed.
-    const go = () => {
-      const typed = input.value.trim();
-      const pick = shown[active] ?? (shown.length === 1 && shown[0]!.toLowerCase() !== typed.toLowerCase() ? shown[0] : undefined);
-      if (pick) return connect(pick);
-      if (typed) connect(typed);
-    };
-    input.addEventListener("input", filter);
-    input.addEventListener("keydown", (e) => {
-      const n = shown.length;
-      if (e.key === "ArrowDown" && n) mark((active + 1) % n);
-      else if (e.key === "ArrowUp" && n) mark(active <= 0 ? n - 1 : active - 1);
-      else if (e.key === "Home" && n && active >= 0) mark(0);
-      else if (e.key === "End" && n && active >= 0) mark(n - 1);
-      else if (e.key === "Enter") go();
-      else if (e.key === "Escape" && (active >= 0 || input.value)) active >= 0 ? mark(-1) : ((input.value = ""), filter());
-      else return;
-      e.preventDefault();
-      e.stopPropagation(); // Escape shouldn't also close the settings dialog.
-    });
-    const row = el("div", "key-row gh-pick");
-    row.append(input, action("Use", go));
-    filter();
-    show(
-      label,
-      row,
-      status,
-      list,
-      actions(away("Give the app access to another", GH.INSTALL_URL), action("Refresh", pickRepo), action("Back", () => ((ghStep = false), renderGitHub()))),
-    );
-  } catch (err) {
-    fail(err);
-  }
-}
-
-async function connect(fullName: string) {
-  show(hint(`Connecting to ${fullName}…`));
-  try {
-    await GH.useRepo(ghEnv, fullName);
-    config.newRepo();
-    for (const what of ["threads", "hooks", "jobs", "note-marks", "look-back", "offers"]) localStorage.removeItem(`beep:${what}-saved`);
-    ghStep = false;
-    renderGitHub();
-    saveToGitHub();
-  } catch (err) {
-    show(hint(errText(err)), actions(action("Pick another repo", pickRepo)));
-  }
-}
-
-function signOut() {
-  GH.signOut(ghEnv);
-  ghLogin = "";
-  ghStep = false;
-  renderGitHub();
-}
+export const ghEnv: GH.Env = { store };
+export let ghSaved: Date | null = null;
 
 // One sync at a time; each one sends whatever is new by then.
 // Waits for the saved packets, so a startup pull or sync never works from a half-loaded set.
@@ -782,7 +609,7 @@ async function withFullSteps(list: T.Thread[]): Promise<T.Thread[]> {
   );
 }
 
-function saveToGitHub(loud = false) {
+export function saveToGitHub(loud = false) {
   if (demoOn() || !GH.signedIn(ghEnv) || !GH.savedRepo(ghEnv)) return;
   if (loud) renderGitHub("Saving…");
   ghQueue = ghQueue.then(async () => {
@@ -864,7 +691,7 @@ function saveToGitHub(loud = false) {
 
 // ---------- Sidebar ----------
 
-function setSidebar(open: boolean) {
+export function setSidebar(open: boolean) {
   app.classList.toggle("side-open", open);
   sidebar.classList.toggle("open", open);
   scrim.hidden = !(open && narrow.matches);
@@ -893,7 +720,7 @@ for (const tab of ["topics", "loops", "data"]) {
   });
 }
 
-function renderSidebar() {
+export function renderSidebar() {
   renderTopics();
   renderResults();
   renderLoops();
@@ -974,7 +801,7 @@ function noteRow(n: R.SavedNote, text: string) {
 }
 
 /** Takes turns out of this browser's chat for good, and keeps a pull from bringing them back. */
-function forget(turns: LogTurn[]) {
+export function forget(turns: LogTurn[]) {
   const gone = new Set(turns.map((t) => t.id));
   // What the look-back wrote about a stretch with a deleted turn goes too, except rules still said in what's left. Marked
   // as removed as well, so a pull doesn't bring it back.
@@ -1814,7 +1641,7 @@ function showEarlier(turns = shownTurns + PAGE) {
 const earlier = btn("earlier", "Show earlier messages");
 earlier.addEventListener("click", () => showEarlier());
 new IntersectionObserver((seen) => seen.at(-1)!.isIntersecting && showEarlier(), { root: log, rootMargin: "600px 0px 0px" }).observe(earlier);
-function renderLog() {
+export function renderLog() {
   // What a reply on its way has on screen (the message, live calls, typing dots) isn't in the log yet, so it moves over.
   const live = [...log.children].filter((n) => n.matches(".pending, .typing-row, .live"));
   log.replaceChildren();
@@ -1840,7 +1667,7 @@ function renderLog() {
   log.scrollTop = log.scrollHeight;
 }
 
-function showTyping(on: boolean) {
+export function showTyping(on: boolean) {
   log.querySelector(".typing-row")?.remove();
   if (!on) return;
   const row = el("div", "row assistant typing-row");
@@ -1853,7 +1680,7 @@ function showTyping(on: boolean) {
   log.scrollTop = log.scrollHeight;
 }
 
-const sync = () => {
+export const sync = () => {
   const typed = !!input.value.trim() || mainFiles.files.length > 0;
   // An empty box offers a call; the first character swaps in send. A call in progress keeps its hang-up button.
   // While a reply is on its way, an empty box offers to stop it; typing brings send back, to queue the next message.
@@ -1992,7 +1819,7 @@ const stopButton = $("stop");
 let stopReply: (() => void) | undefined;
 stopButton.addEventListener("click", () => stopReply?.());
 /** A reply is on its way or queued, so a pull must not change the chat under it. */
-const replying = () => mainLane.state.waiting > 0;
+export const replying = () => mainLane.state.waiting > 0;
 /** Puts a message that didn't go out back in a box, after anything already there. */
 const putBack = (box: HTMLTextAreaElement, message: string) => (box.value = box.value.trim() ? `${box.value}\n\n${message}` : message);
 input.addEventListener("input", sync);
@@ -2050,7 +1877,7 @@ async function giveBackUnsent(t?: T.Thread): Promise<boolean> {
 }
 
 /** Sends one message and shows the reply. Returns the reply, or null when nothing was sent, it failed, or `signal` cancelled it. */
-async function ask(message: string, voice = false, signal?: AbortSignal): Promise<string | null> {
+export async function ask(message: string, voice = false, signal?: AbortSignal): Promise<string | null> {
   const files = voice ? [] : mainFiles.files.slice();
   if (!message && !files.length) return null;
   if (demoOn() && !Demo.demoLeft()) {
@@ -2301,7 +2128,7 @@ threadInput.addEventListener("keydown", (event) => {
 });
 const saveThreads = () => saveChat();
 
-function showThread(t: T.Thread) {
+export function showThread(t: T.Thread) {
   openThread = t;
   threadPanel.hidden = false;
   threadStatus.textContent = "";
@@ -2475,182 +2302,6 @@ function recordCard(t: T.Thread, opens = true) {
   return card;
 }
 
-// Voice calls: tap the mic to start, tap again to hang up. Talking over a reply stops it.
-const callButton = $<HTMLButtonElement>("call");
-const heardVocab = () => ({ ...Voice.VOCAB, ...Voice.parseVocab(config.get<string>("vocab")) });
-const fixHeard = (text: string) => Voice.fixWords(text, heardVocab());
-let hangUp: (() => void) | null = null;
-const CALL_STATES = { loading: "getting ready…", listening: "listening…", thinking: "thinking…", speaking: "speaking…" };
-function endCall() {
-  hangUp?.();
-  hangUp = null;
-  callButton.classList.remove("pending");
-  callButton.setAttribute("aria-pressed", "false");
-  callButton.setAttribute("aria-label", "Start a voice call");
-  // A reply on its way keeps going after hang up, just not read aloud, so its typing bubble and tool calls stay.
-  if (!log.querySelector(".typing-row")) showTyping(false);
-  callState.hidden = true;
-  showHeard("");
-  sync();
-}
-
-// What a call is hearing shows as a faint bubble at the bottom of the chat, not in the box, so nothing resizes as the
-// words come in. Sending the turn swaps it for the real message.
-const ghost = el("div", "row user ghost");
-ghost.append(el("div", "bubble last still"));
-function showHeard(text: string) {
-  if (!text) return ghost.remove();
-  ghost.firstElementChild!.textContent = text;
-  log.querySelector(".empty")?.remove();
-  if (!ghost.isConnected) log.append(ghost);
-  log.scrollTop = log.scrollHeight;
-}
-
-// The mic in the box types what you say; it doesn't send.
-const dictateButton = $<HTMLButtonElement>("dictate");
-dictateButton.hidden = !Voice.canDictate;
-let stopDictating: (() => void) | null = null;
-dictateButton.addEventListener("click", () => {
-  if (stopDictating) return stopDictating();
-  const before = input.value.trimEnd();
-  dictateButton.setAttribute("aria-pressed", "true");
-  stopDictating = Voice.dictate(
-    (text) => {
-      input.value = before ? `${before} ${text}` : text;
-      sync();
-    },
-    () => {
-      stopDictating = null;
-      dictateButton.setAttribute("aria-pressed", "false");
-      input.focus();
-    },
-  );
-});
-// A message's menu: its "…" button, a long press, or a right-click on a computer.
-const menu = $("menu");
-const reader = $("reader");
-const readerState = $("reader-state");
-const readerPause = $<HTMLButtonElement>("reader-pause");
-let menuText = "";
-let menuSource = "";
-let menuRow: HTMLElement | null = null;
-let reading: Voice.Reader | null = null;
-let menuFrom: HTMLElement | undefined;
-function openMenu(bubble: HTMLElement, x: number, y: number, from?: HTMLElement) {
-  menuFrom = from;
-  // Read-aloud takes the rendered text; Copy and "Branch from here" take the markdown source, so links and code survive.
-  menuText = bubble.innerText;
-  menuRow = bubble.closest<HTMLElement>(".row");
-  menuSource = (menuRow?.dataset.key && T.turnText(chatLog, menuRow.dataset.key)) ?? menuText;
-  // What was said between tool calls isn't a turn of its own, so there's nothing to branch from.
-  menu.querySelector<HTMLElement>('[data-act="branch"]')!.hidden = !menuRow?.dataset.key;
-  // Only the main chat's own messages, and not while a reply is on its way.
-  menu.querySelector<HTMLElement>('[data-act="delete"]')!.hidden = replying() || !chatLog.some((t) => t.id === menuRow?.dataset.key);
-  menu.hidden = false;
-  menu.style.left = `${Math.max(8, Math.min(x, innerWidth - menu.offsetWidth - 8))}px`;
-  menu.style.top = `${Math.max(8, Math.min(y, innerHeight - menu.offsetHeight - 8))}px`;
-  (menu.querySelector("button") as HTMLButtonElement).focus();
-}
-const closeMenu = () => (menu.hidden = true);
-let press: { timer: ReturnType<typeof setTimeout>; x: number; y: number } | undefined;
-log.addEventListener("pointerdown", (e) => {
-  const bubble = (e.target as HTMLElement).closest<HTMLElement>(".row:not(.typing-row) .bubble");
-  if (!bubble || e.pointerType === "mouse") return;
-  press = { x: e.clientX, y: e.clientY, timer: setTimeout(() => openMenu(bubble, e.clientX, e.clientY), 500) };
-});
-const cancelPress = () => press && clearTimeout(press.timer);
-log.addEventListener("pointerup", cancelPress);
-log.addEventListener("pointercancel", cancelPress);
-log.addEventListener("pointermove", (e) => press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 10 && cancelPress());
-log.addEventListener("contextmenu", (e) => {
-  const bubble = (e.target as HTMLElement).closest<HTMLElement>(".row:not(.typing-row) .bubble");
-  if (!bubble) return;
-  e.preventDefault();
-  openMenu(bubble, e.clientX, e.clientY);
-});
-document.addEventListener("pointerdown", (e) => !menu.contains(e.target as Node) && closeMenu());
-document.addEventListener("keydown", (e) => {
-  if (menu.hidden) return e.key === "Escape" && narrow.matches && sidebar.classList.contains("open") ? (setSidebar(false), $("open-side").focus()) : undefined;
-  if (e.key === "Escape") return closeMenu(), menuFrom?.focus();
-  const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
-  if (!step) return;
-  e.preventDefault();
-  const items = [...menu.querySelectorAll<HTMLElement>("button:not([hidden])")];
-  items.at((items.indexOf(document.activeElement as HTMLElement) + step) % items.length)!.focus();
-});
-log.addEventListener("scroll", closeMenu);
-menu.addEventListener("click", (e) => {
-  const act = (e.target as HTMLElement).closest<HTMLElement>("[data-act]")?.dataset.act;
-  closeMenu();
-  if (act === "branch" && menuRow?.dataset.key) {
-    const key = menuRow.dataset.key;
-    // Opens an existing open branch off this message, or starts a new one (kept once its first reply is back).
-    showThread(threads.find((t) => t.parent === key && !t.wrap) ?? T.newThread(key, menuRow.classList.contains("user") ? "user" : "assistant", menuSource));
-  }
-  if (act === "copy") void navigator.clipboard.writeText(menuSource);
-  const turn = act === "delete" && chatLog.find((t) => t.id === menuRow?.dataset.key);
-  if (turn) {
-    const repo = GH.signedIn(ghEnv) && GH.savedRepo(ghEnv) ? " Your GitHub repo still has it." : "";
-    if (!confirm(`Delete this message from this browser? Beep won't see it again, and forgets the notes it made from that stretch of chat.${repo} This can't be undone.`)) return;
-    forget([turn]);
-    saveChat();
-    renderLog();
-    renderSidebar();
-  }
-  if (act === "read") {
-    if (hangUp) endCall();
-    reading = Voice.readAloud(menuText, config.get<string>("voice"), Number(config.get("speed")), config.get<string>("finish"), (s) => {
-      reader.hidden = s === "done";
-      readerState.textContent = s === "loading" ? "Loading the voice…" : s === "paused" ? "Paused" : "Reading aloud";
-      reader.classList.toggle("paused", s === "paused");
-      reader.classList.toggle("loading", s === "loading");
-      readerPause.setAttribute("aria-label", s === "paused" ? "Resume" : "Pause");
-      if (s === "playing" && Voice.voiceError && config.get<string>("voice") !== "builtin") setStatus(`Using this device's voice; Kokoro didn't load: ${Voice.voiceError}`);
-    });
-  }
-});
-readerPause.addEventListener("click", () => (reader.classList.contains("paused") ? reading?.resume() : reading?.pause()));
-$("reader-restart").addEventListener("click", () => reading?.restart());
-$("reader-stop").addEventListener("click", () => reading?.stop());
-
-callButton.addEventListener("click", () => {
-  if (hangUp) return endCall();
-  if (missing()) {
-    setStatus(missing());
-    return openSettings("model");
-  }
-  // Pulses while getting ready; turns red once it's really listening.
-  callButton.classList.add("pending");
-  callButton.setAttribute("aria-label", "Hang up");
-  let note = "";
-  hangUp = Voice.startCall({
-    voice: () => config.get<string>("voice"),
-    speed: () => Number(config.get("speed")),
-    pause: () => Number(config.get("pause")),
-    finish: () => config.get<string>("finish"),
-    ask: async (text, cancel) => {
-      showHeard("");
-      // A reply that was talked over stays whole; the note on this message says where they stopped hearing it.
-      // The model and the saved turn keep what was heard, with hints on likely mishearings; the screen shows the fixes.
-      text = Voice.markWords(text, heardVocab());
-      const answer = await ask(note ? `${note}\n\n${text}` : text, true, cancel);
-      if (answer) note = ""; // a cancelled turn goes again with the note
-      return answer;
-    },
-    interrupted: (n) => (note = n),
-    spoken: () => saveToGitHub(),
-    heard: (text) => showHeard(fixHeard(text)),
-    state: (s, detail) => {
-      callState.textContent = detail ? `${CALL_STATES[s]} ${detail}` : CALL_STATES[s];
-      callState.hidden = false;
-      if (s !== "loading" && callButton.classList.contains("pending")) {
-        callButton.classList.remove("pending");
-        callButton.setAttribute("aria-pressed", "true");
-      }
-    },
-  });
-});
-
 // The composers float over their logs; the logs' bottom padding follows their height.
 for (const f of document.querySelectorAll<HTMLElement>(".composer"))
   new ResizeObserver(() => f.parentElement!.style.setProperty("--composer-h", `${f.offsetHeight}px`)).observe(f);
@@ -2732,308 +2383,6 @@ renderSyncRules();
 
 // ---------- First-run setup: three short steps that borrow Settings' own live parts ----------
 
-const SETUP_KEY = "beep:setup-done";
-const setup = $<HTMLDialogElement>("setup");
-const setupBody = $("setup-body");
-/** Parts of Settings moved into the current step, each with a marker where it goes back. */
-const borrowed: [Element, Comment][] = [];
-const borrow = (...nodes: Element[]) => nodes.map((n) => {
-  const mark = new Comment();
-  n.before(mark);
-  borrowed.push([n, mark]);
-  return n;
-});
-const giveBack = () => borrowed.splice(0).forEach(([n, mark]) => mark.replaceWith(n));
-
-/** One big tappable option; picking it presses it and clears its siblings. */
-function option(title: string, text: string, pressed: boolean, onPick: () => void) {
-  const b = btn("choice");
-  b.append(el("b", "", title), el("span", "", text));
-  b.setAttribute("aria-pressed", String(pressed));
-  b.addEventListener("click", () => {
-    b.parentElement?.querySelectorAll(".choice").forEach((c) => c.setAttribute("aria-pressed", String(c === b)));
-    onPick();
-  });
-  return b;
-}
-/** The setup's way into the demo: tagged so it reads as one, not as a third way to run Beep. */
-function demoOption() {
-  const b = option("Try the demo first", `No key needed: a made-up month of chats about a pottery shop, answered by Claude Haiku 5.5 on my dime. ${Demo.DEMO_MESSAGES} messages.`, false, () => void startDemo());
-  b.classList.add("demo-choice");
-  b.querySelector("b")!.append(" ", el("span", "demo-tag", "Demo"));
-  // Today's messages already used (from this network, even in a cleared browser): the option stays, closed.
-  void Demo.demoStatus().then((left) => {
-    if (left !== 0) return;
-    b.disabled = true;
-    b.querySelector("span:not(.demo-tag)")!.textContent = "Sorry, you're out of demo messages for today. Use your own Claude key, or the free on-device model, above.";
-  });
-  return b;
-}
-const choices = (...items: HTMLElement[]) => {
-  const d = el("div", "choices");
-  d.append(...items);
-  return d;
-};
-
-function setupStep(n: number) {
-  giveBack();
-  const more = el("div", "setup-more");
-  const nav = el("div", "setup-nav");
-  const back = n > 1 ? action("Back", () => setupStep(n - 1)) : el("span");
-  // What still stops this step, if anything; Next says it instead of moving on.
-  let blocker = (): string => "";
-  const why = el("p", "hint setup-why");
-  why.setAttribute("role", "status");
-  const next = action(n < 3 ? "Next" : "Start chatting", () => {
-    why.textContent = blocker();
-    if (!why.textContent) return n < 3 ? setupStep(n + 1) : finishSetup();
-    setupBody.querySelector<HTMLElement>(".setup-more input:not([type=hidden]), .setup-more button")?.focus();
-  }, true);
-  nav.append(back, next);
-  const head = (title: string, text: string) => [el("p", "step", `Step ${n} of 3`), Object.assign(el("h2", "", title), { id: "setup-title" }), hint(text)];
-
-  if (n === 1) {
-    const pick = (id: string) => {
-      providerSelect.value = id;
-      providerSelect.dispatchEvent(new Event("change"));
-      giveBack();
-      more.replaceChildren(...borrow(...(id === "local" ? [$("provider-note"), $("local-row")] : [$("provider-note"), $("key-field"), $("spend-cap").closest(".set")!, $("spent")])));
-    };
-    const local = preset().kind === "local";
-    setupBody.replaceChildren(
-      ...head("How should Beep think?", "You can change any of this later in Settings."),
-      choices(
-        option("Claude", "The best answers. Each message and its packet go to Anthropic on your API key, paid per message.", !local, () => pick("anthropic")),
-        option("On this device (LFM3)", "Free and private: a small model that runs in this browser. A one-time 1 GB download, and slower.", local, () => pick("local")),
-        ...(Demo.DEMO_URL && !chatLog.length ? [demoOption()] : []),
-      ),
-      more, why, nav,
-    );
-    pick(local ? "local" : "anthropic");
-    blocker = () => missing().replace(" in Settings", "");
-  } else if (n === 2) {
-    const signedIn = GH.signedIn(ghEnv);
-    let github = signedIn;
-    blocker = () => (github && !(GH.signedIn(ghEnv) && GH.savedRepo(ghEnv)) ? "Finish connecting GitHub, or pick Only in this browser." : "");
-    setupBody.replaceChildren(
-      ...head("Where should your chats live?", "Either way, Beep keeps everything and never compacts."),
-      choices(
-        option("On GitHub", "In a private repo of yours, so you can pick up on any device, and Beep can work on your repos.", signedIn, () => {
-          github = true;
-          renderGitHub();
-          more.replaceChildren(...borrow($("gh")));
-        }),
-        option("Only in this browser", "Your chat history stays in this browser, and Beep gets no GitHub access.", !signedIn, () => ((github = false), giveBack(), more.replaceChildren())),
-      ),
-      more, why, nav,
-    );
-    if (signedIn) more.replaceChildren(...borrow($("gh")));
-  } else {
-    const personal = config.get<boolean>("remember-personal") === true;
-    const parts: Node[] = [
-      ...head("A few choices", "All of these are in Settings too."),
-      el("p", "q", "Remember personal topics?"),
-      hint("Health, religion, politics and the like. Off: it saves them only when you ask."),
-      choices(
-        option("No, only when I ask", "", !personal, () => config.set("remember-personal", false)),
-        option("Yes", "", personal, () => config.set("remember-personal", true)),
-      ),
-      el("p", "q", "What can it do without asking?"),
-      choices(...(Object.entries(P.PRESETS) as [string, string][]).map(([id, label]) =>
-        option(label, id === "risky" ? "Asks before deleting or overwriting files, or installing packages." : id === "ask" ? "Asks before every tool call." : "Still asks before posting to GitHub as you, or loosening a setting.", config.get<string>("preset") === id, () => config.set("preset", id)))),
-    ];
-    if (Telemetry.configured) {
-      const box = Object.assign(el("input"), { type: "checkbox", checked: telemetryBox.checked }) as HTMLInputElement;
-      box.addEventListener("change", () => {
-        telemetryBox.checked = box.checked;
-        telemetryBox.dispatchEvent(new Event("change"));
-      });
-      const label = el("label", "check");
-      label.append(box, " Send anonymous crash and usage reports");
-      parts.push(label, hint("Never your messages, replies or files. Off sends nothing."));
-    }
-    setupBody.replaceChildren(...parts, nav);
-  }
-  next.focus();
-}
-
-function openSetup() {
-  setupStep(1);
-  setup.showModal();
-}
-function finishSetup() {
-  setup.close();
-}
-setup.addEventListener("close", () => {
-  giveBack();
-  localStorage.setItem(SETUP_KEY, "1");
-  keyInput.type = "password";
-  input.focus();
-});
-$("rerun-setup").addEventListener("click", () => (settings.close(), openSetup()));
-
-/** Demo mode: the made-up chat goes in, the banner shows, and setup closes. */
-async function startDemo() {
-  await logOpened;
-  const { log: seeded, lookBack: lb } = Demo.demoChat();
-  await seedRepo(Demo.DEMO_REPO, Demo.DEMO_FILES, "Kiln & Co: the site so far", { name: "Kiln & Co", email: "hello@kilnandco.studio" }).catch((e) => console.warn("demo repo", e));
-  config.set("preset", "auto"); // The files are made up, so the demo doesn't stop to ask before editing them.
-  chatLog.push(...seeded);
-  R.mergeLookBack(lookBack, lb);
-  saveLookBack();
-  offers = rebuildLedger(chatLog, []);
-  saveOffers();
-  localStorage.setItem(Demo.DEMO_KEY, "1");
-  saveChat();
-  setup.close();
-  renderLog();
-  renderSidebar();
-  renderDemo();
-  input.value = "ok, go";
-  sync();
-  void Demo.demoStatus().then((left) => {
-    if (left === undefined) return;
-    Demo.syncDemoLeft(left);
-    renderDemo();
-    if (!Demo.demoLeft()) showDemoEnd();
-  });
-}
-/** The demo's reminder: a card that rides along after the last message, so it scrolls away with the chat. */
-const demoCard = el("section", "demo-card");
-demoCard.setAttribute("aria-label", "About this demo");
-{
-  const tries = el("div", "demo-tries");
-  for (const s of Demo.SUGGESTIONS) {
-    const b = btn("demo-try");
-    b.append(el("b", "", s.prompt), el("span", "", s.shows));
-    b.addEventListener("click", () => ((input.value = s.prompt), sync(), input.focus()));
-    tries.append(b);
-  }
-  demoCard.append(
-    el("div", "demo-head"),
-    demoAbout(el("p", "demo-about", "A made-up month of chats about a pottery shop and its little site, which it can edit. It runs on Claude Haiku 5.5 instead of Opus, because I'm paying for everyone's demo out of my own pocket. Haiku works well with Beep, but it's still Haiku and does Haiku things, so expect more slips than Beep on Opus. Give it (and me) a little grace :) Thank you! Enjoy, and let me know if you like it!")),
-    el("p", "demo-hint", "Try one, then open the packet under your message to see what Beep sent:"),
-    tries,
-    feedbackForm(),
-  );
-}
-/** After the first demo message the about text folds to one line; a tap opens it again. */
-function demoAbout(p: HTMLElement): HTMLElement {
-  p.tabIndex = 0;
-  p.setAttribute("role", "button");
-  const toggle = () => {
-    p.classList.toggle("open");
-    p.setAttribute("aria-expanded", String(p.classList.contains("open")));
-  };
-  p.addEventListener("click", toggle);
-  p.addEventListener("keydown", (e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), toggle()));
-  return p;
-}
-/** "Leave feedback": a button that opens a rating, a note and an optional contact, sent to the demo worker. */
-function feedbackForm(opened = false): HTMLElement {
-  const box = el("div", "feedback");
-  const open = btn("feedback-open", "Leave feedback");
-  box.append(open);
-  open.addEventListener("click", (e) => {
-    let rating = "";
-    const ratings = el("div", "feedback-ratings");
-    ratings.setAttribute("role", "group");
-    ratings.setAttribute("aria-label", "How was it?");
-    for (const [value, label] of [["love", "😍 Love it"], ["like", "🙂 Like it"], ["meh", "😐 Meh"], ["nope", "👎 Not for me"]]) {
-      const b = btn("feedback-rating", label);
-      b.setAttribute("aria-pressed", "false");
-      b.addEventListener("click", () => {
-        rating = rating === value ? "" : value!;
-        for (const o of ratings.children) o.setAttribute("aria-pressed", String(o === b && rating !== ""));
-      });
-      ratings.append(b);
-    }
-    const text = Object.assign(el("textarea", "") as HTMLTextAreaElement, { rows: 3, maxLength: 2000, placeholder: "What worked? What didn't? Anything Haiku got wrong?" });
-    text.setAttribute("aria-label", "Your feedback");
-    const contact = Object.assign(el("input", "") as HTMLInputElement, { type: "text", maxLength: 200, placeholder: "Email or @handle, if you'd like a reply (optional)" });
-    contact.setAttribute("aria-label", "How to reach you (optional)");
-    const status = el("span", "feedback-status");
-    status.setAttribute("role", "status");
-    const send = btn("primary", "Send");
-    const cancel = btn("", "Cancel");
-    cancel.addEventListener("click", () => box.replaceChildren(open));
-    send.addEventListener("click", async () => {
-      if (!rating && !text.value.trim()) return void (status.textContent = "Pick a rating or write something first.");
-      send.disabled = true;
-      status.textContent = "Sending…";
-      const body = { rating: rating || undefined, text: text.value, contact: contact.value, used: Demo.DEMO_MESSAGES - Demo.demoLeft(), version: typeof __BEEP_VERSION__ === "string" ? __BEEP_VERSION__ : "" };
-      const res = await fetch(Demo.FEEDBACK_URL!, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).catch(() => undefined);
-      if (res?.ok) return box.replaceChildren(el("p", "feedback-thanks", "Got it, thank you! I read every one of these."));
-      send.disabled = false;
-      status.textContent = ((await res?.json().catch(() => undefined)) as { error?: string } | undefined)?.error ?? "That didn't send. Try again in a bit?";
-    });
-    const acts = el("div", "acts");
-    acts.append(send, cancel, status);
-    box.replaceChildren(ratings, text, contact, acts);
-    // Opened by a tap, typing starts; opened on its own (the end card), no keyboard pops up.
-    if (e.isTrusted) text.focus();
-  });
-  if (opened) open.click();
-  return box;
-}
-// Every path that adds to the log appends, so the card just moves back to the end after each change.
-let demoCardShown = false;
-new MutationObserver(() => demoCardShown && log.lastElementChild !== demoCard && log.append(demoCard)).observe(log, { childList: true });
-function renderDemo() {
-  $("leave-demo").hidden = !demoOn();
-  const left = Demo.demoLeft();
-  // Used up, the end card says the rest.
-  demoCardShown = demoOn() && left > 0;
-  if (!demoCardShown) return demoCard.remove();
-  const about = demoCard.querySelector<HTMLElement>(".demo-about")!;
-  const folded = left < Demo.DEMO_MESSAGES;
-  about.classList.toggle("folded", folded);
-  if (folded) about.setAttribute("aria-expanded", String(about.classList.contains("open")));
-  else about.removeAttribute("aria-expanded");
-  const meter = el("span", "demo-meter");
-  meter.setAttribute("aria-hidden", "true");
-  for (let i = 0; i < Demo.DEMO_MESSAGES; i++) meter.append(el("i", i < left ? "on" : ""));
-  demoCard.firstElementChild!.replaceChildren(el("span", "demo-tag", "Demo"), el("span", "demo-model", "Claude Haiku 5.5"), meter, el("span", "demo-left", `${left} of ${Demo.DEMO_MESSAGES} messages left`));
-  // Reading at the bottom stays at the bottom, so the card shows; scrolled up stays put.
-  const pinned = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
-  log.append(demoCard);
-  if (pinned) log.scrollTop = log.scrollHeight;
-}
-/** Ends the demo: the made-up chat and its files go, and setup starts over. */
-async function leaveDemo() {
-  await logOpened;
-  forget([...chatLog]);
-  // The chat, packets and ledger all live in this one IndexedDB store; awaited, so the reload can't beat it.
-  await Files.clearFiles().catch(() => {});
-  await clearFiles().catch(() => {});
-  for (const k of Object.keys(localStorage)) if (k.startsWith("beep:") && k !== Telemetry.TELEMETRY_KEY) localStorage.removeItem(k);
-  location.reload();
-}
-$("leave-demo").addEventListener("click", () => confirm("Leave the demo? This deletes the made-up chat and starts setup.") && void leaveDemo());
-/** The demo's last word, once its messages are used up: a card in the chat like a permission ask, not an error. */
-function showDemoEnd() {
-  // The end card says it all: the demo card and the refusal's error line go.
-  renderDemo();
-  setStatus("");
-  if (log.querySelector(".demo-end")) return log.querySelector(".demo-end")!.scrollIntoView({ block: "center" });
-  const card = el("div", "approval demo-end");
-  card.setAttribute("role", "status");
-  const acts = el("div", "acts");
-  const own = btn("primary", "Use my own key or a local model");
-  own.addEventListener("click", () => void leaveDemo());
-  const star = Object.assign(el("a", "", "Star it on GitHub"), { href: "https://github.com/KealJones/beep", target: "_blank", rel: "noopener" });
-  acts.append(own, star);
-  card.append(
-    el("b", "", "That's the demo!"),
-    el("p", "", "Thanks for trying Beep. Sorry to cut you off, but inference is expensive af. If you liked it, star it on GitHub and give me a job at Anthropic."),
-    el("p", "", "To keep going, use your own Claude API key or a free model that runs right on this device. That clears this made-up chat and starts setup."),
-    acts,
-    feedbackForm(true),
-  );
-  log.append(card);
-  card.scrollIntoView({ behavior: "smooth", block: "end" });
-}
-declare const __BEEP_VERSION__: string;
 $("version").textContent = typeof __BEEP_VERSION__ === "string" ? `v${__BEEP_VERSION__}` : "";
 
 renderRules();

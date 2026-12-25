@@ -7,3 +7,6 @@ declare module "*?worker&url" {
 interface ImportMeta {
   readonly env?: Record<string, string | undefined>;
 }
+
+// The version shown in Settings, filled in by vite.config.ts.
+declare const __BEEP_VERSION__: string;
