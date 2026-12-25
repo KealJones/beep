@@ -211,9 +211,9 @@ test("the topic window carries earlier same-topic turns raw, and stops where the
 test("a polite 'no' doesn't reject the answer before it; a real one does", () => {
   const answer = "Hold the reset button for 12 seconds.";
   const rejected = (said: string, reply = answer) => buildRegisters([today([u("how do I reset the router"), a(reply), u(said)])], 2).rejected.size > 0;
-  for (const said of ["No problem, thanks!", "No worries, that worked", "no worries", "no more questions, great answer", "No, go ahead", "Nah I'm good, thank you so much", "nah i’m good", "no thanks", "No need, got it", "no, that's all", "no cream?", "no idea, let me check", "no hay problema"])
+  for (const said of ["No problem, thanks!", "No worries, that worked", "no worries", "no more questions, great answer", "No, go ahead", "Nah I'm good, thank you so much", "nah i’m good", "no thanks", "No need, got it", "no, that's all", "no cream?", "no idea, let me check", "no hay problema", "no thanks, not right now", "no thanks, I'm still not sure", "no thanks, nothing wrong with it"])
     assert.equal(rejected(said), false, said);
-  for (const said of ["no", "Nope.", "no, that's wrong", "no it's 30 seconds", "No that didn't work", "nah the other one", "no, not that one", "not quite", "wrong", "you forgot the power light", "No that's all wrong", "no thanks, that's wrong", "No doubt that's wrong", "no problem is that it still crashes", "no, more like 30", "eso no"])
+  for (const said of ["no", "Nope.", "no, that's wrong", "no it's 30 seconds", "No that didn't work", "nah the other one", "no, not that one", "not quite", "wrong", "you forgot the power light", "No that's all wrong", "no thanks, that's wrong", "No doubt that's wrong", "No that's all broken", "no that's it, it's broken now", "no thanks that broke it", "No, that's okay but it doesn't compile", "No, that's fine but you missed the second one", "no that worked before, now it fails", "no one asked for that", "no matter what I try it crashes", "no problem is that it still crashes", "no, more like 30", "eso no"])
     assert.equal(rejected(said), true, said);
   // A bare "no" answers the question a reply ends in; anything more is still about the answer.
   assert.equal(rejected("no", `${answer} Want me to write that down?`), false);
@@ -228,7 +228,7 @@ test("ordinary requests aren't read as follow-ups, and follow-ups still are", ()
   for (const said of ["Run the tests and make sure everything passes", "make a packing list for both kids", "send the report to both managers", "add that to my grocery list", "how many times did that happen?", "add tests for it", "double check that", "are there multiple versions of it?"])
     assert.equal(reads(said), undefined, said);
   for (const said of ["now do all that", "go do all that", "ok do both", "yes, do everything you suggested", "sounds good, do all of that please", "do both, and keep it short", "haz todo eso"]) assert.match(reads(said) ?? "", /covers every open offer/, said);
-  for (const said of ["multiply it by 32", "divide that by two", "and double that", "add 8% tax to it", "add that to 500", "what's 20% of that", "what's 12 times that", "that plus $50", "subtract 40 from it", "what is that squared", "divide that in half", "add 5 more to that"])
+  for (const said of ["multiply it by 32", "divide that by two", "and double that", "add 8% tax to it", "add that to 500", "what's 20% of that", "what's 12 times that", "that plus $50", "subtract 40 from it", "what is that squared", "divide that in half", "add 5 more to that", "times that by 3", "add ten to it", "add tax to that"])
     assert.match(reads(said) ?? "", /'it' read as \$1,740/, said);
   // A short question that opens like small talk is looked up.
   for (const said of ["word count?", "nice places?", "perfect gift?"]) assert.equal(ask(offered, said).retrieved, true, said);
@@ -246,7 +246,7 @@ test("only a correction changes an earlier fact it shares no word with", () => {
   const dentist = "My dentist appointment with Dr Voss is on March 3rd at 2pm";
   const changed = (said: string) => buildRegisters([today([u(dentist), a("Noted."), u(said)])], 2).updates.size > 0;
   for (const said of ["Can you update my standup reminder to 9am?", "actually, what time is it in Tokyo when it's 9am here?", "I'd rather have dinner at 7pm instead", "can you update my dentist reminder to 9am"]) assert.equal(changed(said), false, said);
-  for (const said of ["actually it's the 24th", "oh wait, it's actually at 4pm", "correction: 4pm", "update: 4pm", "actually 4pm", "They moved it to 4pm", "it's at 4pm instead", "Actually let's do 4pm instead", "Turns out it's actually at 4pm", "the dentist moved it to the 24th"]) assert.equal(changed(said), true, said);
+  for (const said of ["actually it's the 24th", "oh wait, it's actually at 4pm", "correction: 4pm", "update: 4pm", "actually 4pm", "They moved it to 4pm", "FYI they moved it to 10am", "Heads up, they moved it to 10am", "They just moved it to 10am", "My boss moved it to 10am", "it's been moved to 10am", "it's at 4pm instead", "Actually let's do 4pm instead", "Turns out it's actually at 4pm", "the dentist moved it to the 24th"]) assert.equal(changed(said), true, said);
 });
 
 test("a pasted line of numbers doesn't slow every message after it", () => {

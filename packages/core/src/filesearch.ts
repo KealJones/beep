@@ -53,11 +53,10 @@ const MATCH_LINE_CHARS = 2000;
  * read between lines, so one line can still run long: that's why patterns that double with every character are refused up
  * front (canBlowUp), and long lines aren't tested.
  */
-const REGEX_MS = 300;
-/** More quantifiers than this are refused: even a short line could take seconds. */
-const MAX_QUANTIFIERS = 10;
+const REGEX_MS = 500;
+const MAX_QUANTIFIERS = 20;
 /** A line expected to take a pattern longer than this is passed over. */
-const LINE_MS = 100;
+const LINE_MS = 200;
 /**
  * Whether a failing match can double with every character: a repeated group that can match one text in two ways, which
  * takes a quantifier or a choice somewhere inside it, at any depth ((a+)+, ((a+))+, (a|a)+), or a long run of quantifiers.
@@ -73,22 +72,37 @@ function canBlowUp(bare: string): boolean {
       if (inside && varies.length) varies[varies.length - 1] = true;
     } else if (/[|+*?{]/.test(bare[i]!) && varies.length) varies[varies.length - 1] = true;
   }
-  return quantifiers(bare) > MAX_QUANTIFIERS;
+  return false;
 }
 /** A pattern with each escape and character class as one plain character, and every group opening as a bare "(". */
 const bareOf = (source: string) => source.replace(/\\.|\[(?:\\.|[^\]\\])*\]/g, "x").replace(/\(\?(?:[:=!]|<[=!]|<\w+>)/g, "(");
 const quantifiers = (bare: string) => bare.match(/[+*?{]/g)?.length ?? 0;
 /**
- * Whether a line is quick enough to test. A pattern with k quantifiers takes up to the (k+1)th power of a line's length
- * (/a*a*a*b/ on 500 a's took 26 seconds), and nothing can stop a match once it's running, so longer and longer starts
- * of the line are timed first, each telling how bad the next one can be.
+ * How long a line can be and still be tested without a second thought. A pattern with k quantifiers can try up to
+ * C(n+k, k+1) ways through n characters (/a*a*a*b/ on 500 a's took 26 seconds); this is where that passes about 0.1 s.
  */
-function quick(re: RegExp, line: string, k: number): boolean {
-  if (k < 2) return true;
-  for (let n = 20; n < line.length; n = Math.ceil(n * 1.5)) {
-    const start = performance.now();
-    re.test(line.slice(0, n));
-    if ((performance.now() - start) * 1.5 ** (k + 1) > LINE_MS) return false;
+function safeLength(k: number): number {
+  for (let n = 1; ; n++) {
+    let ways = 1;
+    for (let i = 1; i <= k + 1; i++) ways *= (n + k + 1 - i) / i;
+    if (ways > 3_000_000 || n >= MATCH_LINE_CHARS) return n;
+  }
+}
+/**
+ * Whether a longer line is quick enough. Nothing can stop a match once it's running, so longer and longer starts of the
+ * line are timed first, each telling how bad the next one can be. Nearly every real line passes at once; a slow reading
+ * is taken twice, since a busy computer can cause one.
+ */
+function quick(re: RegExp, line: string, k: number, safe: number): boolean {
+  for (let n = safe; n < line.length; n = Math.ceil(n * 1.5)) {
+    const start = line.slice(0, n);
+    const time = () => {
+      const from = performance.now();
+      re.test(start);
+      return performance.now() - from;
+    };
+    const slow = (ms: number) => ms > 4 && ms * 1.5 ** (k + 1) > LINE_MS;
+    if (slow(time()) && slow(time())) return false;
   }
   return true;
 }
@@ -281,13 +295,15 @@ const caseless = (s: string) => !/[A-Z]/.test(s.replace(/\\./g, ""));
 
 function regexMode(source: string, flags: string, what: string): Mode {
   const bare = bareOf(source);
+  if (quantifiers(bare) > MAX_QUANTIFIERS) return { kind: "error", text: `That regex has more than ${MAX_QUANTIFIERS} quantifiers, which can take forever. Search for a shorter part of it.` };
   if (canBlowUp(bare))
     return { kind: "error", text: "That regex has a quantified group inside another quantifier, or a choice inside one, like (a+)+ or (a|b)+, which can take forever. Rewrite it without the nesting." };
   const k = quantifiers(bare);
+  const safe = safeLength(k);
   try {
     const re = new RegExp(source, flags.includes("i") || caseless(source) ? flags.replace("i", "") + "i" : flags);
     const skipped = { lines: 0 };
-    const test = (line: string) => line.length <= MATCH_LINE_CHARS && (quick(re, line, k) ? re.test(line) : (skipped.lines++, false));
+    const test = (line: string) => line.length <= MATCH_LINE_CHARS && (line.length <= safe || quick(re, line, k, safe) ? re.test(line) : (skipped.lines++, false));
     return { kind: "lines", test, what, regex: true, skipped };
   } catch (e) {
     return { kind: "error", text: `That regex doesn't parse: ${(e as Error).message}` };
@@ -341,7 +357,6 @@ function matchLines(index: FileIndex, scope: string[], mode: Extract<Mode, { kin
   const start = now();
   let searched = 0;
   let slow = false;
-  // A regex checks the clock before each file, every 256 lines and before each line long enough to be slow.
   const late = () => mode.regex && now() - start > REGEX_MS;
   files: for (const path of scope) {
     if (late()) {
@@ -350,7 +365,7 @@ function matchLines(index: FileIndex, scope: string[], mode: Extract<Mode, { kin
     }
     const lines = index.fileLines(path);
     for (let i = 0; i < lines.length; i++) {
-      if (i && (i % 256 === 0 || lines[i]!.length > 200) && late()) {
+      if (i && late()) {
         slow = true;
         break files;
       }

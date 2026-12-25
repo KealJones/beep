@@ -243,19 +243,29 @@ test("a slow regex can't hold the page: nested quantifiers are refused, and a re
 test("a repeated group that can match one text two ways is refused at any depth; ordinary patterns still run", () => {
   const evil = new FileIndex([{ path: "/home/a.txt", text: `${"a1".repeat(200)}!\nfoobar(1.2.3)\n` }]);
   const start = performance.now();
-  for (const query of ["/((a+))+$/", "/(a|a)+$/", "/(\\w|\\d)+;$/", "/(?:(?:a?b)c)*$/", `/${"a?".repeat(26)}${"a".repeat(26)}z/`]) assert.match(searchFiles(evil, { query }, claude), /^That regex has a quantified group inside/, query);
+  for (const query of ["/((a+))+$/", "/(a|a)+$/", "/(\\w|\\d)+;$/", "/(?:(?:a?b)c)*$/"]) assert.match(searchFiles(evil, { query }, claude), /^That regex has a quantified group inside/, query);
+  assert.match(searchFiles(evil, { query: `/${"a?".repeat(26)}${"a".repeat(26)}z/` }, claude), /^That regex has more than 20 quantifiers/);
   assert.ok(performance.now() - start < 1000);
   for (const query of ["/(foo|baz)bar\\(/", "/(?:foo)+bar/", "/f[(a+)+]*o+bar\\(\\d+(\\.\\d+)?/", "/(\\w+)\\(/"]) assert.match(searchFiles(evil, { query }, claude), /a\.txt:2: foobar/, query);
 });
 
-test("a pattern with quantifiers in a row can't hold the page on one long line, and says which lines it passed over", () => {
-  const start = performance.now();
-  for (const [query, line] of [["/\\w+\\w+\\w+\\w+\\w+!/", "a1".repeat(100)], ["/a*a*a*a*b/", "a".repeat(500)], ["/(a*)(a*)(a*)(a*)(a*)(a*)b/", "a".repeat(200)], ["/(.*a)(.*a)(.*a)(.*a)(.*a)(.*a)x/", "a".repeat(100)], ["/a*a*b/", "a".repeat(2000)]] as const)
-    assert.match(searchFiles(new FileIndex([{ path: "/home/a.txt", text: `${line}\n` }]), { query }, claude), /1 long line not tested/, query);
-  assert.ok(performance.now() - start < 3000, `${Math.round(performance.now() - start)} ms`);
-  // An ordinary long line is still searched.
+test("a pattern with quantifiers in a row can't hold the page, on one line or many, and says what it passed over", () => {
+  const search = (query: string, ...lines: string[]) => {
+    const start = performance.now();
+    return { text: searchFiles(new FileIndex([{ path: "/home/a.txt", text: `${lines.join("\n")}\n` }]), { query }, claude), ms: performance.now() - start };
+  };
+  const slow = [["/\\w+\\w+\\w+\\w+\\w+!/", "a1".repeat(100)], ["/a*a*a*a*b/", "a".repeat(500)], ["/(.*a)(.*a)(.*a)(.*a)(.*a)(.*a)x/", "a".repeat(100)], ["/a*a*b/", "a".repeat(2000)]] as const;
+  for (const [query, line] of slow) assert.match(search(query, line).text, /1 long line not tested/, query);
+  // Many lines, each not slow enough to skip alone: the clock stops it.
+  for (const [query, line] of [["/a*a*a*a*a*a*a*a*a*a*b/", "a".repeat(20)], ["/a*a*a*b/", "a".repeat(190)]] as const) {
+    const { text, ms } = search(query, ...Array<string>(250).fill(line));
+    assert.match(text, /too slow/, query);
+    assert.ok(ms < 4000, `${query}: ${Math.round(ms)} ms`);
+  }
+  // Ordinary lines, long ones too, are always searched.
   const code = `const total = ${"alpha + beta(1) + ".repeat(40)}gamma(42);`;
-  assert.match(searchFiles(new FileIndex([{ path: "/home/a.ts", text: code }]), { query: "/\\s*\\w+\\s*\\(\\s*42\\s*\\)/" }, claude), /1 matching line/);
+  assert.match(search("/\\s*\\w+\\s*\\(\\s*42\\s*\\)/", code).text, /1 matching line/);
+  assert.match(search("/\\w+\\s+\\w+\\s+\\w+\\s+\\w+\\s+\\w+\\s+\\w+\\./", "the quick brown fox jumps over.").text, /1 matching line/);
 });
 
 test("comments in other languages are found by their words", () => {

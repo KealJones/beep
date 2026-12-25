@@ -58,19 +58,20 @@ const NEGATIVE =
   /^\s*(?:no\b|nope\b|nah\b|wrong\b|not that\b|not quite\b|that'?s (?:wrong|not (?:it|right|what))|that (?:didn'?t|did not|doesn'?t|does not) work|that'?s not|you forgot\b|you missed\b|not what i asked|eso no\b|está mal|esta mal|te olvidaste)/i;
 /** Opens with "no" and says no such thing: "no problem, thanks!", "no worries", "no idea", "no cream?". */
 const NOT_A_NO =
-  /^\s*(?:no (?:problem|worries|worry|prob|biggie|sweat|stress|rush|hurry|pressure|doubt|idea|clue|matter|one|(?:more |other |further )?questions?|hay problema|te preocupes|pasa nada|importa|sé)(?![a-z])|(?:no|nope|nah)[\s,.!-]+(?:go ahead|carry on|keep going|continue)\b|no \w+\?\s*$)/i;
+  /^\s*(?:no (?:problem|worries|worry|prob|biggie|sweat|stress|rush|hurry|pressure|doubt|idea|clue|(?:more |other |further )?questions?|hay problema|te preocupes|pasa nada|importa|sé)(?![a-z])|(?:no|nope|nah)[\s,.!-]+(?:go ahead|carry on|keep going|continue)\b|no \w+\?\s*$)/i;
 /** Turns down what was offered or asked, and finds nothing wrong with the answer: "no thanks", "nah I'm good", "no, that's all". */
 const NO_THANKS =
   /^\s*(?:no|nope|nah)[\s,.!-]+(?:thanks?|thank you|thx|ty|need|(?:i['’]?m|we['’]?re) (?:good|fine|ok|okay|all set)|that['’]?s (?:all|it|fine|ok|okay|good|great|perfect|everything)|that worked|gracias|hace falta|es necesario)(?![a-z])/i;
 /** Says what's wrong, however politely it opened: "no thanks, that's wrong", "no, that's all wrong". */
-const FAULT = /\b(?:wrong|incorrect|not (?:right|true|it|what)|still (?:broken|crash\w*|fail\w*|not|doesn['’]?t)|(?:did|does|is|was)(?:n['’]?t| not) (?:work|right|it))\b/i;
+const FAULT =
+  /(?<!nothing )\bwrong\b|\b(?:incorrect|outdated|useless|broke|broken|crash\w*|fail(?:s|ed|ing)?|(?:you|it) (?:missed|forgot|skipped|ignored)|not (?:right(?! now)|true|it|what)|still (?:not(?! sure)|doesn['’]?t|won['’]?t)|(?:did|does|is|was|wo|ca)(?:n['’]?t| not) (?:work|right|it|run|load|open|help|compile|build|fix|match|do))\b/i;
 /** A sentence that sets a standing rule. "From now on" counts anywhere in it; the rest must open it. */
 const RULE_ANYWHERE = /\b(?:from now on|going forward|from here on(?: out)?|de ahora en adelante|a partir de ahora)\b/i;
 const RULE_START = /^(?:(?:ok|okay|so|and|also|please|pls|oh)[,\s]+)*(?:always|never(?! ?mind)|don'?t ever|do not ever|siempre|nunca|no vuelvas a)\b/i;
 /** A user turn that changes an earlier fact. "Update" asking for something ("update my reminder to 9am") isn't one. */
 const UPDATE = /\b(?:actually|update(?! (?:my|the|your|our|his|her|their|this|that|it|its|me|a|an|all)\b)|correction|scratch that|changed (?:it )?to|moved (?:it )?to|now it'?s|instead|en realidad|cambió a|cambio a|ahora es)\b/i;
 /** A message that is only a correction, so it changes the last thing said even when it shares no word with it: "actually it's the 24th". */
-const BARE_UPDATE = /^\W*(?:(?:oh|ok|okay|so|wait|sorry|no|hmm|and|but|actually)[\s,.]+)*(?:actually,?\s+(?:(?:it['’]?s|it is|that['’]?s|make (?:it|that)|i meant|the|on|at)\b|[$€£]?\d|\w+\W*$)|it['’]?s actually\b|update:|turns out\b|(?:they|we|he|she|it)(?:['’]ve| have| has| was| got)? (?:moved|changed)(?: it)? to\b|(?:it['’]?s|let['’]?s (?:do|make it))(?: at| on)? [^\s,]+(?: [^\s,]+)? instead\b|(?:correction|scratch that|now it['’]?s|en realidad|ahora es)\b)[^?]{0,60}$/i;
+const BARE_UPDATE = /^\W*(?:(?:oh|ok|okay|so|wait|sorry|no|hmm|ugh|hey|fyi|heads up|and|but|actually)[\s,.:!]+)*(?:actually,?\s+(?:(?:it['’]?s|it is|that['’]?s|make (?:it|that)|i meant|the|on|at)\b|[$€£]?\d|\w+\W*$)|it['’]?s actually\b|update:|turns out\b|(?:they|we|he|she|it|(?:my|the) \w+)(?:['’](?:ve|s)| have| has| was| got)?(?: been)?(?: just)? (?:moved|changed)(?: it)? to\b|(?:it['’]?s|let['’]?s (?:do|make it))(?: at| on)? [^\s,]+(?: [^\s,]+)? instead\b|(?:correction|scratch that|now it['’]?s|en realidad|ahora es)\b)[^?]{0,60}$/i;
 const MONTH = "jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?";
 const SLOTS: Record<string, RegExp> = {
   date: new RegExp(`\\b(?:(?:${MONTH})\\.? \\d{1,2}(?:st|nd|rd|th)?|\\d{1,2}(?:st|nd|rd|th)(?: of (?:${MONTH}))?|\\d{1,2}/\\d{1,2}(?:/\\d{2,4})?|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\\b`, "i"),
