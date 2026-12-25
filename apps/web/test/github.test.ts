@@ -354,3 +354,23 @@ test("a whole file that fails to load stops the pull and is tried again, rather 
   await pull();
   assert.deepEqual(got, [{ a: { removed: true, at: 1 } }]);
 });
+
+test("calls that need a new token at once share one refresh, and a relay that's down doesn't sign anyone out", async () => {
+  const at = (over: object) => JSON.stringify({ access_token: "old", refresh_token: "r1", expires_at: Date.now() - 1, ...over });
+  let refreshes = 0;
+  let down = true;
+  const store = memStore();
+  const fetch = (async (url: string, init: RequestInit) => {
+    if (!url.startsWith(GH.RELAY)) return new Response(JSON.stringify({ login: (init.headers as Record<string, string>).Authorization }));
+    refreshes++;
+    return down ? new Response("", { status: 503 }) : new Response(JSON.stringify({ access_token: "new", refresh_token: "r2", expires_in: 28800 }));
+  }) as typeof globalThis.fetch;
+  const env = { store, fetch };
+  store.setItem(GH.AUTH_KEY, at({}));
+  await assert.rejects(GH.gh(env, "/user"), /tried again/);
+  assert.ok(GH.signedIn(env));
+  down = false;
+  refreshes = 0;
+  const both = await Promise.all([GH.gh(env, "/user"), GH.gh(env, "/user")]);
+  assert.deepEqual([both.map((b) => b.login), refreshes], [["Bearer new", "Bearer new"], 1]);
+});

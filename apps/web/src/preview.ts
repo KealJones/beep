@@ -19,13 +19,15 @@ export interface PreviewFiles {
 const MIME: Record<string, string> = { json: "application/json", txt: "text/plain", csv: "text/csv", md: "text/markdown", svg: "image/svg+xml", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", avif: "image/avif", ico: "image/x-icon", woff2: "font/woff2", woff: "font/woff", ttf: "font/ttf" };
 const AWAY = /^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i;
 
-/** Whether a path under `root` is, or sits in, a dotfile. */
-const hidden = (path: string, root: string) => path.slice(root.length).includes("/.");
+/** The project a previewed page's folder is in (a clone, or a folder under /home): how far out "../" may reach. */
+export const siteOf = (root: string) => /^\/(?:repos|home)\/[^/]+/.exec(root)?.[0] ?? root;
+/** Whether a path in the project is, or sits in, a dotfile (one the previewed folder is itself under doesn't count). */
+const hidden = (path: string, root: string) => path.slice((path.startsWith(`${root}/`) ? root : siteOf(root)).length).includes("/.");
 
 /**
  * The file a reference in page `from` points to, or undefined when it leaves the files (another site, a data: URL, an
- * #anchor) or names one outside `root`, the folder previewed, or a dotfile (.env, .git), since the page's scripts can read
- * and send what they get. A path starting with / starts at `root`, as a site's would; a folder means its index.html.
+ * #anchor) or names one outside the project (siteOf), or a dotfile (.env, .git), since the page's scripts can read
+ * and send what they get. A path starting with / starts at `root`, the folder previewed, as a site's would; a folder means its index.html.
  */
 export function previewTarget(from: string, ref: string | null | undefined, root: string): string | undefined {
   const clean = ref?.trim().split(/[?#]/)[0];
@@ -38,7 +40,7 @@ export function previewTarget(from: string, ref: string | null | undefined, root
     else if (part && part !== ".") out.push(part);
   }
   const path = `/${out.join("/")}`;
-  if (!`${path}/`.startsWith(`${root}/`) || hidden(path, root)) return undefined;
+  if (!`${path}/`.startsWith(`${siteOf(root)}/`) || hidden(path, root)) return undefined;
   return clean.endsWith("/") || !/\.[a-z0-9]+$/i.test(path) ? `${path}/index.html` : path;
 }
 
@@ -108,7 +110,7 @@ export async function previewPage(file: string, root: string, files: PreviewFile
   }
   const assets: Record<string, string> = {};
   let total = 0;
-  for (const p of await files.list(root).catch(() => [])) {
+  for (const p of await files.list(siteOf(root)).catch(() => [])) {
     if (hidden(p, root) || !MIME[p.split(".").pop()!.toLowerCase()] || total > ASSETS_BYTES) continue;
     const bytes = await files.bytes(p).catch(() => undefined);
     if (!bytes || bytes.length > ASSET_BYTES) continue;

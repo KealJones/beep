@@ -77,3 +77,11 @@ test("a link in the folder doesn't lead the preview out of it", async () => {
   assert.match(nav.textContent, /data\.json/);
   assert.doesNotMatch(nav.textContent, /link\.json/);
 });
+
+test("a page in a subfolder still reaches its project with ../, and no further", () => {
+  const page = "/repos/site/blog/post.html";
+  assert.equal(previewTarget(page, "../styles.css", "/repos/site/blog"), "/repos/site/styles.css");
+  assert.equal(previewTarget("/home/site/blog/post.html", "../a.js", "/home/site/blog"), "/home/site/a.js");
+  for (const ref of ["../../other/a.js", "../../../home/x.txt", "../.env"]) assert.equal(previewTarget(page, ref, "/repos/site/blog"), undefined, ref);
+  assert.equal(previewTarget("/home/site/index.html", "../notes.txt", "/home/site"), undefined);
+});

@@ -3,8 +3,10 @@
 export const MODEL = "claude-haiku-5-5";
 // The same as the claude profile's answerTokens, so a demo reply is cut where a real one would be.
 export const MAX_OUTPUT = 4000;
-/** Bytes of UTF-8, as sent. */
+/** Bytes of UTF-8, as sent, attached files apart. */
 export const MAX_BODY = 120_000;
+/** The most the attached images and PDFs can add, as base64: several photos the app has shrunk. */
+export const MAX_FILES = 6_000_000;
 /** The longest prompt sent on, in tokens: past it Haiku 5.5 costs five times as much, whole request included. */
 export const MAX_INPUT = 100_000;
 // Haiku 5.5 list prices per token (platform.claude.com/docs/en/about-claude/pricing, checked 2026-12-24), for prompts
@@ -87,9 +89,17 @@ export const bytesOf = (s: string) => new TextEncoder().encode(s).length;
 // The most one image takes on Haiku 5.5, whatever its size (platform.claude.com/docs/en/build-with-claude/vision).
 const IMAGE_TOKENS = 4784;
 
+/** The attached images and PDFs. Only these two are priced by what they are; everything else counts by its bytes. */
+const filesIn = (body: DemoBody) => body.messages.flatMap((m) => (typeof m.content === "string" ? [] : m.content.filter((b) => b.type === "image" || b.type === "document")));
+/** Whether a request (`bytes` long) is more than the demo sends on. */
+export function tooLong(body: DemoBody, bytes: number): boolean {
+  const files = filesIn(body).reduce((n, b) => n + String(b.source!.data).length, 0);
+  return files > MAX_FILES || bytes - files > MAX_BODY;
+}
+
 /** At most how many tokens the prompt is: a token is at least a byte. Infinity with a PDF, whose size says nothing about its text. */
 export function inputBound(body: DemoBody): number {
-  const files = body.messages.flatMap((m) => (typeof m.content === "string" ? [] : m.content.filter((b) => b.source)));
+  const files = filesIn(body);
   if (files.some((b) => b.type === "document")) return Infinity;
   const data = files.reduce((n, b) => n + String(b.source!.data).length, 0);
   return bytesOf(JSON.stringify(body)) - data + files.length * IMAGE_TOKENS + 1000; // 1000: the API's own tool prompt, about 400.

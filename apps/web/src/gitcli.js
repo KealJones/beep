@@ -1110,6 +1110,7 @@ cmds.config = async (c, env, argv) => {
   }
   const key = typeof o.get === 'string' ? o.get : o._[0];
   if (!key) return fail('usage: git config <name> [<value>]', 129);
+  if ((o.unset || o['unset-all']) && /^remote\..+\.(url|fetch)$/i.test(key)) return fail(`error: remotes are fixed here (origin is the GitHub repo)`);
   if (o.unset || o['unset-all']) { await git.setConfig({ fs, dir, path: key, value: undefined }); return ok(''); }
   const value = typeof o.get === 'string' ? undefined : o._[1];
   if (value === undefined || o.get) { const v = await get(key); return v === undefined ? { stdout: '', stderr: '', exitCode: 1 } : ok(String(v)); }

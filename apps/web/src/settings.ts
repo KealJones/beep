@@ -5,7 +5,7 @@
 
 import { PROFILES, TOPIC_SETTINGS, WELCOME } from "@beep/core";
 import * as P from "./permissions.ts";
-import { secretKey } from "./vault.ts";
+import { secretKey, type Vault } from "./vault.ts";
 import { VOICES } from "./voice.ts";
 
 export const MODELS = ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"];
@@ -175,10 +175,12 @@ export class Settings {
 
   private store: Store;
   private now: () => number;
-  private secrets?: Store;
+  private secrets?: Vault;
+  /** Secrets still have their only sure copy in the record: it keeps them until they're sealed. */
+  private moving = false;
 
   /** `secrets` keeps the secret settings apart from the rest (vault.ts); without it they're saved in the same record. */
-  constructor(store: Store, now = () => Date.now(), secrets?: Store) {
+  constructor(store: Store, now = () => Date.now(), secrets?: Vault) {
     this.store = store;
     this.secrets = secrets;
     this.now = now;
@@ -191,14 +193,13 @@ export class Settings {
     this.saved = { values: saved.values ?? {}, changed: saved.changed ?? {}, device: saved.device ?? {}, remote: saved.remote, sent: saved.sent };
     this.migrate();
     if (!secrets) return;
-    // Ones older versions left in the record move out, unless there's a newer one there already.
-    let moved = false;
+    // One in the record is from an older version, or from a load without the vault: newer than any sealed before it.
     for (const { name } of SETTINGS.filter((d) => d.kind === "secret")) {
       const kept = secrets.getItem(secretKey(name));
-      if (Object.hasOwn(this.saved.values, name)) (moved = true), kept === null && secrets.setItem(secretKey(name), String(this.saved.values[name]));
-      if (kept !== null) this.saved.values[name] = kept;
+      if (Object.hasOwn(this.saved.values, name)) (this.moving = true), secrets.setItem(secretKey(name), String(this.saved.values[name]));
+      else if (kept !== null) this.saved.values[name] = kept;
     }
-    if (moved) this.save();
+    if (this.moving) void secrets.sealed().then((ok) => ok && ((this.moving = false), this.save()));
   }
 
   /** Moves values an older version kept under their own keys into the record, once. A value that doesn't fit its type stays where it was. */
@@ -230,7 +231,7 @@ export class Settings {
   }
 
   private save() {
-    const values = this.secrets ? Object.fromEntries(Object.entries(this.saved.values).filter(([k]) => this.defs.get(k)?.kind !== "secret")) : this.saved.values;
+    const values = this.secrets && !this.moving ? Object.fromEntries(Object.entries(this.saved.values).filter(([k]) => this.defs.get(k)?.kind !== "secret")) : this.saved.values;
     this.store.setItem(STORE_KEY, JSON.stringify({ ...this.saved, values }));
   }
 

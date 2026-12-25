@@ -50,7 +50,8 @@ export function packetLabel(p: Packets[string]): string {
 }
 
 export interface Env {
-  store: Pick<Storage, "getItem" | "setItem" | "removeItem">;
+  /** `reload` reads a key again after another tab changed it (vault.ts). */
+  store: Pick<Storage, "getItem" | "setItem" | "removeItem"> & { reload?(key: string): Promise<void> };
   fetch?: typeof fetch;
 }
 
@@ -109,16 +110,25 @@ function saveTokens(env: Env, t: { access_token: string; refresh_token?: string;
 async function token(env: Env): Promise<string> {
   const auth = read<Auth>(env, AUTH_KEY);
   if (!auth) throw new Error("Sign in to GitHub in Settings first.");
-  if (auth.expires_at && auth.expires_at - Date.now() < 5 * 60_000) {
-    const t = auth.refresh_token ? await relay(env, "/auth/refresh", { refresh_token: auth.refresh_token }) : {};
-    if (!t.access_token) {
-      signOut(env);
-      throw new Error("Your GitHub sign-in expired. Sign in again in Settings.");
-    }
+  if (!stale(auth)) return auth.access_token;
+  // A refresh token works once, so one call, in one tab, uses it and the rest take what it got.
+  const locks = globalThis.navigator?.locks;
+  return locks ? locks.request("beep-github-refresh", () => refresh(env)) : (refreshing ??= refresh(env).finally(() => (refreshing = undefined)));
+}
+const stale = (auth: Auth) => !!auth.expires_at && auth.expires_at - Date.now() < 5 * 60_000;
+let refreshing: Promise<string> | undefined;
+async function refresh(env: Env): Promise<string> {
+  await env.store.reload?.(AUTH_KEY);
+  const auth = read<Auth>(env, AUTH_KEY);
+  if (auth && !stale(auth)) return auth.access_token;
+  const t = auth?.refresh_token ? await relay(env, "/auth/refresh", { refresh_token: auth.refresh_token }) : {};
+  if (t.access_token) {
     saveTokens(env, t);
     return t.access_token;
   }
-  return auth.access_token;
+  if (/^HTTP 5/.test(t.error ?? "")) throw new Error("Couldn't refresh the GitHub sign-in just now. It'll be tried again.");
+  signOut(env);
+  throw new Error("Your GitHub sign-in expired. Sign in again in Settings.");
 }
 
 /** A GitHub REST call. `accept` and `text` are for diffs (the shell's `gh pr diff`). */
