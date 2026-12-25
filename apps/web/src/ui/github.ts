@@ -2,8 +2,8 @@
 
 import * as GH from "../github.ts";
 import { config, ghEnv } from "../state.ts";
+import { ghSaved, saveToGitHub } from "../sync.ts";
 import { $, action, actions, away, el, errText, hint } from "./dom.ts";
-import { ghSaved, saveToGitHub } from "../main.ts";
 
 const ghBox = $("gh");
 let ghLogin = "";

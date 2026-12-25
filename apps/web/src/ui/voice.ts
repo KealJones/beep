@@ -2,8 +2,9 @@
 
 import * as Voice from "../voice.ts";
 import { config } from "../state.ts";
+import { saveToGitHub } from "../sync.ts";
 import { $, callState, el, input, log, setStatus } from "./dom.ts";
-import { ask, missing, openSettings, saveToGitHub, showTyping, sync } from "../main.ts";
+import { ask, missing, openSettings, showTyping, sync } from "../main.ts";
 
 // Voice calls: tap the mic to start, tap again to hang up. Talking over a reply stops it.
 export const callButton = $<HTMLButtonElement>("call");
