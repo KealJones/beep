@@ -53,7 +53,7 @@ const MATCH_LINE_CHARS = 2000;
  * read between lines, so one line can still run long: that's why patterns that double with every character are refused up
  * front (canBlowUp), and long lines aren't tested.
  */
-const REGEX_MS = 500;
+const REGEX_MS = 1000;
 const MAX_QUANTIFIERS = 20;
 /** A line expected to take a pattern longer than this is passed over. */
 const LINE_MS = 200;
@@ -76,7 +76,8 @@ function canBlowUp(bare: string): boolean {
 }
 /** A pattern with each escape and character class as one plain character, and every group opening as a bare "(". */
 const bareOf = (source: string) => source.replace(/\\.|\[(?:\\.|[^\]\\])*\]/g, "x").replace(/\(\?(?:[:=!]|<[=!]|<\w+>)/g, "(");
-const quantifiers = (bare: string) => bare.match(/[+*?{]/g)?.length ?? 0;
+/** The places a pattern can match in more than one way: its quantifiers, and its groups with a choice in them. */
+const quantifiers = (bare: string) => bare.match(/[+*?{]|\([^()]*\|/g)?.length ?? 0;
 /**
  * How long a line can be and still be tested without a second thought. A pattern with k quantifiers can try up to
  * C(n+k, k+1) ways through n characters (/a*a*a*b/ on 500 a's took 26 seconds); this is where that passes about 0.1 s.
@@ -90,19 +91,23 @@ function safeLength(k: number): number {
 }
 /**
  * Whether a longer line is quick enough. Nothing can stop a match once it's running, so longer and longer starts of the
- * line are timed first, each telling how bad the next one can be. Nearly every real line passes at once; a slow reading
- * is taken twice, since a busy computer can cause one.
+ * line are timed first. Each says how far the next can safely go, so an ordinary line takes one or two. A slow reading is
+ * taken twice, since a busy computer can cause one.
  */
 function quick(re: RegExp, line: string, k: number, safe: number): boolean {
-  for (let n = safe; n < line.length; n = Math.ceil(n * 1.5)) {
+  for (let n = safe; n < line.length; ) {
     const start = line.slice(0, n);
     const time = () => {
       const from = performance.now();
       re.test(start);
-      return performance.now() - from;
+      return Math.max(performance.now() - from, 1); // Safari's clock ticks once a millisecond
     };
-    const slow = (ms: number) => ms > 4 && ms * 1.5 ** (k + 1) > LINE_MS;
-    if (slow(time()) && slow(time())) return false;
+    // Time grows at most with length to the power k + 1: how many times longer a line fits in LINE_MS.
+    const reach = () => (LINE_MS / time()) ** (1 / (k + 1));
+    let next = reach();
+    if (next < 1.5) next = Math.max(next, reach());
+    if (next < 1.5 && n * next < line.length) return false;
+    n = Math.ceil(n * next);
   }
   return true;
 }
@@ -295,7 +300,7 @@ const caseless = (s: string) => !/[A-Z]/.test(s.replace(/\\./g, ""));
 
 function regexMode(source: string, flags: string, what: string): Mode {
   const bare = bareOf(source);
-  if (quantifiers(bare) > MAX_QUANTIFIERS) return { kind: "error", text: `That regex has more than ${MAX_QUANTIFIERS} quantifiers, which can take forever. Search for a shorter part of it.` };
+  if (quantifiers(bare) > MAX_QUANTIFIERS) return { kind: "error", text: `That regex has more than ${MAX_QUANTIFIERS} quantifiers and choices, which can take forever. Search for a shorter part of it.` };
   if (canBlowUp(bare))
     return { kind: "error", text: "That regex has a quantified group inside another quantifier, or a choice inside one, like (a+)+ or (a|b)+, which can take forever. Rewrite it without the nesting." };
   const k = quantifiers(bare);

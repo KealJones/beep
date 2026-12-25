@@ -244,7 +244,8 @@ test("a repeated group that can match one text two ways is refused at any depth;
   const evil = new FileIndex([{ path: "/home/a.txt", text: `${"a1".repeat(200)}!\nfoobar(1.2.3)\n` }]);
   const start = performance.now();
   for (const query of ["/((a+))+$/", "/(a|a)+$/", "/(\\w|\\d)+;$/", "/(?:(?:a?b)c)*$/"]) assert.match(searchFiles(evil, { query }, claude), /^That regex has a quantified group inside/, query);
-  assert.match(searchFiles(evil, { query: `/${"a?".repeat(26)}${"a".repeat(26)}z/` }, claude), /^That regex has more than 20 quantifiers/);
+  assert.match(searchFiles(evil, { query: `/${"a?".repeat(26)}${"a".repeat(26)}z/` }, claude), /^That regex has more than 20 quantifiers and choices/);
+  assert.match(searchFiles(evil, { query: `/${"(a|a)".repeat(24)}\\d/` }, claude), /^That regex has more than 20 quantifiers and choices/);
   assert.ok(performance.now() - start < 1000);
   for (const query of ["/(foo|baz)bar\\(/", "/(?:foo)+bar/", "/f[(a+)+]*o+bar\\(\\d+(\\.\\d+)?/", "/(\\w+)\\(/"]) assert.match(searchFiles(evil, { query }, claude), /a\.txt:2: foobar/, query);
 });
@@ -263,6 +264,12 @@ test("a pattern with quantifiers in a row can't hold the page, on one line or ma
     assert.ok(ms < 4000, `${query}: ${Math.round(ms)} ms`);
   }
   // Ordinary lines, long ones too, are always searched.
+  const many = Array.from({ length: 3000 }, (_, i) => `    const result${i} = await compute(value) + the quick brown fox jumps over. // and so on`);
+  for (const query of ["/\\s*\\w+\\s*\\(\\s*\\w+\\s*\\)/", "/\\w+\\s+\\w+\\s+\\w+\\s+\\w+\\s+\\w+\\s+\\w+\\./"]) {
+    const { text } = search(query, ...many);
+    assert.match(text, /^3000 matching lines/, query);
+    assert.doesNotMatch(text, /too slow|not tested/, query);
+  }
   const code = `const total = ${"alpha + beta(1) + ".repeat(40)}gamma(42);`;
   assert.match(search("/\\s*\\w+\\s*\\(\\s*42\\s*\\)/", code).text, /1 matching line/);
   assert.match(search("/\\w+\\s+\\w+\\s+\\w+\\s+\\w+\\s+\\w+\\s+\\w+\\./", "the quick brown fox jumps over.").text, /1 matching line/);
