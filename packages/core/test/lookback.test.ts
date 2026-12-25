@@ -161,6 +161,10 @@ test("a rule counts as the user's words through quote marks, bullets, a leading 
     ["commit my changes", "Don't auto-commit my changes."],
     ["commit to main", "Unless I say so, never, ever, commit to main"],
     ["always use uv", "If it's a Python project, always use uv."],
+    ["push to main", "Never:\n- push to main\n- delete branches"],
+    ["delete branches", "Never:\n- push to main\n- delete branches"],
+    ["use tabs", "Refuse to: use tabs"],
+    ["always use npm", "For the legacy app, always use npm."],
     ["", "anything"],
     ["Always", "Always"],
   ] as const;
