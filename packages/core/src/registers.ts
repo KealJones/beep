@@ -179,7 +179,7 @@ function resultOf(text: string, from: TurnRef): Result | undefined {
     for (const m of sentence.matchAll(NUMBER)) {
       const num = { value: m[0].trim(), sentence: clip(sentence, 160) };
       numbers.push(num);
-      if (!headline && ANSWER_LEAD.test(sentence.slice(0, m.index))) headline = num;
+      if (!headline && ANSWER_LEAD.test(sentence.slice(Math.max(0, m.index - 60), m.index))) headline = num;
       if (!headline && si === 0 && APPROX_START.test(sentence) && numbers.length === 1) headline = num;
     }
   });

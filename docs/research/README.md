@@ -16,4 +16,5 @@
 | [feature-ideas.md](feature-ideas.md) | Brainstormed features, what's carried into the plan, what's superseded |
 | [packet-critique.md](packet-critique.md) | Fable 5.2, Opus 5.5 and Haiku 5.5 critique real packets as small and large readers: agreements, disagreements, builder bugs, ranked changes and evals, raw reviews attached |
 | [people.md](people.md) | What to remember about a person, which personality frameworks hold up, how accurately people and LLMs read others, personal CRM data models and cadence, sales evidence, privacy, and ranked takeaways for people cards and interest notes. Evidence in [people/](people/) |
+| [history-scale.md](history-scale.md) | How the packet holds up as the history grows: build time, recall and junk from LongMemEval_S to _M, when a chat gets there, and the fixes |
 | [novel-memory-designs.md](novel-memory-designs.md) | 19 memory designs from five inventor-style agents, each checked against prior art: two survivors (silenced-aside pool, frame-swap admission test), near misses with the closest work named, and what was dropped |

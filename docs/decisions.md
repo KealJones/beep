@@ -4,6 +4,7 @@ Newest first. Each entry says what was decided and, where it matters, what it re
 
 ## 2026-12-25
 
+- **Search keeps each session's counted words between messages, in memory only.** An earlier version also saved the index to disk ([#125](https://github.com/KealJones/beep/pull/125)); it kept deleted chats' words, and most of the speed comes without it. Save it only if opening a very long chat proves slow on a phone.
 - **Standing rules get at most a third of the packet, newest first.** They used to go in whole however many there were, and a few hundred pushed out all the history. When some don't fit, the packet says how many and that `read_registers` lists them.
 - **A polite "no" isn't a rejection.** "No problem, thanks!" used to hide the answer before it for good. Rejections are read off the log, so answers hidden that way come back. A bare "no" to a reply that ends in a question answers the question.
 - **Words are split the same way everywhere, in any script** (`wordsOf` in core's text.ts). Accents fold. Chinese, Japanese, Thai and the like are cut by the platform's `Intl.Segmenter`, not into character pairs, which miss one-character words. The embedding model and the cues for rules, offers and corrections are still English, some also Spanish.
