@@ -61,15 +61,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
       - run: npm ci
 
       - name: Cache LongMemEval_S
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: evals/data/longmemeval
           key: longmemeval-s-d6f21ea9d60a0d56
@@ -77,7 +77,7 @@ jobs:
         run: evals/scripts/fetch-longmemeval.sh
       # The app loads its profile's embedder for the packet, so the eval must too, or it measures a packet the app never builds.
       - name: Cache embedders
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: evals/data/models
           key: embedders-${{ hashFiles('evals/scripts/embedders.sha256') }}
@@ -136,7 +136,7 @@ jobs:
             || echo "No summary, so the run stopped before answering. See the Run step's log." >> "$GITHUB_STEP_SUMMARY"
       - name: Upload results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: evals-${{ inputs.profile }}-${{ inputs.set == 'locomo' && 'locomo' || inputs.split }}-${{ github.run_number }}
           path: evals/runs/actions
