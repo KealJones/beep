@@ -1,6 +1,6 @@
 // The page: a texting-style chat, a settings dialog, and a sidebar for topics and your data.
 
-import { byDay, compareCost, dayOf, mergeTurns, MINUTE, priceOf, searchResults, loopStates, rebuildLedger, sessionsOf, tapOffer, tapsOf, topicTree, turnKeys, updateLedger, type CostTurn, type Ledger, type LogTurn, type LoopState, type TopicArea, type TopicMark, type TopicThread, type TurnRef } from "@beep/core";
+import { byDay, compareCost, dayOf, mergeTurns, MINUTE, priceOf, searchResults, loopStates, rebuildLedger, sessionsOf, tapOffer, tapsOf, topicTree, turnKeys, updateLedger, extractRules, importHooks, isHook, isQuoted, jobHeadline, Jobs, removeHook, saidIn, embedModelOf, GIST_CUE, PROFILES, RULE_CUE, SESSION_GAP, sessionsToLookBack, type CostTurn, type Ledger, type LogTurn, type LoopState, type TopicArea, type TopicMark, type TopicThread, type TurnRef, type Hook, type Job, type Embed } from "@beep/core";
 import { ATTACHED, dayLabel, lookBackSession, packetRecord, PROFILE, replyText, rounds, sendTurn, STOPPED, type Ask, type Attachment, type Step } from "./chat.ts";
 import { presetById, PRESETS, profileOf, providerOf } from "./presets.ts";
 import * as Demo from "./demo.ts";
@@ -8,7 +8,6 @@ import { downloadInWorker, hasWebGPU, localFile, localStatus, NO_WEBGPU, sizeOf 
 import * as Files from "./files.ts";
 import * as P from "./permissions.ts";
 import * as T from "./threads.ts";
-import { extractRules, importHooks, isHook, isQuoted, jobHeadline, Jobs, removeHook, saidIn, type Hook, type Job } from "@beep/core";
 import * as Voice from "./voice.ts";
 import * as GH from "./github.ts";
 import * as Store from "./store.ts";
@@ -22,10 +21,9 @@ import { loadEmbedder } from "./embedder.ts";
 import * as Sounds from "./sounds.ts";
 import { settingRow } from "./settings-ui.ts";
 import { FILE as SETTINGS_FILE, PERMISSION_SETTINGS, permissionsOf, providerSetting, Settings, SETTINGS } from "./settings.ts";
-import { renderMarkdown } from "./markdown.ts";
-import { embedModelOf, GIST_CUE, PROFILES, RULE_CUE, SESSION_GAP, sessionsToLookBack, type Embed } from "@beep/core";
 import * as Telemetry from "./telemetry.ts";
 import { openVault, secretKey } from "./vault.ts";
+import { $, action, actions, app, away, BIN, btn, callState, el, errText, form, hint, input, keyInput, log, modelSelect, MORE, narrow, notify, PENCIL, richText, scrim, search, send, sendError, setStatus, settings, sidebar, status, TOOLS_ICON } from "./ui/dom.ts";
 
 // Anonymous crash and usage reports (Settings → Privacy): uncaught errors, and a tab that died mid-work last time.
 Telemetry.install();
@@ -145,21 +143,6 @@ const saveChat = async (): Promise<boolean> => {
 };
 let packetsReady = false;
 let logReady = false;
-
-const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
-const app = document.querySelector<HTMLElement>(".app")!;
-const log = $("log");
-const form = $<HTMLFormElement>("form");
-const input = $<HTMLTextAreaElement>("input");
-const send = $<HTMLButtonElement>("send");
-const status = $("status");
-const callState = $("call-state");
-const keyInput = $<HTMLInputElement>("key");
-const modelSelect = $<HTMLSelectElement>("model");
-const settings = $<HTMLDialogElement>("settings");
-const sidebar = $("sidebar");
-const scrim = $("scrim");
-const search = $<HTMLInputElement>("search");
 
 /** Every turn of the main chat, oldest first (docs/architecture.md, "The turn log format"). Filled once IndexedDB answers. */
 const chatLog: LogTurn[] = [];
@@ -605,20 +588,6 @@ let ghLogin = "";
 let ghSaved: Date | null = null;
 /** A setup step is on screen, so the usual view stays out of its way. */
 let ghStep = false;
-
-const hint = (text: string) => el("p", "hint", text);
-const errText = (err: unknown) => (err instanceof Error ? err.message : String(err));
-const actions = (...nodes: Node[]) => {
-  const d = el("div", "gh-actions");
-  d.append(...nodes);
-  return d;
-};
-const action = (text: string, onClick: () => void, primary = false) => {
-  const b = btn(primary ? "primary" : "", text);
-  b.addEventListener("click", onClick);
-  return b;
-};
-const away = (text: string, href: string, primary = false) => Object.assign(el("a", `button${primary ? " primary" : ""}`, text), { href, target: "_blank", rel: "noopener" });
 const show = (...nodes: Node[]) => {
   ghStep = true;
   ghBox.replaceChildren(...nodes);
@@ -895,7 +864,6 @@ function saveToGitHub(loud = false) {
 
 // ---------- Sidebar ----------
 
-const narrow = matchMedia("(max-width: 760px)");
 function setSidebar(open: boolean) {
   app.classList.toggle("side-open", open);
   sidebar.classList.toggle("open", open);
@@ -1029,11 +997,6 @@ function forget(turns: LogTurn[]) {
   offers = rebuildLedger(chatLog, tapsOf(offers));
   saveOffers();
 }
-
-const MORE = `<svg viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg>`;
-const CLOSE = `<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>`;
-const BIN = `<svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>`;
-const PENCIL = `<svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16v4zM14 6l4 4"/></svg>`;
 
 /** Changes a remembered note's value for later packets, everywhere it shows. Its key stays, so the edit syncs like a removal. */
 function editNote(key: string, value: string) {
@@ -1479,22 +1442,6 @@ $("clear").addEventListener("click", async () => {
 
 // ---------- Chat ----------
 
-function el(tag: string, className = "", text = "") {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text) node.textContent = text;
-  return node;
-}
-
-const btn = (className = "", text = "") => Object.assign(el("button", className, text), { type: "button" }) as HTMLButtonElement;
-
-/** Message markdown as DOM. markdown.ts keeps raw HTML off, so nothing in a message can inject markup. */
-function richText(text: string) {
-  const template = document.createElement("template");
-  template.innerHTML = renderMarkdown(text);
-  return template.content;
-}
-
 /** A sent message waiting on its reply, rendered like the saved bubble it turns into. */
 function pendingBubble(message: string, voice = false) {
   const bubble = el("div", "bubble last");
@@ -1661,8 +1608,6 @@ function fullInput(s: Step): string {
   if (s.tool && s.tool !== "bash" && s.input && Object.keys(s.input).length) return `${s.tool} ${JSON.stringify(s.input)}`;
   return "";
 }
-
-const TOOLS_ICON = `<path d="M4 17l6-5-6-5M12 19h8"/>`;
 
 /**
  * The ">_ N tool calls" chip under a bubble, opening a list with one row per call: the label, and its output behind
@@ -1894,25 +1839,6 @@ function renderLog() {
   placeAsks();
   log.scrollTop = log.scrollHeight;
 }
-
-/** A small card over a composer. News fades by itself; a problem stays until it's closed or the next message goes. */
-function notify(box: HTMLElement, text: string, news = false) {
-  box.replaceChildren();
-  box.classList.toggle("news", news);
-  if (!text) return;
-  const words = el("span", "", text);
-  const close = btn("icon");
-  close.setAttribute("aria-label", "Dismiss");
-  close.innerHTML = CLOSE;
-  close.addEventListener("click", () => box.replaceChildren());
-  box.append(words, close);
-  if (news) setTimeout(() => words.isConnected && box.replaceChildren(), 6000);
-}
-function setStatus(text: string, news = false) {
-  notify(status, text, news);
-}
-/** What went wrong with a send, in words: a browser says only "Failed to fetch" or "Load failed" when it can't connect. */
-const sendError = (err: unknown) => (err instanceof TypeError && /fetch|load failed|network/i.test(err.message) ? "Couldn't connect. Check your internet, then send again." : errText(err));
 
 function showTyping(on: boolean) {
   log.querySelector(".typing-row")?.remove();
@@ -2756,6 +2682,7 @@ for (const f of document.querySelectorAll<HTMLElement>(".composer")) {
   new MutationObserver(check).observe(box, { childList: true, subtree: true, characterData: true });
   f.prepend(down);
 }
+
 // ---------- Settings, live ----------
 
 /** Which settings sync: one "this device only" box each. Keys aren't listed; they never leave this browser. */
@@ -2802,6 +2729,7 @@ config.onChange((name, origin) => {
 });
 
 renderSyncRules();
+
 // ---------- First-run setup: three short steps that borrow Settings' own live parts ----------
 
 const SETUP_KEY = "beep:setup-done";
