@@ -533,15 +533,16 @@ label.rule-row { font-weight: 400; margin-top: 8px; }
 /* An image a reply drew (data: URIs only, markdown.ts). */
 .bubble img { display: block; max-width: min(100%, 320px); height: auto; margin: 6px 0; border-radius: 8px; }
 
-/* A message's "…" menu button: shown on hover or focus with a mouse, always (faintly) on a touch screen. */
-.row { position: relative; }
-.more-button { border: 0; background: none; color: var(--muted); padding: 2px 6px; margin: 1px 2px 0; border-radius: 8px; line-height: 0; opacity: 0.55; }
+/* A message and its "…" menu button beside it: shown on hover or focus with a mouse, always (faintly) on a touch screen. */
+.line { display: flex; align-items: center; gap: 4px; width: 100%; }
+.row.user .line { flex-direction: row-reverse; }
+.more-button { flex: none; border: 0; background: none; color: var(--muted); padding: 6px; border-radius: 50%; line-height: 0; opacity: 0.55; }
 .more-button svg { width: 18px; height: 18px; stroke-width: 3; }
-.more-button:is(:hover, :focus-visible) { opacity: 1; }
 @media (hover: hover) {
-  .more-button { position: absolute; margin: 0; opacity: 0; }
-  .row:hover > .more-button { opacity: 0.8; }
+  .more-button { opacity: 0; }
+  .row:hover .more-button { opacity: 0.7; }
 }
+.more-button:is(:hover, :focus-visible, :focus) { opacity: 1; }
 .earlier { align-self: center; width: auto !important; border: 1px solid var(--line); border-radius: 999px; background: var(--panel); padding: 5px 14px; font-size: 0.82rem; color: var(--muted); }
 /* A finger needs 44 pixels; the icons stay the size they look. */
 @media (pointer: coarse) {

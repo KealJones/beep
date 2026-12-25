@@ -1544,7 +1544,17 @@ function addTurn(turn: LogTurn, animate: boolean) {
   const bubble = el("div", `bubble last${animate ? "" : " still"}`);
   bubble.append(richText((said ? replyText(content, steps!) : voice ? Voice.unmarkWords(content) : content).replace(ATTACHED, "")));
   if (voice) markVoice(bubble);
-  row.append(bubble);
+  const more = btn("more-button");
+  more.setAttribute("aria-label", "Message options");
+  more.setAttribute("aria-haspopup", "menu");
+  more.innerHTML = MORE;
+  more.addEventListener("click", () => {
+    const at = more.getBoundingClientRect();
+    openMenu(bubble, at.left, at.bottom + 4, more);
+  });
+  const line = el("div", "line");
+  line.append(bubble, more);
+  row.append(line);
   if (ATTACHED.test(content)) showSavedFiles(row, Store.storeKeys(turn));
   if (packet && role === "user") {
     const empty = "Nothing older matched, so no packet went to the model, only the last reply and your message.";
@@ -1582,15 +1592,6 @@ function addTurn(turn: LogTurn, animate: boolean) {
     chip.addEventListener("click", () => showThread(t));
     row.append(chip);
   }
-  const more = btn("more-button");
-  more.setAttribute("aria-label", "Message options");
-  more.setAttribute("aria-haspopup", "menu");
-  more.innerHTML = MORE;
-  more.addEventListener("click", () => {
-    const at = more.getBoundingClientRect();
-    openMenu(bubble, at.left, at.bottom + 4, more);
-  });
-  bubble.after(more);
   log.append(row);
   lastRow = row;
   for (const t of threads.filter((t) => t.wrap && t.after === row.dataset.key)) {
@@ -2324,7 +2325,7 @@ const mainFiles = attacher(input, $<HTMLInputElement>("files"), $("tray"), () =>
 
 /** Fills in a saved message's files once they're read back from IndexedDB, from the first of `keys` that has them. */
 function showSavedFiles(row: HTMLElement, keys: string[]) {
-  loadFirst(Files.loadFiles, keys).then((files) => files?.length && row.querySelector(".bubble")!.after(fileStrip(files)), () => {});
+  loadFirst(Files.loadFiles, keys).then((files) => files?.length && row.querySelector(".line, .bubble")!.after(fileStrip(files)), () => {});
 }
 
 // ---------- Side threads ----------

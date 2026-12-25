@@ -286,6 +286,73 @@ const checks = {
     await until("asked", () => api.calls.length === 1);
     assert.deepEqual(used, ["sk-changed"]);
   },
+  async "Stop gives the message back, or keeps what ran"() {
+    const { open, api } = await profile({ settings: { preset: "auto" } });
+    const page = await open();
+    api.reply = () => new Promise(() => {});
+    await send(page, "a slow one");
+    await page.click("#stop");
+    await until("back in the box", async () => (await page.inputValue("#input")) === "a slow one");
+    assert.equal(await page.locator("#stop").isVisible(), false);
+    let calls = 0;
+    api.reply = () => (calls++ ? new Promise(() => {}) : bash("echo ran > /home/a.txt"));
+    await page.click("#send");
+    await until("the tool ran", () => calls === 2);
+    await page.click("#stop");
+    await until("kept with a note", async () => /user pressed Stop.*Tools it ran/.test((await stored(page)).join(" ")));
+  },
+  async "a long chat opens on its newest messages, and older ones come on the way up"() {
+    const { open } = await profile();
+    const page = await open();
+    const log = Array.from({ length: 6000 }, (_, i) => {
+      const at = new Date(Date.UTC(2026, 0, 1) + Math.floor(i / 2) * 3_600_000 + (i % 2) * 1000);
+      const id = (d, n) => `${d.toISOString().replace(/[-:.TZ]/g, "").replace(/^(\d{8})(\d{9})$/, "$1-$2")}-${n.toString(36).padStart(4, "0")}`;
+      return i % 2 ? { id: id(at, i), at: at.toISOString(), role: "assistant", content: `answer ${i}`, re: id(new Date(at - 1000), i - 1) } : { id: id(at, i), at: at.toISOString(), role: "user", content: `question ${i} [${(5).toString(36).padStart(4, "0")}]` };
+    });
+    await page.setInputFiles("#import", { name: "x.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify({ log })) });
+    await said(page, "answer 5999");
+    const started = Date.now();
+    await page.reload();
+    await said(page, "answer 5999");
+    const took = Date.now() - started;
+    assert.ok(took < 10_000, `${took} ms`);
+    const rows = () => page.locator("#log .row").count();
+    const first = await rows();
+    assert.ok(first <= 420, `${first} rows`);
+    await page.evaluate(() => (document.getElementById("log").scrollTop = 0));
+    await until("older ones", async () => (await rows()) > first);
+    assert.ok(await page.evaluate(() => document.getElementById("log").scrollTop) > 1000, "what was on screen stays put");
+  },
+  async "a quick Enter waits for the picture, and stops dictation"() {
+    const { open, api } = await profile();
+    const page = await open();
+    await page.evaluate(async () => {
+      const canvas = Object.assign(document.createElement("canvas"), { width: 3000, height: 3000 });
+      canvas.getContext("2d").fillRect(0, 0, 99, 99);
+      const file = new File([await new Promise((ok) => canvas.toBlob(ok))], "shot.png", { type: "image/png" });
+      const data = new DataTransfer();
+      data.items.add(file);
+      const box = document.getElementById("input");
+      box.value = "what is this?";
+      box.dispatchEvent(new Event("input"));
+      box.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, cancelable: true }));
+      document.getElementById("form").requestSubmit();
+    });
+    await until("asked", () => api.calls.length === 1);
+    assert.match(JSON.stringify(api.calls[0].messages), /"type":"image"/);
+  },
+  async "a message's menu opens from the keyboard"() {
+    const { open } = await profile();
+    const page = await open();
+    await send(page, "hello");
+    await said(page, "Reply 1.");
+    await page.locator("#log .more-button").first().focus();
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("ArrowDown");
+    assert.equal(await page.evaluate(() => document.activeElement.dataset.act), "branch");
+    await page.keyboard.press("Escape");
+    assert.equal(await page.evaluate(() => document.activeElement.className), "more-button");
+  },
   async "after a reply, GitHub is pulled before it's pushed"() {
     const { open, github } = await profile({ store: { "beep:github": JSON.stringify({ access_token: "x" }), "beep:github-repo": JSON.stringify({ owner: "o", name: "r", branch: "main" }) } });
     const page = await open();
