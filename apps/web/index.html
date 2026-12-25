@@ -115,7 +115,7 @@
           <p id="status" class="status" role="status"></p>
           <div id="tray" class="tray" hidden></div>
           <div class="pill">
-            <label class="attach" aria-label="Attach photos or PDFs"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg><input id="files" type="file" accept="image/*,application/pdf" multiple hidden /></label>
+            <label class="attach"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg><input id="files" type="file" accept="image/*,application/pdf" multiple class="sr-only" aria-label="Attach photos or PDFs" /></label>
             <textarea id="input" rows="1" placeholder="Text Beep" aria-label="Message"></textarea>
             <button type="button" id="dictate" class="dictate" aria-label="Dictate" aria-pressed="false" hidden>
               <svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></svg>
@@ -147,7 +147,7 @@
           <p id="thread-status" class="status" role="status"></p>
           <div id="thread-tray" class="tray" hidden></div>
           <div class="pill">
-            <label class="attach" aria-label="Attach photos or PDFs"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg><input id="thread-files" type="file" accept="image/*,application/pdf" multiple hidden /></label>
+            <label class="attach"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg><input id="thread-files" type="file" accept="image/*,application/pdf" multiple class="sr-only" aria-label="Attach photos or PDFs" /></label>
             <textarea id="thread-input" rows="1" placeholder="Reply in this thread" aria-label="Thread message"></textarea>
             <button type="button" id="thread-stop" class="round" aria-label="Stop this reply" hidden>
               <svg viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor" /></svg>

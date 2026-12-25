@@ -11,3 +11,4 @@ evals/data/*
 evals/runs/
 evals/results/smoke/*/pending/
 __pycache__/
+apps/web/shots/

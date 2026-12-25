@@ -2,6 +2,11 @@
 
 Newest first. Each entry says what was decided and, where it matters, what it replaced.
 
+## 2026-12-25
+
+- **Sensitive code gets a Fable review every time, by rule.** `.claude/rules/` holds what this project has learned about keys and chats, trust, and screens; each file loads when matching code is touched. `.claude/agents/fable-review.md` is the reviewer.
+- **Every pull request shows its screens, before and after.** The preview takes pictures of each main screen (`tour()` in `apps/web/e2e/page.mjs`) and compares them with the live site's, and the browser checks scan the same screens for WCAG 2.2 AA.
+
 ## 2026-12-24
 
 - **Settings has six sections, and its plain rows are drawn from the registry.** Two panes on a wide screen; on a phone, a list of sections and one at a time. Each entry in settings.ts says which section it's in, its line of help and its picks, so a new plain setting is one entry. Replaces one 420-pixel column. Export, import and delete moved there from the sidebar.

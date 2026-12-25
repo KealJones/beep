@@ -41,6 +41,15 @@ jobs:
           # Where anonymous crash and usage reports go (apps/web/relay/telemetry.ts); unset, the build sends none.
           VITE_TELEMETRY_URL: https://beep-telemetry.kealjones.workers.dev/e
           VITE_DEMO_URL: https://beep-demo.kealjones.workers.dev/v1/messages
+      - name: Cache the search model
+        uses: actions/cache@v6
+        with:
+          path: evals/data/models/potion-base-8M
+          key: potion-base-8M-${{ hashFiles('evals/scripts/embedders.sha256') }}
+      - run: evals/scripts/fetch-embedders.sh potion-base-8M--
+      - run: npx playwright install --with-deps --only-shell chromium
+      # Pictures of this version's screens, for pull requests to compare with (pr-preview.yml).
+      - run: npm run shots -- "$PWD/apps/web/dist/shots"
       - uses: actions/upload-artifact@v7
         with:
           name: site
