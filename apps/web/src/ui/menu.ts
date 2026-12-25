@@ -2,9 +2,10 @@
 
 import * as T from "../threads.ts";
 import * as GH from "../github.ts";
+import { chatLog, forget, ghEnv, replying, saveChat, threads } from "../state.ts";
 import { $, log, narrow, sidebar } from "./dom.ts";
 import { readAloud } from "./voice.ts";
-import { chatLog, forget, ghEnv, renderLog, renderSidebar, replying, saveChat, setSidebar, showThread, threads } from "../main.ts";
+import { renderLog, renderSidebar, setSidebar, showThread } from "../main.ts";
 
 // A message's menu: its "…" button, a long press, or a right-click on a computer.
 const menu = $("menu");

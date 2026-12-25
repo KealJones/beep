@@ -1,8 +1,9 @@
 // Settings → Save to GitHub: signing in and picking a repo, the same steps as Squiggle's setup.
 
 import * as GH from "../github.ts";
+import { config, ghEnv } from "../state.ts";
 import { $, action, actions, away, el, errText, hint } from "./dom.ts";
-import { config, ghEnv, ghSaved, saveToGitHub } from "../main.ts";
+import { ghSaved, saveToGitHub } from "../main.ts";
 
 const ghBox = $("gh");
 let ghLogin = "";

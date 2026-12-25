@@ -6,9 +6,10 @@ import * as Files from "../files.ts";
 import * as R from "../remembered.ts";
 import { clearFiles, seedRepo } from "../tools.ts";
 import * as Telemetry from "../telemetry.ts";
+import { chatLog, config, demoOn, forget, logOpened, lookBack, saveChat, saveLookBack, saveOffers, setOffers } from "../state.ts";
 import { $, btn, el, input, log, setStatus } from "./dom.ts";
 import { setup } from "./setup.ts";
-import { chatLog, config, demoOn, forget, logOpened, lookBack, renderLog, renderSidebar, saveChat, saveLookBack, saveOffers, setOffers, sync } from "../main.ts";
+import { renderLog, renderSidebar, sync } from "../main.ts";
 
 /** Demo mode: the made-up chat goes in, the banner shows, and setup closes. */
 export async function startDemo() {
