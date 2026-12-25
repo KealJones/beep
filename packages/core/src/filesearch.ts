@@ -77,6 +77,7 @@ function canBlowUp(bare: string): boolean {
 /** A pattern with each escape and character class as one plain character, and every group opening as a bare "(". */
 const bareOf = (source: string) => source.replace(/\\.|\[(?:\\.|[^\]\\])*\]/g, "x").replace(/\(\?(?:[:=!]|<[=!]|<\w+>)/g, "(");
 /** The places a pattern can match in more than one way: its quantifiers, and its groups with a choice in them. */
+// shortcut: a group counts once however many choices it has, so a dozen 8-way groups of the same letter can still hang; count the choices if a real search ever does.
 const quantifiers = (bare: string) => bare.match(/[+*?{]|\([^()]*\|/g)?.length ?? 0;
 /**
  * How long a line can be and still be tested without a second thought. A pattern with k quantifiers can try up to
