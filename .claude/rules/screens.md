@@ -2,7 +2,7 @@
 paths:
   - "apps/web/index.html"
   - "apps/web/src/*.css"
-  - "apps/web/src/main.ts"
+  - "apps/web/src/ui/**"
   - "apps/web/src/settings*.ts"
 ---
 

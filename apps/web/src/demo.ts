@@ -267,7 +267,6 @@ export const useDemoMessage = () => {
   if (!pass()) localStorage.setItem(LEFT_KEY, String(Math.max(0, demoLeft() - 1)));
 };
 let messageId: string | undefined;
-export const clearDemo = () => (localStorage.removeItem(DEMO_KEY), localStorage.removeItem(LEFT_KEY));
 
 /** fetch with Claude calls sent to the demo worker instead, without a key; anything else goes as it would. */
 export const demoFetch: typeof fetch = async (input, init) => {

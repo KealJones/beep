@@ -1,4 +1,4 @@
-// The preview card under a reply (main.ts previewCard): an HTML page from the shell's files, made into one document a
+// The preview card under a reply (ui/transcript.ts previewCard): an HTML page from the shell's files, made into one document a
 // sandboxed frame can show with no server. Its stylesheets and scripts from the same files go inline, pictures become
 // data URLs, and a click on a link to another of its pages asks the app to show that page, since a frame made from
 // srcdoc has no address to resolve links against.

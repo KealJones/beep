@@ -39,7 +39,7 @@ export { MODELS } from "./settings.ts";
 export const dayLabel = (now: Date): string => coreDayLabel(now);
 
 export interface TurnOptions {
-  /** Settings → Memory. Off: the model isn't offered the remember tool (main.ts also keeps saved notes out). */
+  /** Settings → Memory. Off: the model isn't offered the remember tool (state.ts also keeps saved notes out). */
   memory?: boolean;
   /** The Anthropic key, used when there's no `provider`. */
   apiKey: string;
