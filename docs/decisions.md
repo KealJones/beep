@@ -4,6 +4,8 @@ Newest first. Each entry says what was decided and, where it matters, what it re
 
 ## 2026-12-25
 
+- **Sensitive code gets a Fable review every time, by rule.** `.claude/rules/` holds what this project has learned about keys and chats, trust, and screens; each file loads when matching code is touched. `.claude/agents/fable-review.md` is the reviewer.
+- **Every pull request shows its screens, before and after.** The preview takes pictures of each main screen (`tour()` in `apps/web/e2e/page.mjs`) and compares them with the live site's, and the browser checks scan the same screens for WCAG 2.2 AA.
 - **The page is a file per part (`apps/web/src/ui/`), and `state.ts` never imports the ones that draw.** It redraws through `screens`, which main.ts fills in, so it's always loaded before anything that uses it. The `ui/` files do import each other (a reply redraws the sidebar, the sidebar opens a thread), which is safe as long as they only use each other inside functions. Replaces one 3,100-line main.ts.
 
 ## 2026-12-24

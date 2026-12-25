@@ -489,6 +489,7 @@ export function showTyping(on: boolean) {
   if (!on) return;
   const row = el("div", "row assistant typing-row");
   const bubble = el("div", "bubble last");
+  bubble.setAttribute("role", "img");
   bubble.setAttribute("aria-label", "Beep is typing");
   bubble.append(el("span", "typing-dots"));
   bubble.firstElementChild!.append(el("i"), el("i"), el("i"));

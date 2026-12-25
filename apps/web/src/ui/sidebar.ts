@@ -165,7 +165,7 @@ function renderLoops() {
   const open = loopState.filter((l) => l.status === "open").reverse();
   const archived = loopState.filter((l) => l.status !== "open").reverse();
   $("loops").replaceChildren(...open.map(row));
-  if (!open.length) $("loops").append(el("p", "hint", "Offers you haven't answered yet show up here."));
+  if (!open.length) $("loops").append(el("li", "hint", "Offers you haven't answered yet show up here."));
   $("archived-count").textContent = String(archived.length);
   $("archived").hidden = !$<HTMLInputElement>("show-archived-loops").checked;
   $("archived").replaceChildren(...archived.map(row));
