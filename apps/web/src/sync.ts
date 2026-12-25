@@ -9,8 +9,9 @@ import * as R from "./remembered.ts";
 import { FILE as SETTINGS_FILE } from "./settings.ts";
 import { chatLog, config, demoOn, ghEnv, hooks, jobs, jobsLoaded, jobsReady, loadFirst, logReady, lookBack, noteMarks, offers, offersLoaded, offersReady, packets, packetsLoaded, refreshLoops, replying, saveChat, saveLookBack, saveMarks, saveOffers, setLoopsFor, setOffers, threads, unsavedFiles } from "./state.ts";
 import { setStatus } from "./ui/dom.ts";
+import { renderLog } from "./ui/transcript.ts";
+import { renderSidebar } from "./ui/sidebar.ts";
 import { renderGitHub } from "./ui/github.ts";
-import { renderLog, renderSidebar } from "./main.ts";
 
 export let ghSaved: Date | null = null;
 

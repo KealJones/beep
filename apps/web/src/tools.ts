@@ -880,7 +880,7 @@ function commands(defineCommand: JustBash["defineCommand"], ctx: ToolContext, di
     return say(out.join("\n"));
   });
 
-  // The web chat shows the page under the reply (main.ts previewCard); in the CLI and the evals it's only this line.
+  // The web chat shows the page under the reply (ui/transcript.ts previewCard); in the CLI and the evals it's only this line.
   const preview = cmd("preview", async (argv, c) => {
     const target = c.fs.resolvePath(c.cwd, argv.find((a) => !a.startsWith("-")) ?? ".");
     const isDir = await disk.fs.promises.stat(target).then((s) => s.isDirectory(), () => false);
@@ -890,7 +890,7 @@ function commands(defineCommand: JustBash["defineCommand"], ctx: ToolContext, di
     return say(`${PREVIEW_MARK} ${file}\nIt shows the files as they are when the user looks: styles, scripts and pictures from the same folder, nothing to build or serve.`);
   });
 
-  // The web chat puts a download button under the reply (main.ts downloadCard); elsewhere it's only this line.
+  // The web chat puts a download button under the reply (ui/transcript.ts downloadCard); elsewhere it's only this line.
   const download = cmd("download", async (argv, c) => {
     const arg = argv.find((a) => !a.startsWith("-"));
     if (!arg) return fail("usage: download FILE|FOLDER (under /home or /repos)");

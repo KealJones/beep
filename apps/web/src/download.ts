@@ -1,4 +1,4 @@
-// The shell's `download`: a line the web chat turns into a download button under the reply (main.ts downloadCard),
+// The shell's `download`: a line the web chat turns into a download button under the reply (ui/transcript.ts downloadCard),
 // for a file, or a folder as a .zip made right here (stored, not compressed: what the model makes is small).
 
 /** The line the shell's `download` prints; the app offers the file or folder named after it. */

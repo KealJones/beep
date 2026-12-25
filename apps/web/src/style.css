@@ -132,7 +132,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .wordmark { display: block; height: 1.05rem; width: auto; fill: currentColor; }
 .presence { font-size: 0.75rem; color: var(--muted); }
 
-/* The composer floats over the bottom of the log; main.ts keeps --composer-h at its height so the last message scrolls clear. */
+/* The composer floats over the bottom of the log; ui/composer.ts keeps --composer-h at its height so the last message scrolls clear. */
 .log { flex: 1; overflow-y: auto; padding: 16px 16px calc(var(--composer-h, 72px) + 8px); display: flex; flex-direction: column; }
 .log > * { max-width: 720px; width: 100%; margin-inline: auto; }
 .day { text-align: center; font-size: 0.75rem; font-weight: 600; color: var(--muted); margin: 18px auto 10px; }

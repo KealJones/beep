@@ -31,7 +31,7 @@ export interface Def {
   min?: number;
   max?: number;
   integer?: boolean;
-  /** The section of Settings it's drawn in (settings-ui.ts), under Advanced or not. None: main.ts has its own control for it, or it has none. */
+  /** The section of Settings it's drawn in (settings-ui.ts), under Advanced or not. None: ui/settings.ts has its own control for it, or it has none. */
   section?: Section;
   advanced?: boolean;
   /** The line under its label there, when `description` (written for beep config) doesn't suit, and what "Learn more" opens. */

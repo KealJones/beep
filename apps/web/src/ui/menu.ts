@@ -4,8 +4,10 @@ import * as T from "../threads.ts";
 import * as GH from "../github.ts";
 import { chatLog, forget, ghEnv, replying, saveChat, threads } from "../state.ts";
 import { $, log, narrow, sidebar } from "./dom.ts";
+import { renderLog } from "./transcript.ts";
+import { showThread } from "./thread.ts";
+import { renderSidebar, setSidebar } from "./sidebar.ts";
 import { readAloud } from "./voice.ts";
-import { renderLog, renderSidebar, setSidebar, showThread } from "../main.ts";
 
 // A message's menu: its "…" button, a long press, or a right-click on a computer.
 const menu = $("menu");

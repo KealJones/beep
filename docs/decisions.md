@@ -2,13 +2,17 @@
 
 Newest first. Each entry says what was decided and, where it matters, what it replaced.
 
+## 2026-12-25
+
+- **The page is a file per part (`apps/web/src/ui/`), and `state.ts` never imports the ones that draw.** It redraws through `screens`, which main.ts fills in, so it's always loaded before anything that uses it. The `ui/` files do import each other (a reply redraws the sidebar, the sidebar opens a thread), which is safe as long as they only use each other inside functions. Replaces one 3,100-line main.ts.
+
 ## 2026-12-24
 
 - **Settings has six sections, and its plain rows are drawn from the registry.** Two panes on a wide screen; on a phone, a list of sections and one at a time. Each entry in settings.ts says which section it's in, its line of help and its picks, so a new plain setting is one entry. Replaces one 420-pixel column. Export, import and delete moved there from the sidebar.
 - **An approval card never takes the keyboard focus.** It used to, so someone still typing approved a command with their next space or Enter. A card also outlives a redraw, and a closed side thread's card moves to the main chat.
 - **A save merges with what other tabs saved, in one IndexedDB transaction.** The log and packets are kept by turn ID, minus the deleted ones. An import or Delete everything marks the chat as replaced, and other open tabs reload. Not merged between tabs yet: note marks, the look-back, hooks, topic marks, jobs and offer taps.
 - **A sent message waits in an outbox until its reply is saved,** and goes back in the box if the page closes first. It's never sent again on its own, since its tools may already have run.
-- **Everything a chat is made of is listed once** (`chatParts` in main.ts) for Export, Import and Delete everything. Attachments aren't in the export.
+- **Everything a chat is made of is listed once** (`chatParts` in state.ts) for Export, Import and Delete everything. Attachments aren't in the export.
 - **The shell's git talks only to `https://github.com/<owner>/<name>`,** checked on each request, and `git config` writes a short list of keys. `gh` commands that post as the user ask first; `gh api graphql` always asks, since what it reads can't be checked.
 - **The demo worker reserves a call's worst-case cost before making it** and settles afterwards, so parallel requests can't pass the caps. It takes only the requests the app sends.
 - **The API key and GitHub sign-in are encrypted in localStorage** (vault.ts), with a key that can't be exported from the browser. That protects a copy of the storage, not against code running in the page. A PR preview shares the live app's storage, so it only opens what's already encrypted.

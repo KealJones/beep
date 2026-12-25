@@ -6,9 +6,9 @@ import * as GH from "../github.ts";
 import * as Telemetry from "../telemetry.ts";
 import { chatLog, config, ghEnv } from "../state.ts";
 import { $, action, btn, el, hint, input, keyInput, settings } from "./dom.ts";
+import { missing, preset, providerSelect, telemetryBox } from "./settings.ts";
 import { renderGitHub } from "./github.ts";
 import { startDemo } from "./demo.ts";
-import { missing, preset, providerSelect, telemetryBox } from "../main.ts";
 
 export const SETUP_KEY = "beep:setup-done";
 export const setup = $<HTMLDialogElement>("setup");

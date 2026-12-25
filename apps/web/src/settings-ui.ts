@@ -1,5 +1,5 @@
 // Draws a setting from its entry in settings.ts: label, one line of help and the control its type needs, kept in step
-// both ways. Settings with their own parts (the key, the model, GitHub, per-tool rules) are in index.html and main.ts.
+// both ways. Settings with their own parts (the key, the model, GitHub, per-tool rules) are in index.html and ui/.
 
 import type { Def, Settings } from "./settings.ts";
 

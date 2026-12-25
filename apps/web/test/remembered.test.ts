@@ -36,7 +36,7 @@ test("a remember call is saved with its turn, read back as a note, and shown in 
   assert.deepEqual(asks.map((a) => [a.tool, a.detail]), [["remember", "coffee order: oat milk flat white"]]);
   assert.deepEqual(first.sent[1]!.messages.at(-1)!.content, [{ type: "tool_result", tool_use_id: "r1", content: "Saved: coffee order: oat milk flat white" }]);
   assert.equal(r.steps[0]!.label, "remembered “coffee order: oat milk flat white”");
-  // What main.ts keeps per turn.
+  // What state.ts keeps per turn.
   packets[r.message.id] = { text: r.packet, tokens: r.packetTokens, steps: trimSteps(r.steps) };
   const notes = rememberedNotes(history, packets, []);
   // Tied to its message: by ID for the marks, and by its place in its session (named by its first turn) for the packet.

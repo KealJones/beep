@@ -4,6 +4,7 @@ An endless chat that never compacts: each turn's context (the packet) is rebuilt
 
 - `packages/core`: the packet, topics, registers, offers. No DOM, one dependency. The web app, the CLI and the evals all run this code.
 - `apps/web`: the chat (plain TypeScript and Vite, no framework), `relay/` (Cloudflare Workers, deployed by hand), `e2e/` (the page in a real browser).
+  - In `src/`: `state.ts` keeps and saves everything the page holds, `sync.ts` saves it to GitHub, `ui/` has a file per part of the page, and `main.ts` starts it all. `state.ts` may import only `ui/dom.ts` from `ui/`, nothing imports `main.ts`, and `ui/` files import each other, so code that runs while a `ui/` file loads must not use another one (`ui/dom.ts` and `ui/attachments.ts` are safe).
 - `apps/cli`: `beep`, the terminal chat and the Claude Code proxy.
 - `evals`: benchmarks. Anything that calls a model costs money; ask first.
 
