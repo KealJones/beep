@@ -17,7 +17,7 @@
     "test": "node --experimental-strip-types --no-warnings --test packages/*/test/*.test.ts apps/*/test/*.test.ts evals/test/*.test.ts"
   },
   "devDependencies": {
-    "@types/node": "^22.20.7",
-    "typescript": "^5.9.3"
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2"
   }
 }

@@ -19,15 +19,15 @@
   },
   "dependencies": {
     "@beep/core": "*",
-    "@isomorphic-git/lightning-fs": "4.10.3",
+    "@isomorphic-git/lightning-fs": "4.10.5",
     "buffer": "6.0.3",
-    "isomorphic-git": "1.44.5",
+    "isomorphic-git": "1.45.16",
     "just-bash": "3.6.5",
-    "markdown-it": "15.0.3",
+    "markdown-it": "15.2.0",
     "phonemizer": "^1.2.1"
   },
   "devDependencies": {
-    "playwright": "1.63.0",
-    "vite": "8.3.8"
+    "playwright": "1.66.1",
+    "vite": "8.4.5"
   }
 }
