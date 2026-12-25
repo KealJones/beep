@@ -24,6 +24,7 @@ import { MODELS, packetRecord, PROFILE, sendTurn, type AgentTurn, type Ask, type
 import { DEFAULT_PERMISSIONS, PRESETS, remember, type Permissions, type Preset, type Spend } from "@beep/web/permissions";
 import { changedFiles, packetLabel, type Packets } from "@beep/web/github";
 import { isLedger, rekey } from "@beep/web/store";
+import { Settings } from "@beep/web/settings";
 import { loadEmbedder } from "@beep/web/embedder";
 import type { Disk } from "@beep/web/workspace";
 import { guardedFetch } from "./fetch.ts";
@@ -87,6 +88,18 @@ Options:
 Anything after \`--\` goes to \`claude\` as it is, like \`beep -- --permission-mode acceptEdits\`.
 \`beep chat --code\` runs each turn as a fresh \`claude -p\` in Beep's own terminal chat instead.`;
 
+export const SERVE_USAGE = `Usage: beep serve [options]
+
+Beep's proxy with no Claude Code on screen, for a Claude Code that runs somewhere else (a benchmark's container, a
+script). Point that Claude Code at the printed ANTHROPIC_BASE_URL and give it the printed --mcp-config, and each prompt
+it sends gets a packet built from the whole history in place of the older messages, as in \`beep\`. Both are also
+written to serve.json in the folder while it runs. Ctrl-C stops it.
+
+Options:
+  --dir <folder>     Where the history lives (default ~/.beep; use a fresh one per benchmark run)
+  --host <name>      The name that Claude Code reaches this computer by, put in the printed URLs, like
+                     host.docker.internal from a Docker container (default 127.0.0.1)`;
+
 export interface ChatIO {
   /** The Anthropic API and the search model's download; global fetch when left out. */
   fetch?: typeof fetch;
@@ -123,17 +136,17 @@ export async function chat(argv: string[], io: ChatIO = {}): Promise<number> {
     void out.write((out.isTTY && style ? `\x1b[${style === "dim" ? 2 : 1}m${s}\x1b[22m` : s) + "\n");
   };
 
-  let args: { once?: string; dir?: string; model?: string; ask?: string; packet?: boolean; claude?: string; code?: boolean; tui?: boolean; help?: boolean; extra: string[] };
+  let args: { once?: string; dir?: string; model?: string; ask?: string; packet?: boolean; claude?: string; code?: boolean; tui?: boolean; serve?: boolean; host?: string; help?: boolean; extra: string[] };
   try {
-    const parsed = parseArgs({ args: argv, allowPositionals: true, options: { once: { type: "string" }, dir: { type: "string" }, model: { type: "string" }, ask: { type: "string" }, packet: { type: "boolean" }, claude: { type: "string" }, code: { type: "boolean" }, tui: { type: "boolean" }, help: { type: "boolean", short: "h" } } });
+    const parsed = parseArgs({ args: argv, allowPositionals: true, options: { once: { type: "string" }, dir: { type: "string" }, model: { type: "string" }, ask: { type: "string" }, packet: { type: "boolean" }, claude: { type: "string" }, code: { type: "boolean" }, tui: { type: "boolean" }, serve: { type: "boolean" }, host: { type: "string" }, help: { type: "boolean", short: "h" } } });
     // In --code and --tui, what comes after `--` goes to `claude` as it is.
-    if (parsed.positionals.length && !parsed.values.code && !parsed.values.tui) throw new Error(`Unexpected argument '${parsed.positionals[0]}'.`);
+    if (parsed.positionals.length && !parsed.values.code && (!parsed.values.tui || parsed.values.serve)) throw new Error(`Unexpected argument '${parsed.positionals[0]}'.`);
     args = { ...parsed.values, extra: parsed.positionals };
   } catch (e) {
-    say(`${(e as Error).message}\n\n${argv.includes("--tui") ? TUI_USAGE : argv.includes("--code") ? CODE_USAGE : USAGE}`);
+    say(`${(e as Error).message}\n\n${argv.includes("--serve") ? SERVE_USAGE : argv.includes("--tui") ? TUI_USAGE : argv.includes("--code") ? CODE_USAGE : USAGE}`);
     return 1;
   }
-  if (args.help) return say(args.tui ? TUI_USAGE : args.code ? CODE_USAGE : USAGE), 0;
+  if (args.help) return say(args.serve ? SERVE_USAGE : args.tui ? TUI_USAGE : args.code ? CODE_USAGE : USAGE), 0;
   if (args.ask && !(args.ask in PRESETS)) return say(`--ask takes ${Object.keys(PRESETS).join(", ")}.`), 1;
   const key = (io.env ?? process.env).ANTHROPIC_API_KEY;
   // No key, or --claude: the plan through `claude -p`. Nothing in the turn reads the key then (no review, no look-back here).
@@ -160,7 +173,7 @@ export async function chat(argv: string[], io: ChatIO = {}): Promise<number> {
     unlock();
   }
 
-  async function run(dir: string, apiKey: string, provider: Provider | undefined, args: { once?: string; model?: string; ask?: string; packet?: boolean; code?: boolean; tui?: boolean; claude?: string; extra: string[] }): Promise<number> {
+  async function run(dir: string, apiKey: string, provider: Provider | undefined, args: { once?: string; model?: string; ask?: string; packet?: boolean; code?: boolean; tui?: boolean; serve?: boolean; host?: string; claude?: string; extra: string[] }): Promise<number> {
     const file = (name: string) => path.join(dir, name);
     // A file that's there but can't be read stops everything here, before anything is written over it.
     const { log, packets, synced } = openFolder(file);
@@ -169,6 +182,8 @@ export async function chat(argv: string[], io: ChatIO = {}): Promise<number> {
     const spendLog = readJson<Spend[]>(file("spend.json"), []).filter((s) => Date.now() - s.at < 3_600_000);
     const mutedRules = readJson<string[]>(file("muted-rules.json"), []);
     const store = fileStore(file("store.json"));
+    // The web app's settings, from the same record; only raw-turns is read here so far (0 tests the packet alone).
+    const config = new Settings(store);
     const savedOffers = readJson<object>(file("offers.json"), {});
     const offers = isLedger(savedOffers) ? savedOffers : rebuildLedger(log);
     // --ask is for this run only; what gets saved is the "always allow" answers.
@@ -294,6 +309,7 @@ export async function chat(argv: string[], io: ChatIO = {}): Promise<number> {
         result = await sendTurn(log, message, {
           apiKey, provider, model, now: io.now?.(), fetch: doFetch, toolFetch, store, disk, embed, permissions: perms, approve, spend, mutedRules, offers, signal: running.signal,
           lastCalls: before?.log, lastTask: before?.task, agent,
+          rawTurns: config.isSet("raw-turns") ? config.get<number>("raw-turns") : undefined,
           // Each tool call shows once it's done, so long turns show their progress.
           onStep: (steps) => steps.filter((s) => !s.running && s.output !== undefined).forEach(show),
         });
@@ -336,14 +352,47 @@ export async function chat(argv: string[], io: ChatIO = {}): Promise<number> {
       return true;
     };
 
-    if (args.tui) return tui();
+    if (args.tui) return args.serve ? serve() : tui();
+
+    /** beep serve: the proxy and its lookups with no Claude Code started here, until Ctrl-C (or SIGTERM). */
+    async function serve(): Promise<number> {
+      const env = io.env ?? process.env;
+      // BEEP_UPSTREAM is the API a Beep's Claude Code really talks to: a Beep served from inside one goes there, not
+      // back through the outer Beep, which would save every call as a turn in its chat.
+      const outer = env.ANTHROPIC_BASE_URL ?? "";
+      if (!env.BEEP_UPSTREAM && /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])[:/]/.test(outer)) {
+        terminal.write(`ANTHROPIC_BASE_URL is ${outer}, likely another Beep's proxy: every call would be saved in that chat. Set BEEP_UPSTREAM to the real API (like https://api.anthropic.com) and try again.\n`);
+        return 1;
+      }
+      embedder().catch(() => {});
+      const proxy = await codeProxy({ upstream: env.BEEP_UPSTREAM || env.ANTHROPIC_BASE_URL || "https://api.anthropic.com", fetch: io.fetch, plan, showPacket: false, onModel: (m) => (codeModel = m), runTurn: (prompt, agent) => turn(prompt, agent) });
+      const lookups = await lookupServer(SHELLESS_LOOKUP_TOOLS, proxy.tool);
+      const reach = (url: string) => (args.host ? url.replace("//127.0.0.1:", `//${args.host}:`) : url);
+      const info = { base_url: reach(proxy.url), mcp_config: mcpConfig(reach(lookups.url)) };
+      writeJson(file("serve.json"), info);
+      terminal.write(`beep serve · ${log.length} turns in ${dir}\nANTHROPIC_BASE_URL=${info.base_url}\n--mcp-config '${info.mcp_config}'\n(both in ${file("serve.json")}; what Beep does each turn goes to code.log there) · Ctrl-C to stop\n`);
+      let stop!: () => void;
+      const stopped = new Promise<void>((r) => (stop = r));
+      process.on("SIGINT", stop);
+      process.on("SIGTERM", stop);
+      try {
+        await stopped;
+        return 0;
+      } finally {
+        process.off("SIGINT", stop);
+        process.off("SIGTERM", stop);
+        fs.rmSync(file("serve.json"), { force: true });
+        await proxy.close();
+        await lookups.close();
+      }
+    }
 
     /** --tui: the real Claude Code, its calls going through Beep's proxy, with the whole chat replayed on its screen. */
     async function tui(): Promise<number> {
       const env = io.env ?? process.env;
       const bin = args.claude || env.BEEP_CLAUDE || "claude";
       embedder().catch(() => {});
-      const proxy = await codeProxy({ upstream: env.ANTHROPIC_BASE_URL || "https://api.anthropic.com", fetch: io.fetch, plan, onModel: (m) => (codeModel = m), runTurn: (prompt, agent) => turn(prompt, agent) });
+      const proxy = await codeProxy({ upstream: env.BEEP_UPSTREAM || env.ANTHROPIC_BASE_URL || "https://api.anthropic.com", fetch: io.fetch, plan, onModel: (m) => (codeModel = m), runTurn: (prompt, agent) => turn(prompt, agent) });
       const lookups = await lookupServer([...SHELLESS_LOOKUP_TOOLS, PACKET_TOOL], proxy.tool);
       // Claude Code restores the session's model from its last reply, so the replay carries the one the chat last ran on.
       const lastModel = args.model ?? [...log].reverse().map((t) => packets[t.id]?.model).find(Boolean);
@@ -359,7 +408,7 @@ export async function chat(argv: string[], io: ChatIO = {}): Promise<number> {
       process.on("SIGINT", ignore);
       try {
         return await new Promise<number>((resolve, reject) => {
-          const child = spawn(bin, argv, { cwd: cwd.dir, stdio: "inherit", env: { ...env, ANTHROPIC_BASE_URL: proxy.url } });
+          const child = spawn(bin, argv, { cwd: cwd.dir, stdio: "inherit", env: { ...env, ANTHROPIC_BASE_URL: proxy.url, BEEP_UPSTREAM: env.BEEP_UPSTREAM || env.ANTHROPIC_BASE_URL || "https://api.anthropic.com" } });
           child.on("error", (e) => reject((e as NodeJS.ErrnoException).code === "ENOENT" ? new Error(`No \`${bin}\` on PATH. Install Claude Code and log in with your Claude plan, then try again.`) : e));
           child.on("close", (c) => resolve(c ?? 1));
         });

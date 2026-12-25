@@ -10,7 +10,8 @@
     "./embedder": "./src/embedder.ts",
     "./workspace": "./src/workspace.ts",
     "./tools": "./src/tools.ts",
-    "./store": "./src/store.ts"
+    "./store": "./src/store.ts",
+    "./settings": "./src/settings.ts"
   },
   "scripts": {
     "dev": "vite",
