@@ -9,37 +9,61 @@ on:
   pull_request:
     types: [opened, reopened, synchronize, closed]
 
+permissions:
+  contents: read
+
 concurrency:
   group: pr-preview-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
 jobs:
-  preview:
-    if: github.event.pull_request.head.repo.full_name == github.repository
+  # Dependencies' install scripts and the build run here, with nothing they could write to.
+  build:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.action != 'closed'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build -w @beep/web
+        env:
+          # Previews report too, marked preview: true, so a PR can be QA'd (apps/web/relay/telemetry.ts).
+          VITE_TELEMETRY_URL: https://beep-telemetry.kealjones.workers.dev/e
+          VITE_DEMO_URL: https://beep-demo.kealjones.workers.dev/v1/messages
+      - uses: actions/upload-artifact@v7
+        with:
+          name: site
+          path: apps/web/dist
+          retention-days: 7
+
+  publish:
+    needs: build
+    if: always() && github.event.pull_request.head.repo.full_name == github.repository && (needs.build.result == 'success' || github.event.action == 'closed')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
       pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      NUMBER: ${{ github.event.pull_request.number }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
         if: github.event.action != 'closed'
         with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
-        if: github.event.action != 'closed'
-      - run: npm run build -w @beep/web
-        if: github.event.action != 'closed'
-        env:
-          # Previews report too, marked preview: true, so a PR can be QA'd (apps/web/relay/telemetry.ts).
-          VITE_TELEMETRY_URL: https://beep-telemetry.kealjones.workers.dev/e
-          VITE_DEMO_URL: https://beep-demo.kealjones.workers.dev/v1/messages
-      - name: Publish or remove the preview
-        uses: rossjrw/pr-preview-action@v1
-        with:
-          source-dir: apps/web/dist
-          preview-branch: gh-pages
-          umbrella-dir: pr-preview
-          action: auto
+          name: site
+          path: site
+      - run: scripts/publish-pages.sh "${{ github.event.action != 'closed' && 'site' || '' }}" "pr-preview/pr-$NUMBER"
+      - name: Link it on the pull request, once
+        if: github.event.action == 'opened' || github.event.action == 'reopened'
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/issues/$NUMBER/comments" -f body="Preview, live a minute or two after each push: https://kealjones.com/beep/pr-preview/pr-$NUMBER/"

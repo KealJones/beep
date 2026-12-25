@@ -1,29 +1,35 @@
-# Deploys the web chat (apps/web) on every push to main, by publishing it to the gh-pages branch
-# (Settings > Pages > Source: "Deploy from a branch", gh-pages, / (root)).
-# Pull-request previews (pr-preview.yml) live on the same branch under pr-preview/, which this deploy leaves alone.
+# Deploys the web chat (apps/web) to the gh-pages branch (Settings > Pages > Source: "Deploy from a branch", gh-pages,
+# / (root)) once CI passes on main. Pull-request previews (pr-preview.yml) live on the same branch under pr-preview/.
+# To go back to an earlier version, run this by hand on its release tag.
 name: Web chat (Pages)
 
 on:
-  push:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
     branches: [main]
-    paths: [apps/web/**, packages/core/**, package-lock.json, .github/workflows/pages.yml]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
-  group: gh-pages
+  group: pages
   cancel-in-progress: false
 
 jobs:
-  deploy:
+  # Dependencies' install scripts and the build run here, with nothing they could write to.
+  build:
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    permissions:
-      contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           fetch-depth: 0 # the release tags, for the version the app shows
-      - uses: actions/setup-node@v4
+          persist-credentials: false
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -35,11 +41,27 @@ jobs:
           # Where anonymous crash and usage reports go (apps/web/relay/telemetry.ts); unset, the build sends none.
           VITE_TELEMETRY_URL: https://beep-telemetry.kealjones.workers.dev/e
           VITE_DEMO_URL: https://beep-demo.kealjones.workers.dev/v1/messages
-      - name: Publish to gh-pages
-        uses: JamesIves/github-pages-deploy-action@v4
+      - uses: actions/upload-artifact@v7
         with:
-          folder: apps/web/dist
-          branch: gh-pages
-          clean: true
-          clean-exclude: pr-preview/
-          commit-message: "Deploy ${{ github.sha }}"
+          name: site
+          path: apps/web/dist
+          retention-days: 7
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: site
+          path: site
+      - run: scripts/publish-pages.sh site .
+        env:
+          GH_TOKEN: ${{ github.token }}

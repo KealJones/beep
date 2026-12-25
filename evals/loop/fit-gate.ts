@@ -77,7 +77,7 @@ function solve(a: number[][], b: number[]): number[] {
     for (let r = 0; r < n; r++) {
       if (r === c) continue;
       const f = m[r]![c]! / m[c]![c]!;
-      for (let k = c; k <= n; k++) m[r]![k] -= f * m[c]![k]!;
+      for (let k = c; k <= n; k++) m[r]![k]! -= f * m[c]![k]!;
     }
   }
   return m.map((row, i) => row[n]! / row[i]!);

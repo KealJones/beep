@@ -105,8 +105,8 @@ test('git: log (oneline, ranges, -n, --format, -- path, --stat) and show (--stat
   write('a.txt', '3\n'); await run('commit -am "Third"');
   const one = (await run('log --oneline')).stdout.trim().split('\n');
   assert.equal(one.length, 3);
-  assert.match(one[0], /^[0-9a-f]{7} \(HEAD -> agent\/feature\) Third$/);
-  assert.match(one[1], /^[0-9a-f]{7} \(main\) Second$/);
+  assert.match(one[0]!, /^[0-9a-f]{7} \(HEAD -> agent\/feature\) Third$/);
+  assert.match(one[1]!, /^[0-9a-f]{7} \(main\) Second$/);
   assert.match((await run('log main..agent/feature --oneline')).stdout, /^[0-9a-f]{7} \(HEAD -> agent\/feature\) Third\n$/);
   assert.equal((await run('log -n 1 --format=%s')).stdout, 'Third\n');
   assert.equal((await run('log --format=%s -- b.txt')).stdout, 'Second\n');
@@ -255,4 +255,63 @@ test('git clone URL /tmp/x: clones into /repos/<name> and links /tmp/x there; a 
   assert.match(r.stdout, /Cloned into \/repos\/Keptsam, not \/repos\/KealJones\/Keptsam: clones live in \/repos here\. Use \/repos\/Keptsam\./);
   r = await runGit(['clone', 'https://github.com/KealJones/Keptsam.git'], env);
   assert.equal(r.stderr, "Cloning into '/repos/Keptsam'...\n");
+});
+
+test('git: restore, checkout --, reset --hard, stash and merge keep a binary file\'s exact bytes', async () => {
+  const { run, write, dir } = await repo();
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10, 0, 0, 0, 13, 0xff, 0xfe, 0x80, 0xc3]);
+  const at = path.join(dir, 'logo.png');
+  fs.writeFileSync(at, png);
+  write('bom.txt', '\ufeffhi\n');
+  await run('add .'); await run('commit -m init');
+  for (const line of ['restore logo.png', 'checkout -- logo.png', 'restore --source=HEAD logo.png', 'reset --hard']) {
+    fs.unlinkSync(at);
+    assert.equal((await run(line)).exitCode, 0, line);
+    assert.deepEqual(fs.readFileSync(at), png, line);
+  }
+  fs.unlinkSync(path.join(dir, 'bom.txt'));
+  await run('restore bom.txt');
+  assert.equal(fs.readFileSync(path.join(dir, 'bom.txt'), 'utf8'), '\ufeffhi\n');
+  const other = Buffer.from(png);
+  other[12] = 0xfd;   // decodes to the same text as png
+  fs.writeFileSync(at, other);
+  await run('stash');
+  assert.deepEqual(fs.readFileSync(at), png, 'stash puts the committed file back');
+  await run('stash pop');
+  assert.deepEqual(fs.readFileSync(at), other, 'and pop the changed one');
+  await run('reset --hard');
+  assert.deepEqual(fs.readFileSync(at), png, 'reset sees that the bytes differ');
+});
+
+test('git: a binary both sides changed is a conflict for merge and cherry-pick, and apply leaves non-UTF-8 files alone', async () => {
+  const { run, write, dir } = await repo();
+  const at = path.join(dir, 'x.dat');
+  const lines = (a: number, b: number) => Buffer.from([a, 10, 0xff, 10, 65, 10, 66, 10, 67, 10, 0xfe, 10, b, 10]);
+  fs.writeFileSync(at, lines(49, 49)); await run('add .'); await run('commit -m init');
+  await run('switch -c side'); fs.writeFileSync(at, lines(50, 49)); await run('commit -am side');
+  await run('switch main'); fs.writeFileSync(at, lines(49, 50)); await run('commit -am main');
+  assert.match((await run('merge agent/side')).stderr, /CONFLICT \(content\): Merge conflict in x\.dat/);
+  assert.match((await run('cherry-pick agent/side')).stderr, /conflicts with this branch/);
+  assert.deepEqual(fs.readFileSync(at), lines(49, 50));
+  write('p.diff', '--- a/x.dat\n+++ b/x.dat\n@@ -3,3 +3,3 @@\n A\n-B\n+Z\n C\n');
+  assert.match((await run('apply p.diff')).stderr, /not a UTF-8 text file/);
+  assert.deepEqual(fs.readFileSync(at), lines(49, 50));
+});
+
+test('git config: sets only a few harmless keys; --unset takes any key', async () => {
+  const { run, dir } = await repo();
+  await git.addRemote({ fs, dir, remote: 'origin', url: 'https://github.com/k/demo.git' });
+  await git.setConfig({ fs, dir, path: 'remote.origin.pushurl', value: 'https://github.com/k/other.git' });
+  for (const line of ['remote.origin.url x', 'Remote.origin.pushurl x', '--add remote.origin.url x', 'url.https://evil.example/.insteadOf x', 'credential.helper x', 'http.corsProxy x', 'core.worktree /home', 'core.hooksPath x', 'branch.main.remote x']) {
+    const r = await run(`config ${line}`);
+    assert.equal(r.exitCode, 1, line);
+    assert.match(r.stderr, /remotes are fixed here|can't be set here/, line);
+  }
+  assert.equal((await run('config remote.origin.url')).stdout, 'https://github.com/k/demo.git\n');
+  assert.equal((await run('config --unset remote.origin.pushurl')).exitCode, 0);
+  assert.equal((await run('config remote.origin.pushurl')).exitCode, 1, 'gone');
+  assert.equal((await run('config User.name Someone')).exitCode, 0);
+  assert.equal((await run('config user.name')).stdout, 'Someone\n');
+  await run('config --unset user.name');
+  assert.equal((await run('config user.name')).stdout, 'Keal\n');
 });

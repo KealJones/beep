@@ -25,7 +25,7 @@ class FakeRec {
   }
 }
 (globalThis as { SpeechRecognition?: unknown }).SpeechRecognition = FakeRec;
-const { dictate, listen, pauseMs } = await import("../src/voice.ts");
+const { dictate, listen, pauseMs, startCall } = await import("../src/voice.ts");
 const tick = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 test("dictation keeps going when Safari ends its own session mid-sentence, and keeps what it heard", async () => {
@@ -68,4 +68,42 @@ test("a call keeps listening after a turn goes: more words come through whole, r
   rec.say(["can you check the weather in Phoenix tomorrow", true]); // Safari's last word after stop
   assert.deepEqual(shown, ["Can you check the weather", "can you check the weather in Phoenix tomorrow"]);
   call.abort();
+});
+
+test("hanging up while the mic prompt is open turns the mic off when it comes, and the page hears nothing more", async () => {
+  const g = globalThis as Record<string, unknown>;
+  let analysers = 0;
+  g.AudioContext = class { resume = async () => {}; close = async () => {}; createAnalyser = () => (analysers++, { fftSize: 0 }); createMediaStreamSource = () => ({ connect() {} }); };
+  g.SpeechSynthesisUtterance = class {};
+  g.speechSynthesis = { speak() {}, cancel() {} };
+  const Sounds = await import("../src/sounds.ts");
+  Sounds.setLevel(() => 0);
+  let settle!: { resolve: (mic: unknown) => void; reject: (err: Error) => void };
+  Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getUserMedia: () => new Promise((resolve, reject) => (settle = { resolve, reject })) } });
+  let stopped = 0;
+  const mic = { getTracks: () => [{ stop: () => stopped++ }] };
+  const states: string[] = [];
+  const call = () =>
+    startCall({ voice: () => "builtin", speed: () => 1, pause: () => 1, finish: () => "raw", ask: async () => null, interrupted() {}, spoken() {}, heard() {}, state: (s, note) => states.push(note ?? s) });
+
+  let hangUp = call();
+  hangUp();
+  settle.resolve(mic);
+  await tick(0);
+  assert.deepEqual([stopped, analysers, states], [1, 0, ["loading"]]);
+
+  hangUp = call();
+  hangUp();
+  settle.reject(new Error("dismissed"));
+  await tick(0);
+  assert.deepEqual(states, ["loading", "loading"]);
+
+  // A call that isn't hung up early still starts, and lets go of the mic at the end.
+  hangUp = call();
+  settle.resolve(mic);
+  await tick(0);
+  assert.deepEqual([stopped, states.at(-1)], [1, "listening"]);
+  hangUp();
+  await tick(0);
+  assert.deepEqual([stopped, states.length], [2, 4]);
 });

@@ -61,11 +61,17 @@ export async function rmrf(fs: { promises: Pfs }, p: string): Promise<void> {
 
 // ── Names (guard.js) ───────────────────────────────────────────────────────
 
+/** Exactly https://github.com/owner/name(.git) → { owner, name }; anything else (another host, "..", a longer path) → null. */
+export function githubRepo(url: string) {
+  const m = /^https:\/\/github\.com\/([a-z0-9][\w-]*)\/(?!\.{1,2}(?:\.git)*$)([\w.-]+?)(?:\.git)*$/i.exec(url);
+  return m ? { owner: m[1]!, name: m[2]! } : null;
+}
+
 /** "owner/name" or a github.com link → { owner, name }. */
 export function parseRepo(s: string) {
-  const m = String(s || "").trim().match(/^(?:(?:https?:\/\/)?(?:www\.)?github\.com\/)?([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/i);
-  if (!m) throw new Error(`"${s}" is not a GitHub repo. Use owner/name.`);
-  return { owner: m[1]!, name: m[2]! };
+  const r = githubRepo(String(s || "").trim().replace(/^(?:(?:https?:\/\/)?(?:www\.)?github\.com\/)?/i, "https://github.com/").replace(/\/$/, ""));
+  if (!r) throw new Error(`"${s}" is not a GitHub repo. Use owner/name.`);
+  return r;
 }
 
 /** "fix login" → "agent/fix-login". */
@@ -85,10 +91,9 @@ export const touchesWorkflows = (paths: string[]) => paths.filter((p) => /^\.git
 
 // ── Repo helpers ───────────────────────────────────────────────────────────
 
-async function originOf(d: GitDeps, dir: string) {
+export async function originOf(d: Pick<GitDeps, "git" | "fs">, dir: string) {
   const o = (await d.git.listRemotes({ fs: d.fs, dir }).catch(() => [])).find((r) => r.remote === "origin");
-  const m = o?.url.match(/github\.com\/([^/]+)\/([^/]+?)(\.git)?$/);
-  return m ? { owner: m[1]!, name: m[2]! } : null;
+  return githubRepo(o?.url ?? "");
 }
 
 async function repoDir(d: GitDeps, name: string) {
@@ -97,39 +102,54 @@ async function repoDir(d: GitDeps, name: string) {
   return dir;
 }
 
-/** Commits on the branch GitHub doesn't have yet, newest first. */
-async function commitsAhead(d: GitDeps, dir: string, branch: string) {
+/** Commits up to `tip` GitHub doesn't have yet, newest first (the ask lists them; the workflow check is changedWorkflows). */
+async function commitsAhead(d: GitDeps, dir: string, tip: string, remote: string | null) {
   const { git, fs } = d;
-  const remote = await git.resolveRef({ fs, dir, ref: `refs/remotes/origin/${branch}` }).catch(() => null);
-  const known = new Set(remote ? [remote] : []);
-  if (!remote)
-    for (const b of await git.listBranches({ fs, dir, remote: "origin" }).catch(() => []))
-      for (const c of await git.log({ fs, dir, ref: `refs/remotes/origin/${b}`, depth: 200 }).catch(() => [])) known.add(c.oid);
-  const out: { oid: string; parent: string | null; message: string }[] = [];
-  for (const c of await git.log({ fs, dir, ref: branch, depth: 30 }).catch(() => [])) {
-    if (known.has(c.oid)) break;
-    out.push({ oid: c.oid, parent: c.commit.parent[0] ?? null, message: c.commit.message.split("\n")[0]!.slice(0, 120) });
-  }
+  const known = new Set<string>();
+  const from = remote ? [remote] : (await git.listBranches({ fs, dir, remote: "origin" }).catch(() => [])).map((b) => `refs/remotes/origin/${b}`);
+  for (const ref of from) for (const c of await git.log({ fs, dir, ref, depth: 200 }).catch(() => [])) known.add(c.oid);
+  const out: { oid: string; message: string }[] = [];
+  for (const c of await git.log({ fs, dir, ref: tip, depth: 30 }).catch(() => []))
+    if (!known.has(c.oid)) out.push({ oid: c.oid, message: c.commit.message.split("\n")[0]!.slice(0, 120) });
   return out;
 }
 
-/** Files those commits change, each against its first parent. */
-async function changedPaths(d: GitDeps, dir: string, commits: { oid: string; parent: string | null }[]) {
+/** .github/workflows/ in a commit: path → blob. */
+async function workflowsAt(d: GitDeps, dir: string, ref: string) {
+  const files = new Map<string, string>();
+  await d.git.walk({
+    fs: d.fs, dir, trees: [d.git.TREE({ ref })],
+    map: async (p, [e]) => {
+      if ([".", ".github", ".github/workflows"].includes(p)) return;
+      if (!touchesWorkflows([p]).length) return null; // Doesn't walk into it.
+      if ((await e?.type()) === "blob") files.set(p, (await e!.oid())!);
+    },
+  });
+  return files;
+}
+
+/**
+ * The workflow files that pushing `tip` changes on GitHub, comparing whole trees, so neither a long branch nor a merge
+ * hides one. The base is the branch as last seen there (`remote`); for a new branch, wherever it left a branch that is
+ * there, and one such place with the same workflows is enough. No base known: every workflow file counts.
+ */
+async function changedWorkflows(d: GitDeps, dir: string, tip: string, remote: string | null): Promise<{ known: boolean; paths: string[] }> {
   const { git, fs } = d;
-  const paths = new Set<string>();
-  for (const c of commits) {
-    const trees = c.parent ? [git.TREE({ ref: c.parent }), git.TREE({ ref: c.oid })] : [git.TREE({ ref: c.oid })];
-    await git.walk({
-      fs, dir, trees,
-      map: async (filepath, [a, b]) => {
-        if (filepath === ".") return;
-        if (!c.parent) return void ((await a?.type()) === "blob" && paths.add(filepath));
-        if ((await a?.type()) === "tree" || (await b?.type()) === "tree") return;
-        if ((await a?.oid()) !== (await b?.oid())) paths.add(filepath);
-      },
-    });
-  }
-  return [...paths];
+  const now = await workflowsAt(d, dir, tip);
+  let best: string[] | null = null;
+  const against = async (base: string) => {
+    const was = await workflowsAt(d, dir, base).catch(() => null); // Not in a shallow clone.
+    const paths = was && [...new Set([...now.keys(), ...was.keys()])].filter((p) => now.get(p) !== was.get(p));
+    if (paths && (!best || paths.length < best.length)) best = paths;
+  };
+  if (remote) await against(remote);
+  else
+    for (const b of await git.listBranches({ fs, dir, remote: "origin" }).catch(() => [])) {
+      const there = await git.resolveRef({ fs, dir, ref: `refs/remotes/origin/${b}` }).catch(() => null);
+      for (const base of there ? await git.findMergeBase({ fs, dir, oids: [tip, there] }).catch(() => []) : []) await against(base);
+      if ((best as string[] | null)?.length === 0) break;
+    }
+  return { known: Boolean(best), paths: best ?? [...now.keys()] };
 }
 
 // ── clone, pull, push ──────────────────────────────────────────────────────
@@ -203,18 +223,24 @@ export async function push(d: GitDeps, name: string, named?: string): Promise<Re
   if (d.isStorage(o.owner, o.name)) return no("That's your Beep chats repo; the shell can't reach it.");
   const where = `${o.owner}/${o.name}`;
 
+  // The commit that's checked is the one that's pushed, by id: not a tag of the same name, nor a commit made while asking.
+  const tip = await git.resolveRef({ fs, dir, ref: `refs/heads/${branch}` }).catch(() => null);
+  if (!tip) return no(`Branch ${branch} has no commits to push yet.`);
+  const remote = await git.resolveRef({ fs, dir, ref: `refs/remotes/origin/${branch}` }).catch(() => null);
+
   // The answer comes from the user (approve), never from anything the model says.
-  const commits = await commitsAhead(d, dir, branch);
-  const workflows = touchesWorkflows(await changedPaths(d, dir, commits));
-  if (workflows.length || pushPolicy(branch) === "ask") {
-    if (!d.approve) return no(`Pushing to ${branch} needs the user's OK, and no one is here to give it. Push an ${AGENT_PREFIX} branch instead.`);
-    const detail = [...commits.map((c) => `${c.oid.slice(0, 7)} ${c.message}`), ...(workflows.length ? ["", `Changes GitHub Actions workflows: ${workflows.join(", ")}`] : [])].join("\n");
+  const { known, paths: workflows } = await changedWorkflows(d, dir, tip, remote);
+  if (workflows.length || !known || pushPolicy(branch) === "ask") {
+    const commits = await commitsAhead(d, dir, tip, remote);
+    if (!d.approve) return no(`Pushing to ${branch} needs the user's OK, and no one is here to give it.${pushPolicy(branch) === "ask" ? ` Push an ${AGENT_PREFIX} branch instead.` : ""}`);
+    const detail = [...commits.map((c) => `${c.oid.slice(0, 7)} ${c.message}`), ...(known ? [] : ["", "Beep can't tell what this repo already has on GitHub."]), ...(workflows.length ? ["", `Changes GitHub Actions workflows: ${workflows.join(", ")}`] : [])].join("\n");
     if (!(await d.approve({ label: `Push ${commits.length} ${commits.length === 1 ? "commit" : "commits"} to ${branch} in ${where}?`, detail, branch, ...(workflows.length ? { fresh: true } : { grant: pushGrant(where, branch) }) })))
       return no(`The user didn't allow pushing to ${branch} in ${where}. Don't try again; ask them how they'd like to go on (for example, push an ${AGENT_PREFIX} branch and open a pull request).`);
   }
   let r;
   try {
-    r = await git.push({ fs, dir, remote: "origin", ref: branch, remoteRef: branch, force: false, ...d.net() });
+    // The url that was checked, so a pushurl in the config is never used.
+    r = await git.push({ fs, dir, url: `https://github.com/${where}.git`, remote: "origin", ref: tip, remoteRef: `refs/heads/${branch}`, force: false, ...d.net() });
   } catch (e) {
     if (/fast-forward|PushRejected/i.test(String((e as Error)?.message ?? e) + (e as { code?: string })?.code)) return no(`GitHub rejected the push: ${branch} has new commits on GitHub. git pull first. (Beep never force-pushes.)`);
     return no(netError(e, where, "push"));

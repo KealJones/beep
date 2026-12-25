@@ -11,7 +11,9 @@
 //   clone, pull or push (gitops.ts), so a push still follows the push policy and never forces.
 import { unifiedDiff, countLines, statLines, diffLines } from './diff.js';
 
-const enc = new TextEncoder(), dec = new TextDecoder();
+const enc = new TextEncoder(), dec = new TextDecoder('utf-8', { ignoreBOM: true }), strict = new TextDecoder('utf-8', { fatal: true });
+// Bytes that can't be edited as text and written back unchanged.
+const isBinary = (bytes) => { if (bytes.includes(0)) return true; try { strict.decode(bytes); return false; } catch { return true; } };
 const ok = (stdout = '') => ({ stdout: stdout && !stdout.endsWith('\n') ? stdout + '\n' : stdout, stderr: '', exitCode: 0 });
 const fail = (stderr, exitCode = 1, stdout = '') => ({ stdout, stderr: stderr.endsWith('\n') ? stderr : stderr + '\n', exitCode });
 const fatal = (msg) => fail(`fatal: ${msg}`, 128);
@@ -96,8 +98,9 @@ function ctxOf(env) {
     if (!oid) return null;
     try { return dec.decode((await git.readBlob({ fs, dir, oid, filepath })).blob); } catch { return null; }
   };
-  const blobByOid = async (oid) => { try { return dec.decode((await git.readBlob({ fs, dir, oid })).blob); } catch { return null; } };
-  return { git, fs, pfs, dir, rel, repoRel, read, write, remove, branch, head, blob, blobByOid };
+  const rawBlob = async (oid) => (await git.readBlob({ fs, dir, oid })).blob;   // the bytes: what goes back to disk
+  const blobByOid = async (oid) => { try { return dec.decode(await rawBlob(oid)); } catch { return null; } };
+  return { git, fs, pfs, dir, rel, repoRel, read, write, remove, branch, head, blob, rawBlob, blobByOid };
 }
 
 // A commit for a name: full or short id, branch, remote branch, tag, HEAD, with ~N and ^N, and @ for HEAD.
@@ -503,7 +506,7 @@ async function restorePaths(c, env, specs, { source = null, staged = false, work
     }
     if (worktree) {
       const want = from ? from.get(p) : (staged ? headFiles.get(p) : index.get(p));
-      if (want) await c.write(p, await c.blobByOid(want));
+      if (want) await c.write(p, await c.rawBlob(want));
       else if (from || staged) await c.remove(p);
       if (from && !staged) {   // checkout <rev> -- path also stages it
         if (want) await c.git.updateIndex({ fs: c.fs, dir: c.dir, filepath: p, oid: want, add: true });
@@ -869,9 +872,8 @@ cmds.reset = async (c, env, argv) => {
     const head = (await c.git.readCommit({ fs, dir, oid: target })).commit;
     for (const p of index.keys()) if (!files.has(p)) await c.remove(p);
     for (const [p, oid] of files) {
-      const now = await c.read(p);
-      const want = await c.blobByOid(oid);
-      if (now !== want) await c.write(p, want);
+      const now = await c.pfs.readFile(`${dir}/${p}`).catch(() => null);
+      if (!now || (await git.hashBlob({ object: now })).oid !== oid) await c.write(p, await c.rawBlob(oid));
     }
     return ok(`HEAD is now at ${short(target)} ${head.message.split('\n')[0]}`);
   }
@@ -919,6 +921,18 @@ cmds.stash = async (c, env, argv) => {
   return cmds.status(c, env, []);
 };
 
+// isomorphic-git merges a file both sides changed as decoded text; a binary one is a conflict instead, as in git.
+async function refuseBinaryMerge(c, base, ours, theirs) {
+  const [was, mine, other] = [await treeFiles(c, base), await treeFiles(c, ours), await treeFiles(c, theirs)];
+  const filepaths = [];
+  for (const [p, oid] of mine) {
+    const b = was.get(p), t = other.get(p);
+    if (!t || t === oid || t === b || oid === b) continue;
+    if (isBinary(await c.rawBlob(oid)) || isBinary(await c.rawBlob(t))) filepaths.push(p);
+  }
+  if (filepaths.length) throw Object.assign(new Error('merge conflict'), { code: 'MergeConflictError', data: { filepaths } });
+}
+
 cmds.merge = async (c, env, argv) => {
   const { git, fs, dir } = c;
   const o = parseArgs(argv, ['m', 'message', 's', 'strategy', 'X', 'strategy-option']);
@@ -934,6 +948,8 @@ cmds.merge = async (c, env, argv) => {
   }
   let res;
   try {
+    const [base] = await git.findMergeBase({ fs, dir, oids: [before, theirOid] });
+    if (base) await refuseBinaryMerge(c, base, before, theirOid);
     res = await git.merge({ fs, dir, ours, theirs: theirOid, fastForward: !o['no-ff'], fastForwardOnly: Boolean(o['ff-only']), message: o.m || o.message || `Merge branch '${theirs}' into ${ours}`, author: await env.author(), abortOnConflict: true });
   } catch (e) {
     if (e.code === 'MergeConflictError' || /conflict/i.test(e.message)) {
@@ -960,7 +976,10 @@ cmds['cherry-pick'] = async (c, env, argv) => {
   const out = [];
   for (const rev of o._) {
     try {
-      const oid = await git.cherryPick({ fs, dir, oid: await resolveRev(c, rev), committer: await env.author() });
+      const picked = await resolveRev(c, rev);
+      const [parent] = (await git.readCommit({ fs, dir, oid: picked })).commit.parent;
+      if (parent) await refuseBinaryMerge(c, parent, await c.head(), picked);
+      const oid = await git.cherryPick({ fs, dir, oid: picked, committer: await env.author() });
       await git.checkout({ fs, dir, ref: await c.branch(), force: true });
       const { commit } = await git.readCommit({ fs, dir, oid });
       out.push(`[${await c.branch()} ${short(oid)}] ${commit.message.split('\n')[0]}`);
@@ -1073,6 +1092,9 @@ cmds.tag = async (c, env, argv) => {
   return ok('');
 };
 
+// The keys `git config` may set: none decides where git connects or what it sends (clone, fetch and push check that too).
+const CONFIG_KEYS = ['user.name', 'user.email', 'core.autocrlf', 'core.quotepath', 'init.defaultBranch', 'pull.rebase', 'pull.ff', 'push.default', 'push.autoSetupRemote', 'commit.gpgsign', 'color.ui'];
+
 cmds.config = async (c, env, argv) => {
   const { git, fs, dir } = c;
   const o = parseArgs(argv, ['get', 'file', 'f']);
@@ -1088,9 +1110,11 @@ cmds.config = async (c, env, argv) => {
   }
   const key = typeof o.get === 'string' ? o.get : o._[0];
   if (!key) return fail('usage: git config <name> [<value>]', 129);
+  if ((o.unset || o['unset-all']) && /^remote\..+\.(url|fetch)$/i.test(key)) return fail(`error: remotes are fixed here (origin is the GitHub repo)`);
+  if (o.unset || o['unset-all']) { await git.setConfig({ fs, dir, path: key, value: undefined }); return ok(''); }
   const value = typeof o.get === 'string' ? undefined : o._[1];
   if (value === undefined || o.get) { const v = await get(key); return v === undefined ? { stdout: '', stderr: '', exitCode: 1 } : ok(String(v)); }
-  if (o.unset) { await git.setConfig({ fs, dir, path: key, value: undefined }); return ok(''); }
+  if (!CONFIG_KEYS.some(k => k.toLowerCase() === key.toLowerCase())) return fail(`error: ${/^(remote|url)\./i.test(key) ? 'remotes are fixed here (origin is the GitHub repo)' : `'${key}' can't be set here`}. git config can set: ${CONFIG_KEYS.join(', ')}; --unset takes any key.`);
   await git.setConfig({ fs, dir, path: key, value });
   const note = /^user\.(name|email)$/.test(key) ? '(Beep commits as your GitHub account; this is saved in the repo\'s config.)\n' : '';
   return { stdout: '', stderr: note, exitCode: 0 };
@@ -1293,6 +1317,7 @@ async function applyPatch(c, patch, { reverse = false, check = false, cached = f
     const creating = reverse ? !f.to : !f.from, deleting = reverse ? !f.from : !f.to;
     const text = creating ? '' : await c.read(path);
     if (text == null) return `error: ${path}: No such file or directory`;
+    if (!creating && isBinary(await c.pfs.readFile(`${c.dir}/${path}`))) return `error: ${path}: not a UTF-8 text file, so git apply can't patch it here`;
     const lines = text.split('\n');
     let shift = 0;
     for (const h of f.hunks) {
