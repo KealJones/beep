@@ -105,8 +105,8 @@ test('git: log (oneline, ranges, -n, --format, -- path, --stat) and show (--stat
   write('a.txt', '3\n'); await run('commit -am "Third"');
   const one = (await run('log --oneline')).stdout.trim().split('\n');
   assert.equal(one.length, 3);
-  assert.match(one[0], /^[0-9a-f]{7} \(HEAD -> agent\/feature\) Third$/);
-  assert.match(one[1], /^[0-9a-f]{7} \(main\) Second$/);
+  assert.match(one[0]!, /^[0-9a-f]{7} \(HEAD -> agent\/feature\) Third$/);
+  assert.match(one[1]!, /^[0-9a-f]{7} \(main\) Second$/);
   assert.match((await run('log main..agent/feature --oneline')).stdout, /^[0-9a-f]{7} \(HEAD -> agent\/feature\) Third\n$/);
   assert.equal((await run('log -n 1 --format=%s')).stdout, 'Third\n');
   assert.equal((await run('log --format=%s -- b.txt')).stdout, 'Second\n');

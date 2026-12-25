@@ -8,7 +8,7 @@
     "@beep/core": "*",
     "@beep/web": "*",
     "isomorphic-git": "1.44.5",
-    "just-bash": "3.6.0"
+    "just-bash": "3.6.5"
   },
   "exports": {
     "./cli": "./src/cli.ts",

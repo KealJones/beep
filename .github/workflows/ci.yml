@@ -1,4 +1,5 @@
-# Typecheck, tests and the web build on every pull request and push to main. Free: no API calls.
+# Typecheck, tests, the web build and the page in a real browser, on every pull request and push to main.
+# Free: no API calls. A push to main that passes is deployed (pages.yml) and released (release.yml).
 name: CI
 
 on:
@@ -6,13 +7,18 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -20,3 +26,11 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build -w @beep/web
+      - name: Cache the search model
+        uses: actions/cache@v6
+        with:
+          path: evals/data/models/potion-base-8M
+          key: potion-base-8M-${{ hashFiles('evals/scripts/embedders.sha256') }}
+      - run: evals/scripts/fetch-embedders.sh potion-base-8M--
+      - run: npx playwright install --with-deps --only-shell chromium
+      - run: npm run e2e

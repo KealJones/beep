@@ -1,6 +1,5 @@
 // The page itself in a real browser, on a built app with every network call faked: the ways a chat could lose or leak
-// something. Run: npm run build -w @beep/web && node apps/web/e2e/smoke.mjs [name …]
-// BEEP_MODEL_DIR: a folder with the search model's tokenizer.json and model.safetensors (evals/scripts/fetch-embedders.sh).
+// something. Run: evals/scripts/fetch-embedders.sh (once), npm run build -w @beep/web, npm run e2e [name …]
 
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -11,7 +10,7 @@ import { preview } from "vite";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const server = process.env.BEEP_URL ? null : await preview({ root, preview: { port: 0 }, logLevel: "error" });
 const url = process.env.BEEP_URL ?? server.resolvedUrls.local[0];
-const model = Object.fromEntries(await Promise.all(["tokenizer.json", "model.safetensors"].map(async (f) => [f, await readFile(`${process.env.BEEP_MODEL_DIR}/${f}`)])));
+const model = Object.fromEntries(await Promise.all(["tokenizer.json", "model.safetensors"].map(async (f) => [f, await readFile(`${process.env.BEEP_MODEL_DIR ?? fileURLToPath(new URL("../../../evals/data/models/potion-base-8M", import.meta.url))}/${f}`)])));
 const browser = await chromium.launch();
 const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "*" };
 

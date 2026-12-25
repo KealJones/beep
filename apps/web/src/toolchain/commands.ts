@@ -7,7 +7,7 @@
 import { BUILTINS, ESM, findDeps, globalsFor, link, remoteUrl, scan, servedVersion, splitSpec, TS_FILE, usesModules, type Loader } from "../esm.ts";
 import { FS_SPECS, fsCall, fsPromisesShim, fsShim, snapshot, type FsLike } from "../nodefs.ts";
 import type { Job, OnFs } from "../runner.ts";
-import { dirOf, esmUrl, findPkg, join, JSDELIVR, pinsFile, resolveUrl, splitName, summary, wanted, withPins, type Layout } from "./pins.ts";
+import { dirOf, esmUrl, findPkg, join, JSDELIVR, pinsFile, resolveUrl, splitName, summary, wanted, type Layout } from "./pins.ts";
 import { CdnFs } from "./cdnfs.ts";
 import { inPackage, NODE } from "./resolve.ts";
 import { bundleForRun, buildErrors, type BundleIo, type EsbuildApi } from "./bundle.ts";

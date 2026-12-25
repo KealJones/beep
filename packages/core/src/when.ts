@@ -13,7 +13,6 @@ export interface TimeWindow {
   label: string;
 }
 
-const DAY = 86_400_000;
 const HOUR = 3_600_000;
 const WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
 const COUNT: Record<string, number> = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, few: 3, couple: 2, "couple of": 2 };

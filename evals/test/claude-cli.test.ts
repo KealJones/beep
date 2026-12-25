@@ -2,8 +2,7 @@
 // `claude -p "say ok" --output-format json --tools ""` printed on a machine that wasn't logged in (Claude Code 2.1.334).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { readdirSync } from "node:fs";
 import { costOf, PROFILES } from "@beep/core";
 import { checkResult, ClaudeCliFatal, ClaudeCliModel, parseResult } from "../src/claude-cli.ts";
 import { isOutage, type ModelRequest } from "../src/model.ts";
