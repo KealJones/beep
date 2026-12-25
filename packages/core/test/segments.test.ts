@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { searchUnits } from "../src/packet.ts";
-import { segmentKey, splitIntoSegments } from "../src/segments.ts";
-import { contentWords } from "../src/text.ts";
+import { segmentKey, splitIntoSegments, splitTurn } from "../src/segments.ts";
+import { contentWords, estimateTokens } from "../src/text.ts";
 import type { Session } from "../src/chat.ts";
 
 const session: Session = {
@@ -52,4 +52,22 @@ test("gate keys score the denoised text but leave the ranking alone", () => {
   assert.ok(score(plain, "b") > 0);
   assert.equal(score(gated, "b"), 0);
   assert.ok(score(gated, "c") > 0);
+});
+
+test("entry i of a unit is always turn start + i, when pieces of one long turn share a unit", () => {
+  const long: Session = {
+    id: "s",
+    turns: [{ role: "user", content: `${"A sentence of the paste. ".repeat(70)}\n\nIts last paragraph.` }, { role: "assistant", content: "Short reply." }, { role: "user", content: "And this?" }],
+  };
+  const segs = splitIntoSegments(long, 400);
+  assert.ok(segs.some((s) => s.start === 0 && s.end === 2), "the long turn's last pieces and the turns after it share a unit");
+  for (const s of segs) {
+    assert.equal(s.turns.length, s.end - s.start + 1);
+    s.turns.forEach((t, i) => assert.equal(t.role, long.turns[s.start + i]!.role));
+  }
+  // An unspaced text is cut under the cap too, with nothing lost.
+  const text = "私の猫の名前はミケです".repeat(200);
+  const pieces = splitTurn(text, 400);
+  assert.equal(pieces.join(""), text);
+  for (const p of pieces) assert.ok(estimateTokens(p) <= 400);
 });

@@ -6,6 +6,7 @@
 import type { Session } from "./chat.ts";
 import { REMEMBER_TOOL, rememberNote, rememberResult, type Note } from "./notes.ts";
 import { REVIEW_MODEL } from "./review.ts";
+import { wellFormed } from "./text.ts";
 
 /** A note's cue when the look-back saved it as a standing rule: it goes in the packet's rules, pinned every turn. */
 export const RULE_CUE = "standing rule";
@@ -112,7 +113,7 @@ export function lookBackRequest(session: Session, known: readonly Note[], stretc
     max_tokens: LOOK_BACK_TOKENS,
     system: LOOK_BACK_SYSTEM,
     tools: [REMEMBER_TOOL, STANDING_RULE_TOOL, GIST_TOOL],
-    messages: [{ role: "user" as const, content: `<saved_notes>\n${saved}\n</saved_notes>\n\n<chat date="${session.date ?? ""}">\n${chat}\n</chat>` }],
+    messages: [{ role: "user" as const, content: wellFormed(`<saved_notes>\n${saved}\n</saved_notes>\n\n<chat date="${session.date ?? ""}">\n${chat}\n</chat>`) }],
   };
 }
 

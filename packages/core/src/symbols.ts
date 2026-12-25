@@ -244,16 +244,22 @@ function indexPython(path: string, lines: string[]): SymbolDef[] {
   return defs;
 }
 
-/** The signature may span lines; after it, the body is every line indented deeper than the def. */
+/** The signature may span lines; after it, the body is what follows its colon on that line, or every line indented deeper than the def. */
 function pythonEnd(lines: string[], start: number, indent: number): number {
   let i = start;
   let depth = 0;
-  for (; i < lines.length && i < start + MAX_BLOCK_LINES; i++) {
+  let colon = false;
+  for (; ; i++) {
+    // No colon found: the definition line alone.
+    if (i >= lines.length || i >= start + MAX_BLOCK_LINES) return start;
     for (const ch of lines[i]!.replace(/#.*$/, "")) {
       if ("([{".includes(ch)) depth++;
       else if (")]}".includes(ch)) depth--;
+      else if (ch === ":" && depth <= 0) colon = true;
     }
     if (depth <= 0 && /:\s*(#.*)?$/.test(lines[i]!)) break;
+    // "def f(): return 1", ending where its brackets close.
+    if (depth <= 0 && colon) return i;
   }
   let end = i;
   for (let j = i + 1; j < lines.length; j++) {

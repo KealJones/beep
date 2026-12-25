@@ -10,7 +10,7 @@
 
 import type { Session, TurnRef } from "./chat.ts";
 import { sessionsOf, type LogTurn } from "./log.ts";
-import { declines, isAck, isBundle, isInterrupted, isNegative, isSmallTalk, offerWords, parseRef, refKey, sentencesOf, spoken } from "./registers.ts";
+import { declines, endsAsking, isAck, isBundle, isInterrupted, isNegative, isSmallTalk, offerWords, parseRef, refKey, sentencesOf, spoken } from "./registers.ts";
 import { passageKey } from "./packet.ts";
 import { contentWords } from "./text.ts";
 
@@ -361,6 +361,16 @@ function walker(ledger: Ledger, main: Session[], taps: readonly Tap[] = []) {
     }
     return { offers: [] };
   };
+  /**
+   * What `text`, turn `i` of session `s`, can take up: what's bound, unless it's a "yes" to a last reply that asked
+   * something of its own ("Is your dog a large breed?"). "Go" is never an answer to a question, so it still binds.
+   */
+  const table = (text: string, s: number, i: number): ReturnType<typeof bound> => {
+    const found = bound();
+    const [from, at] = i > 0 ? [main[s]!, i - 1] : [main[s - 1], (main[s - 1]?.turns.length ?? 0) - 1];
+    const asked = from?.turns[at] && endsAsking(from.turns[at]!.content) && keyIn(from, at) !== found.turn;
+    return asked && isAck(spoken(text)) && !/\b(?:go|do|hazlo|adelante)\b/i.test(text) ? { offers: [] } : found;
+  };
   /** Keys of the turns from `from` up to the one before `message`, oldest first: what a take-up by "go" covers. */
   const since = (from: string, message: string): string[] => {
     const out: string[] = [];
@@ -375,11 +385,10 @@ function walker(ledger: Ledger, main: Session[], taps: readonly Tap[] = []) {
   };
 
   /** A user turn: clear acts first, then silence. `prev` is the turn right before it in its session. */
-  const settle = (text: string, at: At, newSession: boolean, prev?: string) => {
+  const settle = (text: string, at: At, newSession: boolean, table: ReturnType<typeof bound>, prev?: string) => {
     const said = spoken(text);
     const last = w.reply;
     w.reply = undefined;
-    const table = bound();
     if (last) {
       const words = new Set(contentWords(said));
       const yes = YES.test(said);
@@ -517,7 +526,7 @@ function walker(ledger: Ledger, main: Session[], taps: readonly Tap[] = []) {
           if (turn.role === "user") {
             const first = !w.asked;
             w.asked = true;
-            settle(turn.content, at, first, prev);
+            settle(turn.content, at, first, table(turn.content, s, i), prev);
             const due = dueAt(turn.content, new Set([...words(i - 2), ...words(i - 1)]), first, false, inSession, prev);
             for (const n of [...due.mention, ...due.lastCall]) event(n, ev("carried", at));
             const ids = (l: number[]) => l.map((n) => offers[n]!.id);
@@ -535,7 +544,7 @@ function walker(ledger: Ledger, main: Session[], taps: readonly Tap[] = []) {
       if (left.length) ledger.unplaced = left;
       else delete ledger.unplaced;
     },
-    bound,
+    table,
     settle,
     dueAt,
     st,
@@ -646,7 +655,8 @@ export function turnLoops(ledger: Ledger, history: readonly Session[], message: 
   const copy: Ledger = { ...ledger, offers: ledger.offers.map((o) => ({ ...o, events: [...o.events] })), walk: structuredClone(ledger.walk) };
   const w = walker(copy, main);
   const view = (n: number) => stateOf(copy.offers[n]!, w.st[n]!, at);
-  const table = w.bound();
+  const current = main.find((s) => s.id === currentSessionId && s.turns.length);
+  const table = w.table(message, current ? main.indexOf(current) : main.length, current?.turns.length ?? 0);
   const bound = table.offers.map(view);
   const open = w.st.flatMap((s, n) => (s.status === "open" && !s.rejected ? [n] : [])).reverse().map(view);
   const span: TurnRef[] = [];
@@ -658,13 +668,12 @@ export function turnLoops(ledger: Ledger, history: readonly Session[], message: 
       }
   span.reverse();
 
-  const current = main.find((s) => s.id === currentSessionId && s.turns.length);
   const turns = current?.turns ?? [];
   const here = { key: refKey({ sessionId: current?.id ?? currentSessionId ?? NEW, turn: turns.length }) };
   const newSession = !turns.some((t) => t.role === "user");
   if (!current) copy.walk.session++;
   const prev = current ? keyIn(current, turns.length - 1) : undefined;
-  w.settle(message, here, newSession, prev);
+  w.settle(message, here, newSession, table, prev);
   const heard = new Set(turns.slice(-2).flatMap((t) => contentWords(spoken(t.content))));
   const inSession = new Set(current ? turns.map((_, i) => keyIn(current, i)) : []);
   const d = w.dueAt(message, heard, newSession, true, inSession, prev);

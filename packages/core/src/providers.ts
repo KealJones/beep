@@ -2,6 +2,7 @@
 // (Anthropic's) everywhere else, prefetched tool calls included; a provider turns them into its own wire format and back.
 
 import { PROFILES, type Profile } from "./profiles.ts";
+import { wellFormed } from "./text.ts";
 
 /** One request to a model, in the Messages API's shape. */
 export interface ModelCall {
@@ -61,6 +62,9 @@ export class ContextFullError extends Error {
   }
 }
 
+/** A request body as JSON, with no half of an emoji that a length cut left behind. */
+const bodyOf = (body: unknown) => JSON.stringify(body, (_, v) => (typeof v === "string" ? wellFormed(v) : v));
+
 /** Claude through the Messages API, straight from the browser. */
 export function anthropicProvider(key: string): Provider {
   return {
@@ -77,7 +81,7 @@ export function anthropicProvider(key: string): Provider {
           "anthropic-version": "2023-06-01",
           "anthropic-dangerous-direct-browser-access": "true",
         },
-        body: JSON.stringify({
+        body: bodyOf({
           model: req.model,
           max_tokens: req.maxTokens,
           // The system prompt and tools are the same every turn, so they're cached; the packet after them changes.
@@ -107,7 +111,7 @@ export function openAIProvider({ name, baseUrl, key }: { name: string; baseUrl: 
         signal: req.signal,
         headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
         // OpenAI's own API refuses max_tokens on its reasoning models; other servers mostly only know max_tokens.
-        body: JSON.stringify(toOpenAI(req, { completionTokens: /^https:\/\/api\.openai\.com(\/|$)/.test(base) })),
+        body: bodyOf(toOpenAI(req, { completionTokens: /^https:\/\/api\.openai\.com(\/|$)/.test(base) })),
       });
       const body = await res.json().catch(() => null);
       if (!res.ok) throw new Error(errorOf(body) ?? `${name} error ${res.status}`);

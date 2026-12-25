@@ -10,7 +10,7 @@ import type { Session, TurnRef } from "./chat.ts";
 import { cosine, type Embed } from "./embed.ts";
 import { passageKey } from "./packet.ts";
 import { readIntent, sentencesFor, type Intent, type IntentRead } from "./intent.ts";
-import { contentWords, estimateTokens, type Stemmer } from "./text.ts";
+import { contentWords, estimateTokens, wordsOf, type Stemmer } from "./text.ts";
 
 export interface AboutLine {
   text: string;
@@ -102,7 +102,7 @@ export function closeWords(terms: string[], vocab: Iterable<string>, embed: Embe
  * embedder, "siblings" does.
  */
 function closeStems(message: string, lines: AboutLine[], embed: Embed, o: { floor: number; k: number }, stemmer?: Stemmer): Map<string, number> {
-  const surface = (text: string) => text.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w && contentWords(w, stemmer).length);
+  const surface = (text: string) => wordsOf(text).filter((w) => contentWords(w, stemmer).length);
   const stemOf = (w: string) => contentWords(w, stemmer)[0]!;
   const near = closeWords([...new Set(surface(message))], new Set(lines.flatMap((l) => surface(l.text))), embed, o);
   const out = new Map<string, number>();

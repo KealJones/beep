@@ -127,3 +127,9 @@ test("a long unbroken token (pasted base64) doesn't hang the interest notes", ()
   assert.ok(performance.now() - t < 500);
   assert.equal(notesFromTurn("Sweet Baby Ray's is my favorite BBQ sauce", { sessionId: "a", turn: 0 })[0]?.value, "Sweet Baby Ray's");
 });
+
+test("a note whose topic has no usable words keeps to itself", () => {
+  const note = (topic: string, value: string) => rememberNote({ topic, value }, ref)!;
+  const saved = [note("me", "tall"), note("allergy", "peanuts"), note("car", "blue Civic"), note("猫", "ミケ"), note("job", "nurse"), note("Me", "left-handed")];
+  assert.deepEqual(groupNotes(saved).map((g) => [g.topic, g.notes.map((n) => n.value)]), [["me", ["left-handed", "tall"]], ["allergy", ["peanuts"]], ["car", ["blue Civic"]], ["猫", ["ミケ"]], ["job", ["nurse"]]]);
+});

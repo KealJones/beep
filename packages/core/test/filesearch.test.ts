@@ -239,3 +239,27 @@ test("a slow regex can't hold the page: nested quantifiers are refused, and a re
   const long = new FileIndex([{ path: "/home/min.js", text: `var x="${"needle".repeat(1000)}";\nneedle here\n` }]);
   assert.equal(searchFiles(long, { query: "/needle/" }, claude), "1 matching line for /needle/ in 1 file:\n/home/min.js:2: needle here");
 });
+
+test("a repeated group that can match one text two ways is refused at any depth; ordinary patterns still run", () => {
+  const evil = new FileIndex([{ path: "/home/a.txt", text: `${"a1".repeat(200)}!\nfoobar(1.2.3)\n` }]);
+  const start = performance.now();
+  for (const query of ["/((a+))+$/", "/(a|a)+$/", "/(\\w|\\d)+;$/", "/(?:(?:a?b)c)*$/", `/${"a?".repeat(26)}${"a".repeat(26)}z/`]) assert.match(searchFiles(evil, { query }, claude), /^That regex has a quantified group inside/, query);
+  assert.ok(performance.now() - start < 1000);
+  for (const query of ["/(foo|baz)bar\\(/", "/(?:foo)+bar/", "/f[(a+)+]*o+bar\\(\\d+(\\.\\d+)?/", "/(\\w+)\\(/"]) assert.match(searchFiles(evil, { query }, claude), /a\.txt:2: foobar/, query);
+});
+
+test("a pattern with quantifiers in a row can't hold the page on one long line, and says which lines it passed over", () => {
+  const start = performance.now();
+  for (const [query, line] of [["/\\w+\\w+\\w+\\w+\\w+!/", "a1".repeat(100)], ["/a*a*a*a*b/", "a".repeat(500)], ["/(a*)(a*)(a*)(a*)(a*)(a*)b/", "a".repeat(200)], ["/(.*a)(.*a)(.*a)(.*a)(.*a)(.*a)x/", "a".repeat(100)], ["/a*a*b/", "a".repeat(2000)]] as const)
+    assert.match(searchFiles(new FileIndex([{ path: "/home/a.txt", text: `${line}\n` }]), { query }, claude), /1 long line not tested/, query);
+  assert.ok(performance.now() - start < 3000, `${Math.round(performance.now() - start)} ms`);
+  // An ordinary long line is still searched.
+  const code = `const total = ${"alpha + beta(1) + ".repeat(40)}gamma(42);`;
+  assert.match(searchFiles(new FileIndex([{ path: "/home/a.ts", text: code }]), { query: "/\\s*\\w+\\s*\\(\\s*42\\s*\\)/" }, claude), /1 matching line/);
+});
+
+test("comments in other languages are found by their words", () => {
+  const index = new FileIndex([{ path: "/home/a.ts", text: "// повтор запроса после ошибки\nexport const x = 1;\n" }, { path: "/home/b.ts", text: "// größe der Datei\nexport const y = 2;\n" }]);
+  assert.match(searchFiles(index, { query: "повтор запроса" }, claude), /a\.ts/);
+  assert.match(searchFiles(index, { query: "größe" }, claude), /b\.ts/);
+});

@@ -50,12 +50,48 @@ const LINE_CHARS = 160;
 const MATCH_LINE_CHARS = 2000;
 /**
  * A regex search stops after this long and says how far it got, so a slow pattern can't hold the page. The clock is
- * read between lines, so one line can still run long: that's why nested quantifiers, the usual way a pattern backtracks
- * forever, are refused up front, and lines are capped at MATCH_LINE_CHARS.
+ * read between lines, so one line can still run long: that's why patterns that double with every character are refused up
+ * front (canBlowUp), and long lines aren't tested.
  */
 const REGEX_MS = 300;
-/** A group with a quantifier inside, quantified again: (a+)+, (\w*)*, (x+){2,}. */
-const NESTED_QUANTIFIER = /\((?:[^()\\]|\\.)*[+*}](?:[^()\\]|\\.)*\)[+*{]/;
+/** More quantifiers than this are refused: even a short line could take seconds. */
+const MAX_QUANTIFIERS = 10;
+/** A line expected to take a pattern longer than this is passed over. */
+const LINE_MS = 100;
+/**
+ * Whether a failing match can double with every character: a repeated group that can match one text in two ways, which
+ * takes a quantifier or a choice somewhere inside it, at any depth ((a+)+, ((a+))+, (a|a)+), or a long run of quantifiers.
+ * What's left grows with a power of the line's length, which quick (below) keeps in hand.
+ */
+function canBlowUp(bare: string): boolean {
+  const varies: boolean[] = [];
+  for (let i = 0; i < bare.length; i++) {
+    if (bare[i] === "(") varies.push(false);
+    else if (bare[i] === ")") {
+      const inside = varies.pop();
+      if (inside && /[+*{]/.test(bare[i + 1] ?? "")) return true;
+      if (inside && varies.length) varies[varies.length - 1] = true;
+    } else if (/[|+*?{]/.test(bare[i]!) && varies.length) varies[varies.length - 1] = true;
+  }
+  return quantifiers(bare) > MAX_QUANTIFIERS;
+}
+/** A pattern with each escape and character class as one plain character, and every group opening as a bare "(". */
+const bareOf = (source: string) => source.replace(/\\.|\[(?:\\.|[^\]\\])*\]/g, "x").replace(/\(\?(?:[:=!]|<[=!]|<\w+>)/g, "(");
+const quantifiers = (bare: string) => bare.match(/[+*?{]/g)?.length ?? 0;
+/**
+ * Whether a line is quick enough to test. A pattern with k quantifiers takes up to the (k+1)th power of a line's length
+ * (/a*a*a*b/ on 500 a's took 26 seconds), and nothing can stop a match once it's running, so longer and longer starts
+ * of the line are timed first, each telling how bad the next one can be.
+ */
+function quick(re: RegExp, line: string, k: number): boolean {
+  if (k < 2) return true;
+  for (let n = 20; n < line.length; n = Math.ceil(n * 1.5)) {
+    const start = performance.now();
+    re.test(line.slice(0, n));
+    if ((performance.now() - start) * 1.5 ** (k + 1) > LINE_MS) return false;
+  }
+  return true;
+}
 
 // ---------- words ----------
 
@@ -75,8 +111,13 @@ const IDENT_PART = /[_$]+|(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])|(?<=[A
  */
 export function codeWords(text: string): string[] {
   const out: string[] = [];
-  for (const m of text.matchAll(/[A-Za-z_$][\w$]*|\d+/g)) {
+  for (const m of text.matchAll(/[\p{L}_$][\p{L}\p{M}\p{Nd}_$]*|\d+/gu)) {
     const raw = m[0];
+    // Words in other scripts and accented ones (comments, docs) split the way the history search's do.
+    if (/[^\x00-\x7f]/.test(raw)) {
+      out.push(...contentWords(raw));
+      continue;
+    }
     const parts = raw.split(IDENT_PART).filter(Boolean);
     const whole = raw.replace(/^[_$]+|[_$]+$/g, "").toLowerCase();
     if (parts.length > 1 && whole.length >= 3) out.push(whole);
@@ -211,7 +252,7 @@ export interface FileSearch {
   items: SymbolItem[];
 }
 
-type Mode = { kind: "ranked" } | { kind: "lines"; test: (line: string) => boolean; what: string; regex?: boolean } | { kind: "error"; text: string };
+type Mode = { kind: "ranked" } | { kind: "lines"; test: (line: string) => boolean; what: string; regex?: boolean; skipped?: { lines: number } } | { kind: "error"; text: string };
 
 /** Three or more plain words in a row read as a sentence, not code or a pattern. */
 const PROSE = /\b[A-Za-z]{2,}\s+[A-Za-z]{2,}\s+[A-Za-z]{2,}\b/;
@@ -239,11 +280,15 @@ export function queryMode(query: string): Mode {
 const caseless = (s: string) => !/[A-Z]/.test(s.replace(/\\./g, ""));
 
 function regexMode(source: string, flags: string, what: string): Mode {
-  if (NESTED_QUANTIFIER.test(source))
-    return { kind: "error", text: "That regex has a quantified group inside another quantifier, like (a+)+, which can take forever. Rewrite it without the nesting." };
+  const bare = bareOf(source);
+  if (canBlowUp(bare))
+    return { kind: "error", text: "That regex has a quantified group inside another quantifier, or a choice inside one, like (a+)+ or (a|b)+, which can take forever. Rewrite it without the nesting." };
+  const k = quantifiers(bare);
   try {
     const re = new RegExp(source, flags.includes("i") || caseless(source) ? flags.replace("i", "") + "i" : flags);
-    return { kind: "lines", test: (line) => line.length <= MATCH_LINE_CHARS && re.test(line), what, regex: true };
+    const skipped = { lines: 0 };
+    const test = (line: string) => line.length <= MATCH_LINE_CHARS && (quick(re, line, k) ? re.test(line) : (skipped.lines++, false));
+    return { kind: "lines", test, what, regex: true, skipped };
   } catch (e) {
     return { kind: "error", text: `That regex doesn't parse: ${(e as Error).message}` };
   }
@@ -296,7 +341,7 @@ function matchLines(index: FileIndex, scope: string[], mode: Extract<Mode, { kin
   const start = now();
   let searched = 0;
   let slow = false;
-  // A regex checks the clock before each file and every 256 lines.
+  // A regex checks the clock before each file, every 256 lines and before each line long enough to be slow.
   const late = () => mode.regex && now() - start > REGEX_MS;
   files: for (const path of scope) {
     if (late()) {
@@ -305,7 +350,7 @@ function matchLines(index: FileIndex, scope: string[], mode: Extract<Mode, { kin
     }
     const lines = index.fileLines(path);
     for (let i = 0; i < lines.length; i++) {
-      if (i && i % 256 === 0 && late()) {
+      if (i && (i % 256 === 0 || lines[i]!.length > 200) && late()) {
         slow = true;
         break files;
       }
@@ -315,7 +360,8 @@ function matchLines(index: FileIndex, scope: string[], mode: Extract<Mode, { kin
     }
     searched++;
   }
-  const stopped = slow ? `regex too slow: stopped after ${searched} of ${scope.length} files` : "";
+  const passed = mode.skipped?.lines ?? 0;
+  const stopped = [slow && `regex too slow: stopped after ${searched} of ${scope.length} files`, passed && `${passed} long line${passed === 1 ? "" : "s"} not tested, too slow for this regex`].filter(Boolean).join("; ");
   if (!hits.length) return stopped ? `No line matches ${mode.what} so far (${stopped}). Narrow it with path or glob, or simplify it.` : "";
   const head = `${hits.length} matching line${hits.length === 1 ? "" : "s"} for ${mode.what} in ${files.size} file${files.size === 1 ? "" : "s"}${stopped ? ` (${stopped})` : ""}:`;
   const shown: string[] = [];

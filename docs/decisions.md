@@ -2,6 +2,15 @@
 
 Newest first. Each entry says what was decided and, where it matters, what it replaced.
 
+## 2026-12-25
+
+- **Standing rules get at most a third of the packet, newest first.** They used to go in whole however many there were, and a few hundred pushed out all the history. When some don't fit, the packet says how many and that `read_registers` lists them.
+- **A polite "no" isn't a rejection.** "No problem, thanks!" used to hide the answer before it for good. Rejections are read off the log, so answers hidden that way come back. A bare "no" to a reply that ends in a question answers the question.
+- **Words are split the same way everywhere, in any script** (`wordsOf` in core's text.ts). Accents fold. Chinese, Japanese, Thai and the like are cut by the platform's `Intl.Segmenter`, not into character pairs, which miss one-character words. The embedding model and the cues for rules, offers and corrections are still English, some also Spanish.
+- **`search_files` times a regex on longer and longer starts of a long line, and passes over a line that would take too long,** saying so. It also refuses any repeated group with a choice or a quantifier inside it, which refuses a few harmless ones like `(foo|bar)+`. Widens the 2026-12-06 refusal.
+- **`beep` tells Claude Code's main call by its cache mark,** which the main agent puts on its newest message and side calls (prompt suggestions, `/btw`, the recap, compaction) leave on an earlier one. Side calls pass through untouched. Prompt suggestions and the away recap are off by default, since each would resend the whole replayed chat; `CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=true` and `CLAUDE_CODE_ENABLE_AWAY_SUMMARY=true` turn them on.
+- **`~/.beep` is readable only by its owner, and the replayed session file is deleted when `beep` exits.** Every launch writes it again from Beep's log.
+
 ## 2026-12-06
 
 - **The web app offers only Claude and LFM3 on the device.** The write-ups test Claude, and the other providers were never tested, so the Groq, Gemini, OpenRouter, Cloudflare Workers AI and custom OpenAI-compatible presets are gone, with their base-URL settings and the Workers AI relay. Replaces the 2026-11-30 "Any OpenAI-compatible provider" and "Workers AI goes through a relay" entries. Core's `openAIProvider` stays.
