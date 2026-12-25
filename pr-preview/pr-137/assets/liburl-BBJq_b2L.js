@@ -1,0 +1,1 @@
+var e=new URL(`workerlib-9CkIHCVI.js`,import.meta.url).href,t=new URL(e,location.href).href;export{t as default};
