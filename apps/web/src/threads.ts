@@ -5,7 +5,7 @@
 // "Wrap up" writes a short record of what was decided and done, which shows in the main chat and joins its packets.
 // Threads never wrapped up are listed in every main-chat packet as loose ends.
 
-import { legacyDay, messagePrompt, newTurn, ruleSources, sessionsOf, splitTopics, systemPrompt, type LogTurn, type Session } from "@beep/core";
+import { isTurnId, legacyDay, mergeTurns, messagePrompt, newTurn, ruleSources, sessionsOf, splitTopics, systemPrompt, type LogTurn, type Session } from "@beep/core";
 import { ATTACHED, attachedNote, dayLabel, ownWeb, PROFILE, reviewTurn, runModel, trimSteps, turnProfile, turnTools, withAttachments, type TurnOptions, type Step } from "./chat.ts";
 import { fileIndex, type ToolContext } from "./tools.ts";
 
@@ -35,6 +35,37 @@ export const turnText = (log: readonly LogTurn[], id: string): string | undefine
 
 export function newThread(parent: string, parentRole: Thread["parentRole"], parentText: string, now = new Date()): Thread {
   return { id: `t${now.getTime().toString(36)}`, parent, parentRole, parentText, title: "", day: dayLabel(now), turns: [] };
+}
+
+const isThread = (v: unknown): v is Thread => {
+  const t = v as Thread;
+  return !!t && [t.id, t.parent, t.parentText, t.title, t.day].every((x) => typeof x === "string") && (t.parentRole === "user" || t.parentRole === "assistant") &&
+    Array.isArray(t.turns) && t.turns.every((x) => (x?.role === "user" || x?.role === "assistant") && typeof x.content === "string") &&
+    (t.steps === undefined || (typeof t.steps === "object" && Object.values(t.steps ?? {}).every(Array.isArray)));
+};
+/** The threads in imported data that have the shape the chat reads. */
+export const asThreads = (v: unknown): Thread[] => (Array.isArray(v) ? v.filter(isThread) : []);
+
+/** Another tab's saved threads merged into this tab's, in place: threads and turns it lacks. Returns whether any came in. */
+export function mergeThreads(into: Thread[], saved: readonly Thread[]): boolean {
+  let changed = false;
+  for (const s of saved) {
+    if (!s.turns.every((t) => isTurnId(t.id))) continue; // from before turn IDs: this tab's copy was moved to them on load
+    const mine = into.find((t) => t.id === s.id);
+    if (!mine) into.push(s);
+    else {
+      const { added } = mergeTurns(mine.turns, s.turns);
+      const wrapped = !!s.wrap && !mine.wrap && s.turns.length === mine.turns.length;
+      if (!added.length && !wrapped) continue;
+      if (s.steps) mine.steps = { ...s.steps, ...mine.steps };
+      mine.title ||= s.title;
+      // The record belongs to whichever copy has the last word.
+      if (added.length && mine.turns.length > s.turns.length) delete mine.wrap, delete mine.after;
+      else if (s.wrap) (mine.wrap = s.wrap), (mine.after = s.after);
+    }
+    changed = true;
+  }
+  return changed;
 }
 
 /** The session id a thread's turns go by in the main chat's search (and its remembered notes). */

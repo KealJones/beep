@@ -14,7 +14,7 @@ import { drive, WORKER_SRC, type Job, type OnFs } from "./runner.ts";
 import * as T from "./toolchain/commands.ts";
 import * as GH from "./github.ts";
 import { runGit } from "./gitcli.js";
-import { PREVIEW_MARK, previewPage } from "./preview.ts";
+import { PREVIEW_MARK, previewPage, siteOf } from "./preview.ts";
 import { DOWNLOAD_MARK, zip } from "./download.ts";
 import { runGh } from "./ghcli.js";
 import * as ops from "./gitops.ts";
@@ -89,7 +89,7 @@ For a web search use the web_search tool; for a page curl can't reach, the web_f
   reset [--soft|--mixed|--hard] [<rev>]   reset -- <paths>   stash [push|pop|apply|list|drop|show|clear]
   merge <branch> [--ff-only] [--no-ff]   cherry-pick <commit>   apply [-R] [--check] <patch>
   fetch   pull   push [-u] [origin <branch>]   remote -v   rev-parse [--short] [--abbrev-ref] <rev>
-  tag [-a] [-m] [-d]   config user.name   clean -n|-f [-d]   ls-files   ls-tree   cat-file -p   shortlog -sn   describe
+  tag [-a] [-m] [-d]   config [--unset] user.name   clean -n|-f [-d]   ls-files   ls-tree   cat-file -p   shortlog -sn   describe
   New branches get the agent/ prefix: pushing them needs no OK; pushing any other branch asks the user.`,
   gh: `gh: GitHub's CLI for the repo you're in (or -R owner/name). --json fields and --jq work. Needs GitHub sign-in.
   pr list [--state open|closed|merged|all] [--author @me] [--head b] [--base b] [-L n]
@@ -103,7 +103,8 @@ For a web search use the web_search tool; for a page curl can't reach, the web_f
   run list [--branch b] [--workflow f]   run view [<id>] [-v]   run rerun <id> [--failed]   workflow list
   release list   release view [<tag>]   search repos|issues|prs <words>   auth status
   api <path> [-X METHOD] [-f k=v] [-F k=v] [--jq expr] [--paginate]   ({owner} {repo} {branch} fill in)
-  Asks the user first: pr merge, deleting a branch, any gh api call that isn't a read.`,
+  Asks the user first: anything that posts or changes something on GitHub (pr create, edit, comment, review, close,
+  merge, …, the same for issue, deleting a branch), any gh api call that isn't a read, and every gh api graphql call.`,
   curl: `curl URL: fetch a web page and print it as readable text (not HTML). GET only.
   Many sites refuse requests from a browser page; use the web_fetch tool for those.
   In the terminal chat, local, private and cloud-metadata addresses are refused unless the user allows that one call.
@@ -497,10 +498,18 @@ export async function previewHtml(file: string, root: string, disk?: Disk): Prom
   const list = async (dir: string): Promise<string[]> =>
     (
       await Promise.all(
-        (await fsp.readdir(dir)).filter((n) => n !== ".git" && n !== "node_modules").map(async (n) => ((await fsp.stat(`${dir}/${n}`)).isDirectory() ? list(`${dir}/${n}`) : [`${dir}/${n}`])),
+        (await fsp.readdir(dir)).filter((n) => n !== ".git" && n !== "node_modules").map(async (n) => {
+          const at = await fsp.lstat(`${dir}/${n}`);
+          return at.isSymbolicLink() ? [] : at.isDirectory() ? list(`${dir}/${n}`) : [`${dir}/${n}`];
+        }),
       )
     ).flat();
-  return previewPage(file, root, { text: (p) => fsp.readFile(p, "utf8") as Promise<string>, bytes: async (p) => new Uint8Array((await fsp.readFile(p)) as unknown as ArrayBuffer), list });
+  // A link in a cloned repo could point the page at files outside its folder.
+  const real = async (p: string) => {
+    for (let at = p; at.length > siteOf(root).length; at = at.slice(0, at.lastIndexOf("/"))) if ((await fsp.lstat(at)).isSymbolicLink()) throw new Error(`${at} is a link`);
+    return p;
+  };
+  return previewPage(file, root, { text: async (p) => (await fsp.readFile(await real(p), "utf8")) as string, bytes: async (p) => new Uint8Array((await fsp.readFile(await real(p))) as unknown as ArrayBuffer), list });
 }
 
 /** What the download button saves: the file as it is, or a folder as a .zip. */
@@ -683,10 +692,10 @@ const fail = (stderr: string): Result => ({ stdout: "", stderr: stderr.endsWith(
 export function flags(argv: string[], withValue: string[] = []) {
   const out: { _: string[]; [k: string]: string | boolean | string[] } = { _: [] };
   for (let i = 0; i < argv.length; i++) {
-    const f = /^--?([\w-]+)$/.exec(argv[i]);
-    if (f && withValue.includes(f[1]) && i + 1 < argv.length) out[f[1]] = argv[++i];
-    else if (f) out[f[1]] = true;
-    else out._.push(argv[i]);
+    const f = /^--?([\w-]+)$/.exec(argv[i]!)?.[1];
+    if (f && withValue.includes(f) && i + 1 < argv.length) out[f] = argv[++i]!;
+    else if (f) out[f] = true;
+    else out._.push(argv[i]!);
   }
   return out;
 }
@@ -707,10 +716,16 @@ function commands(defineCommand: JustBash["defineCommand"], ctx: ToolContext, di
   // The chats repo is never reachable from the shell (clone, push, gh by name, -R, search or API path).
   const chats = GH.savedRepo(ghEnv);
   const isStorage = (o: string, n: string) => Boolean(chats && o.toLowerCase() === chats.owner.toLowerCase() && n.toLowerCase() === chats.name.toLowerCase());
+  const GIT_RELAY = `${GH.RELAY}/git`;
   const net = () => ({
     // The token goes with the first request (signed out, none: public repos still clone through the relay).
     http: {
-      async request(req: { headers?: Record<string, string> }) {
+      // Checked here, where every git request goes out, whatever the repo's config says.
+      async request(req: { url: string; headers?: Record<string, string> }) {
+        const at = req.url.startsWith(`${GIT_RELAY}/`) && /^(.*)\/(?:info\/refs\?service=)?git-(?:upload|receive)-pack$/.exec(req.url.slice(GIT_RELAY.length + 1));
+        const to = at && ops.githubRepo(`https://${at[1]}`);
+        if (!to) throw new Error("git here only reaches https://github.com/owner/name");
+        if (isStorage(to.owner, to.name)) throw new Error("That's your Beep chats repo; the shell can't reach it.");
         if (!Object.keys(req.headers ?? {}).some((k) => k.toLowerCase() === "authorization"))
           try {
             const a = await GH.gitAuth(ghEnv);
@@ -721,7 +736,7 @@ function commands(defineCommand: JustBash["defineCommand"], ctx: ToolContext, di
         return (disk.http as { request(r: unknown): Promise<unknown> }).request(req);
       },
     },
-    corsProxy: `${GH.RELAY}/git`,
+    corsProxy: GIT_RELAY,
     onAuth: () => GH.gitAuth(ghEnv),
     onAuthFailure: () => ({ cancel: true }),
   });
@@ -769,9 +784,7 @@ function commands(defineCommand: JustBash["defineCommand"], ctx: ToolContext, di
     let repo = null;
     let branch = null;
     if (genv.dir) {
-      const o = (await disk.git.listRemotes({ fs: disk.fs, dir: genv.dir }).catch(() => [])).find((r) => r.remote === "origin");
-      const m = o?.url.match(/github\.com\/([^/]+)\/([^/]+?)(\.git)?$/);
-      if (m) repo = { owner: m[1]!, name: m[2]! };
+      repo = await ops.originOf(disk, genv.dir);
       branch = (await disk.git.currentBranch({ fs: disk.fs, dir: genv.dir, fullname: false }).catch(() => null)) ?? null;
     }
     return runGh(argv, {
@@ -890,7 +903,7 @@ function commands(defineCommand: JustBash["defineCommand"], ctx: ToolContext, di
   const man = defineCommand("man", async (argv: string[]) => {
     const page = argv.filter((a) => !a.startsWith("-"))[0];
     if (page && !HELP[page]) return { stdout: "", stderr: `No manual entry for ${page}. Ordinary commands: try ${page} --help. Custom ones: man (no argument).\n`, exitCode: 16 };
-    return say(HELP[page ?? "all"].trim());
+    return say(HELP[page ?? "all"]!.trim());
   });
 
   const beep = cmd("beep", async (argv) => {

@@ -2,6 +2,17 @@
 
 Newest first. Each entry says what was decided and, where it matters, what it replaced.
 
+## 2026-12-24
+
+- **Settings has six sections, and its plain rows are drawn from the registry.** Two panes on a wide screen; on a phone, a list of sections and one at a time. Each entry in settings.ts says which section it's in, its line of help and its picks, so a new plain setting is one entry. Replaces one 420-pixel column. Export, import and delete moved there from the sidebar.
+- **An approval card never takes the keyboard focus.** It used to, so someone still typing approved a command with their next space or Enter. A card also outlives a redraw, and a closed side thread's card moves to the main chat.
+- **A save merges with what other tabs saved, in one IndexedDB transaction.** The log and packets are kept by turn ID, minus the deleted ones. An import or Delete everything marks the chat as replaced, and other open tabs reload. Not merged between tabs yet: note marks, the look-back, hooks, topic marks, jobs and offer taps.
+- **A sent message waits in an outbox until its reply is saved,** and goes back in the box if the page closes first. It's never sent again on its own, since its tools may already have run.
+- **Everything a chat is made of is listed once** (`chatParts` in main.ts) for Export, Import and Delete everything. Attachments aren't in the export.
+- **The shell's git talks only to `https://github.com/<owner>/<name>`,** checked on each request, and `git config` writes a short list of keys. `gh` commands that post as the user ask first; `gh api graphql` always asks, since what it reads can't be checked.
+- **The demo worker reserves a call's worst-case cost before making it** and settles afterwards, so parallel requests can't pass the caps. It takes only the requests the app sends.
+- **The API key and GitHub sign-in are encrypted in localStorage** (vault.ts), with a key that can't be exported from the browser. That protects a copy of the storage, not against code running in the page. A PR preview shares the live app's storage, so it only opens what's already encrypted.
+
 ## 2026-12-06
 
 - **The web app offers only Claude and LFM3 on the device.** The write-ups test Claude, and the other providers were never tested, so the Groq, Gemini, OpenRouter, Cloudflare Workers AI and custom OpenAI-compatible presets are gone, with their base-URL settings and the Workers AI relay. Replaces the 2026-11-30 "Any OpenAI-compatible provider" and "Workers AI goes through a relay" entries. Core's `openAIProvider` stays.

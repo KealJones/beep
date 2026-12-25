@@ -310,6 +310,8 @@ export function startCall(opts: CallOptions): () => void {
   stopReading();
   const stop = new AbortController();
   const signal = stop.signal;
+  // After the hang-up the page has moved on: nothing still in flight may change what it shows.
+  const state: CallOptions["state"] = (s, note) => void (signal.aborted || opts.state(s, note));
   const audio = new AudioContext();
   void audio.resume();
   Sounds.unlock();
@@ -320,20 +322,22 @@ export function startCall(opts: CallOptions): () => void {
   let notice = "";
 
   void (async () => {
-    opts.state("loading");
+    state("loading");
     // One mic stream for the whole call, echo-cancelled, only used to notice talking over a reply.
     const mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
-    signal.addEventListener("abort", () => mic.getTracks().forEach((t) => t.stop()));
+    const micOff = () => mic.getTracks().forEach((t) => t.stop());
+    if (signal.aborted) return micOff(); // hung up while the mic prompt was open: "abort" has already fired
+    signal.addEventListener("abort", micOff);
     const analyser = audio.createAnalyser();
     analyser.fftSize = 1024;
     audio.createMediaStreamSource(mic).connect(analyser);
     if (opts.voice() !== "builtin") {
-      opts.state("loading", "loading the voice, about 90 MB the first time");
-      await loadKokoro((pct) => opts.state("loading", `loading the voice, ${pct}%`));
+      state("loading", "loading the voice, about 90 MB the first time");
+      await loadKokoro((pct) => state("loading", `loading the voice, ${pct}%`));
     }
     if (!signal.aborted) Sounds.ready();
     while (!signal.aborted) {
-      opts.state("listening", notice || (voiceError && opts.voice() !== "builtin" ? "(Kokoro didn't load, using this device's voice)" : undefined));
+      state("listening", notice || (voiceError && opts.voice() !== "builtin" ? "(Kokoro didn't load, using this device's voice)" : undefined));
       notice = "";
       // Listening goes on while the reply is on its way: words said then cancel it, and the whole thing goes as one
       // turn after the next pause, so a pause mid-thought doesn't get an answer to half a sentence.
@@ -342,7 +346,7 @@ export function startCall(opts: CallOptions): () => void {
       try {
         let text = await heard.pause();
         while (text && !signal.aborted) {
-          opts.state("thinking");
+          state("thinking");
           const asking = new AbortController();
           const got = await Promise.race([opts.ask(text, asking.signal), heard.more().then(() => undefined)]);
           if (got !== undefined) {
@@ -350,14 +354,14 @@ export function startCall(opts: CallOptions): () => void {
             break;
           }
           asking.abort();
-          opts.state("listening");
+          state("listening");
           text = await heard.pause();
         }
       } finally {
         heard.stop();
       }
       if (!reply || signal.aborted) continue;
-      opts.state("speaking");
+      state("speaking");
       // A voice that fails mid-reply hands over to the built-in one for the rest of the call.
       await speak(reply, analyser, signal).catch((err) => {
         console.warn(err);
@@ -367,7 +371,7 @@ export function startCall(opts: CallOptions): () => void {
       opts.spoken();
     }
   })().catch((err) => {
-    if (!signal.aborted) opts.state("listening", err instanceof Error && err.name === "NotAllowedError" ? "the mic is blocked, allow it in the browser's settings" : String(err));
+    state("listening", err instanceof Error && err.name === "NotAllowedError" ? "the mic is blocked, allow it in the browser's settings" : String(err));
   });
 
   /** Plays the reply sentence by sentence, making the next while one plays, until done or talked over. */
@@ -389,7 +393,7 @@ export function startCall(opts: CallOptions): () => void {
           // Taking over twice as long to make as to play means long gaps; the built-in voice takes over for the rest of the call.
           if (ms / 1000 > seconds * 2) {
             tooSlow = true;
-            opts.state("speaking", "(switched to this device's voice, Kokoro was too slow)");
+            state("speaking", "(switched to this device's voice, Kokoro was too slow)");
           }
           next = i + 1 < parts.length ? make(parts[i + 1]!) : null;
           played = await play(audio, value, barge.signal);

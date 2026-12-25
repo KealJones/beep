@@ -5,11 +5,17 @@ import { EMBED_FILES, embedModelOf, fileEmbedder, type Embed, type Profile } fro
 
 async function file(name: string, f: "tokenizer.json" | "model.safetensors", doFetch: typeof fetch): Promise<Uint8Array> {
   const { revision, sha256 } = EMBED_FILES[name]!;
-  const res = await doFetch(`https://huggingface.co/minishlab/${name}/resolve/${revision}/${f}`);
+  const url = `https://huggingface.co/minishlab/${name}/resolve/${revision}/${f}`;
+  const good = async (bytes: Uint8Array<ArrayBuffer>) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map((b) => b.toString(16).padStart(2, "0")).join("") === sha256[f];
+  // Hugging Face sends each download to a new address, so the browser's own cache never finds it again.
+  const cache = await globalThis.caches?.open("beep-search-model").catch(() => undefined);
+  const kept = await cache?.match(url).then((r) => r?.arrayBuffer()).catch(() => undefined);
+  if (kept && (await good(new Uint8Array(kept)))) return new Uint8Array(kept);
+  const res = await doFetch(url);
   if (!res.ok) throw new Error(`${name}/${f}: HTTP ${res.status}`);
   const bytes = new Uint8Array(await res.arrayBuffer());
-  const hex = [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map((b) => b.toString(16).padStart(2, "0")).join("");
-  if (hex !== sha256[f]) throw new Error(`${name}/${f}: checksum doesn't match the evals' copy`);
+  if (!(await good(bytes))) throw new Error(`${name}/${f}: checksum doesn't match the evals' copy`);
+  void cache?.put(url, new Response(bytes)).catch(() => {}); // no room: it downloads again next time
   return bytes;
 }
 

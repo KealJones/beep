@@ -74,6 +74,24 @@ export async function openLog(db: LogDb, store: Store): Promise<{ log: LogTurn[]
   return { log, ready: true, error };
 }
 
+/**
+ * What to save as the log: this tab's turns plus any another tab saved since, minus the deleted ones (`gone`, by ID).
+ * Throws when the saved log can't be read, so it's never written over.
+ */
+export function mergeSavedLog(log: readonly LogTurn[], saved: unknown, gone: ReadonlySet<string>): LogTurn[] {
+  const theirs = saved === undefined || saved === null ? [] : asLog({ log: saved });
+  if (!theirs) throw new Error("the chat saved in this browser couldn't be read, so it was left as it was");
+  const out = log.filter((t) => !gone.has(t.id));
+  mergeTurns(out, theirs.filter((t) => !gone.has(t.id)));
+  return out;
+}
+
+/** The same for packets, keyed by turn ID. This tab's copy of a packet wins; saved ones under pre-log keys were moved on load. */
+export function mergeSavedPackets<T extends object>(packets: T, saved: unknown, gone: ReadonlySet<string>): T {
+  const theirs = Object.entries((saved as Record<string, unknown> | undefined) ?? {}).filter(([k]) => isTurnId(k));
+  return Object.fromEntries([...theirs, ...Object.entries(packets)].filter(([k]) => !gone.has(k))) as T;
+}
+
 /** Old keys ("<day>#<index>", "<thread id>#<index>") → turn IDs, for the turns that had one. */
 export const legacyIds = (turns: readonly LogTurn[]) => new Map(turns.flatMap((t) => (t.legacy ? [[t.legacy, t.id] as const] : [])));
 

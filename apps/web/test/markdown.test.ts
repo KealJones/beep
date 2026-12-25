@@ -42,3 +42,9 @@ test("an image shows only from a data: URI, and never fetches a URL", () => {
     assert.match(html, /alt text/);
   }
 });
+
+test("links go only to http, https, mailto or a relative address", () => {
+  for (const to of ["http://a.example/x", "https://a.example/x", "HTTPS://a.example/x", "mailto:hi@a.example", "docs/a.md", "../a.md:12", "/a", "#top", "?q=a:b"]) assert.match(renderMarkdown(`[go](${to})`), /<a href="[^"]+" target="_blank"/, to);
+  for (const to of ["blob:https://kealjones.com/1-2", "BLOB:https://kealjones.com/1-2", "filesystem:https://kealjones.com/temporary/x.html", "ftp://a.example/x", "intent://x", "data:image/png;base64,AA==", "&#1;blob:x", "<bl&#9;ob:x>", "b&#108;ob:x"])
+    assert.doesNotMatch(renderMarkdown(`[go](${to})`), /href="(?!https?:)\s*[a-z]+:/i, to);
+});

@@ -10,7 +10,9 @@ export function tempDisk(): Disk & { root: string } {
   const promises = new Proxy(fs.promises, {
     get: (t, k) => {
       const f = (t as unknown as Record<string | symbol, unknown>)[k];
-      return typeof f === "function" ? (p: unknown, ...rest: unknown[]) => f.call(t, typeof p === "string" ? path.join(root, p) : p, ...rest) : f;
+      const at = (p: unknown) => (typeof p === "string" ? path.join(root, p) : p);
+      if (k === "rename") return (from: string, to: string) => t.rename(at(from) as string, at(to) as string);
+      return typeof f === "function" ? (p: unknown, ...rest: unknown[]) => f.call(t, at(p), ...rest) : f;
     },
   });
   return { root, fs: { promises } as unknown as Disk["fs"], git, http: {} };

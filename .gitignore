@@ -10,3 +10,4 @@ evals/data/*
 !evals/data/.gitkeep
 evals/runs/
 evals/results/smoke/*/pending/
+__pycache__/

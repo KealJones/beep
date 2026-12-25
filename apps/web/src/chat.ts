@@ -428,14 +428,20 @@ export async function runModel(
     return { answer: [...out.said, `(Stopped before finishing without a final reply. Tools it ran: ${ran}.)`].join("\n\n"), steps, calls: billed, log: out.log, finished: false, approved };
   } catch (err) {
     // Once tools have run, the turn is kept with a note of where it stopped, so the next message can pick it back up.
-    if (opts.signal?.aborted || !steps.length) throw err;
+    // One a call cancelled isn't: the call sends it again whole. The Stop button's is.
+    const byUser = opts.signal?.reason === STOPPED;
+    if ((opts.signal?.aborted && !byUser) || !steps.length) throw err;
     const turn = (err as TurnError).turn;
-    const stopped = err instanceof Error ? err.message : String(err);
+    const stopped = byUser ? "the user pressed Stop" : err instanceof Error ? err.message : String(err);
+    for (const s of steps) if (s.running) delete s.running, (s.isError = true), (s.output ??= "Stopped.");
     const ran = steps.map((s) => s.label ?? s.tool).join("; ");
     const note = `(Stopped before finishing: ${stopped}. Tools it ran: ${ran}.)`;
     return { answer: [...(turn?.said ?? []), note].join("\n\n"), steps, calls: billed, log: turn?.log ?? [], finished: false, approved };
   }
 }
+
+/** Why a signal aborted when the Stop button did it. */
+export const STOPPED = "stopped by the user";
 
 export interface ModelRun {
   answer: string;
@@ -554,6 +560,8 @@ export async function lookBackSession(session: Session, known: Note[], opts: Pic
     const req = lookBackRequest(session, [...known, ...saved], r);
     const res = await post(opts as TurnOptions, opts.personal ? { ...req, system: req.system + PERSONAL_OK } : req);
     const body: { content?: ReplyBlock[]; usage?: Usage; error?: { message?: string } } | null = await res.json().catch(() => null);
+    // A stretch the API refuses is refused every time, so it's passed over; anything else (no credit, a busy API) is tried again later.
+    if (res.status === 400 || res.status === 413) continue;
     if (!res.ok) throw new Error(body?.error?.message ?? `Anthropic API error ${res.status}`);
     opts.spend?.record({ at: Date.now(), usd: costOf(LOOK_BACK_MODEL, body?.usage) });
     saved.push(...lookBackNotes(body?.content ?? [], session, [...known, ...saved], r));

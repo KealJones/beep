@@ -50,7 +50,8 @@ export function packetLabel(p: Packets[string]): string {
 }
 
 export interface Env {
-  store: Pick<Storage, "getItem" | "setItem" | "removeItem">;
+  /** `reload` reads a key again after another tab changed it (vault.ts). */
+  store: Pick<Storage, "getItem" | "setItem" | "removeItem"> & { reload?(key: string): Promise<void>; sealed?(): Promise<boolean> };
   fetch?: typeof fetch;
 }
 
@@ -109,16 +110,26 @@ function saveTokens(env: Env, t: { access_token: string; refresh_token?: string;
 async function token(env: Env): Promise<string> {
   const auth = read<Auth>(env, AUTH_KEY);
   if (!auth) throw new Error("Sign in to GitHub in Settings first.");
-  if (auth.expires_at && auth.expires_at - Date.now() < 5 * 60_000) {
-    const t = auth.refresh_token ? await relay(env, "/auth/refresh", { refresh_token: auth.refresh_token }) : {};
-    if (!t.access_token) {
-      signOut(env);
-      throw new Error("Your GitHub sign-in expired. Sign in again in Settings.");
-    }
+  if (!stale(auth)) return auth.access_token;
+  // A refresh token works once, so one call, in one tab, uses it and the rest take what it got.
+  const locks = globalThis.navigator?.locks;
+  return locks ? locks.request("beep-github-refresh", () => refresh(env)) : (refreshing ??= refresh(env).finally(() => (refreshing = undefined)));
+}
+const stale = (auth: Auth) => !!auth.expires_at && auth.expires_at - Date.now() < 5 * 60_000;
+let refreshing: Promise<string> | undefined;
+async function refresh(env: Env): Promise<string> {
+  await env.store.reload?.(AUTH_KEY);
+  const auth = read<Auth>(env, AUTH_KEY);
+  if (auth && !stale(auth)) return auth.access_token;
+  const t = auth?.refresh_token ? await relay(env, "/auth/refresh", { refresh_token: auth.refresh_token }) : {};
+  if (t.access_token) {
     saveTokens(env, t);
+    await env.store.sealed?.(); // before another tab gets the lock and reads it
     return t.access_token;
   }
-  return auth.access_token;
+  if (/^HTTP 5/.test(t.error ?? "")) throw new Error("Couldn't refresh the GitHub sign-in just now. It'll be tried again.");
+  signOut(env);
+  throw new Error("Your GitHub sign-in expired. Sign in again in Settings.");
 }
 
 /** A GitHub REST call. `accept` and `text` are for diffs (the shell's `gh pr diff`). */
@@ -365,7 +376,8 @@ export async function sync(env: Env, log: readonly LogTurn[], packets: Packets, 
       if ((e as { status?: number }).status === 422 && attempt < 3) continue;
       throw e;
     }
-    write(env, PULLED_KEY, commit.sha);
+    // Only when nothing else was pushed since the last pull; else the next pull still has to fetch it.
+    if (read<string>(env, PULLED_KEY) === parent) write(env, PULLED_KEY, commit.sha);
     break;
   }
   write(env, SYNCED_KEY, [...synced, ...sent]);
@@ -378,7 +390,13 @@ export const SKIP_KEY = "beep:github-skip";
 const PULLED_KEY = "beep:github-pulled";
 /** Path → blob sha of each whole file (like settings.json) last read, so an unchanged one isn't fetched again. */
 const WHOLE_FILES_KEY = "beep:github-files";
-export const skipTurns = (env: Env, keys: string[]) => write(env, SKIP_KEY, [...new Set([...(read<string[]>(env, SKIP_KEY) ?? []), ...keys])]);
+export const skipped = (env: Pick<Env, "store">) => new Set(read<string[]>(env as Env, SKIP_KEY) ?? []);
+export const skipTurns = (env: Env, keys: string[]) => write(env, SKIP_KEY, [...new Set([...skipped(env), ...keys])]);
+/** Turns an import brought back aren't deleted any more, nor are their old days. */
+export const unskipTurns = (env: Env, keys: string[]) => {
+  const back = new Set(keys);
+  write(env, SKIP_KEY, [...skipped(env)].filter((k) => !back.has(k)));
+};
 
 /** What an exchange's file holds besides its turns. */
 interface Saved { model?: string; packet?: string; packetTokens?: number; rawTurns?: number; prefetch?: Step[]; steps?: Step[]; calls?: CostCall[]; context?: number; log?: CallGist[]; task?: Task }
@@ -410,15 +428,22 @@ export async function pull(env: Env, log: LogTurn[], packets: Packets, canMerge 
   }
   if (read<string>(env, PULLED_KEY) === head) return 0;
   const { tree } = await gh(env, `${base}/git/trees/${head}?recursive=1`);
-  const blobJson = async (sha: string) => JSON.parse(new TextDecoder().decode(Uint8Array.from(atob((await gh(env, `${base}/git/blobs/${sha}`)).content.replace(/\s/g, "")), (c) => c.charCodeAt(0))));
+  const blobText = async (sha: string) => new TextDecoder().decode(Uint8Array.from(atob((await gh(env, `${base}/git/blobs/${sha}`)).content.replace(/\s/g, "")), (c) => c.charCodeAt(0)));
+  const blobJson = async (sha: string) => JSON.parse(await blobText(sha));
   const seen = read<Record<string, string>>(env, WHOLE_FILES_KEY) ?? {};
   for (const f of tree as { path: string; sha: string; type: string }[]) {
     if (f.type !== "blob" || !Object.hasOwn(files, f.path) || seen[f.path] === f.sha) continue;
-    files[f.path]!(await blobJson(f.sha).catch(() => null));
+    // A failed request stops the pull (and the save after it, which would write over the file); only broken JSON is null.
+    const text = await blobText(f.sha);
+    let json: unknown = null;
+    try {
+      json = JSON.parse(text);
+    } catch {}
+    files[f.path]!(json);
     seen[f.path] = f.sha;
     write(env, WHOLE_FILES_KEY, seen);
   }
-  const skip = new Set(read<string[]>(env, SKIP_KEY) ?? []);
+  const skip = skipped(env);
   // A deleted day's old-format folder is never fetched.
   const skipFolders = new Set([...skip].filter(isDayId).map((d) => `turns/${slug(d)}/`));
   const synced = syncedIds(env, log);

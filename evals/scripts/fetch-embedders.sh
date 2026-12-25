@@ -8,6 +8,8 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 mirror="https://github.com/KealJones/beep/releases/download/models-static-embedders"
 sums="$root/scripts/embedders.sha256"
 while read -r sha file; do
+  # An argument fetches only that model.
+  case "$file" in "${1:-}"*) ;; *) continue ;; esac
   name="${file%%--*}"; f="${file#*--}"
   dir="$root/data/models/$name"; mkdir -p "$dir"
   ok() { echo "$sha  $dir/$f" | sha256sum -c --status - ; }
