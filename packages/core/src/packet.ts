@@ -3,7 +3,7 @@
 
 import type { Session, Turn, TurnRef } from "./chat.ts";
 import { currentSession, SESSION_GAP, type Current } from "./log.ts";
-import { Bm25, type Hit } from "./bm25.ts";
+import { Bm25, countWords, type Hit } from "./bm25.ts";
 import { buildRegisters, isAck, isBundle, isSmallTalk, refKey, type Registers } from "./registers.ts";
 import { resolve, type Resolution } from "./resolver.ts";
 import { segmentKey, splitIntoSegments, type KeyDenoise, type Segment } from "./segments.ts";
@@ -472,6 +472,46 @@ export function pickPointers(units: { rank: number; p: number; sim?: number }[],
   return new Set([...units].sort((a, b) => key(a) - key(b) || a.rank - b.rank).slice(0, Math.max(0, cap)).map((u) => u.rank));
 }
 
+/** One unit's words, counted each way it's searched. */
+interface CountedUnit {
+  seg: Segment;
+  all: Counted;
+  user: Counted;
+  key?: Counted;
+}
+interface Counted {
+  words: ReadonlyMap<string, number>;
+  length: number;
+}
+const KEPT_WORDS = 1_000_000; // different words per unit, added up: about 80 MB. Past it the oldest sessions are counted again each time.
+/**
+ * The words of each session in the last search, so a message costs its own words and not the whole history's again.
+ * Only that search's sessions are kept: a deleted one is gone with the next search.
+ */
+let counted: { how: string; sessions: Map<string, { session: Session; units: CountedUnit[] }> } = { how: "", sessions: new Map() };
+/** A copy to compare with later: a caller may add to a session, or change a turn, in place. */
+const textOf = (s: Session): Session => ({ id: s.id, date: s.date, turns: s.turns.map(({ role, content }) => ({ role, content })) });
+/** Whether a session would be cut into the same units: everything splitIntoSegments and segmentKey read. */
+const sameText = (a: Session, b: Session) =>
+  a.date === b.date && a.turns.length === b.turns.length && a.turns.every((t, i) => t.content === b.turns[i]!.content && t.role === b.turns[i]!.role);
+
+function countUnits(session: Session, segmentTokens: number, stemmer: Stemmer, gateKey: KeyDenoise): CountedUnit[] {
+  const count = (text: string, length?: number): Counted => {
+    const words = contentWords(text, stemmer);
+    return { words: countWords(words), length: length ?? words.length };
+  };
+  const text = (turns: Turn[]) => turns.map((t) => t.content).join("\n");
+  return splitIntoSegments(session, segmentTokens).map((seg) => {
+    const all = count(text(seg.turns));
+    return {
+      seg,
+      all,
+      user: count(text(seg.turns.filter((t) => t.role === "user"))),
+      ...(gateKey ? { key: count(segmentKey(session, seg, gateKey, (t) => contentWords(t, stemmer)), gateKey.includes("fulllen") ? all.length : undefined) } : {}),
+    };
+  });
+}
+
 /**
  * Units ranked by fusing two BM25 rankings. Confidence is the unit's best score as a share of the top score
  * in either ranking, so it says how close a unit comes to the best match. Score is its best score as a share of
@@ -485,17 +525,26 @@ export function searchUnits(history: Session[], query: string, segmentTokens: nu
   // bar and the gate's absolute features) while ranking stays on the full text.
   const key = gateKey ? new Bm25<Segment>() : all;
   const length = new Map<Segment, number>();
+  const how = [segmentTokens, stemmer, gateKey].join(" ");
+  if (counted.how !== how) counted = { how, sessions: new Map() };
+  const seen: typeof counted.sessions = new Map();
   for (const session of history) {
     // Turns already riding along raw don't need retrieving, but every turn before them does, so the cut comes before segmenting.
     const searchable = session.id === currentId ? { ...session, turns: session.turns.slice(0, recentStart) } : session;
-    for (const seg of splitIntoSegments(searchable, segmentTokens)) {
-      const words = contentWords(seg.turns.map((t) => t.content).join("\n"), stemmer);
-      length.set(seg, words.length);
-      all.add(seg, words);
-      if (key !== all) key.add(seg, contentWords(segmentKey(session, seg, gateKey, (t) => contentWords(t, stemmer)), stemmer), gateKey.includes("fulllen") ? words.length : undefined);
-      user.add(seg, contentWords(seg.turns.filter((t) => t.role === "user").map((t) => t.content).join("\n"), stemmer));
+    let entry = counted.sessions.get(session.id);
+    // Two side threads can share a title, and so an ID. Each needs units of its own: the ranking goes by unit.
+    if (!entry || seen.has(session.id) || !sameText(entry.session, searchable)) entry = { session: textOf(searchable), units: countUnits(searchable, segmentTokens, stemmer, gateKey) };
+    seen.set(session.id, entry);
+    for (const u of entry.units) {
+      length.set(u.seg, u.all.length);
+      all.addCounted(u.seg, u.all.words, u.all.length);
+      if (u.key) key.addCounted(u.seg, u.key.words, u.key.length);
+      user.addCounted(u.seg, u.user.words, u.user.length);
     }
   }
+  let room = KEPT_WORDS;
+  const kept = [...seen].reverse().filter(([, e]) => (room -= e.units.reduce((sum, u) => sum + u.all.words.size + u.user.words.size + (u.key?.words.size ?? 0), 0)) > 0);
+  counted = { how, sessions: new Map(kept) };
   const words = contentWords(query, stemmer);
   const terms = [...new Set(words)];
   const lists = [all.search(words), user.search(words)];

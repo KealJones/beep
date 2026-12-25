@@ -6,8 +6,15 @@ export interface Hit<T> {
   matched: string[];
 }
 
+export function countWords(words: readonly string[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const w of words) counts.set(w, (counts.get(w) ?? 0) + 1);
+  return counts;
+}
+
 export class Bm25<T> {
-  private docs: { item: T; tf: Map<string, number>; length: number }[] = [];
+  private docs: { item: T; tf: ReadonlyMap<string, number>; length: number }[] = [];
+  /** How many units have a word, counted when it's first asked for: a query has a few words, a history many thousands. */
   private df = new Map<string, number>();
   private totalLength = 0;
 
@@ -16,9 +23,12 @@ export class Bm25<T> {
 
   /** length overrides the document length BM25 normalizes by (a denoised key judged at its full text's length). */
   add(item: T, words: string[], length = words.length): void {
-    const tf = new Map<string, number>();
-    for (const w of words) tf.set(w, (tf.get(w) ?? 0) + 1);
-    for (const w of tf.keys()) this.df.set(w, (this.df.get(w) ?? 0) + 1);
+    this.addCounted(item, countWords(words), length);
+  }
+
+  /** The same for words already counted, so a caller can keep the counts between searches. */
+  addCounted(item: T, tf: ReadonlyMap<string, number>, length: number): void {
+    this.df.clear();
     this.docs.push({ item, tf, length });
     this.totalLength += length;
   }
@@ -26,18 +36,14 @@ export class Bm25<T> {
   /** Rarity of a word in this index. A word in no unit gets the highest value. */
   idf(term: string): number {
     const n = this.docs.length;
-    const df = this.df.get(term) ?? 0;
+    let df = this.df.get(term);
+    if (df === undefined) this.df.set(term, (df = this.docs.reduce((sum, d) => sum + (d.tf.has(term) ? 1 : 0), 0)));
     return Math.log(1 + (n - df + 0.5) / (df + 0.5));
   }
 
   /** The most any unit could score on these words (every word matched, at saturation), so score ÷ ceiling is absolute. */
   ceiling(query: string[]): number {
     return [...new Set(query)].reduce((sum, t) => sum + this.idf(t) * (this.k1 + 1), 0);
-  }
-
-  /** Every word in the index. */
-  vocab(): IterableIterator<string> {
-    return this.df.keys();
   }
 
   /** extra: more words to score, each counted at its weight (a word close in meaning to one in the query). */

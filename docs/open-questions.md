@@ -2,6 +2,10 @@
 
 Each has a current lean. None is settled until it moves to [decisions.md](decisions.md).
 
+## Junk as the history grows
+
+From LongMemEval_S to _M (about 10 times the history) the same packet lets in 3 to 6 times the junk on every should-be-empty tier, worst on time phrases, and held-out recall drops from 82.9% to 78.6% ([history-scale.md](research/history-scale.md)). The bars are relative to what the search finds, so a bigger history clears them more easily. Lean: bars that tighten with the history's size, and time phrases as a boost instead of a pull. Needs a held-out junk set first; today's junk numbers are dev only.
+
 ## History storage and encryption
 
 Storage is either/or: GitHub sync (built in the web app) for people who want history in a repo they own, and a hosted service with accounts for everyone else. Leading option: its own backend on Cloudflare (Workers plus D1), where deleting history is a row delete rather than a git history rewrite. Lookups hit a local copy either way, so the backend is about sync, accounts and deletes, not speed.
