@@ -666,7 +666,7 @@ async function api(env, argv) {
   const graphql = /^\/+graphql\/*$/i.test(decodeURIComponent(url.pathname));
   let path = graphql ? '/graphql' : url.pathname + url.search;
   // The storage repo is never reachable, by name or by numeric id.
-  const decoded = (s) => { try { return decodeURIComponent(s); } catch { return s; } }; // a plain "50%" isn't an escape
+  const decoded = (s) => s.replace(/%[0-9a-f]{2}/gi, (m) => { try { return decodeURIComponent(m); } catch { return m; } }); // one by one: a plain "50%" isn't an escape, and mustn't stop the rest being read
   const said = `${decoded(path)} ${decoded(JSON.stringify(body || {}))}`.toLowerCase();
   if ((env.storageName && said.includes(env.storageName.toLowerCase())) || /^\/+repositories\//.test(said)) return fail('gh: that would reach your Beep chats repo (or a repo by id), which isn\'t available to commands');
   if (method === 'GET' && body && !graphql) { path += (path.includes('?') ? '&' : '?') + new URLSearchParams(Object.entries(body).map(([k, v]) => [k, String(v)])); body = undefined; }

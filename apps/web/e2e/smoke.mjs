@@ -271,6 +271,22 @@ const checks = {
     assert.ok(kept.includes("imported") && !kept.includes("the old chat"), kept.join("|"));
     await until("what was typed isn't lost", async () => (await other.inputValue("#input")) === "typed in the other tab" || (await stored(page)).includes("typed in the other tab"));
   },
+  async "a key changed long after the page opened is kept"() {
+    const { open, api, context } = await profile();
+    const page = await open();
+    const used = [];
+    context.on("request", (r) => r.url().includes("api.anthropic.com") && r.method() === "POST" && used.push(r.headers()["x-api-key"]));
+    await page.waitForTimeout(3500);
+    await page.click("#open-settings");
+    await page.fill("#key", "sk-changed");
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(200);
+    await page.reload();
+    await page.waitForSelector("#log > *");
+    await send(page, "hello");
+    await until("asked", () => api.calls.length === 1);
+    assert.deepEqual(used, ["sk-changed"]);
+  },
   async "after a reply, GitHub is pulled before it's pushed"() {
     const { open, github } = await profile({ store: { "beep:github": JSON.stringify({ access_token: "x" }), "beep:github-repo": JSON.stringify({ owner: "o", name: "r", branch: "main" }) } });
     const page = await open();

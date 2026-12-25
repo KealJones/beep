@@ -51,7 +51,7 @@ export function packetLabel(p: Packets[string]): string {
 
 export interface Env {
   /** `reload` reads a key again after another tab changed it (vault.ts). */
-  store: Pick<Storage, "getItem" | "setItem" | "removeItem"> & { reload?(key: string): Promise<void> };
+  store: Pick<Storage, "getItem" | "setItem" | "removeItem"> & { reload?(key: string): Promise<void>; sealed?(): Promise<boolean> };
   fetch?: typeof fetch;
 }
 
@@ -124,6 +124,7 @@ async function refresh(env: Env): Promise<string> {
   const t = auth?.refresh_token ? await relay(env, "/auth/refresh", { refresh_token: auth.refresh_token }) : {};
   if (t.access_token) {
     saveTokens(env, t);
+    await env.store.sealed?.(); // before another tab gets the lock and reads it
     return t.access_token;
   }
   if (/^HTTP 5/.test(t.error ?? "")) throw new Error("Couldn't refresh the GitHub sign-in just now. It'll be tried again.");

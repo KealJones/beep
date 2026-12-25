@@ -129,8 +129,12 @@ export function isQuoted(rule: string, text: string): boolean {
   const want = flat(rule).replace(/^[| ]+/, "").replace(/[\s.!?|]+$/, "");
   const said = flat(text);
   if (want.split(" ").length < 2) return false;
-  for (let at = said.indexOf(want); at >= 0; at = said.indexOf(want, at + 1))
-    if (/(?:^|[.!?:;,|(\u2014-]|(?:^|[\s.!?:;,|])(?:and|but|so|also|please|ok|okay))\s*$/.test(said.slice(0, at)) && /^\s*(?:$|[.!?;|)])/.test(said.slice(at + want.length))) return true;
+  for (let at = said.indexOf(want); at >= 0; at = said.indexOf(want, at + 1)) {
+    const before = said.slice(0, at);
+    // What the sentence said first can turn the rule around ("never commit and push") or set a condition ("if it's Python, …").
+    if (/\b(?:not|never|no|nor|without|unless|if|when|whenever|while|except|stop|avoid|cannot)\b|n't\b/.test(before.split(/[.!?;|]/).at(-1)!)) continue;
+    if (/(?:^|[.!?:;,|(\u2014]|\s-|(?:^|[\s.!?:;,|])(?:and|but|so|also|please|ok|okay))\s*$/.test(before) && /^\s*(?:$|[.!?;|)])/.test(said.slice(at + want.length))) return true;
+  }
   return false;
 }
 

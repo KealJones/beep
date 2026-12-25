@@ -107,7 +107,7 @@ test('gh: the chats repo is out of reach (by name, by -R, by numeric id, by sear
   const { run, calls } = fake({ approve: async () => 'once' });
   const gq = await runGh(['api', 'graphql', '-f', 'query={ repository(owner: "k", name: "beep-chats") { id } }'], fake().env);
   assert.match(gq.stderr, /Beep chats repo/);
-  for (const line of ['api repos/k/beep-chats/contents/days', 'api repos/K/Beep-Chats', 'api repositories/123/contents', 'pr list -R k/beep-chats', 'repo view k/beep-chats', 'search repos beep-chats']) {
+  for (const line of ['api repos/k/beep-chats/contents/days', 'api repos/K/Beep-Chats', 'api repositories/123/contents', 'pr list -R k/beep-chats', 'repo view k/beep-chats', 'search repos beep-chats', 'api /repos/k/beep-%63hats/contents/x?a=50%', 'api /%72epositories/123?a=50%', 'api /search/code?q=50%+repo:k/beep-%63hats']) {
     const r = await run(line);
     assert.equal(r.exitCode, 1, line);
     assert.match(r.stderr, /Beep chats repo/, line);
